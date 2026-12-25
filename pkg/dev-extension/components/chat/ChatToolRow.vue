@@ -6,6 +6,7 @@ import { ref } from 'vue';
 import {
   Row, Stack, UiCode, UiDisclosure, UiIcon, UiImage, UiRichText, UiText, UiWorking,
 } from '../../ui';
+import ToolTime from './ToolTime.vue';
 import type { ConversationTurn } from '../../chat-conversation';
 
 const props = defineProps<{
@@ -73,6 +74,7 @@ const CUT = 6000;
           {{ call.decided.word }}
         </UiText>
       </template>
+      <ToolTime :at="call.at" />
     </template>
     <Stack gap="1">
       <UiText size="xs" weight="semibold" tone="muted">IN</UiText>

@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1065",
+    "date": "2026-12-25",
+    "summary": "Claude reads a message you send while it works at its next step. Tool calls say when they started. Chats keep their history through a restart or compaction, and queued messages too."
+  },
+  {
     "version": "0.3.1064",
     "date": "2026-12-24",
     "summary": "A pull request's Overview says who filed the issue it closes, linked to their GitHub page."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1036",
     "date": "2026-12-21",
     "summary": "Tabs across Workbench now have flat square edges with a bottom line and no rounded or turned-up corners."
-  },
-  {
-    "version": "0.3.1035",
-    "date": "2026-12-21",
-    "summary": "The Hooks and Live switches say why in a line under them; the phone's menu button pulses like the bell; and a pull request's strip of boxes sits on its own row under the tabs."
   }
 ];
 

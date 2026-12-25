@@ -1601,6 +1601,11 @@ export function updateWords(kind, { busy = null, until = '' } = {}, { locale, ti
   }
 }
 
+/** What a message in the agent's queue waits for: claude reads one between two steps of its turn, agy once the turn ends. */
+export function queuedTitle(agent) {
+  return agent === 'Claude' ? 'Claude has this, and reads it at its next step' : `In ${ agent }'s input queue: it starts on this when the current turn ends`;
+}
+
 /**
  * The badge on a message a structured chat holds, in both skins (ChatPane and ChatTurn), so the drawer and the
  * automations log cannot say it two ways: `{ word, tone, title }`, or null for a turn that is not waiting on anything.
@@ -1625,7 +1630,7 @@ export function heldBadge(turn, agent = 'the agent', { waking = false } = {}) {
     return { word: 'not sent', tone: 'error', title: `${ agent } didn't get this message.` };
   }
   if (turn.inQueue) {
-    return { word: `in ${ agent }'s queue`, tone: 'waiting', title: `In ${ agent }'s input queue: it starts on this when the current turn ends` };
+    return { word: `in ${ agent }'s queue`, tone: 'waiting', title: queuedTitle(agent) };
   }
   if (turn.held) {
     return { word: 'queued', tone: 'waiting', title: 'Sends once connected' };
@@ -1746,6 +1751,8 @@ export function toolGroup(rows) {
       counts.set(verb, (counts.get(verb) || 0) + 1);
     }
   }
+  // When the last of them began: whether a long run is still getting on, without opening it.
+  const latest = list.reduce((at, row) => (row?.at && row.at > at ? row.at : at), '');
   const breakdown = [...counts.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, 3)
@@ -1763,6 +1770,7 @@ export function toolGroup(rows) {
     failed,
     running,
     ended: unfinished.length ? `${ unfinished.length } ${ unfinished[0].ended.part }` : '',
+    latest,
     images,
   };
 }

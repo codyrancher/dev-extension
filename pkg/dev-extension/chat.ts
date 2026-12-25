@@ -26,6 +26,8 @@ import { unmargin } from './chat-dialog.mjs';
 export interface ChatToolCall {
   /** How much of its turn's text came before it (chat-format.mjs, turnBlocks). */
   textAt?: number;
+  /** When it began, as ISO: the time beside it (ToolTime.vue). */
+  at?: string;
   id: string;
   name: string;
   input: unknown;

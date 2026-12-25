@@ -679,7 +679,7 @@ const ui = (from) => (from === '../../ui' ? new Proxy({}, { get: (_, name) => pr
 const ChatAskRecord = setupComponent('components/chat/ChatAskRecord.vue', (from) => (from === 'vue' ? Vue : ui(from) || (from === '../../chat' ? { renderMarkdown: (t) => `<p>${ t }</p>` } : (() => {
   throw new Error(`ChatAskRecord imports ${ from }`);
 })())));
-const ChatToolRow = setupComponent('components/chat/ChatToolRow.vue', (from) => (from === 'vue' ? Vue : ui(from) || (() => {
+const ChatToolRow = setupComponent('components/chat/ChatToolRow.vue', (from) => (from === 'vue' ? Vue : from === './ToolTime.vue' ? { default: { render: () => null } } : ui(from) || (() => {
   throw new Error(`ChatToolRow imports ${ from }`);
 })()));
 

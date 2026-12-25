@@ -12,8 +12,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { truncateToolOutput } from './provider-adapter.mjs';
+
 export const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
 export const DEFAULT_MAX_TURNS = 200;
+/** The most of a transcript claudeHistory reads back: a day of pictures is half of this. */
+export const HISTORY_MAX_BYTES = 1024 * 1024 * 1024;
+/** As much of a call's output as the chat draws of it: a long history is sent to the page whole. */
+const HISTORY_OUTPUT_CHARS = 6000;
+/** How much of a long history's calls goes out in full, newest first: every state sent to the page carries all of it. */
+const HISTORY_CALLS_CHARS = 1_000_000;
+/** What is kept of each longer value of the calls before those. */
+const HISTORY_OLD_CHARS = 500;
+/** How long claudeHistory works before it lets agents-api's other chats have a turn. */
+const HISTORY_SLICE_MS = 8;
+/** claude's lines about its own requests: a fifth of a long transcript's bytes, and nothing the chat draws. */
+const NOT_SAID = /^\{"type":"(?!user"|assistant"|attachment")/;
 
 const AGY_TOOL_ENVELOPE = /^Created At:\s*\d{4}-\d{2}-\d{2}T/m;
 const AGY_ENVELOPE_LINES = /^(?:Created At|Completed At):[^\n]*\n?/gm;
@@ -271,226 +285,337 @@ export function richerToolInput(held, next) {
 
 export function hydrateClaudeTurns(sessionId, opts = {}) {
   try {
-    const filePath = opts.filePath || claudeTranscriptPath(sessionId, opts);
-    const lines = readTailLines(filePath, opts);
+    const fold = claudeTurnFold(opts);
 
-    if (lines.length === 0) {
-      return [];
+    for (const line of readTailLines(opts.filePath || claudeTranscriptPath(sessionId, opts), opts)) {
+      fold.line(line);
     }
 
-    const maxTurns = Number.isFinite(opts.maxTurns) && opts.maxTurns > 0 ? opts.maxTurns : DEFAULT_MAX_TURNS;
-    const turns = [];
-    const toolCallsById = new Map();
-    let currentAssistant = null;
-    // message.id -> its { texts, thoughts, toolCalls, after }, `after` being how many of its texts each call followed, which the message's later lines add to (or replace).
-    let currentSteps = [];
-    let currentStepsById = new Map();
-    let seq = 0;
-
-    const finalizeAssistant = (isFinal = false) => {
-      if (!currentAssistant) {
-        return;
-      }
-      let text = '';
-      let thought = '';
-      const toolCalls = [];
-      const seenTools = new Set();
-
-      for (const step of currentSteps) {
-        for (const t of step.thoughts) {
-          thought = appendSection(thought, t);
-        }
-        // How long the turn's text is before the step's first text, its second, and so on: where each call came in it.
-        const lengths = [text.length];
-
-        for (const t of step.texts) {
-          text = appendSection(text, t);
-          lengths.push(text.length);
-        }
-        for (const call of step.toolCalls) {
-          if (!seenTools.has(call.toolCallId)) {
-            seenTools.add(call.toolCallId);
-            call.textAt = lengths[step.after.get(call.toolCallId)] ?? text.length;
-            toolCalls.push(call);
-          }
-        }
-      }
-      currentAssistant.text = text;
-      currentAssistant.thought = thought;
-      currentAssistant.toolCalls = toolCalls;
-      if (isFinal && !text.trim() && (toolCalls.length > 0 || thought)) {
-        currentAssistant.status = 'interrupted';
-      }
-      if (text || thought || toolCalls.length > 0) {
-        turns.push(currentAssistant);
-      }
-      currentAssistant = null;
-      currentSteps = [];
-      currentStepsById = new Map();
-    };
-
-    for (const line of lines) {
-      let entry;
-
-      try {
-        entry = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      if (!entry || typeof entry !== 'object') {
-        continue;
-      }
-      if (entry.isMeta) {
-        continue;
-      }
-
-      const type = entry.type || entry.message?.role || '';
-      const createdAt = parseTimestamp(entry.timestamp || entry.created_at, Date.now());
-
-      if (type === 'user') {
-        const content = entry.message?.content ?? entry.content;
-
-        if (Array.isArray(content)) {
-          for (const block of content) {
-            if (!block || block.type !== 'tool_result') {
-              continue;
-            }
-            const callId = block.tool_use_id || '';
-            const call = callId ? toolCallsById.get(callId) : null;
-
-            if (call) {
-              call.status = block.is_error ? 'error' : 'completed';
-              call.rawOutput = extractTextContent(block.content);
-            }
-          }
-        }
-
-        const userText = extractTextContent(content).trim();
-
-        if (userText) {
-          finalizeAssistant();
-          seq += 1;
-          turns.push({
-            id:          entry.uuid ? `hist-${ entry.uuid }` : `hist-user-${ seq }`,
-            role:        'user',
-            text:        userText,
-            attachments: [],
-            createdAt,
-          });
-        }
-        continue;
-      }
-
-      if (type === 'assistant') {
-        const content = entry.message?.content ?? entry.content;
-
-        if (!Array.isArray(content) && typeof content !== 'string') {
-          continue;
-        }
-        if (!currentAssistant) {
-          seq += 1;
-          currentAssistant = {
-            id:        entry.uuid ? `hist-${ entry.uuid }` : `hist-asst-${ seq }`,
-            role:      'assistant',
-            text:      '',
-            thought:   '',
-            toolCalls: [],
-            status:    'completed',
-            createdAt,
-          };
-        }
-
-        const msgId = entry.message?.id || `anon-${ seq }-${ currentSteps.length }`;
-        const texts = [];
-        const thoughts = [];
-        const toolCalls = [];
-        const after = new Map();
-
-        if (typeof content === 'string') {
-          if (content) {
-            texts.push(content);
-          }
-        } else {
-          for (const block of content) {
-            if (!block || typeof block !== 'object') {
-              continue;
-            }
-            if (block.type === 'text' && typeof block.text === 'string' && block.text) {
-              texts.push(block.text);
-            } else if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking) {
-              thoughts.push(block.thinking);
-            } else if (block.type === 'tool_use') {
-              const toolCallId = block.id || `hist-tool-${ seq }-${ toolCalls.length }`;
-              const existing = toolCallsById.get(toolCallId);
-              const call = existing || {
-                toolCallId,
-                title:     block.name || '',
-                kind:      'tool_use',
-                status:    'completed',
-                rawInput:  block.input ?? null,
-                rawOutput: null,
-              };
-
-              if (block.name) {
-                call.title = block.name;
-              }
-              if (block.input !== undefined) {
-                call.rawInput = richerToolInput(call.rawInput, block.input);
-              }
-              toolCallsById.set(toolCallId, call);
-              toolCalls.push(call);
-              after.set(toolCallId, texts.length);
-            }
-          }
-        }
-
-        const prevStep = currentStepsById.get(msgId);
-        const model = entry.message?.model;
-
-        // What ran, for a chat read back before claude says it again (its init comes only with a turn); not
-        // `<synthetic>`, claude's name for a message it wrote itself.
-        if (/^[^<]/.test(model || '')) {
-          currentAssistant.model = model;
-        }
-        if (prevStep && Array.isArray(content) && content.length === 1) {
-          // claude writes each block of a message on a line of its own under the message's id: each adds to it, and
-          // a text it already has (said again) is not added twice; a call said again is one (finalizeAssistant).
-          // Replacing kept only the last line, losing every text a tool call followed.
-          const add = (held, more) => held.push(...more.filter((t) => !held.includes(t)));
-
-          const had = prevStep.texts.length;
-
-          add(prevStep.texts, texts);
-          add(prevStep.thoughts, thoughts);
-          prevStep.toolCalls.push(...toolCalls);
-          for (const [id, n] of after) {
-            if (!prevStep.after.has(id)) {
-              prevStep.after.set(id, had + n);
-            }
-          }
-        } else if (prevStep) {
-          // Several blocks: the whole message so far, as older transcripts wrote it.
-          prevStep.texts = texts;
-          prevStep.thoughts = thoughts;
-          prevStep.toolCalls = toolCalls;
-          prevStep.after = after;
-        } else {
-          const step = {
-            texts, thoughts, toolCalls, after,
-          };
-
-          currentStepsById.set(msgId, step);
-          currentSteps.push(step);
-        }
-      }
-    }
-
-    finalizeAssistant(true);
-
-    return turns.length > maxTurns ? turns.slice(-maxTurns) : turns;
+    return fold.done();
   } catch {
     return [];
   }
+}
+
+/** A transcript's size when it is more than hydrateClaudeTurns reads of it, else 0. */
+export function beyondTail(filePath) {
+  try {
+    const { size } = fs.statSync(filePath);
+
+    return size > DEFAULT_MAX_BYTES ? size : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** A long history light enough to send: every word and every call, the long inputs and outputs of its oldest calls cut. */
+function lightened(turns) {
+  const cut = (key, v) => (typeof v === 'string' && v.length > HISTORY_OLD_CHARS ? `${ v.slice(0, HISTORY_OLD_CHARS) }…` : v);
+  let left = HISTORY_CALLS_CHARS;
+
+  for (const call of turns.flatMap((t) => t.toolCalls || []).reverse()) {
+    left -= JSON.stringify([call.rawInput, call.rawOutput])?.length || 0;
+    // What was asked of the person, or planned for them, is read again.
+    if (left < 0 && !['AskUserQuestion', 'ExitPlanMode'].includes(call.title)) {
+      call.rawInput = JSON.parse(JSON.stringify(call.rawInput ?? null, cut));
+      call.rawOutput = cut('', call.rawOutput);
+    }
+  }
+
+  return turns;
+}
+
+/**
+ * The same turns from the whole transcript, read in slices so agents-api goes on answering meanwhile. The tail alone
+ * loses them: a few pictures fill it, and a chat of 14 messages came back from a restart as one turn with none of
+ * them (2026-12-25). `upTo` is the file's size when the tail was read (beyondTail), so the two cover the same turns.
+ *
+ * @returns {Promise<Array<object>>} `[]` with nothing beyond the tail, and for a file that cannot be read.
+ */
+export async function claudeHistory(filePath, opts = {}) {
+  let handle = null;
+
+  if (!opts.upTo) {
+    return [];
+  }
+  try {
+    handle = await fs.promises.open(filePath, 'r');
+    const end = Math.min(opts.upTo, (await handle.stat()).size);
+    const max = Number.isFinite(opts.maxBytes) && opts.maxBytes > 0 ? opts.maxBytes : HISTORY_MAX_BYTES;
+    const fold = claudeTurnFold({ maxOutput: HISTORY_OUTPUT_CHARS, ...opts });
+    const chunk = Buffer.allocUnsafe(1024 * 1024);
+    let at = Math.max(0, end - max);
+    // A read that starts inside a line drops it.
+    let cut = at > 0;
+    let parts = [];
+    let since = Date.now();
+    const take = (line) => {
+      if (!cut && !NOT_SAID.test(line.toString('latin1', 0, 40))) {
+        fold.line(line.toString('utf8'));
+      }
+      cut = false;
+    };
+
+    while (at < end) {
+      const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, end - at), at);
+
+      if (!bytesRead) {
+        break;
+      }
+      at += bytesRead;
+      let from = 0;
+
+      for (let nl; (nl = chunk.subarray(0, bytesRead).indexOf(10, from)) !== -1; from = nl + 1) {
+        take(Buffer.concat([...parts, chunk.subarray(from, nl)]));
+        parts = [];
+        if (Date.now() - since > HISTORY_SLICE_MS) {
+          await new Promise((resolve) => setImmediate(resolve));
+          since = Date.now();
+        }
+      }
+      // Copied: the next read is into the same buffer.
+      from < bytesRead && parts.push(Buffer.from(chunk.subarray(from, bytesRead)));
+    }
+    parts.length && take(Buffer.concat(parts));
+
+    return lightened(fold.done());
+  } catch {
+    return [];
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+/** claude's transcript lines into canonical turns: `line(text)` for each in order, then `done()` for the last of them. */
+function claudeTurnFold(opts = {}) {
+  const maxTurns = Number.isFinite(opts.maxTurns) && opts.maxTurns > 0 ? opts.maxTurns : DEFAULT_MAX_TURNS;
+  const turns = [];
+  const toolCallsById = new Map();
+  let currentAssistant = null;
+  // message.id -> its { texts, thoughts, toolCalls, after }, `after` being how many of its texts each call followed, which the message's later lines add to (or replace).
+  let currentSteps = [];
+  let currentStepsById = new Map();
+  let seq = 0;
+
+  const finalizeAssistant = (isFinal = false) => {
+    if (!currentAssistant) {
+      return;
+    }
+    let text = '';
+    let thought = '';
+    const toolCalls = [];
+    const seenTools = new Set();
+
+    for (const step of currentSteps) {
+      for (const t of step.thoughts) {
+        thought = appendSection(thought, t);
+      }
+      // How long the turn's text is before the step's first text, its second, and so on: where each call came in it.
+      const lengths = [text.length];
+
+      for (const t of step.texts) {
+        text = appendSection(text, t);
+        lengths.push(text.length);
+      }
+      for (const call of step.toolCalls) {
+        if (!seenTools.has(call.toolCallId)) {
+          seenTools.add(call.toolCallId);
+          call.textAt = lengths[step.after.get(call.toolCallId)] ?? text.length;
+          toolCalls.push(call);
+        }
+      }
+    }
+    currentAssistant.text = text;
+    currentAssistant.thought = thought;
+    currentAssistant.toolCalls = toolCalls;
+    if (isFinal && !text.trim() && (toolCalls.length > 0 || thought)) {
+      currentAssistant.status = 'interrupted';
+    }
+    if (text || thought || toolCalls.length > 0) {
+      turns.push(currentAssistant);
+    }
+    currentAssistant = null;
+    currentSteps = [];
+    currentStepsById = new Map();
+  };
+
+  // The person's words, ending claude's turn before them.
+  const say = (entry, text, createdAt) => {
+    finalizeAssistant();
+    seq += 1;
+    turns.push({
+      id:          entry.uuid ? `hist-${ entry.uuid }` : `hist-user-${ seq }`,
+      role:        'user',
+      text,
+      attachments: [],
+      createdAt,
+    });
+    // As many as are kept, and no more held meanwhile: a long transcript has thousands.
+    turns.length > maxTurns * 2 && turns.splice(0, turns.length - maxTurns);
+  };
+
+  const line = (raw) => {
+    let entry;
+
+    try {
+      entry = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    // A subagent's lines are its row's, in a transcript old enough to hold them.
+    if (!entry || typeof entry !== 'object' || entry.isMeta || entry.isSidechain) {
+      return;
+    }
+    // A message claude read in the middle of its turn: written as an attachment, not as a user line.
+    if (entry.attachment?.type === 'queued_command' && (entry.attachment.commandMode || 'prompt') === 'prompt') {
+      const words = extractTextContent(entry.attachment.prompt).trim();
+
+      words && !entry.attachment.isMeta && say(entry, words, parseTimestamp(entry.timestamp, Date.now()));
+
+      return;
+    }
+
+    const type = entry.type || entry.message?.role || '';
+    const createdAt = parseTimestamp(entry.timestamp || entry.created_at, Date.now());
+
+    if (type === 'user') {
+      const content = entry.message?.content ?? entry.content;
+
+      if (Array.isArray(content)) {
+        for (const block of content) {
+          if (!block || block.type !== 'tool_result') {
+            continue;
+          }
+          const callId = block.tool_use_id || '';
+          const call = callId ? toolCallsById.get(callId) : null;
+
+          if (call) {
+            call.status = block.is_error ? 'error' : 'completed';
+            call.rawOutput = truncateToolOutput(extractTextContent(block.content), opts.maxOutput);
+          }
+        }
+      }
+
+      const userText = extractTextContent(content).trim();
+
+      userText && say(entry, userText, createdAt);
+
+      return;
+    }
+
+    if (type === 'assistant') {
+      const content = entry.message?.content ?? entry.content;
+
+      if (!Array.isArray(content) && typeof content !== 'string') {
+        return;
+      }
+      if (!currentAssistant) {
+        seq += 1;
+        currentAssistant = {
+          id:        entry.uuid ? `hist-${ entry.uuid }` : `hist-asst-${ seq }`,
+          role:      'assistant',
+          text:      '',
+          thought:   '',
+          toolCalls: [],
+          status:    'completed',
+          createdAt,
+        };
+      }
+
+      const msgId = entry.message?.id || `anon-${ seq }-${ currentSteps.length }`;
+      const texts = [];
+      const thoughts = [];
+      const toolCalls = [];
+      const after = new Map();
+
+      if (typeof content === 'string') {
+        if (content) {
+          texts.push(content);
+        }
+      } else {
+        for (const block of content) {
+          if (!block || typeof block !== 'object') {
+            continue;
+          }
+          if (block.type === 'text' && typeof block.text === 'string' && block.text) {
+            texts.push(block.text);
+          } else if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking) {
+            thoughts.push(block.thinking);
+          } else if (block.type === 'tool_use') {
+            const toolCallId = block.id || `hist-tool-${ seq }-${ toolCalls.length }`;
+            const existing = toolCallsById.get(toolCallId);
+            const call = existing || {
+              toolCallId,
+              title:     block.name || '',
+              kind:      'tool_use',
+              status:    'completed',
+              rawInput:  block.input ?? null,
+              rawOutput: null,
+              startedAt: createdAt,
+            };
+
+            if (block.name) {
+              call.title = block.name;
+            }
+            if (block.input !== undefined) {
+              call.rawInput = richerToolInput(call.rawInput, block.input);
+            }
+            toolCallsById.set(toolCallId, call);
+            toolCalls.push(call);
+            after.set(toolCallId, texts.length);
+          }
+        }
+      }
+
+      const prevStep = currentStepsById.get(msgId);
+      const model = entry.message?.model;
+
+      // What ran, for a chat read back before claude says it again (its init comes only with a turn); not
+      // `<synthetic>`, claude's name for a message it wrote itself.
+      if (/^[^<]/.test(model || '')) {
+        currentAssistant.model = model;
+      }
+      if (prevStep && Array.isArray(content) && content.length === 1) {
+        // claude writes each block of a message on a line of its own under the message's id: each adds to it, and
+        // a text it already has (said again) is not added twice; a call said again is one (finalizeAssistant).
+        // Replacing kept only the last line, losing every text a tool call followed.
+        const add = (held, more) => held.push(...more.filter((t) => !held.includes(t)));
+
+        const had = prevStep.texts.length;
+
+        add(prevStep.texts, texts);
+        add(prevStep.thoughts, thoughts);
+        prevStep.toolCalls.push(...toolCalls);
+        for (const [id, n] of after) {
+          if (!prevStep.after.has(id)) {
+            prevStep.after.set(id, had + n);
+          }
+        }
+      } else if (prevStep) {
+        // Several blocks: the whole message so far, as older transcripts wrote it.
+        prevStep.texts = texts;
+        prevStep.thoughts = thoughts;
+        prevStep.toolCalls = toolCalls;
+        prevStep.after = after;
+      } else {
+        const step = {
+          texts, thoughts, toolCalls, after,
+        };
+
+        currentStepsById.set(msgId, step);
+        currentSteps.push(step);
+      }
+    }
+  };
+
+  return {
+    line,
+    done: () => {
+      finalizeAssistant(true);
+
+      return turns.length > maxTurns ? turns.slice(-maxTurns) : turns;
+    },
+  };
 }
 
 /**

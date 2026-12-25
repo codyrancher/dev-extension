@@ -585,7 +585,7 @@ case "$VERB" in
           # write it again after the pane is killed, and a reused id that kept it resumed the old
           # conversation - or ran fresh while the chat read the old, empty transcript (2026-11-26).
           # And which connection it started on (`<id>.connection`): the new one takes the cluster's choice.
-          rm -f "$QUEUE_DIR/$id" "$SESSIONS/$id.context.md" "$SESSIONS/$id.by" "$SESSIONS/$id.cost.json" "$SESSIONS/$id.launch" "$SESSIONS/$id.id" "$SESSIONS/$id.connection" "$SESSIONS/$id.machine" "$SESSIONS/$id.machine-offset" 2>/dev/null || true
+          rm -f "$QUEUE_DIR/$id" "$SESSIONS/$id.context.md" "$SESSIONS/$id.by" "$SESSIONS/$id.cost.json" "$SESSIONS/$id.launch" "$SESSIONS/$id.id" "$SESSIONS/$id.connection" "$SESSIONS/$id.followups" "$SESSIONS/$id.machine" "$SESSIONS/$id.machine-offset" 2>/dev/null || true
 
           # And its pane: the record shell.sh starts it from, and a tmux session still holding it.
           # A pane asked for again after `end` writes its record back with no directory beside it,
@@ -636,7 +636,7 @@ case "$VERB" in
 
     # And anything still waiting to be said to it, which any open page would otherwise start.
     rm -f "$(dirname "$SESSIONS")/.queue/$ID"
-    rm -f "$SESSIONS/$ID.resting" "$SESSIONS/$ID.launch"
+    rm -f "$SESSIONS/$ID.resting" "$SESSIONS/$ID.launch" "$SESSIONS/$ID.followups"
 
     # Its screenshots. They are its own by where they are (`.images/<id>/`), so this is all of
     # them; anything this misses - a pod that died mid-end - `sweep-images` takes later.

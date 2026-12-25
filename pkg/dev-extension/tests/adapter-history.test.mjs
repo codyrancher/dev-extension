@@ -9,6 +9,8 @@ import {
   claudeTranscriptPath,
   agyTranscriptPath,
   readTailLines,
+  beyondTail,
+  claudeHistory,
   hydrateClaudeTurns,
   hydrateAgyTurns,
   hydrateAdapterHistory,
@@ -134,6 +136,7 @@ test('hydrateClaudeTurns parses multi-step turns, deduplicates message.id partia
       rawInput:   { command: 'git status' },
       rawOutput:  'On branch main\nnothing to commit',
       textAt:     0,
+      startedAt:  Date.parse('2026-12-16T10:00:02Z'),
     });
     assert.equal(turns[1].toolCalls[1].toolCallId, 'toolu_2');
     assert.equal(turns[1].toolCalls[1].status, 'error');
@@ -475,6 +478,105 @@ test('hydrateAgyTurns and hydrateClaudeTurns mark a trailing tool-only assistant
     assert.equal(claudeTurns.length, 2);
     assert.equal(claudeTurns[1].text, '');
     assert.equal(claudeTurns[1].status, 'interrupted');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('a message sent mid-turn is the person\'s, where claude read it; a subagent\'s lines are not this conversation\'s', () => {
+  const tmp = makeTmpDir();
+
+  try {
+    const filePath = path.join(tmp, 'mid.jsonl');
+
+    writeJsonl(filePath, [
+      { type: 'user', uuid: 'u-1', message: { role: 'user', content: 'FAKE first' } },
+      ...blockLines('msg_a', 'claude-opus-5-5', [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'one' } }]),
+      { type: 'user', uuid: 'r-1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'out' }] } },
+      { type: 'attachment', uuid: 'q-1', attachment: { type: 'queued_command', prompt: 'FAKE second', commandMode: 'prompt' } },
+      { type: 'attachment', uuid: 'q-2', attachment: { type: 'queued_command', prompt: '<task-notification>x</task-notification>', commandMode: 'task-notification' } },
+      { type: 'user', uuid: 's-1', isSidechain: true, message: { role: 'user', content: 'FAKE to a subagent' } },
+      ...blockLines('msg_b', 'claude-opus-5-5', [{ type: 'text', text: 'Both done.' }]),
+    ]);
+    assert.deepEqual(hydrateClaudeTurns('', { filePath }).map((t) => [t.role, t.text]), [
+      ['user', 'FAKE first'], ['assistant', ''], ['user', 'FAKE second'], ['assistant', 'Both done.'],
+    ]);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('claudeHistory reads what the tail leaves out: every turn of a transcript whose end is one large image', async() => {
+  const tmp = makeTmpDir();
+
+  try {
+    const filePath = path.join(tmp, 'long.jsonl');
+    const lines = [];
+
+    for (let n = 1; n <= 30; n += 1) {
+      lines.push({ type: 'user', uuid: `u-${ n }`, message: { role: 'user', content: `FAKE ask ${ n } é` } });
+      lines.push(...blockLines(`msg_${ n }`, 'claude-opus-5-5', [{ type: 'tool_use', id: `toolu_${ n }`, name: 'Bash', input: { command: 'x' } }]));
+      lines.push({ type: 'user', uuid: `r-${ n }`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${ n }`, content: 'y'.repeat(20_000) }] } });
+      lines.push(...blockLines(`msg_${ n }b`, 'claude-opus-5-5', [{ type: 'text', text: `FAKE answer ${ n }` }]));
+    }
+    // An image larger than the tail, in a result of the last turn: the tail starts inside it.
+    lines.push(...blockLines('msg_img', 'claude-opus-5-5', [{ type: 'tool_use', id: 'toolu_img', name: 'Read', input: {} }]));
+    lines.push({ type: 'user', uuid: 'r-img', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_img', is_error: true, content: [{ type: 'image', source: { type: 'base64', data: 'A'.repeat(3 * 1024 * 1024) } }] }] } });
+    writeJsonl(filePath, lines);
+
+    assert.ok(hydrateClaudeTurns('', { filePath }).length < 3, 'the tail alone has next to nothing');
+    const upTo = beyondTail(filePath);
+    const turns = await claudeHistory(filePath, { upTo });
+
+    assert.deepEqual(turns.filter((t) => t.role === 'user').map((t) => t.text), Array.from({ length: 30 }, (_, i) => `FAKE ask ${ i + 1 } é`));
+    assert.equal(turns.at(-1).toolCalls.at(-1).status, 'error', 'a line longer than one read is read whole');
+    assert.ok(turns[1].toolCalls[0].rawOutput.length < 7000, 'a long output is cut to what the chat draws');
+    assert.equal((await claudeHistory(filePath, { upTo, maxTurns: 4 })).length, 4);
+    // What was written after the tail was read is the live chat's, not history's.
+    fs.appendFileSync(filePath, `${ JSON.stringify({ type: 'user', uuid: 'u-late', message: { role: 'user', content: 'FAKE later' } }) }\n`);
+    assert.equal((await claudeHistory(filePath, { upTo })).length, turns.length);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('claudeHistory keeps every call of a very long history, the long values of its oldest cut; a question and a plan are whole', async() => {
+  const tmp = makeTmpDir();
+
+  try {
+    const filePath = path.join(tmp, 'heavy.jsonl');
+    const long = 'z'.repeat(5000);
+    const names = ['AskUserQuestion', 'ExitPlanMode', ...Array.from({ length: 600 }, () => 'Write')];
+
+    writeJsonl(filePath, [
+      { type: 'user', uuid: 'u-1', message: { role: 'user', content: long } },
+      ...names.flatMap((name, i) => [
+        ...blockLines(`msg_${ i }`, 'claude-opus-5-5', [{ type: 'tool_use', id: `toolu_${ i }`, name, input: { content: long, n: i } }]),
+        { type: 'user', uuid: `r-${ i }`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${ i }`, content: long }] } },
+      ]),
+    ]);
+    const [asked, turn] = await claudeHistory(filePath, { upTo: beyondTail(filePath) });
+    const size = (i) => [turn.toolCalls[i].rawInput.content.length, turn.toolCalls[i].rawOutput.length];
+
+    assert.equal(asked.text, long, 'the person\'s words are never cut');
+    assert.equal(turn.toolCalls.length, 602);
+    assert.deepEqual([size(0), size(1), size(2), size(601)], [[5000, 5000], [5000, 5000], [501, 501], [5000, 5000]]);
+    assert.deepEqual([turn.toolCalls[2].rawInput.n, turn.toolCalls[2].rawInput.content.at(-1)], [0 + 2, '…']);
+    assert.ok(JSON.stringify(turn).length < 2_000_000);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('beyondTail: nothing more to read of a short transcript, or one that is not there', async() => {
+  const tmp = makeTmpDir();
+
+  try {
+    const filePath = path.join(tmp, 'short.jsonl');
+
+    writeJsonl(filePath, [{ type: 'user', uuid: 'u-1', message: { role: 'user', content: 'FAKE' } }]);
+    assert.deepEqual([beyondTail(filePath), beyondTail(path.join(tmp, 'none.jsonl')), beyondTail('')], [0, 0, 0]);
+    assert.deepEqual(await claudeHistory(filePath, { upTo: 0 }), []);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -754,6 +754,10 @@ test('heldBadge: BD-1 to BD-4 with the agent\'s name, and BD-1w while the agent 
   assert.deepEqual(heldBadge({ queued: true, inQueue: true }, 'Antigravity'), {
     word: 'in Antigravity\'s queue', tone: 'waiting', title: 'In Antigravity\'s input queue: it starts on this when the current turn ends'
   });
+  // claude reads one between two steps of the turn it is on.
+  assert.deepEqual(heldBadge({ queued: true, inQueue: true }, 'Claude'), {
+    word: 'in Claude\'s queue', tone: 'waiting', title: 'Claude has this, and reads it at its next step'
+  });
   assert.deepEqual(heldBadge({ queued: true, failed: true }, 'Antigravity'), { word: 'not sent', tone: 'error', title: 'Antigravity didn\'t get this message.' });
   assert.deepEqual(heldBadge({ queued: true }, 'Claude', { waking: true }), { word: 'queued', tone: 'waiting', title: 'Sends once Claude is ready' });
   assert.equal(heldBadge({ queued: true }, 'Claude', { waking: false }).word, 'sending', 'BD-2 once the state is ready');

@@ -64,6 +64,7 @@ export async function makeRig({
     `import { chatSocketQuery, chatSocketRetry, CHAT_SOCKET_BEAT_MS, CHAT_SOCKET_CLOSE_RESTART, CHAT_SOCKET_OPEN_MS, CHAT_SOCKET_SILENCE_MS } from ${ url('chat-socket.mjs') };`,
     `import { chatTroubleNone, chatTroubleFailed, chatTroubleDue, chatTroubleLine } from ${ url('chat-quiet.mjs') };`,
     `import { formatToolOutput } from ${ url('chat-format.mjs') };`,
+    `import { isCompactText, noteOf } from ${ url('chat-transcript.mjs') };`,
     `import { promptKey, resendPlan, updateWords, RAW_WORDS } from ${ url('chat-state.mjs') };`,
     `import { RESTART_NONE, inTurn, restartFailure } from ${ url('chat-restart.mjs') };`,
     `import { decisionOf, planKey } from ${ url('chat-ask-record.mjs') };`,

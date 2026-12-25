@@ -25,6 +25,15 @@ const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 const NOW = Date.parse('2026-12-13T12:00:00Z');
 const isoAgo = (ms) => new Date(NOW - ms).toISOString();
 
+test('agoCompact to the second in the first minute, for a tool call\'s start; as ever after it', () => {
+  const said = (s) => agoCompact(isoAgo(s * 1000), NOW, { seconds: true });
+
+  assert.deepEqual([0, 1, 44, 59, 60, 300].map(said), ['0s ago', '1s ago', '44s ago', '59s ago', '1m ago', '5m ago']);
+  assert.equal(agoCompact(new Date(NOW + 5000).toISOString(), NOW, { seconds: true }), '0s ago', 'a clock ahead of this one');
+  assert.equal(agoCompact('', NOW, { seconds: true }), '');
+  assert.equal(agoCompact(isoAgo(3000), NOW), 'just now');
+});
+
 test('plural() handles 0, 1, many, negative, and custom plural nouns', () => {
   assert.equal(plural(0, 'item'), '0 items');
   assert.equal(plural(1, 'item'), '1 item');

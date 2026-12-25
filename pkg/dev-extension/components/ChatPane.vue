@@ -30,7 +30,7 @@ import { appLinkPressed, linkPaths, renderMarkdown, thumbInto } from '../chat';
 import { hasWorkbenchFence, parseChatBlocks } from '../chat-blocks.mjs';
 import { hasActiveChatHooks } from '../hooks/loader';
 import { readLook } from '../look';
-import { heldBadge, toolGroup, updateWords } from '../chat-state.mjs';
+import { heldBadge, queuedTitle, toolGroup, updateWords } from '../chat-state.mjs';
 import { startHeldOf, releaseStart } from '../start-holds.mjs';
 import { conversationLaunch } from '../conversations';
 import { thoughtPreview } from '../chat-format.mjs';
@@ -53,6 +53,7 @@ import SubagentPanel from './chat/SubagentPanel.vue';
 import SubagentLaunch from './chat/SubagentLaunch.vue';
 import SubagentAnnouncer from './chat/SubagentAnnouncer.vue';
 import CredentialWait from './chat/CredentialWait.vue';
+import ToolTime from './chat/ToolTime.vue';
 import { credentialWaitsOf } from '../chat-transcript.mjs';
 import { STRIP_STATE_RESERVE, showLabel, stripState, workingLabel } from '../subagent-show.mjs';
 import {
@@ -80,7 +81,7 @@ export default {
   name: 'ChatPane',
 
   components: {
-    Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, UiWorking, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, ChatAskRecord, ChatHookBlock, ChatHookModalHost, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait
+    Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, UiWorking, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, ChatAskRecord, ChatHookBlock, ChatHookModalHost, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait, ToolTime
   },
 
   mixins: [ask],
@@ -1250,6 +1251,7 @@ export default {
     },
 
     toolGroup,
+    queuedTitle,
 
     toggleGroup(key) {
       this.openGroups = { ...this.openGroups, [key]: !this.groupOpen(key) };
@@ -1869,7 +1871,7 @@ export default {
                       v-else-if="m.inQueue"
                       size="xs"
                       tone="waiting"
-                      :title="`In ${ agentName }'s input queue: it starts on this when the current turn ends`"
+                      :title="queuedTitle(agentName)"
                     >
                       in {{ agentName }}'s queue
                     </UiBadge>
@@ -2072,6 +2074,7 @@ export default {
                               · {{ g.ended }}
                             </UiText>
                           </template>
+                          <ToolTime v-if="!groupOpen(b.key)" :at="g.latest" last />
                         </template>
                         <Stack gap="1">
                           <template
@@ -2128,6 +2131,7 @@ export default {
                                 >
                                   {{ t.ended.word }}
                                 </UiText>
+                                <ToolTime :at="t.at" />
                               </template>
                               <Stack gap="1">
                                 <UiText
@@ -2276,6 +2280,7 @@ export default {
                               >
                                 {{ t.ended.word }}
                               </UiText>
+                              <ToolTime :at="t.at" />
                             </template>
                             <Stack gap="1">
                               <UiText

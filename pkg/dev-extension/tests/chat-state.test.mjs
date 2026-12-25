@@ -753,6 +753,8 @@ test('toolGroup folds two or more calls and says what is running and what failed
   assert.equal(g.failed, 1);
   assert.equal(g.running.id, 'c');
   assert.deepEqual(g.images, ['data:image/png;base64,x']);
+  assert.equal(g.latest, '', 'no call says when it began');
+  assert.equal(toolGroup([{ id: 'a', at: '2026-12-25T10:00:00.000Z' }, { id: 'b', at: '2026-12-25T10:00:09.000Z' }, { id: 'c' }]).latest, '2026-12-25T10:00:09.000Z', 'the last one\'s start');
   assert.equal(toolGroup([{ id: 'a', result: '' }, { id: 'b', result: 'x' }]).running, null);
   assert.equal(toolGroup(null).count, 0);
 });

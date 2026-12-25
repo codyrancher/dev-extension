@@ -575,7 +575,8 @@ export class ProviderAdapter extends EventEmitter {
    */
   _scheduleQueueFlush() {
     queueMicrotask(() => {
-      if (this.paused || this.closed || this._exited || this.turnRunning() || this.state.queuedFollowUps.length === 0) {
+      // `given`: claude has it already, and starts on it by itself (claude-stream-adapter.mjs).
+      if (this.paused || this.closed || this._exited || this.turnRunning() || this.state.queuedFollowUps.length === 0 || this.state.queuedFollowUps.some((q) => q.given)) {
         return;
       }
       const next = this.dequeueFollowUp();

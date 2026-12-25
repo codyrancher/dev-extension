@@ -888,6 +888,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
         rawInput:   update.rawInput ?? update.input ?? null,
         rawOutput:  truncateToolOutput(update.rawOutput ?? update.output ?? null),
         textAt:     turn.text.length,
+        startedAt:  Date.now(),
       };
 
       turn.toolCalls.push(call);

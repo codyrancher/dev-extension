@@ -4626,7 +4626,7 @@ async function restStructured(id, reason) {
     say(`rest ${ id }: not marked resting: ${ e?.message || e }`);
   }
   commandAt.delete(id);
-  // A rested machine chat is drawn from its cache (openAdapterChat's restState): brought up to its last turn first,
+  // A rested machine chat is drawn from its cache (openAdapterChat's restHistory): brought up to its last turn first,
   // while its machine is still to hand, so the read needs nothing of the machine. A copy that fails keeps the last.
   onMachine(id) && await (async() => {
     const place = machinePlace(id, SESSIONS_DIR);
@@ -4748,15 +4748,31 @@ function openAdapterChat(socket, head, {
   };
   const restingFile = `${ sessions }/${ id }.resting`;
   // CC-3: a resting chat, as its transcript has it, with no agent started for it. A machine chat's is the cache its
-  // agent read it from, named from its folder there, so the machine is not asked.
-  const restState = async() => {
+  // agent read it from, named from its folder there, so the machine is not asked. Its end at once, then all of it.
+  const restHistory = async() => {
+    const lib = await seedModule('adapter-history.mjs');
     const place = machinePlace(id, sessions);
-    const turns = (await seedModule('adapter-history.mjs'))?.hydrateAdapterHistory(activeMode, readSessionId(id, sessions), {
-      home: place ? machineCache(id) : home, cwd: place ? place.folder : await paneWorkdir(id), maxTurns: 200,
-    }) || [];
+    const session = readSessionId(id, sessions);
+    const at = { home: place ? machineCache(id) : home, cwd: place ? place.folder : await paneWorkdir(id), maxTurns: 200 };
+    const file = activeMode === 'stream-json' ? lib?.claudeTranscriptPath(session, at) : '';
 
-    return shared.chatSocketAdapterState(id, {
-      id, adapter: activeMode, phase: 'gone', resting: true, closedReason: 'rest', turns,
+    return {
+      tail:  lib?.hydrateAdapterHistory(activeMode, session, at) || [],
+      whole: async() => (file ? lib.claudeHistory(file, { upTo: lib.beyondTail(file), maxTurns: 200 }) : []),
+    };
+  };
+  const restState = (turns) => shared.chatSocketAdapterState(id, {
+    id, adapter: activeMode, phase: 'gone', resting: true, closedReason: 'rest', turns,
+  });
+  const rested = async() => {
+    const { tail, whole } = await restHistory();
+
+    send(restState(tail));
+    // Not waited for: a message sent meanwhile wakes the chat, whose agent reads its own.
+    whole().then((turns) => {
+      if (turns.length > tail.length && chat.alive && !mgr.get(id) && !mgr.starting(id) && !wakes.has(id) && fs.existsSync(restingFile)) {
+        send(restState(turns));
+      }
     });
   };
 
@@ -4774,7 +4790,7 @@ function openAdapterChat(socket, head, {
       send(msg);
     });
     if (!mgr.get(id) && !mgr.starting(id) && !wakes.has(id) && fs.existsSync(restingFile)) {
-      return send(await restState());
+      return rested();
     }
     woken();
     // Prepared only if this starts it: a chat opened on a running agent is handed it as it is (Surprise 8). One in a
@@ -4819,7 +4835,7 @@ function openAdapterChat(socket, head, {
           send(shared.chatSocketAdapterState(id, (await live()).snapshot()));
         } catch (e) {
           // A state before the ack, so the chat's last is not the waking one: at rest still, or gone.
-          send(fs.existsSync(restingFile) ? await restState() : shared.chatSocketAdapterState(id, {
+          send(fs.existsSync(restingFile) ? restState((await restHistory()).tail) : shared.chatSocketAdapterState(id, {
             id, adapter: activeMode, phase: 'gone', error: String(e?.message || e),
           }));
           throw e;

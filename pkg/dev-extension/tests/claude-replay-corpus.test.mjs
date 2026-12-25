@@ -9,7 +9,7 @@
 //   - D's `agy-a` and `agy-b`: an agy replay (the same harness over AgyAcpAdapter) is still to be written; P2's.
 //   - D's golden views: P2's adapter made them. Here the view is P1's, which differs only in the mode label (`manual`
 //     against `default`, and the plan mode claude leaves), P2's mode work.
-//   - The known gaps COVERAGE lists (slash-command output, compaction, rate limits, redacted thinking): ruled into
+//   - The known gaps COVERAGE lists (slash-command output, rate limits, redacted thinking): ruled into
 //     phases by the pm, and listed by the last test so a new one is seen.
 //
 // `subagent-background` and `subagent-background-ask` are the real claude 2.1.353 binary's own stream (bypass, and the
@@ -39,6 +39,7 @@ async function pageNormalize() {
 
   fs.writeFileSync(file, [
     `import { formatToolOutput } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-format.mjs')).href) };`,
+    `import { isCompactText, noteOf } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-transcript.mjs')).href) };`,
     'type ChatMessage = any; type ChatToolCall = any;',
     fnOf(fs.readFileSync(path.join(PKG, 'chat-conversation.ts'), 'utf8'), 'export function normalizeAdapterTurn('),
   ].join('\n'));
@@ -133,7 +134,7 @@ test('the known gaps, by name: a new one is a pm\'s ruling, not a surprise', asy
     }
   }
   assert.deepEqual([...gaps].sort(), [
-    'rate_limit_event', 'system/compact_boundary', 'system/thinking_tokens', 'user/local-command',
+    'rate_limit_event', 'system/thinking_tokens', 'user/local-command',
   ]);
 });
 

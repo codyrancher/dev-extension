@@ -18,6 +18,7 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
 import {
@@ -27,7 +28,7 @@ import {
   writeSessionId,
 } from './provider-adapter.mjs';
 import {
-  claudeTranscriptPath, hydrateClaudeTurns, readTailLines, richerToolInput,
+  beyondTail, claudeHistory, claudeTranscriptPath, hydrateClaudeTurns, readTailLines, richerToolInput,
 } from './adapter-history.mjs';
 
 /*
@@ -83,6 +84,37 @@ const STOP_GRACE_MS = 5_000;
 export const START_FAILED = 'start-failed';
 /** How long a start waits for claude's answer: under the 60 s the page waits for a warm's ack. */
 const READY_MS = 30_000;
+/** How long the chat stays working between a turn's end and claude beginning the next message it has: milliseconds. */
+const TAKE_MS = 10_000;
+/** How long a message kept through a restart is still sent after it. */
+const FOLLOW_UP_KEPT_MS = 24 * 60 * 60_000;
+/** The message claude goes on from once it has summed up a conversation too long for it. */
+const COMPACTED = /^This session is being continued from a previous conversation/;
+
+/** A message and claude's turn after it, as the state holds them. */
+function newTurns(text, attachments) {
+  const turnId = `turn-${ crypto.randomBytes(6).toString('hex') }`;
+
+  return {
+    turnId,
+    userTurn: {
+      id:          `user-${ turnId }`,
+      role:        'user',
+      text:        String(text || ''),
+      attachments: Array.isArray(attachments) ? attachments.map((a) => ({ ...a })) : [],
+      createdAt:   Date.now(),
+    },
+    assistantTurn: {
+      id:        turnId,
+      role:      'assistant',
+      text:      '',
+      thought:   '',
+      toolCalls: [],
+      status:    'working',
+      createdAt: Date.now(),
+    },
+  };
+}
 
 /** A turn's tool calls still running, ended as `status`: a turn that is over leaves none spinning. */
 function settleToolCalls(turn, status) {
@@ -238,6 +270,10 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     this._startFailure = '';
     // claude's init with no turn of ours going: it is starting one by itself (a background subagent's notification).
     this._ownTurnNext = false;
+    // Whether this claude says what it does with each message it is sent (command_lifecycle), and so can be given one
+    // while its turn runs: said with its first message. One that does not is given the next only once its turn ends.
+    this._saysTaken = false;
+    this._takeTimer = null;
     // Its subagents, for state.subagents; and the clock their rows are read at.
     this._agents = newAgents();
     this._now = typeof opts.now === 'function' ? opts.now : Date.now;
@@ -342,6 +378,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     this._exited = false;
     this.closed = false;
     this.paused = false;
+    this._saysTaken = false;
     this._lineBuf = '';
     this._decoder = new StringDecoder('utf8');
     this._exitPromise = new Promise((resolve) => {
@@ -359,17 +396,17 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     let ran;
 
     if (resumeSessionId && this.state.turns.length === 0) {
-      const hydrated = hydrateClaudeTurns(resumeSessionId, {
-        home: opts.home || this.opts.home,
-        cwd,
-      });
+      const transcript = claudeTranscriptPath(resumeSessionId, { home: opts.home || this.opts.home, cwd });
+      const hydrated = hydrateClaudeTurns(resumeSessionId, { filePath: transcript });
 
       if (hydrated.length > 0) {
-        this.state.turns = hydrated;
+        this.state.turns = [...hydrated];
         ran = hydrated.findLast((t) => t.model)?.model;
       }
-      this._hydrateAgents(claudeTranscriptPath(resumeSessionId, { home: opts.home || this.opts.home, cwd }));
+      this._hydrateAgents(transcript);
+      this.historyRead = this._readHistory(transcript, hydrated);
     }
+    this._keptFollowUps();
     if (resumeSessionId) {
       this._persistSessionId(resumeSessionId);
     }
@@ -422,12 +459,28 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       phase:     this._activeTurn?.own ? this.state.phase : 'idle',
       error:     '',
     });
+    // What the last claude was sent and never took goes to this one, after a turn that is itself sent again.
+    opts.sentAgain || this._scheduleQueueFlush();
 
     return {
       sessionId: this.state.sessionId,
       args:      [...this.spawnArgs],
       state:     this.snapshot(),
     };
+  }
+
+  /**
+   * The chat's turns from the whole transcript, in the place of `tail`, the ones a start reads at once from its end.
+   * The turns since are kept after them. Nothing waits for it: a day's transcript takes about a second.
+   */
+  async _readHistory(transcript, tail) {
+    const whole = await claudeHistory(transcript, { upTo: beyondTail(transcript) });
+
+    if (whole.length > tail.length && !this.closed) {
+      const had = new Set(tail);
+
+      this.updateState({ turns: [...whole, ...this.state.turns.filter((t) => !had.has(t))] });
+    }
   }
 
   /**
@@ -585,6 +638,11 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     if (this._activeTurn && !this._activeTurn.handed && msg.type !== 'system') {
       this.turnHanded(this._activeTurn);
     }
+    if (msg.type === 'command_lifecycle') {
+      this._lifecycle(msg);
+
+      return;
+    }
 
     if (msg.session_id && typeof msg.session_id === 'string') {
       this._persistSessionId(msg.session_id);
@@ -725,6 +783,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
           rawInput:  block.input ?? null,
           rawOutput: null,
           textAt:    turn.text.length,
+          startedAt: Date.now(),
         };
 
         turn.toolCalls.push(call);
@@ -821,6 +880,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
             rawInput:  block.input ?? null,
             rawOutput: null,
             textAt:    turn.text.length,
+            startedAt: Date.now(),
           };
 
           turn.toolCalls.push(call);
@@ -836,6 +896,16 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
   _handleUserMessage(msg) {
     const content = msg.message?.content;
 
+    if (msg.isReplay && msg.uuid) {
+      this._taken(String(msg.uuid));
+      this._takenThere(extractToolResultText(content));
+    }
+    // What claude goes on from once it has summed up the conversation: said in its place, as its transcript has it.
+    if (msg.isSynthetic && COMPACTED.test(extractToolResultText(content))) {
+      this._interject({ text: extractToolResultText(content) });
+
+      return;
+    }
     if (!Array.isArray(content)) {
       return;
     }
@@ -846,11 +916,10 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
         continue;
       }
       const toolCallId = block.tool_use_id || '';
-      // One after its turn ended (claude's answer to a Stop ended here) goes to the turn that holds its call, and one
-      // with none is dropped: never a new empty turn (D's phantom turns).
-      const turn = this._activeTurn
-        ? this._ensureAssistantTurn()
-        : this.state.turns.findLast((t) => t.role === 'assistant' && t.toolCalls?.some((c) => c.toolCallId === toolCallId));
+      // To the turn that holds its call: one before a message claude took meanwhile, or one that ended (claude's answer
+      // to a Stop ended here). One with none is the running turn's, or dropped: never a new empty turn (D's phantom turns).
+      const turn = this.state.turns.findLast((t) => t.role === 'assistant' && t.toolCalls?.some((c) => c.toolCallId === toolCallId)) ||
+        (this._activeTurn ? this._ensureAssistantTurn() : null);
 
       if (!turn) {
         continue;
@@ -966,7 +1035,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       turn.status = 'error';
       settleToolCalls(turn, 'error');
       this.updateState({
-        phase:     this._exited ? 'gone' : 'idle',
+        phase:     this._exited ? 'gone' : this._betweenTurns(),
         turnId:    null,
         error:     errMsg,
         errorCode: code,
@@ -992,7 +1061,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
 
     const nextPhase = this.state.activeRequests.length > 0
       ? this.state.activeRequests[0].kind
-      : 'idle';
+      : this._betweenTurns();
 
     this.updateState({ phase: nextPhase, turnId: null });
     this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, {
@@ -1299,27 +1368,16 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     if (blocks.length === 0) {
       throw new Error('Cannot send an empty turn');
     }
-    if (this._activeTurn) {
-      return this.enqueueFollowUp(text, attachments);
+    // Behind the running turn, or behind a message claude has and has not begun.
+    if (this._activeTurn || this.state.queuedFollowUps.some((q) => q.given)) {
+      const queued = this.enqueueFollowUp(text, attachments);
+
+      this._giveFollowUps();
+
+      return queued;
     }
 
-    const turnId = `turn-${ crypto.randomBytes(6).toString('hex') }`;
-    const userTurn = {
-      id:          `user-${ turnId }`,
-      role:        'user',
-      text:        String(text || ''),
-      attachments: Array.isArray(attachments) ? attachments.map((a) => ({ ...a })) : [],
-      createdAt:   Date.now(),
-    };
-    const assistantTurn = {
-      id:        turnId,
-      role:      'assistant',
-      text:      '',
-      thought:   '',
-      toolCalls: [],
-      status:    'working',
-      createdAt: Date.now(),
-    };
+    const { turnId, userTurn, assistantTurn } = newTurns(text, attachments);
 
     this.state.turns.push(userTurn, assistantTurn);
     this._ownTurnNext = false;
@@ -1345,6 +1403,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
         // message, and a crash can come at any time). It is handed once claude says it back, in _handleLine.
         this._writeJson({
           type:    'user',
+          uuid:    crypto.randomUUID(),
           message: {
             role:    'user',
             content: blocks,
@@ -1354,6 +1413,179 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
         this._turnFailed(active, err);
       }
     });
+  }
+
+  /**
+   * The queued messages claude does not have yet, given to it while its turn runs. It keeps them in its own queue and
+   * reads them at its next step, as the terminal and the VS Code extension have it, where one held here until the turn
+   * ended waited for the whole of it (2026-12-25). Each stays queued for the chat until claude says it took it (_taken).
+   */
+  _giveFollowUps() {
+    if (!this._saysTaken || !this.proc || this._exited || this._shuttingDown) {
+      return;
+    }
+    for (const item of this.state.queuedFollowUps) {
+      if (item.given) {
+        continue;
+      }
+      item.given = crypto.randomUUID();
+      try {
+        this._writeJson({
+          type:    'user',
+          uuid:    item.given,
+          message: { role: 'user', content: buildClaudeContentBlocks(item.text, [].concat(item.attachments || [], this.opts.images?.(item.text) || [])) },
+        });
+      } catch {
+        // claude is going: its exit leaves this queued for the next one.
+        delete item.given;
+
+        return;
+      }
+    }
+    this._keepFollowUps();
+  }
+
+  /** claude's word on a message it was sent: `queued`, `started` once it reads it, then `completed` or `cancelled`. */
+  _lifecycle(msg) {
+    if (!this._saysTaken) {
+      this._saysTaken = true;
+      this._giveFollowUps();
+    }
+    if (msg.state !== 'queued') {
+      this._taken(String(msg.command_uuid || ''), msg.state === 'cancelled');
+    }
+  }
+
+  /** claude has read a queued message: it is said now, in the running turn or as the start of the next. */
+  _taken(uuid, cancelled = false) {
+    const item = uuid && this.state.queuedFollowUps.find((q) => q.given === uuid);
+
+    if (!item) {
+      return;
+    }
+    clearTimeout(this._takeTimer);
+    this.state.queuedFollowUps = this.state.queuedFollowUps.filter((q) => q !== item);
+    this._keepFollowUps();
+    this.emitEvent(ADAPTER_EVENT_TYPES.QUEUE_UPDATED, { queuedFollowUps: this.state.queuedFollowUps.map((q) => ({ ...q })) });
+    if (cancelled) {
+      this.updateState({ phase: this._activeTurn ? this.state.phase : (this.state.activeRequests[0]?.kind || this._betweenTurns()) });
+    } else if (this._activeTurn) {
+      this._interject(item);
+    } else {
+      const { turnId, userTurn, assistantTurn } = newTurns(item.text, item.attachments);
+
+      this.state.turns.push(userTurn, assistantTurn);
+      this._ownTurnNext = false;
+      this._activeTurn = {
+        turnId, userTurn, assistantTurn, resolve() {}, reject() {}, handed: false,
+      };
+      this._promptAt(userTurn.createdAt);
+      this.updateState({ phase: this.state.activeRequests[0]?.kind || 'working', turnId, error: '' });
+      this.turnHanded(this._activeTurn);
+    }
+  }
+
+  /** On a machine: a message the last agents-api gave its claude, read after this one attached, which has no record of it. */
+  _takenThere(text) {
+    if (this.opts.machine && text && !/^\s*</.test(text) && !this.state.turns.slice(-6).some((t) => t.role === 'user' && text.startsWith(t.text))) {
+      this._interject({ text });
+    }
+  }
+
+  /**
+   * Words said to claude in the middle of its turn, placed where it had got to: the turn so far, the words, and the
+   * rest of the same turn after them. Before the turn when it has said nothing yet.
+   */
+  _interject({ text, attachments }) {
+    const active = this._activeTurn;
+    const { turnId, userTurn, assistantTurn } = newTurns(text, attachments);
+    const soFar = active?.assistantTurn;
+
+    if (!soFar) {
+      this.state.turns.push(userTurn);
+    } else if (!soFar.text && !soFar.thought && !soFar.toolCalls.length) {
+      this.state.turns.splice(this.state.turns.indexOf(soFar), 0, userTurn);
+    } else {
+      for (const flag of ['_streamedText', '_streamedThought', '_needsSeparator', '_needsThoughtSeparator']) {
+        delete soFar[flag];
+      }
+      soFar.status = 'completed';
+      // The time the whole turn has run, for "Working for".
+      assistantTurn.since = soFar.since || soFar.createdAt;
+      this.state.turns.push(userTurn, assistantTurn);
+      Object.assign(active, { turnId, assistantTurn });
+    }
+    this.updateState(active ? { turnId: active.turnId } : {});
+  }
+
+  /** The phase between two turns: still working while claude has a message to begin, for as long as that can take it. */
+  _betweenTurns() {
+    clearTimeout(this._takeTimer);
+    if (this._exited || !this.state.queuedFollowUps.some((q) => q.given)) {
+      return 'idle';
+    }
+    this._takeTimer = setTimeout(() => {
+      !this._activeTurn && !this._exited && this.updateState({ phase: this.state.activeRequests[0]?.kind || 'idle' });
+    }, TAKE_MS);
+    this._takeTimer.unref?.();
+
+    return 'working';
+  }
+
+  /** claude gone with messages it never read: they are not given any more, and the next claude is sent them. */
+  _notTaken() {
+    clearTimeout(this._takeTimer);
+    this.state.queuedFollowUps.forEach((q) => delete q.given);
+  }
+
+  enqueueFollowUp(text, attachments = []) {
+    const queued = super.enqueueFollowUp(text, attachments);
+
+    this._keepFollowUps();
+
+    return queued;
+  }
+
+  dequeueFollowUp() {
+    const next = super.dequeueFollowUp();
+
+    this._keepFollowUps();
+
+    return next;
+  }
+
+  /** The queue on disk, `<id>.followups`, as it is now: a message sent just before agents-api restarts is still sent. */
+  _keepFollowUps() {
+    const file = this._followUpsFile();
+
+    try {
+      if (file && this.state.queuedFollowUps.length) {
+        fs.writeFileSync(file, JSON.stringify(this.state.queuedFollowUps.map(({ given, ...q }) => q)), { mode: 0o600 });
+      } else if (file) {
+        fs.rmSync(file, { force: true });
+      }
+    } catch {
+      // Kept in memory all the same.
+    }
+  }
+
+  /** The queue the last agents-api left, into an empty one. Not one from long before: nobody is waiting for that. */
+  _keptFollowUps() {
+    if (this.state.queuedFollowUps.length || this.opts.machine) {
+      return;
+    }
+    try {
+      this.state.queuedFollowUps = JSON.parse(fs.readFileSync(this._followUpsFile(), 'utf8'))
+        .filter((q) => typeof q?.text === 'string' && Date.now() - q.queuedAt < FOLLOW_UP_KEPT_MS);
+    } catch {
+      // None kept.
+    }
+  }
+
+  _followUpsFile() {
+    const dir = this.sessionsDir || this.opts.sessionsDir || '';
+
+    return dir && this.id && !this.opts.machine ? path.join(dir, `${ this.id }.followups`) : '';
   }
 
   /** A turn whose write failed: rejected with why, and gone from the state unless claude had answered it already. */
@@ -1479,7 +1711,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     delete turn._needsSeparator;
     delete turn._needsThoughtSeparator;
 
-    this.updateState({ phase: this._exited ? 'gone' : (this.state.activeRequests[0]?.kind || 'idle'), turnId: null });
+    this.updateState({ phase: this._exited ? 'gone' : (this.state.activeRequests[0]?.kind || this._betweenTurns()), turnId: null });
     this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, {
       turnId:     active.turnId,
       stopReason: 'cancelled',
@@ -1620,6 +1852,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
 
   async _shutdown({ pause }) {
     this._shuttingDown = true;
+    this._notTaken();
 
     if (this._activeTurn) {
       const active = this._activeTurn;
@@ -1682,6 +1915,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       return;
     }
     this._exited = true;
+    this._notTaken();
     this._agentsGone();
     if (this._resolveExit) {
       this._resolveExit({ code, signal, err });
@@ -1756,7 +1990,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     let result;
 
     try {
-      await this.startSession({ ...this.opts, sessionId: this.state.sessionId || this.opts.sessionId || '' });
+      await this.startSession({ ...this.opts, sessionId: this.state.sessionId || this.opts.sessionId || '', sentAgain: true });
       result = await this.sendTurn(active.userTurn.text, active.userTurn.attachments, {
         retried: true,
         handed:  (info) => {

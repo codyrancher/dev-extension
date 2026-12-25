@@ -17,6 +17,10 @@ export function agoCompact(iso, now = Date.now(), opts = {}) {
   }
   const seconds = Math.max(0, Math.round((now - at) / 1000));
 
+  // `seconds`: to the second for the first minute, where whether something is recent is the question.
+  if (opts.seconds && seconds < 60) {
+    return `${ seconds }s ago`;
+  }
   if (opts.floor) {
     if (seconds < 60) {
       return 'just now';

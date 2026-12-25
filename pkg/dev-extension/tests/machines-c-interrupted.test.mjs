@@ -33,6 +33,7 @@ async function normalize() {
 
   fs.writeFileSync(file, [
     `import { formatToolOutput } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-format.mjs')).href) };`,
+    `import { isCompactText, noteOf } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-transcript.mjs')).href) };`,
     'type ChatMessage = any;',
     'type ChatToolCall = any;',
     fnOf(read('chat-conversation.ts'), 'export function normalizeAdapterTurn('),
@@ -149,6 +150,7 @@ async function inline() {
     './ChatHookBlock.vue':       stand,
     './SubagentLaunch.vue':      stand,
     './CredentialWait.vue':      stand,
+    './ToolTime.vue':            stand,
     '../../chat':                { linkPaths: (x) => x, renderMarkdown: (x) => x },
     '../../chat-blocks.mjs':     await import('../chat-blocks.mjs'),
     '../../hooks/loader':        { hasActiveChatHooks: () => false },

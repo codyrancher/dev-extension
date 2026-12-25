@@ -33,7 +33,7 @@ import { callsAfter, toolKind, plain } from './chat-format.mjs';
 
 /**
  * @typedef {{ kind: 'text'|'paste', text: string }} PromptPart
- * @typedef {{ id: string, name: string, input: unknown, result?: string, resultIsError?: boolean, images?: string[] }} ToolCall
+ * @typedef {{ id: string, name: string, input: unknown, result?: string, resultIsError?: boolean, images?: string[], at?: string }} ToolCall
  * @typedef {{ key: string, role: 'user'|'assistant'|'summary'|'note', text: string, tools: ToolCall[], thinking: string, images: string[], parts?: PromptPart[], at: string, tone?: 'info'|'warning'|'error'|'quiet', detail?: string }} TranscriptMessage
  */
 
@@ -44,6 +44,11 @@ const short = (s, n = 160) => {
   return flat.length > n ? `${ flat.slice(0, n - 1) }…` : flat;
 };
 const tag = (text, name) => new RegExp(`<${ name }>([\\s\\S]*?)</${ name }>`).exec(text)?.[1]?.trim() || '';
+
+/** Whether a message is a compact's summary, by how claude opens it: the mark beside it is not always set. */
+export function isCompactText(text) {
+  return /^This session is being continued from a previous conversation/.test(String(text || ''));
+}
 
 /**
  * The CLI's own line, as the short note the chat shows for it; '' for one not worth showing; null
@@ -485,7 +490,7 @@ export function parseClaudeTranscript(lines) {
       }
       // A compact's summary arrives as a user line, because that is how it is fed back to the
       // model. It is not something the person said; it is the conversation so far, folded.
-      const summary = entry.isCompactSummary === true || /^This session is being continued from a previous conversation/.test(text);
+      const summary = entry.isCompactSummary === true || isCompactText(text);
 
       messages.push({
         key: entry.uuid || `${ messages.length }`, role: summary ? 'summary' : 'user', text, tools: [], thinking: '', images, parts, at: when,
@@ -533,7 +538,7 @@ export function parseClaudeTranscript(lines) {
       // claude's own tools, and the ones the API runs for it (web search and fetch, code
       // execution, MCP through the API), whose results arrive in the same line.
       if (block.type === 'tool_use' || block.type === 'server_tool_use' || block.type === 'mcp_tool_use') {
-        const call = { id: block.id, name: block.type === 'tool_use' ? block.name : `${ block.server_name ? `${ block.server_name } · ` : '' }${ block.name }`, input: block.input, textAt: said.join('\n').trim().length };
+        const call = { id: block.id, name: block.type === 'tool_use' ? block.name : `${ block.server_name ? `${ block.server_name } · ` : '' }${ block.name }`, input: block.input, textAt: said.join('\n').trim().length, at: when };
 
         calls.set(block.id, call);
         message.tools.push(call);

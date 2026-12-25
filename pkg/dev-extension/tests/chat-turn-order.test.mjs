@@ -32,7 +32,7 @@ const conversation = read('chat-conversation.ts');
 const { renderMarkdown } = await cutOf('md.ts', ['const highlight = (code: string) => code;'], chat.slice(chat.indexOf('function escapeHtml('), chat.indexOf('// ── What the pane is asking')));
 const { normalizeAdapterTurn } = await cutOf(
   'turn.ts',
-  [`import { formatToolOutput } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-format.mjs')).href) };`, 'type ChatMessage = any; type ChatToolCall = any;'],
+  [`import { formatToolOutput } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-format.mjs')).href) };`, `import { isCompactText, noteOf } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-transcript.mjs')).href) };`, 'type ChatMessage = any; type ChatToolCall = any;'],
   conversation.slice(conversation.indexOf('export function normalizeAdapterTurn('), conversation.indexOf('/** Project canonical server `activeRequests`')),
 );
 

@@ -20,6 +20,7 @@ import ChatAskRecord from './ChatAskRecord.vue';
 import ChatHookBlock from './ChatHookBlock.vue';
 import SubagentLaunch from './SubagentLaunch.vue';
 import CredentialWait from './CredentialWait.vue';
+import ToolTime from './ToolTime.vue';
 import { linkPaths, renderMarkdown } from '../../chat';
 import { hasWorkbenchFence, parseChatBlocks } from '../../chat-blocks.mjs';
 import { hasActiveChatHooks } from '../../hooks/loader';
@@ -287,6 +288,7 @@ function segmentsOf(text: string, turnKey: string): any[] | null {
               <UiWorking size="sm" data-testid="chat-group-running" />
               <UiText size="xs" tone="accent" truncate>{{ b.group.running.label || b.group.running.name }}</UiText>
             </template>
+            <ToolTime v-if="!cmdsShown(b.key)" :at="b.group.latest" last />
           </template>
           <Stack gap="1">
             <ChatToolRow

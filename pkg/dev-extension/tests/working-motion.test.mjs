@@ -48,8 +48,9 @@ const SubagentStrip = setupComponent('components/chat/SubagentStrip.vue', {
 });
 
 const ChatToolRow = setupComponent('components/chat/ChatToolRow.vue', {
-  vue:      Vue,
-  '../../ui': ui(['Row', 'Stack', 'UiCode', 'UiIcon', 'UiImage', 'UiRichText', 'UiText'], {
+  vue:              Vue,
+  './ToolTime.vue': { default: { render: () => null } },
+  '../../ui':       ui(['Row', 'Stack', 'UiCode', 'UiIcon', 'UiImage', 'UiRichText', 'UiText'], {
     UiWorking,
     // The summary slot drawn whatever `open` is: the running mark is in the head.
     UiDisclosure: { name: 'UiDisclosure', render() { return Vue.h('div', { 'data-stub': 'UiDisclosure' }, [this.$slots.summary?.(), this.$slots.default?.()]); } },

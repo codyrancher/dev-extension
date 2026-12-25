@@ -47,6 +47,7 @@ import {
 import {
   dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen, composerDraft, paneHasComposer, chatRowOnScreen, onLastRow, permissionDetail,
 } from './chat-dialog.mjs';
+import { isCompactText, noteOf } from './chat-transcript.mjs';
 import {
   RESTART_NONE, inTurn, restartDrops, restartFailure, restartLook, updateLine,
 } from './chat-restart.mjs';
@@ -386,14 +387,16 @@ export function isDialogRefusalError(e: unknown): boolean {
 
 /** Normalize a canonical adapter turn into the view's `ChatMessage` shape. */
 export function normalizeAdapterTurn(raw: any, index = 0): ChatMessage {
-  const role: ChatMessage['role'] = raw?.role === 'user' || raw?.role === 'assistant' || raw?.role === 'note'
-    ? raw.role
-    : 'assistant';
-  const text = typeof raw?.text === 'string'
+  const words = typeof raw?.text === 'string'
     ? raw.text
     : (Array.isArray(raw?.content)
       ? raw.content.filter((b: any) => b?.type === 'text' && typeof b?.text === 'string').map((b: any) => b.text).join('')
       : String(raw?.content || ''));
+  // What the CLI writes in the person's place is not theirs: its own lines are notes, and a compact's summary is folded,
+  // as in a terminal's chat (parseTranscript).
+  const cliNote = raw?.role === 'user' ? noteOf(words) : null;
+  const role: ChatMessage['role'] = cliNote ? 'note' : (raw?.role === 'user' && isCompactText(words) ? 'summary' : (raw?.role === 'user' || raw?.role === 'note' ? raw.role : 'assistant'));
+  const text = cliNote ? cliNote.text : words;
   const rawTools = Array.isArray(raw?.tools) ? raw.tools : (Array.isArray(raw?.toolCalls) ? raw.toolCalls : []);
   const tools: ChatToolCall[] = rawTools.map((t: any, ti: number) => {
     const rawOut = t?.result !== undefined ? t.result : (t?.rawOutput !== undefined && t?.rawOutput !== null ? t.rawOutput : undefined);
@@ -412,6 +415,7 @@ export function normalizeAdapterTurn(raw: any, index = 0): ChatMessage {
       resultIsError: isErr,
       isError:       isErr,
       ...(Number.isFinite(t?.textAt) ? { textAt: t.textAt } : {}),
+      ...(Number.isFinite(t?.startedAt) ? { at: new Date(t.startedAt).toISOString() } : {}),
     } as ChatToolCall;
   });
   const rawAt = raw?.at ?? raw?.timestamp ?? raw?.createdAt ?? '';
@@ -429,8 +433,8 @@ export function normalizeAdapterTurn(raw: any, index = 0): ChatMessage {
     images:   Array.isArray(raw?.images) ? raw.images : [],
     at,
     ...(raw?.parts ? { parts: raw.parts } : {}),
-    ...(raw?.tone ? { tone: raw.tone } : {}),
-    ...(raw?.detail !== undefined ? { detail: raw.detail } : {}),
+    ...(raw?.tone || cliNote?.tone ? { tone: raw.tone || cliNote?.tone } : {}),
+    ...(raw?.detail !== undefined || cliNote?.detail ? { detail: raw.detail ?? cliNote?.detail } : {}),
     ...(raw?.status === 'interrupted' || raw?.interrupted ? { interrupted: true } : {}),
     ...(ended ? { ended } : {}),
   } as ChatMessage;
@@ -546,7 +550,9 @@ export function dialogFromAdapterRequests(activeRequests: any, cli: 'claude' | '
  */
 export function turnStart(src: any): string {
   const id = String(src?.turnId || '');
-  const made = (Array.isArray(src?.turns) ? src.turns.find((t: any) => t?.id === id) : null)?.createdAt;
+  const turn = Array.isArray(src?.turns) ? src.turns.find((t: any) => t?.id === id) : null;
+  // `since`: a turn a message of the person's came in the middle of, whose start is before it.
+  const made = turn?.since || turn?.createdAt;
   const at = typeof made === 'number' ? made : Date.parse(String(made || '')) || 0;
 
   if (at > 0) {
@@ -619,7 +625,7 @@ export function projectAdapterState(
   const turns = Array.isArray(src.turns)
     ? src.turns
       .map((t: any, i: number) => normalizeAdapterTurn(t, i))
-      .filter((m: ChatMessage) => m.role !== 'assistant' || Boolean(m.text || m.thinking || (m.tools && m.tools.length)))
+      .filter((m: ChatMessage) => (m.role !== 'assistant' && m.role !== 'note') || Boolean(m.text || m.thinking || (m.tools && m.tools.length)))
     : null;
 
   return { state, pane, turns };

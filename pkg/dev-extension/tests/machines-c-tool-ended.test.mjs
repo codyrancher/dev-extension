@@ -45,6 +45,7 @@ async function sliced(name, lines) {
 
 const { normalizeAdapterTurn } = await sliced('normalize', [
   `import { formatToolOutput } from ${ url('chat-format.mjs') };`,
+  `import { isCompactText, noteOf } from ${ url('chat-transcript.mjs') };`,
   'type ChatMessage = any; type ChatToolCall = any;',
   fnOf(chatSource, 'export function normalizeAdapterTurn('),
 ]);
@@ -233,7 +234,7 @@ function drawer() {
 /** A workspace page's chat: ChatTurn over ChatToolRow, both compiled. */
 async function inline() {
   const stand = { default: primitive('Stand') };
-  const ChatToolRow = setupFrom('components/chat/ChatToolRow.vue', { vue: Vue, '../../ui': ui });
+  const ChatToolRow = setupFrom('components/chat/ChatToolRow.vue', { vue: Vue, '../../ui': ui, './ToolTime.vue': stand });
   const ChatTurn = setupFrom('components/chat/ChatTurn.vue', {
     vue:                          Vue,
     '../../chat-state.mjs':       await import('../chat-state.mjs'),
@@ -242,6 +243,7 @@ async function inline() {
     './ChatHookBlock.vue':        stand,
     './SubagentLaunch.vue':       stand,
     './CredentialWait.vue':       stand,
+    './ToolTime.vue':             stand,
     '../../chat':                 { linkPaths: (x) => x, renderMarkdown: (x) => x },
     '../../chat-blocks.mjs':      await import('../chat-blocks.mjs'),
     '../../hooks/loader':         { hasActiveChatHooks: () => false },

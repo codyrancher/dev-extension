@@ -751,6 +751,35 @@ test('a socket on a resting chat shows its transcript and starts nothing; interr
   // `.resting` on attach; no features on a later state.
 });
 
+test('a resting chat with a long transcript shows its end, then all of it; woken, its agent has all of it too, and no old message is sent', async() => {
+  const api = calm;
+  const id = await api.restingClaude();
+  const transcript = path.join(api.home, '.claude', 'projects', projectKey(path.join(api.w, 'conversations')), `FAKE-sid-${ id }.jsonl`);
+  const stamp = at(Date.now() - 3_600_000);
+
+  // One answer longer than the end a first paint reads: what came before it is out of that.
+  fs.appendFileSync(transcript, `${ [
+    { type: 'user', message: { role: 'user', content: 'FAKE later question' }, timestamp: stamp },
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'y'.repeat(2_200_000) }] }, timestamp: stamp },
+    { type: 'user', message: { role: 'user', content: 'FAKE last question' }, timestamp: stamp },
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'FAKE last answer' }], stop_reason: 'end_turn' }, timestamp: stamp },
+  ].map((o) => JSON.stringify(o)).join('\n') }\n`);
+  const asked = (state) => state.turns.filter((t) => t.role === 'user').map((t) => t.text);
+  const ALL = ['FAKE earlier question', 'FAKE later question', 'FAKE last question'];
+  const chat = api.chat(id);
+
+  await chat.find((f) => f.kind === 'adapter_state' && asked(f.state).length === 3, 'all of it');
+  assert.deepEqual(chat.states().map(asked), [['FAKE last question'], ALL]);
+  assert.ok(chat.states().every((s) => s.phase === 'gone' && s.resting === true));
+  assert.deepEqual(api.log(id, 'claude'), [], 'nothing started for it');
+  chat.send({ cmd: 'send_turn', cmdId: 's-long', text: 'FAKE after the rest' });
+  assert.equal((await chat.ack('s-long')).ok, true);
+  await chat.find((f) => f.kind === 'adapter_state' && !f.state.resting && asked(f.state).length === 4, 'the agent\'s own state with all of it');
+  assert.deepEqual(asked(chat.states().at(-1)), [...ALL, 'FAKE after the rest']);
+  assert.equal(api.log(id, 'claude').filter((l) => l.said).length, 1);
+  chat.ws.close();
+});
+
 test('warm starts a resting chat with no turn: resting, waking, then its own state, and the queue untouched', async() => {
   const api = calm;
 
