@@ -58,6 +58,12 @@ export default {
       default: '',
     },
 
+    /** Whose CLI that is, when it is not the person's own here: a machine's name, for the mark's tooltip. */
+    cliOn: {
+      type:    String,
+      default: '',
+    },
+
     /**
      * Which of the menu's actions this host offers, in the order they are listed.
      *
@@ -112,7 +118,9 @@ export default {
 
     /** The CLI's mark, or '' for a conversation whose CLI nothing has decided. */
     mark() {
-      return cliMark(this.cli || this.conversation.cli || '');
+      const mark = cliMark(this.cli || this.conversation.cli || '');
+
+      return mark && this.cliOn ? { ...mark, label: `${ this.cliOn }'s ${ mark.label }` } : mark;
     },
 
     dotTone() {

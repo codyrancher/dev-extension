@@ -33,6 +33,8 @@ export interface Machine {
   /** The line to add to authorized_keys, for a key machine: `ssh-ed25519 … workbench-<id>`. */
   publicKey?: string;
   pinned: { type: string; fingerprint: string } | null;
+  /** What it runs, `linux`, `macos` or `windows`, as its last check or its SSH server said; '' for neither yet. */
+  os: string;
   state: MachineState;
   /** What the state needs said: `prompt` (a sign-in prompt), `reason` (timed out, not found, refused), `offered` (a changed host key). */
   detail: Json;
@@ -93,7 +95,7 @@ export async function addMachine(asked: { name: string; host: string; port?: num
 }
 
 /** The host key the machine offers now, for the person to compare. Waits as long as dev-api does (MACHINES_AGENT_MS). */
-export function scanMachine(id: string): Promise<{ type: string; fingerprint: string }> {
+export function scanMachine(id: string): Promise<{ type: string; fingerprint: string; os?: string }> {
   return devFetch(`${ DEV_API }/me/machines/${ encodeURIComponent(id) }/scan`, { method: 'POST', body: JSON.stringify({}), timeoutMs: 45_000 });
 }
 
@@ -111,7 +113,7 @@ export async function setMachinePassword(id: string, password: string): Promise<
  * Connect once and say how it went: `{ state, detail, tools, at }`. `signIn` `key` takes one that has never connected
  * back to its key from a password it was given.
  */
-export function checkMachine(id: string, signIn: 'key' | '' = ''): Promise<{ state: MachineState; detail: Json; tools: Machine['tools']; at: string }> {
+export function checkMachine(id: string, signIn: 'key' | '' = ''): Promise<{ state: MachineState; detail: Json; tools: Machine['tools']; os: string; at: string }> {
   return devFetch(`${ DEV_API }/me/machines/${ encodeURIComponent(id) }/check`, { method: 'POST', body: JSON.stringify(signIn ? { signIn } : {}), timeoutMs: 60_000 });
 }
 

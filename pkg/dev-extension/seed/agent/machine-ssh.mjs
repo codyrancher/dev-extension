@@ -21,6 +21,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn as nodeSpawn } from 'node:child_process';
+import {
+  WINDOWS_PROBE, windowsAppendKey, windowsCommand, windowsFolder, windowsTerminal,
+} from './machine-windows.mjs';
 
 const STATES = ['new', 'connecting', 'connected', 'key-refused', 'password-refused', 'host-key-changed', 'unreachable'];
 /** How many long-lived sessions (terminals, chats) one master takes: sshd's MaxSessions is 10, and checks need room. */
@@ -29,7 +32,8 @@ const ID = /^[a-z0-9]{10}$/;
 // Host and user as dev-api checks them (dev-api/machines.mjs): never a leading `-`, which ssh would read as an option,
 // and nothing that could end a line of the ssh config written here.
 const HOST = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})$/;
-const USER = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/;
+// Windows has names with a space, and a domain's as `corp\dev` or `dev@corp.example`.
+const USER = /^[A-Za-z_](?:[A-Za-z0-9_. @\\-]{0,62}[A-Za-z0-9_.-])?$/;
 const BASE64 = /^[A-Za-z0-9+/]{16,8192}={0,2}$/;
 const FINGERPRINT = /SHA256:[A-Za-z0-9+/]{43}/;
 // The host key types a pin may name, best first, each with the algorithms that let ssh ask for it and no other.
@@ -109,6 +113,8 @@ echo @wb-tools@
 tool tmux -V
 ${ CLI_PATH }tool claude --version
 tool agy --version
+echo "os $(uname -s)"
+echo "name $(sed -n 's/^PRETTY_NAME="*\\([^"]*\\)"*$/\\1/p' /etc/os-release 2>/dev/null || sw_vers -productName 2>/dev/null)"
 echo @wb-end@
 `;
 // Into a folder on the machine: `~` is the home, and a relative one is from the home.
@@ -142,7 +148,8 @@ const KILL = `${ LOGIN_PATH }for s; do tmux kill-session -t "=$s" 2>/dev/null; d
 
 /** `{ tmux, claude, agy }` from the probe's output: each a version, or false for one not found. */
 export function machinesTools(stdout) {
-  const text = String(stdout || '');
+  // Windows ends its lines with both.
+  const text = String(stdout || '').replace(/\r/g, '');
   const at = text.lastIndexOf('@wb-tools@\n');
   const tools = { tmux: false, claude: false, agy: false };
 
@@ -155,6 +162,20 @@ export function machinesTools(stdout) {
   }
 
   return tools;
+}
+
+/**
+ * What the machine runs, from the same output: `{ os, name, bash?, pwsh? }`, `os` one of `linux`, `macos`, `windows` or
+ * '' for none said. A Windows machine's bash (Git's) and PowerShell 7 are what its commands and terminals run in.
+ */
+export function machinesSystem(stdout) {
+  const said = (key) => (new RegExp(`^${ key } (.+)$`, 'm').exec(String(stdout || '').replace(/\r/g, ''))?.[1] || '').trim().slice(0, 200);
+  const os = said('os').toLowerCase();
+  const windows = /^(windows|mingw|msys|cygwin)/.test(os);
+
+  return {
+    os: windows ? 'windows' : os === 'darwin' ? 'macos' : os === 'linux' ? 'linux' : '', name: said('name').slice(0, 80), ...said('bash') && { bash: said('bash') }, ...said('pwsh') && { pwsh: true },
+  };
 }
 
 /**
@@ -365,7 +386,7 @@ export function machinesService({
       writeOwn(file(id, 'config'), `Host wb-${ id }
 HostName ${ where.host }
 Port ${ where.port || 22 }
-User ${ where.user }
+User ${ where.user.includes(' ') ? `"${ where.user }"` : where.user }
 HostKeyAlias wb-${ id }
 UserKnownHostsFile ${ file(id, 'known_hosts') }
 GlobalKnownHostsFile /dev/null
@@ -603,17 +624,23 @@ LogLevel ERROR
   }
 
   /**
-   * ssh's arguments for `script` run by /bin/sh on the machine over the master at `socket`: the shell sshd runs a
-   * command with may be anything, so the command only hands the script to /bin/sh.
+   * `script` run by /bin/sh there, as the command sshd is given: the shell sshd runs a command with may be anything, so
+   * the command only hands the script to /bin/sh. A Windows machine has none: its scripts are machine-windows.mjs's.
    */
-  const clientArgs = (id, socket, tty, script, args) => ['-F', file(id, 'config'), ...MACHINES_CLIENT, '-S', socket, tty, `wb-${ id }`, `exec /bin/sh -c ${ [script, 'sh', ...args].map(machinesQuote).join(' ') }`];
+  const shell = (script, args = []) => `exec /bin/sh -c ${ [script, 'sh', ...args].map(machinesQuote).join(' ') }`;
+  /** ssh's arguments for `command` on the machine over the master at `socket`. */
+  const clientArgs = (id, socket, tty, command) => ['-F', file(id, 'config'), ...MACHINES_CLIENT, '-S', socket, tty, `wb-${ id }`, command];
 
-  /** A script run on the machine, over a master: `{ code, stdout, stderr }`, or null when none came up. */
-  async function onMachine(m, script, args = [], options = {}) {
+  /** A command run on the machine, over a master: `{ code, stdout, stderr }`, or null when none came up. */
+  async function onMachine(m, command, options = {}) {
     const master = await connect(m);
 
-    return master && run('ssh', clientArgs(m.id, master.socket, '-T', script, args), options);
+    return master && run('ssh', clientArgs(m.id, master.socket, '-T', command), options);
   }
+
+  /** What the last check read of the machine: its tools, and machinesSystem's answer. */
+  const read = (id) => JSON.parse(readOr(file(id, 'tools.json'), '{}'));
+  const onWindows = (id) => read(id).os === 'windows';
 
   const roomy = (m) => live(m).find((x) => x.sessions < MACHINES_TABS_PER_MASTER);
   // A tab's tmux session on machine `id` (dev-api's MACHINES_TAB).
@@ -664,8 +691,10 @@ LogLevel ERROR
 
   /**
    * The host key `host` offers now, the best type first, as ssh-keyscan reads it with no sign-in: `{ type, key,
-   * fingerprint, stderr }`, the fingerprint '' when it offered none. The scan route and openMaster both read it this
-   * way, so the key a card compares is the one Trust pins (dev-api's pin scans again and pins that type).
+   * fingerprint, stderr, os }`, the fingerprint '' when it offered none, `os` `windows` when its server says it is
+   * Windows' own (`# host:22 SSH-2.0-OpenSSH_for_Windows_9.5`, on whichever stream this ssh-keyscan says it). The scan
+   * route and openMaster both read it this way, so the key a card compares is the one Trust pins (dev-api's pin scans
+   * again and pins that type).
    */
   async function offerOf(host, port) {
     const at = now();
@@ -675,7 +704,7 @@ LogLevel ERROR
 
     // ssh-keyscan says nothing of a refused port, nor of its own -T 8 running out: how long it took tells them apart, a
     // refusal coming in milliseconds (M7).
-    return { type, key, fingerprint: (type && await fingerprintOf(type, key)) || '', stderr: got.stderr || (now() - at < 7_000 ? 'Connection refused' : 'timed out') };
+    return { type, key, fingerprint: (type && await fingerprintOf(type, key)) || '', stderr: got.stderr || (now() - at < 7_000 ? 'Connection refused' : 'timed out'), os: /^# .*OpenSSH_for_Windows/m.test(`${ got.stdout }\n${ got.stderr }`) ? 'windows' : '' };
   }
 
   /**
@@ -749,7 +778,9 @@ LogLevel ERROR
       if (refusal) {
         return refusal;
       }
-      const { type, key, fingerprint, stderr } = await offerOf(where.host, where.port);
+      const {
+        type, key, fingerprint, stderr, os,
+      } = await offerOf(where.host, where.port);
 
       if (!fingerprint) {
         const { detail } = machinesFailure(stderr);
@@ -757,7 +788,9 @@ LogLevel ERROR
         return fail(422, `${ where.host }:${ where.port } offered no host key.`, { unreachable: true, why: detail.why });
       }
 
-      return { status: 200, type, key, fingerprint };
+      return {
+        status: 200, type, key, fingerprint, ...os && { os },
+      };
     },
 
     /** POST /machines/pin `{ id, host, port, type, key }`: the machine's own known_hosts, which every connection checks. */
@@ -793,20 +826,30 @@ LogLevel ERROR
         }
       }
       // Two shells of the person's and three tools: longer than any other script here.
-      const probe = await onMachine(m, PROBE, [], { timeoutMs: 2 * clientMs });
+      let probe = await onMachine(m, shell(PROBE), { timeoutMs: 2 * clientMs });
+      const answered = () => probe?.stdout.includes('@wb-end@');
 
-      if (probe?.stdout.includes('@wb-end@')) {
+      // No /bin/sh to answer, or Git's own on Windows, which is not what its files and programs are.
+      if (probe && (!answered() || machinesSystem(probe.stdout).os === 'windows')) {
+        const said = await onMachine(m, windowsCommand(WINDOWS_PROBE), { timeoutMs: 2 * clientMs });
+
+        probe = said?.stdout.includes('@wb-end@') || !answered() ? said || probe : probe;
+      }
+      if (answered()) {
         const tools = machinesTools(probe.stdout);
+        const system = machinesSystem(probe.stdout);
 
         // Kept for the terminals, which say a drop ends a shell that no tmux holds (T8).
-        writeOwn(file(m.id, 'tools.json'), JSON.stringify(tools));
+        writeOwn(file(m.id, 'tools.json'), JSON.stringify({ ...tools, ...system }));
         // The key was taken: a password tried before it, while the machine was being added, is not kept.
         if (m.where.signIn === 'key' && fs.existsSync(file(m.id, 'password'))) {
           fs.rmSync(file(m.id, 'password'));
           await secret.drop(m.id, ['password']);
         }
 
-        return { status: 200, state: 'connected', detail: {}, tools };
+        return {
+          status: 200, state: 'connected', detail: {}, tools, os: system.os,
+        };
       }
       // Connected, and the tools not read: a login shell that never finished, or the master going under it.
       const up = probe && live(m)[0];
@@ -830,16 +873,17 @@ LogLevel ERROR
       if (!(await have(m.id, 'key'))) {
         return fail(409, 'The machine has no key yet.');
       }
-      const appended = await onMachine(m, machinesAppendKey(readOr(file(m.id, 'key.pub')).trim()));
+      const line = readOr(file(m.id, 'key.pub')).trim();
+      const appended = await onMachine(m, onWindows(m.id) ? windowsCommand(windowsAppendKey(line)) : shell(machinesAppendKey(line)));
 
       if (!appended) {
         return away(m);
       }
       if (appended.code !== 0) {
-        return fail(409, `The key could not be added to ~/.ssh/authorized_keys: exit ${ appended.code }.`);
+        return fail(409, `The key could not be added to authorized_keys: exit ${ appended.code }.`);
       }
       const tried = await run('ssh', [
-        '-F', file(m.id, 'config'), ...NEVER, ...o(`${ KEY_SIGN_IN } ControlMaster=no ControlPath=none`), '-o', `IdentityFile=${ file(m.id, 'key') }`, '-T', `wb-${ m.id }`, 'true',
+        '-F', file(m.id, 'config'), ...NEVER, ...o(`${ KEY_SIGN_IN } ControlMaster=no ControlPath=none`), '-o', `IdentityFile=${ file(m.id, 'key') }`, '-T', `wb-${ m.id }`, 'exit 0',
       ], { timeoutMs: 10_000 });
 
       if (tried.code !== 0) {
@@ -856,8 +900,8 @@ LogLevel ERROR
     folder: (input) => (typeof input?.folder !== 'string' || !input.folder || input.folder.length > 4096 || /[\x00-\x1f\x7f]/.test(input.folder)
       ? fail(400, 'folder is a path on the machine.')
       : about(['host', 'port', 'user', 'signIn'], async(m) => {
-        const got = await onMachine(m, FOLDER, [input.folder, ...input.list ? ['1'] : []]);
-        const [folder, ...folders] = (got?.stdout.split('@wb-folder@')[1] || '').trim().split('\n');
+        const got = await onMachine(m, onWindows(m.id) ? windowsCommand(windowsFolder(input.folder, !!input.list)) : shell(FOLDER, [input.folder, ...input.list ? ['1'] : []]));
+        const [folder, ...folders] = (got?.stdout.split('@wb-folder@')[1] || '').trim().split(/\r?\n/);
 
         return !got ? away(m) : folder.startsWith('/') ? { status: 200, folder, ...input.list && { folders } } : fail(422, `No folder ${ input.folder } on the machine.`, { missing: true });
       })(input)),
@@ -874,7 +918,7 @@ LogLevel ERROR
       return !ID.test(id) || !Array.isArray(terminals) || !terminals.every((t) => tabOf(id, t)) || !Array.isArray(input.conversations ?? [])
         ? fail(400, `terminals are this machine's tmux sessions, each wb-${ id }-<tab>.`)
         : about([], async(m) => {
-          const got = pinned(m.id) && m.where.host ? await onMachine(m, `${ KILL }rm -rf -- "$HOME/.workbench/${ m.id }"`, terminals) : null;
+          const got = pinned(m.id) && m.where.host ? await onMachine(m, onWindows(m.id) ? 'exit 0' : shell(`${ KILL }rm -rf -- "$HOME/.workbench/${ m.id }"`, terminals)) : null;
 
           await stopMasters(m);
           machines.delete(m.id);
@@ -888,7 +932,7 @@ LogLevel ERROR
     /** POST /machines/terminal-end `{ id, session }`: one tmux session ended by its exact name. */
     terminalEnd: (input) => (!tabOf(input?.id, input?.session)
       ? fail(400, 'session is one of this machine\'s tmux sessions, wb-<id>-<tab>.')
-      : about([], async(m) => ({ status: 200, ended: (await onMachine(m, `${ KILL }exit 0`, [input.session]))?.code === 0 }))(input)),
+      : about([], async(m) => ({ status: 200, ended: (await onMachine(m, onWindows(m.id) ? 'exit 0' : shell(`${ KILL }exit 0`, [input.session])))?.code === 0 }))(input)),
 
     /**
      * POST /machines/terminal-panes `{ id, sessions }`: `{ panes: { <session>: [commands] } }`, read over a master
@@ -899,11 +943,11 @@ LogLevel ERROR
       if (!Array.isArray(sessions) || sessions.length > 40 || !sessions.every((s) => tabOf(id, s))) {
         return fail(400, 'sessions are up to 40 of this machine\'s tmux sessions, each wb-<id>-<tab>.');
       }
-      const placed = machines.has(id) && placeOn(of(id));
+      const placed = machines.has(id) && !onWindows(id) && placeOn(of(id));
       const panes = {};
 
       if (placed) {
-        const got = await run('ssh', clientArgs(id, placed.socket, '-T', PANES, sessions), { timeoutMs: 4_000 });
+        const got = await run('ssh', clientArgs(id, placed.socket, '-T', shell(PANES, sessions)), { timeoutMs: 4_000 });
 
         placed.release();
         for (const line of got.stdout.split('\n')) {
@@ -948,7 +992,19 @@ LogLevel ERROR
     }),
 
     /** ssh's `{ argv, env }` for `script` with `args` over the master at `socket`, held by acquire (a chat's, A3). */
-    client: (id, socket, script, args) => ({ argv: clientArgs(id, socket, '-T', script, args), env: env() }),
+    client: (id, socket, script, args) => ({ argv: clientArgs(id, socket, '-T', shell(script, args)), env: env() }),
+
+    /** What Workbench's own agent on a machine needs (machine-agent.mjs): any command as it is, and what the machine is. */
+    command: (id, socket, command) => ({ argv: clientArgs(id, socket, '-T', command), env: env() }),
+    script:  shell,
+    system(id) {
+      const { os = '', name = '', bash = '' } = read(id);
+
+      return { os, name, bash };
+    },
+    user:        (id) => whereOf(id).user || '',
+    /** Whether its sshd serves files (sftp), which ends at once with nothing asked of it. */
+    servesFiles: async(id, socket) => (await run('ssh', ['-F', file(id, 'config'), ...MACHINES_CLIENT, '-S', socket, '-T', '-s', `wb-${ id }`, 'sftp'])).code === 0,
 
     /**
      * The upgrade /machines/terminal `{ machine, session, folder }` (step A2): `{ argv, env, tmux, release }`, ssh as a
@@ -983,9 +1039,9 @@ LogLevel ERROR
       return {
         status: 200,
         ...placed,
-        argv:   clientArgs(id, placed.socket, '-tt', TERMINAL, [folder, session]),
+        argv:   clientArgs(id, placed.socket, '-tt', onWindows(id) ? windowsTerminal(folder, read(id).pwsh) : shell(TERMINAL, [folder, session])),
         env:    env(),
-        tmux:   JSON.parse(readOr(file(id, 'tools.json'), '{}')).tmux !== false,
+        tmux:   read(id).tmux !== false,
       };
     },
 

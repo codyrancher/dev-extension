@@ -63,17 +63,18 @@ function unwrapAgyUserText(raw) {
 
 /**
  * Convert a working directory path into Claude Code's project directory key
- * (`~/.claude/projects/<cwd with '/' replaced by '-'>`).
+ * (`~/.claude/projects/<cwd with all but letters and digits replaced by '-'>`).
  *
  * @param {string} cwd
  * @returns {string}
  */
 export function projectKey(cwd) {
-  return String(cwd || '').replace(/\//g, '-');
+  return String(cwd || '').replace(/[^A-Za-z0-9]/g, '-');
 }
 
 /**
- * Resolve the on-disk JSONL transcript path for a Claude Code session.
+ * Resolve the on-disk JSONL transcript path for a Claude Code session: in its folder's project directory, or in
+ * whichever has it, as for a chat that was started from another folder.
  *
  * @param {string} sessionId
  * @param {object} [opts]
@@ -85,9 +86,17 @@ export function claudeTranscriptPath(sessionId, opts = {}) {
   if (!sessionId || !opts.cwd) {
     return '';
   }
-  const home = opts.home || process.env.HOME || os.homedir();
+  const projects = path.join(opts.home || process.env.HOME || os.homedir(), '.claude', 'projects');
+  const file = path.join(projects, projectKey(opts.cwd), `${ sessionId }.jsonl`);
 
-  return path.join(home, '.claude', 'projects', projectKey(opts.cwd), `${ sessionId }.jsonl`);
+  if (fs.existsSync(file)) {
+    return file;
+  }
+  try {
+    return fs.readdirSync(projects).map((dir) => path.join(projects, dir, `${ sessionId }.jsonl`)).find((it) => fs.existsSync(it)) || file;
+  } catch {
+    return file;
+  }
 }
 
 /**

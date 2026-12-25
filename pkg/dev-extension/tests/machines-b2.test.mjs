@@ -239,7 +239,7 @@ test('a machine the agent pod cannot reach for its key is a 502 in section 1\'s 
   refusal = Object.assign(new Error('Bad port.'), { status: 422, answer: { error: 'Bad port.', unreachable: 'yes', why: 'timeout' } });
   await refused(r.service.scan(r.who(A), machine.id), 422, /^Bad port\.$/);
   refusal = null;
-  assert.deepEqual(await r.service.scan(r.who(A), machine.id), { type: 'ssh-ed25519', fingerprint: FP });
+  assert.deepEqual(await r.service.scan(r.who(A), machine.id), { type: 'ssh-ed25519', fingerprint: FP, os: '' });
   assert.equal(r.pods[A].writes.filter(([p]) => p === '/machines/pin').length, 0, 'nothing pinned while it could not be reached');
 });
 

@@ -60,7 +60,7 @@ export const SINKS = {
 
 /** Where tools are not given, on purpose. A test names each, so one is left out by design and not forgotten. */
 export const EXCLUDED = {
-  machine: 'Workbench writes only under ~/.workbench on a machine (designs/machines M10): its CLIs keep their own tools.',
+  machine: 'Workbench writes only under ~/.workbench on a machine (designs/machines M10): its CLIs keep their own tools. An agent of the pod working there has the pod ones.',
 };
 
 /**

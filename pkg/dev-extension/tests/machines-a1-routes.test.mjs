@@ -85,9 +85,9 @@ before(async() => {
   for (const sub of [seed, bin, home, path.join(dir, 'agent', 'sessions'), path.join(dir, 'workspaces'), path.join(dir, 'proc'), path.join(home, 'proj')]) {
     fs.mkdirSync(sub, { recursive: true });
   }
-  for (const name of ['state-api.mjs', 'machine-ssh.mjs', 'machine-askpass.sh']) {
-    fs.copyFileSync(path.join(PKG, 'seed/agent', name), path.join(seed, name));
-    fs.chmodSync(path.join(seed, name), 0o644);
+  for (const name of ['state-api.mjs', 'machine-ssh.mjs', 'machine-windows.mjs', '../../machine-paths.mjs', 'machine-askpass.sh']) {
+    fs.copyFileSync(path.join(PKG, 'seed/agent', name), path.join(seed, path.basename(name)));
+    fs.chmodSync(path.join(seed, path.basename(name)), 0o644);
   }
   execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', '', '-f', path.join(dir, 'hostkey')]);
   const hostLine = fs.readFileSync(path.join(dir, 'hostkey.pub'), 'utf8').trim().split(' ').slice(0, 2).join(' ');

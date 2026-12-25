@@ -126,3 +126,14 @@ test('the rule is adapterErrorOf\'s, so every road keeps it', async() => {
   assert.equal(mod.projectAdapterState(src, 'claude', true).state.error, '');
   assert.equal(mod.projectAdapterState(src, 'claude').state.error, SIGNED_OUT);
 });
+
+test('signed out is said on a chat of Workbench\'s own agent on a machine: the sign-in that is out is the pod\'s', async(t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const session = 'm-home-server-1';
+  const mod = await makeRig({ adapter: 'stream-json', cliName: 'claude', session, listing: { conversations: [{ id: session, machineWorkspace: 'home-server', machineAgent: 'workbench' }] } });
+
+  await connected(mod);
+  socketOf(mod).say({ ...stateFrame({ phase: 'idle', error: SIGNED_OUT, errorCode: 'signed-out' }), adapter: 'stream-json' });
+  await flush();
+  assert.equal(mod.error.value, SIGNED_OUT);
+});

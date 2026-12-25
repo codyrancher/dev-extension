@@ -101,6 +101,7 @@ async function startAgents() {
       STATE_API_AGENT_ROOT: path.join(dir, 'agent'),
       STATE_API_WORKSPACES: path.join(dir, 'workspaces'),
       STATE_API_PROC:       path.join(dir, 'proc'),
+      STATE_API_MACHINE_AGENTS: path.join(dir, 'machine-agents'),
     },
     stdio: ['ignore', 'ignore', fs.openSync(path.join(dir, 'agents.log'), 'a')],
   });
@@ -117,7 +118,7 @@ before(async() => {
   for (const name of fs.readdirSync(path.join(PKG, 'seed/agent')).filter((n) => /\.(mjs|py)$/.test(n) || n === 'machine-askpass.sh')) {
     fs.copyFileSync(path.join(PKG, 'seed/agent', name), path.join(seedDir(), name));
   }
-  for (const shared of ['chat-read.mjs', 'chat-frames.mjs', 'chat-socket.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'agent-reads.mjs', 'terminal-socket.mjs', 'dev-api/ws-frame.mjs']) {
+  for (const shared of ['machine-paths.mjs', 'chat-read.mjs', 'chat-frames.mjs', 'chat-socket.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'agent-reads.mjs', 'terminal-socket.mjs', 'dev-api/ws-frame.mjs']) {
     fs.copyFileSync(path.join(PKG, shared), path.join(seedDir(), path.basename(shared)));
   }
   fs.writeFileSync(path.join(seedDir(), 'sessions.sh'), fs.readFileSync(path.join(PKG, 'seed/agent/sessions.sh'), 'utf8')
@@ -358,4 +359,66 @@ test('a picture pasted into a machine chat reaches the CLI there as an image blo
   assert.equal((await post('/conversations/end', { id })).status, 200);
   await until(() => !fs.existsSync(holder(id)), 'its files gone', 10_000);
   // Mutations: machineOpts without images; another conversation's path read; no size, type or presence check.
+});
+
+/** The pod's claude for Workbench's agent: the stand-in, with what it was started with written down, and one Bash call run as claude runs it. */
+const POD_CLAUDE = () => `#!/bin/sh
+printf '%s\\n' "$@" > ${ dir }/ours-args
+pwd > ${ dir }/ours-cwd
+"$CLAUDE_CODE_SHELL_PREFIX" "eval 'pwd; echo made > by-workbench' < /dev/null && pwd -P >| ${ dir }/ours-at" > ${ dir }/ours-out 2>&1
+exec ${ process.execPath } ${ STUB } "$@"
+`;
+
+test('Workbench\'s agent on a machine is the pod\'s claude with its commands run there, and an agents-api restart resumes it', async() => {
+  const folder = fs.realpathSync(path.join(machineHome(), 'proj'));
+  const machine = {
+    id: MID, workspace: 'ours', folder, name: 'home', agent: 'workbench',
+  };
+  const claude = read(path.join(dir, 'bin/claude'));
+  const agents0 = () => (fs.existsSync(path.join(dir, 'machine-agents')) ? fs.readdirSync(path.join(dir, 'machine-agents')) : []);
+  const row = async(id) => (await (await fetch(`http://127.0.0.1:${ port }/conversations/one?id=${ id }`, { headers: { 'x-state-token': TOKEN } })).json()).conversation;
+
+  for (const bad of [{ machine: { ...machine, name: '../x' }, adapter: 'stream-json' }, { machine: { ...machine, name: undefined }, adapter: 'stream-json' }, { machine, adapter: 'acp' }]) {
+    assert.equal((await post('/conversations/new', bad)).status, 400, JSON.stringify(bad));
+  }
+  fs.writeFileSync(path.join(dir, 'bin/claude'), POD_CLAUDE(), { mode: 0o755 });
+  try {
+    const made = await post('/conversations/new', { machine, adapter: 'stream-json' });
+    const { id } = made.body;
+
+    assert.deepEqual([id, made.body.machineAgent], ['m-ours-1', 'workbench'], JSON.stringify(made.body));
+    assert.equal((await post('/conversations/start', { id, cli: 'claude' })).status, 200);
+    await until(() => read(path.join(dir, 'ours-out')), 'its command\'s output');
+    assert.equal(read(path.join(dir, 'ours-out')), `${ folder }\n`, 'run on the machine, in the folder');
+    assert.equal(read(path.join(folder, 'by-workbench')), 'made\n');
+    assert.match(read(path.join(dir, 'ours-args')), /--append-system-prompt\nYou are working on home, one of the person's machines/);
+    assert.equal(read(path.join(dir, 'ours-cwd')), '/\n', 'no files of the machine here without root to mount them');
+    assert.equal(fs.existsSync(holder(id)), false, 'nothing of it is kept on the machine');
+    assert.equal((await row(id)).machineAgent, 'workbench');
+    assert.equal(agents0().length, 1);
+    assert.equal((await post('/conversations/type', { id, text: 'hello' })).status, 200);
+    const said = async() => JSON.stringify(await (await fetch(`http://127.0.0.1:${ port }/conversations/one?id=${ id }`, { headers: { 'x-state-token': TOKEN } })).json());
+
+    await until(async() => /hello/.test(await said()), 'named by its first message');
+    await until(() => read(path.join(dir, 'agent/sessions', `${ id }.id`)).trim(), 'its session kept');
+    const session = read(path.join(dir, 'agent/sessions', `${ id }.id`)).trim();
+    const stopped = new Promise((resolve) => agents.on('exit', resolve));
+
+    agents.kill('SIGTERM');
+    await stopped;
+    fs.rmSync(path.join(dir, 'ours-args'));
+    await startAgents();
+    assert.equal((await post('/conversations/start', { id, cli: 'claude' })).status, 200);
+    await until(() => read(path.join(dir, 'ours-args')).includes(session), 'the same session again');
+    assert.match(read(path.join(dir, 'ours-args')), /--resume\n/);
+    assert.match(read(path.join(dir, 'ours-args')), /You are working on home/, 'told again');
+    assert.equal(agents0().length, 1, 'what the last agents-api left is gone');
+
+    assert.equal((await post('/conversations/end', { id })).status, 200);
+    await until(() => leftHere(id).length === 0 && !agents0().length, `nothing of it here: ${ leftHere(id) } ${ agents0() }`);
+  } finally {
+    fs.writeFileSync(path.join(dir, 'bin/claude'), claude, { mode: 0o755 });
+  }
+  // Mutations: machinePlace answering Workbench's too - a holder on the machine; agentOpts's spawn left out - the
+  // command runs here; its words left out - the system prompt.
 });

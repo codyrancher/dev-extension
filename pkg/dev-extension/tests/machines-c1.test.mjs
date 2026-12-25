@@ -10,7 +10,7 @@ import * as words from '../machine-words.mjs';
 import {
   machinePageActions, machinePageEmpty, machineTerminalBox, machineTerminalCloseQuestion, machineChatNotice,
 } from '../machine-workspace-page.mjs';
-import { machineNewChoices, machineNewFace } from '../agent-clis.mjs';
+import { machineNewChoices } from '../agent-clis.mjs';
 import {
   machine, terminal, machinePage, page, mountPod, EVENTS, b64,
 } from './machines-c-rig.mjs';
@@ -47,11 +47,10 @@ test('with nothing open, the body says where a terminal or a chat opens and from
   });
 });
 
-test('+ New ends with Terminal, under a divider, and is Terminal on its face where no CLI was found (N1)', () => {
+test('+ New ends with Terminal, under a divider (N1)', () => {
   const rows = machineNewChoices(machine());
 
   assert.deepEqual(rows.slice(-2).map((c) => [c.id, c.label || '', c.icon || '', !!c.divider]), [['divider', '', '', true], ['terminal', 'Terminal', 'icon-terminal', false]]);
-  assert.equal(machineNewFace(machine(), ''), 'terminal');
 });
 
 test('closing a tab asks only when a program other than the shell runs in it (T5)', () => {
@@ -103,6 +102,8 @@ test('a refusal opens its socket only to say why: open with a Status is never "n
   assert.deepEqual(machineTerminalBox({ machine: machine(), report: { state: 'open', status: wait('Connecting to the machine; trying again.') } }),
     { text: 'Connecting to home…', tone: 'waiting', spinner: true }, 'a wait is a wait from its first frame');
   assert.equal(machineTerminalBox({ machine: machine({ state: 'key-refused' }), report: { state: 'open', status: refused('x') } }).text, 'home refused the key.');
+  assert.equal(machineTerminalBox({ machine: machine({ os: 'windows' }), report: { state: 'open' }, tmux: false })?.text, 'This terminal ends if the connection drops.');
+  assert.equal(machineTerminalBox({ machine: machine(), report: { state: 'open' }, tmux: false })?.text, 'No tmux on home: this terminal ends if the connection drops.');
 });
 
 // ── PodTerminal on a host's socket ────────────────────────────────────────────────────────────────────────────────
@@ -697,7 +698,7 @@ test('the state on show is the page\'s own read, which a refusal brings forward,
   assert.equal(p.$('[data-testid="machine-workspace-action"] [data-face]').textContent, 'Add the key line');
 });
 
-test('nothing open: the strip has + New alone, the body says what to do, and New opens a terminal at once (N2)', async(t) => {
+test('nothing open: the strip has + New alone, the body says what to do, and New\'s Terminal opens one at once (N2)', async(t) => {
   const m = machine({ state: 'password-refused' });
   const p = machinePage({ doc: page(m), machines: [m] });
 
@@ -710,8 +711,8 @@ test('nothing open: the strip has + New alone, the body says what to do, and New
   assert.equal(empty.getAttribute('icon'), 'icon-terminal');
   const add = p.$('[data-testid="machine-terminal-new"]');
 
-  assert.equal(add.querySelector('[data-face]').dataset.face, 'terminal', 'no CLI found here, so Terminal is the face');
-  click(add.querySelector('[data-face]'));
+  assert.equal(add.querySelector('[data-face]').dataset.face, 'claude', 'Workbench\'s Claude, which needs nothing found there');
+  click(add.querySelector('[data-row="terminal"]'));
   await flush();
   assert.deepEqual(p.calls.added, [['home-server', undefined]], 'opened while the machine is refused, with no setup asked first');
   assert.ok(p.$('[data-head="t2"]'));
@@ -719,7 +720,7 @@ test('nothing open: the strip has + New alone, the body says what to do, and New
   assert.equal(p.$('[data-testid="machine-workspace-empty"]'), null);
   assert.equal(p.$('[data-stub="MachineTerminal"]').getAttribute('workspace'), 'home-server');
   assert.equal(p.$('[data-stub="MachineTerminal"]').getAttribute('tab'), 't2');
-  click(p.$('[data-testid="machine-terminal-new"] [data-face]'));
+  click(p.$('[data-testid="machine-terminal-new"] [data-row="terminal"]'));
   await flush();
   assert.equal(p.$('[data-stub="ConversationTabbed"]').dataset.on, 't3', 'each new tab is shown');
 });
@@ -730,7 +731,7 @@ test('New is busy while a tab opens, and a tab a read brought first is not drawn
 
   t.after(p.unmount);
   await flush();
-  click(p.$('[data-testid="machine-terminal-new"] [data-face]'));
+  click(p.$('[data-testid="machine-terminal-new"] [data-row="terminal"]'));
   await flush();
   assert.equal(p.$('[data-testid="machine-terminal-new"] [data-face]').disabled, true);
   assert.ok(p.$('[data-testid="machine-terminal-new"] [data-stub="UiSpinner"]'));
@@ -752,11 +753,11 @@ test('at the cap, New says why in the strip\'s held line', async(t) => {
 
   t.after(p.unmount);
   await flush();
-  click(p.$('[data-testid="machine-terminal-new"] [data-face]'));
+  click(p.$('[data-testid="machine-terminal-new"] [data-row="terminal"]'));
   await flush();
   assert.equal(p.$('[data-testid="rail-start-held"]').textContent, '40 terminals are open. Close one to open another.');
   full = false;
-  click(p.$('[data-testid="machine-terminal-new"] [data-face]'));
+  click(p.$('[data-testid="machine-terminal-new"] [data-row="terminal"]'));
   await flush();
   assert.equal(p.$('[data-testid="rail-start-held"]'), null, 'gone once one opens');
 });
@@ -984,7 +985,7 @@ test('the route is at the address dev-api answers, and lights Workspaces in the 
   assert.match(text, /export const WORKSPACES_ROUTE = `\$\{ DEV_PRODUCT \}-c-cluster-\$\{ WORKSPACES_PAGE \}`;/, 'DevDestinations lights the route its name starts with');
 });
 
-test('a phone: the tabs are rows, New terminal is a row, the action is in a bar at the bottom, and a tab opens in a sheet', async(t) => {
+test('a phone: the tabs are rows, New is a row, the action is in a bar at the bottom, and a tab opens in a sheet', async(t) => {
   const m = machine({ state: 'unreachable', detail: { why: 'timeout' } });
   const p = machinePage({ doc: page(m, [terminal('a1', 'Terminal 1'), terminal('a2', 'Terminal 2')]), machines: [m], narrow: true });
 
@@ -995,7 +996,7 @@ test('a phone: the tabs are rows, New terminal is a row, the action is in a bar 
 
   assert.deepEqual(rows.map((r) => r.querySelector('[data-face]').textContent), ['Terminal 1', 'Terminal 2']);
   assert.deepEqual([...rows[0].querySelectorAll('[data-row]')].map((n) => n.textContent), ['Rename', 'Close']);
-  assert.equal(p.$('[data-testid="machine-terminal-new-phone"] [data-face]').textContent, 'New terminal');
+  assert.equal(p.$('[data-testid="machine-terminal-new-phone"] [data-face]').textContent, 'New conversation');
   const bar = p.$('[data-stub="StickyBar"]');
 
   assert.equal(bar.getAttribute('edge'), 'bottom');
@@ -1024,7 +1025,7 @@ test('a phone: the tabs are rows, New terminal is a row, the action is in a bar 
   await flush();
   assert.equal(p.$('[data-stub="UiModal"]'), null, 'its × hides the sheet');
 
-  click(p.$('[data-testid="machine-terminal-new-phone"] [data-face]'));
+  click(p.$('[data-testid="machine-terminal-new-phone"] [data-row="terminal"]'));
   await flush();
   assert.equal(p.$('[data-stub="UiModal"] [data-stub="MachineTerminal"]').getAttribute('tab'), 't2', 'a new terminal opens in its sheet');
 });

@@ -6,7 +6,10 @@
 // A machine is GET /me/machines's `{ id, name, host, port, user, signIn, publicKey?, pinned, state, detail, tools,
 // workspaces }`. Its `detail` is what the state needs said (designs/machines/p1-plan.md, section 3): `why`
 // (`timeout`, `name` or `refused`, agents-api's machine-ssh.mjs) when it is not answering, `prompt` when what asked was not a password prompt, and
-// `offered`, the fingerprint it offers now, when its host key changed.
+// `offered`, the fingerprint it offers now, when its host key changed. Its `os` is `linux`, `macos`, `windows`, or '' when
+// no check has said.
+
+import { windowsPath } from './machine-paths.mjs';
 
 export const MACHINE_STATES = ['new', 'connecting', 'connected', 'key-refused', 'password-refused', 'host-key-changed', 'unreachable'];
 
@@ -167,6 +170,18 @@ export function machineKeyKind(type) {
   return { shown: kind.toUpperCase(), file: /^[a-z0-9]+$/.test(kind) ? kind : 'ed25519' };
 }
 
+/** The file on the machine its host key's public half is in, for the command that checks the fingerprint. */
+export function machineHostKeyFile(kind, os = '') {
+  return os === 'windows' ? `C:\\ProgramData\\ssh\\ssh_host_${ kind }_key.pub` : `/etc/ssh/ssh_host_${ kind }_key.pub`;
+}
+
+/** Where a key line for the machine's user goes: Windows' sshd reads an administrator's from a file of its own. */
+export function machineKeyPlace(machine) {
+  return machine?.os === 'windows'
+    ? `C:\\ProgramData\\ssh\\administrators_authorized_keys, or to .ssh\\authorized_keys in their home if they are not an administrator there`
+    : '~/.ssh/authorized_keys';
+}
+
 /** The comment that ends the authorized_keys line Workbench added (`workbench-<id>`), or ''. */
 export function machineKeyComment(machine) {
   return String(machine?.publicKey || '').trim().split(/\s+/)[2] || '';
@@ -203,7 +218,11 @@ export function machineToolVersion(said) {
  * The tools it was found to have, as UiFacts rows: a version, `Not found`, or nothing before the first check. `found` is
  * the probe's word for one that is there and said no version: it does not run, like a claude with no node.
  */
-export function machineToolRows(tools, { explainTmux = false } = {}) {
+export function machineToolRows(tools, { explainTmux = false, os = '' } = {}) {
+  // None of them is used on Windows: a terminal is its own shell, and the agent there is Workbench's.
+  if (os === 'windows') {
+    return [];
+  }
   const said = (value, missing = 'Not found') => (value === false ? missing : (value === 'found' ? 'Installed, but it does not run' : (typeof value === 'string' ? machineToolVersion(value) : '')));
 
   return [
@@ -216,11 +235,20 @@ export function machineToolRows(tools, { explainTmux = false } = {}) {
 /**
  * A folder in the user's home with `~` for the home (`~/home-server`), as the rows show it. The folder is as the machine
  * resolved it, which does not say where the home is, so the usual homes are taken for it: `/root` for root, else
- * `/home/<user>` or macOS's `/Users/<user>`. Any other folder is shown whole.
+ * `/home/<user>` or macOS's `/Users/<user>`. Any other folder is shown whole. A Windows machine's is shown as Windows
+ * writes it: `~\site`, `D:\work`.
  */
 export function machineFolderShown(folder, machine) {
   const text = String(folder || '');
   const user = String(machine?.user || '');
+
+  if (machine?.os === 'windows') {
+    // `corp\dev` and `dev@corp.example` have the home `dev`, whichever case it was typed in.
+    const own = `/c/users/${ user.split('\\').pop().split('@')[0].toLowerCase() }`;
+    const inHome = user && `${ text.toLowerCase() }/`.startsWith(`${ own }/`);
+
+    return windowsPath(inHome ? `~${ text.slice(own.length) }` : text);
+  }
   const homes = user === 'root' ? ['/root'] : [`/home/${ user }`, `/Users/${ user }`];
   const home = user && homes.find((h) => text === h || text.startsWith(`${ h }/`));
 
@@ -309,7 +337,7 @@ export function machineRemoveQuestion(machine) {
     message:      workspaces.length
       ? `Its workspaces go too: ${ names(workspaces) }. Their terminals and chats stop. The folders and files on ${ name } stay as they are.`
       : `Its terminals and chats stop. Nothing on ${ name } is deleted.`,
-    note:         comment ? `Workbench does not edit authorized_keys. Remove the line that ends in ${ comment } from ~/.ssh/authorized_keys on ${ name } yourself.` : '',
+    note:         comment ? `Workbench does not edit authorized_keys. Remove the line that ends in ${ comment } from ${ machine.os === 'windows' ? 'it' : '~/.ssh/authorized_keys' } on ${ name } yourself.` : '',
     whole:        [name, comment, ...workspaces],
     confirmLabel: 'Remove',
     danger:       true,
@@ -370,7 +398,7 @@ export function machineUseKeyQuestion(machine) {
 
   return {
     title:        `Sign in to ${ name } with a key?`,
-    message:      `Workbench adds one line to ~/.ssh/authorized_keys for ${ user } on ${ name }, then tries the key. If ${ name } takes it, it signs in with the key from now on and no longer needs the password.`,
+    message:      `Workbench adds one line to ${ machine.os === 'windows' ? '' : '~/.ssh/' }authorized_keys for ${ user } on ${ name }, then tries the key. If ${ name } takes it, it signs in with the key from now on and no longer needs the password.`,
     whole:        [user, name],
     confirmLabel: 'Use a key',
   };

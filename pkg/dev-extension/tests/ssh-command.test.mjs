@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  folderWorkspaceName, machineNameFrom, sshAddKeyCommand, sshCommand, sshCommandFor, sshTakesPassword,
+  folderWorkspaceName, machineNameFrom, sshAddKeyCommand, sshCommand, sshCommandFor, sshTakesPassword, windowsAddKeyCommand,
 } from '../ssh-command.mjs';
 
 const at = (text) => {
@@ -76,4 +76,19 @@ test('names come from the address and the folder, past the ones taken', () => {
   const long = folderWorkspaceName(`~/${ 'a'.repeat(50) }`, 'lab', ['a'.repeat(40)]);
 
   assert.deepEqual([long.length, long.endsWith('-2')], [40, true], 'a number still fits');
+});
+
+test('a Windows user name, with a space or a domain, is read and written back in quotes', () => {
+  for (const [typed, user] of [['ssh "Jo Doe@pc.example.com"', 'Jo Doe'], ['ssh -l "corp\\dev" pc.example.com', 'corp\\dev'], ['ssh dev@corp.example@pc.example.com', 'dev@corp.example']]) {
+    const got = sshCommand(typed);
+
+    assert.deepEqual([got.user, got.host], [user, 'pc.example.com'], typed);
+  }
+  assert.equal(sshCommandFor({ host: 'pc.example.com', user: 'Jo Doe', port: 2222 }), 'ssh -p 2222 "Jo Doe@pc.example.com"');
+  assert.equal(sshCommandFor({ host: 'pc.example.com', user: 'corp\\dev', port: 22 }), 'ssh "corp\\dev@pc.example.com"');
+});
+
+test('on Windows the key goes to the administrators\' file, which only Administrators and SYSTEM are left to write', () => {
+  assert.equal(windowsAddKeyCommand('ssh-ed25519 AAAA workbench-x'),
+    '$f = "$env:ProgramData\\ssh\\administrators_authorized_keys"; Add-Content $f "`nssh-ed25519 AAAA workbench-x"; icacls $f /inheritance:r /grant "*S-1-5-32-544:F" "*S-1-5-18:F"');
 });

@@ -347,10 +347,12 @@ export interface ConversationAsk {
   /** The workspace it is in; none for the drawer's. */
   workspace?: string;
   /**
-   * A machine workspace's chat (designs/machines/spec.md 5.1), by the workspace's name: its CLI runs on the machine, in
-   * the workspace's folder. Never with `workspace`, which dev-api refuses.
+   * A machine workspace's chat (designs/machines/spec.md 5.1), by the workspace's name: it works on the machine, in the
+   * workspace's folder. Never with `workspace`, which dev-api refuses.
    */
   machineWorkspace?: string;
+  /** With it: Workbench's own agent working there, or the machine's CLI. '' is Workbench's for claude. */
+  machineAgent?: 'workbench' | 'machine' | '';
   title?: string;
   /** Where it was started, which the id carries. */
   from?: ConversationOrigin;

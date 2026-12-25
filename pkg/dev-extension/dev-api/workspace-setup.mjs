@@ -26,7 +26,7 @@ import {
   identityAsked, identityIs, identityLeasedName, identitySameRepo, identityHash,
 } from '../workspace-identity.mjs';
 import { privateWorkspaceAsked } from './private-workspaces.mjs';
-import { machinesChatAsked } from './machines.mjs';
+import { machinesAgentAsked, machinesChatAsked } from './machines.mjs';
 
 /** The steps of a setup, in order. A record is on the first one it has not finished. */
 export const SETUP_STEPS = ['bundle', 'namespace', 'pod', 'prepare', 'conversation', 'delivered'];
@@ -379,7 +379,7 @@ function launchAsked(b) {
  * first message - and, when asked, starts its pane (`start`), the workspace prepared first
  * (`prepare`). `by` is who started a drawer conversation, which decides whether the drawer lists it.
  * `private` is one of the caller's private workspaces (multi-user phase 3), and `machineWorkspace` one of their machine
- * workspaces (designs/machines/p1-plan.md, B3), each only when one is named.
+ * workspaces (designs/machines/p1-plan.md, B3), each only when one is named; `machineAgent`, whose agent works there.
  */
 export function conversationRequest(body) {
   const b = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -401,11 +401,13 @@ export function conversationRequest(body) {
 
   const own = privateWorkspaceAsked(b);
   const onMachine = machinesChatAsked(b);
+  const machineAgent = machinesAgentAsked(b);
 
   return {
     workspace,
     ...(own ? { private: own } : {}),
     ...(onMachine ? { machineWorkspace: onMachine } : {}),
+    ...(machineAgent ? { machineAgent } : {}),
     title:   conversationText(b, 'title', CONVERSATION_TITLE_MAX).replace(/\s+/g, ' ').trim(),
     from:    b.from && (typeof b.from === 'string' || typeof b.from === 'object') ? b.from : '',
     context: conversationText(b, 'context'),

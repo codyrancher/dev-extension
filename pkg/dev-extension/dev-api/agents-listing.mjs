@@ -62,6 +62,8 @@ export function agentsListingRow(record) {
     workspace,
     // Which machine workspace, for the Assistant's asking row and the Workspaces page's groups (spec C11).
     ...(machineWorkspace ? { machineWorkspace } : {}),
+    // Workbench's own agent working there, rather than the machine's CLI (seed/agent/machine-agent.mjs).
+    ...(machineWorkspace && record.machineAgent === 'workbench' ? { machineAgent: 'workbench' } : {}),
     // Which conversation under this id: the generation `sessions.sh new` stamped, or the directory's
     // birth for one made before there were stamps. See agentsListingReborn.
     born:         String(record.born || ''),

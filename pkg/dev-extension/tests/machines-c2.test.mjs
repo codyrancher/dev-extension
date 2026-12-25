@@ -24,27 +24,31 @@ const chats = (...rows) => ({ conversations: rows });
 
 // ── + New's rows and face (N1, N3) ────────────────────────────────────────────────────────────────────────────────
 
-test('+ New: each CLI, Choose model and effort…, a divider and Terminal; one not found stays, disabled, saying so', () => {
+test('+ New: Workbench\'s Claude, the machine\'s own CLIs, Choose model and effort…, a divider and Terminal; one not found stays, disabled, saying so', () => {
   const rows = (m) => machineNewChoices(m).map((r) => (r.divider ? '—' : [r.id, r.label, r.disabled ? r.description || 'disabled' : 'on']));
 
   assert.deepEqual(rows(found()), [
-    ['claude', 'Claude Code', 'on'], ['agy', 'Antigravity', 'Not found on home'], ['choose', 'Choose model and effort…', 'on'], '—', ['terminal', 'Terminal', 'on'],
+    ['claude', 'Claude Code', 'on'], ['machine-claude', 'home\'s Claude Code', 'on'], ['machine-agy', 'home\'s Antigravity', 'Not found on home'], ['choose', 'Choose model and effort…', 'on'], '—', ['terminal', 'Terminal', 'on'],
   ]);
   assert.deepEqual(rows(machine({ tools: { claude: false, agy: false } })), [
-    ['claude', 'Claude Code', 'Not found on home'], ['agy', 'Antigravity', 'Not found on home'], ['choose', 'Choose model and effort…', 'disabled'], '—', ['terminal', 'Terminal', 'on'],
-  ], 'nothing found: nothing to choose either');
-  assert.deepEqual(rows(machine({ tools: null })).slice(0, 2), [['claude', 'Claude Code', 'Not checked on home yet'], ['agy', 'Antigravity', 'Not checked on home yet']]);
-  assert.equal(machineNewChoices(null)[0].description, 'Not checked on the machine yet');
+    ['claude', 'Claude Code', 'on'], ['machine-claude', 'home\'s Claude Code', 'Not found on home'], ['machine-agy', 'home\'s Antigravity', 'Not found on home'], ['choose', 'Choose model and effort…', 'on'], '—', ['terminal', 'Terminal', 'on'],
+  ], 'nothing found there: Workbench\'s own needs nothing there');
+  assert.deepEqual(rows(machine({ tools: null })).slice(1, 3), [['machine-claude', 'home\'s Claude Code', 'Not checked on home yet'], ['machine-agy', 'home\'s Antigravity', 'Not checked on home yet']]);
+  assert.equal(machineNewChoices(null)[1].description, 'Not checked on the machine yet');
+  assert.deepEqual(rows(machine({ os: 'windows', tools: { claude: '2.1.3', agy: '1.0.0' } })).map((r) => (r === '—' ? r : r[0])), ['claude', 'choose', '—', 'terminal'], 'Windows\' own are not run yet');
+  assert.deepEqual(machineNewChoices(found()).slice(0, 2).map((r) => r.description), ['With your skills and tools', 'With its own sign-in'], 'what tells the two Claudes apart');
+  assert.equal(machineNewChoices(machine({ os: 'windows' }))[0].description, undefined, 'one Claude: nothing to tell apart');
+  assert.deepEqual(machineNewChoices(found()).filter((r) => r.cli).map((r) => [r.id, r.cli, r.machineAgent]), [['claude', 'claude', 'workbench'], ['machine-claude', 'claude', 'machine'], ['machine-agy', 'agy', 'machine']]);
 });
 
-test('+ New\'s face is Settings\' CLI where the check found it, else Terminal', () => {
+test('+ New\'s face is Workbench\'s Claude, or the machine\'s Antigravity for whom Settings starts that', () => {
   const both = machine({ tools: { claude: '2.1.3', agy: '1.0.0' } });
 
   assert.equal(machineNewFace(found(), ''), 'claude', 'no setting is Claude Code');
-  assert.equal(machineNewFace(found(), 'agy'), 'terminal', 'Antigravity is not there');
-  assert.equal(machineNewFace(both, 'agy'), 'agy');
-  assert.equal(machineNewFace(machine(), ''), 'terminal');
-  assert.equal(machineNewFace(null, ''), 'terminal');
+  assert.equal(machineNewFace(found(), 'agy'), 'claude', 'Antigravity is not there');
+  assert.equal(machineNewFace(both, 'agy'), 'machine-agy');
+  assert.equal(machineNewFace({ ...both, os: 'windows' }, 'agy'), 'claude');
+  assert.equal(machineNewFace(machine(), ''), 'claude');
 });
 
 test('with nothing open, the body says a terminal or a chat opens from New', () => {
@@ -70,6 +74,7 @@ test('a workspace\'s chats are the document\'s rows with its name, oldest first,
     ['m-home-server_loc-5', '', 'agy', 'idle', true, false],
   ]);
   assert.deepEqual(machineWorkspaceChats(answer, 'other').map((c) => c.id), ['m-other-1']);
+  assert.deepEqual(machineWorkspaceChats(chats(chatRow(1, { machineAgent: 'workbench' }), chatRow(2)), 'home-server').map((c) => c.ours), [true, false]);
   assert.deepEqual(machineWorkspaceChats(null, 'home-server'), []);
   assert.deepEqual(machineWorkspaceChats(answer, ''), [], 'no name, no chats');
 });
@@ -168,6 +173,9 @@ test('the line over a chat says the machine\'s state, that a message waits, and 
   };
 
   assert.equal(machineChatNotice(machine()), null, 'signed in: no line');
+  assert.equal(machineChatNotice(machine({ signedOut: ['claude'] }), 'claude', true), null, 'Workbench\'s Claude is not signed in there at all');
+  assert.equal(machineChatNotice(machine({ state: 'unreachable' }), 'claude', true).text, 'home is not answering. Claude\'s work there waits until it answers.');
+  assert.match(machineChatNotice(machine({ state: 'key-refused' }), 'claude', true).text, /Claude's work there waits until it signs in again\.$/);
   assert.equal(machineChatNotice(null), null);
   assert.deepEqual(line({ state: 'connecting' }), ['Connecting to home…', 'waiting', '', '', true]);
   assert.deepEqual(line({ state: 'unreachable' }), ['home is not answering. Anything you send waits until it answers.', 'attention', '', '', false]);
@@ -240,7 +248,7 @@ test('a chat tab is its pane on the chat\'s id and CLI, under the machine\'s lin
 
 const at = (n) => `2026-12-21T09:0${ n }:00.000Z`;
 
-test('+ New\'s face is Claude Code where it was found; a CLI not found is in place, disabled, and starts nothing (N1, N3)', async(t) => {
+test('+ New\'s face is Workbench\'s Claude; a CLI not found on the machine is in place, disabled, and starts nothing (N1, N3)', async(t) => {
   const m = found();
   const p = machinePage({ doc: page(m), machines: [m] });
 
@@ -250,16 +258,16 @@ test('+ New\'s face is Claude Code where it was found; a CLI not found is in pla
 
   assert.equal(add.querySelector('[data-face]').dataset.face, 'claude');
   assert.deepEqual([...add.querySelectorAll('[data-row]')].map((r) => [r.dataset.row, r.dataset.disabled || '', r.dataset.description || '']), [
-    ['agy', '1', 'Not found on home'], ['choose', '', ''], ['terminal', '', ''],
+    ['machine-claude', '', 'With its own sign-in'], ['machine-agy', '1', 'Not found on home'], ['choose', '', ''], ['terminal', '', ''],
   ]);
-  click(add.querySelector('[data-row="agy"]'));
+  click(add.querySelector('[data-row="machine-agy"]'));
   await flush();
   assert.deepEqual(p.calls.created, [], 'refused here, whatever the menu does with a disabled row');
   const named = p.calls.namesRead.length;
 
   click(add.querySelector('[data-face]'));
   await flush();
-  assert.deepEqual(p.calls.created, [{ machineWorkspace: 'home-server', cli: 'claude', start: true }]);
+  assert.deepEqual(p.calls.created, [{ machineWorkspace: 'home-server', machineAgent: 'workbench', cli: 'claude', start: true }]);
   assert.ok(p.$('[data-head="m-home-server-2"] [data-stub="ConversationTab"]'), 'its tab, before any document carries it');
   assert.equal(p.$('[data-stub="ConversationTabbed"]').dataset.on, 'm-home-server-2', 'and on show');
   assert.equal(p.$('[data-stub="MachineChat"]').dataset.chat, 'm-home-server-2');
@@ -270,22 +278,26 @@ test('+ New\'s face is Claude Code where it was found; a CLI not found is in pla
   assert.deepEqual(p.calls.added, [['home-server', undefined]], 'Terminal is still a row');
 });
 
-test('+ New is Terminal on its face when Settings\' CLI was not found there, and a CLI where it was', async(t) => {
+test('+ New is Claude on its face when Settings\' CLI was not found there, and the machine\'s where it was; its own Claude is asked for as such', async(t) => {
   const m = found();
   const p = machinePage({ doc: page(m), machines: [m], prefs: { cli: 'agy' } });
 
   t.after(p.unmount);
   await flush();
-  assert.equal(p.$('[data-testid="machine-terminal-new"] [data-face]').dataset.face, 'terminal');
+  assert.equal(p.$('[data-testid="machine-terminal-new"] [data-face]').dataset.face, 'claude');
+  click(p.$('[data-testid="machine-terminal-new"] [data-row="machine-claude"]'));
+  await flush();
+  assert.deepEqual([p.calls.created[0].cli, p.calls.created[0].machineAgent], ['claude', 'machine']);
+  assert.deepEqual([p.$('[data-head="m-home-server-2"] [data-stub="ConversationTab"]').dataset.cliOn], ['home'], 'its tab says whose it is');
   const both = machine({ tools: { claude: '2.1.3', agy: '1.0.0' } });
   const q = machinePage({ doc: page(both), machines: [both], prefs: { cli: 'agy' } });
 
   t.after(q.unmount);
   await flush();
-  assert.equal(q.$('[data-testid="machine-terminal-new"] [data-face]').dataset.face, 'agy');
+  assert.equal(q.$('[data-testid="machine-terminal-new"] [data-face]').dataset.face, 'machine-agy');
   click(q.$('[data-testid="machine-terminal-new"] [data-face]'));
   await flush();
-  assert.equal(q.calls.created[0].cli, 'agy');
+  assert.deepEqual([q.calls.created[0].cli, q.calls.created[0].machineAgent], ['agy', 'machine']);
 });
 
 test('Choose model and effort… opens the dialog on the face\'s CLI, whose start carries its launch and the workspace', async(t) => {
@@ -298,11 +310,11 @@ test('Choose model and effort… opens the dialog on the face\'s CLI, whose star
   click(p.$('[data-testid="machine-terminal-new"] [data-row="choose"]'));
   await flush();
   assert.equal(p.$('[data-stub="NewConversationModal"]').dataset.cli, 'claude');
-  assert.equal(p.$('[data-stub="NewConversationModal"]').dataset.clis, 'claude,agy:Not found on home', 'the machine\'s CLIs, as + New has them (N3)');
+  assert.equal(p.$('[data-stub="NewConversationModal"]').dataset.clis, 'claude,machine-claude,machine-agy:Not found on home', 'as + New has them (N3)');
   click(p.$('[data-stub="NewConversationModal"] [data-start]'));
   await flush();
   assert.deepEqual(p.calls.created, [{
-    cli: 'claude', model: 'opus', effort: 'high', mode: 'plan', machineWorkspace: 'home-server', start: true,
+    cli: 'claude', model: 'opus', effort: 'high', mode: 'plan', machineWorkspace: 'home-server', machineAgent: 'workbench', start: true,
   }]);
   assert.equal(p.$('[data-stub="NewConversationModal"]'), null, 'closed once made');
   click(p.$('[data-testid="machine-terminal-new"] [data-row="choose"]'));
@@ -311,17 +323,6 @@ test('Choose model and effort… opens the dialog on the face\'s CLI, whose star
   await flush();
   assert.equal(p.$('[data-stub="NewConversationModal"]'), null);
   assert.equal(p.calls.created.length, 1);
-});
-
-test('with no CLI found, Choose model and effort… opens nothing', async(t) => {
-  const m = machine();
-  const p = machinePage({ doc: page(m), machines: [m] });
-
-  t.after(p.unmount);
-  await flush();
-  click(p.$('[data-testid="machine-terminal-new"] [data-row="choose"]'));
-  await flush();
-  assert.equal(p.$('[data-stub="NewConversationModal"]'), null);
 });
 
 test('a start held for a restart says so beside + New until it is made; one refused says why', async(t) => {
@@ -616,7 +617,7 @@ test('Close on a terminal reads the workspace again first, so a program started 
   assert.deepEqual(p.calls.removed, [['home-server', 'a1']], 'nothing running now: closed at once');
 });
 
-test('a phone: chats are rows beside the terminals, with Stop while one runs; Open is its sheet; New says what it opens', async(t) => {
+test('a phone: chats are rows beside the terminals, with Stop while one runs; Open is its sheet; New is a conversation', async(t) => {
   const m = found();
   const p = machinePage({
     doc:           page(m, [terminal('a1', 'Terminal 1', { made: at(0) })]),
@@ -652,13 +653,6 @@ test('a phone: chats are rows beside the terminals, with Stop while one runs; Op
   await flush();
   assert.equal(p.calls.created.length, 1);
   assert.equal(p.$('[data-stub="UiModal"] [data-stub="MachineChat"]').dataset.chat, 'm-home-server-2', 'a new chat opens in its sheet');
-
-  const bare = machine();
-  const q = machinePage({ doc: page(bare), machines: [bare], narrow: true });
-
-  t.after(q.unmount);
-  await flush();
-  assert.equal(q.$('[data-testid="machine-terminal-new-phone"] [data-face]').textContent, 'New terminal');
 });
 
 // ── The choose dialog on a machine (N3) ───────────────────────────────────────────────────────────────────────────
@@ -701,18 +695,18 @@ function chooseDialog(props, { defaults = {} } = {}) {
 }
 
 test('the choose dialog offers only the machine\'s CLIs: one not found is shown, disabled, saying why (N3)', async(t) => {
-  const clis = machineNewChoices(found()).filter((r) => ['claude', 'agy'].includes(r.id));
-  const d = chooseDialog({ clis, initialCli: 'agy' }, { defaults: { cli: 'agy' } });
+  const clis = machineNewChoices(found()).filter((r) => r.cli);
+  const d = chooseDialog({ clis, initialCli: 'machine-agy' }, { defaults: { cli: 'agy' } });
 
   t.after(d.unmount);
   await flush();
   assert.deepEqual(d.$$('[role="radio"]').map((c) => [c.dataset.testid, c.dataset.disabled || '', c.dataset.selected || '']), [
-    ['newconv-cli-claude', '', '1'], ['newconv-cli-agy', '1', ''],
+    ['newconv-cli-claude', '', '1'], ['newconv-cli-machine-claude', '', ''], ['newconv-cli-machine-agy', '1', ''],
   ], 'started on a CLI that is there, whatever it was asked to start on');
-  assert.deepEqual(d.$$('[data-testid="newconv-cli-why"]').map((n) => n.textContent.trim()), ['Antigravity: Not found on home']);
-  click(d.$('[data-testid="newconv-cli-agy"]'));
+  assert.deepEqual(d.$$('[data-testid="newconv-cli-why"]').map((n) => n.textContent.trim()), ['home\'s Antigravity: Not found on home']);
+  click(d.$('[data-testid="newconv-cli-machine-agy"]'));
   await flush();
-  assert.equal(d.$('[data-testid="newconv-cli-agy"]').dataset.selected, undefined, 'not chosen');
+  assert.equal(d.$('[data-testid="newconv-cli-machine-agy"]').dataset.selected, undefined, 'not chosen');
   click(d.$('[data-testid="newconv-start"]'));
   assert.deepEqual(d.started, [{ cli: 'claude' }]);
   const settings = chooseDialog({ clis }, { defaults: { cli: 'agy' } });
@@ -723,7 +717,7 @@ test('the choose dialog offers only the machine\'s CLIs: one not found is shown,
 });
 
 test('with no CLI found, the dialog has nothing to start; given none, it offers every CLI, Settings\' first', async(t) => {
-  const none = chooseDialog({ clis: machineNewChoices(machine()).filter((r) => ['claude', 'agy'].includes(r.id)) });
+  const none = chooseDialog({ clis: machineNewChoices(machine()).filter((r) => r.machineAgent === 'machine') });
 
   t.after(none.unmount);
   await flush();

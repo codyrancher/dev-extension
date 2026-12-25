@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { machineActions, machineNewKeyUnread, machineStateLines, machineStatus } from '../machine-words.mjs';
 import { terminalRefusal } from '../terminal-socket.mjs';
 import {
-  CLI_PATH, MACHINES_CLIENT, MACHINES_TABS_PER_MASTER, machinesAppendKey, machinesFailure, machinesQuote, machinesSecretStore, machinesService, machinesTools,
+  CLI_PATH, MACHINES_CLIENT, MACHINES_TABS_PER_MASTER, machinesAppendKey, machinesFailure, machinesQuote, machinesSecretStore, machinesService, machinesSystem, machinesTools,
 } from '../seed/agent/machine-ssh.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -269,7 +269,7 @@ function rig(t, { accepts = ['publickey'], password = crypto.randomBytes(24).toS
         } else {
           const standin = machine.key.type === 'ssh-rsa' ? '' : 'host ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDstandin\n';
 
-          proc.end(0, `# host:22 SSH-2.0-OpenSSH_9.2p1\n${ standin }host ${ machine.key.type } ${ machine.key.key }\n`, '');
+          proc.end(0, `# host:22 SSH-2.0-${ machine.windows ? 'OpenSSH_for_Windows_9.5' : 'OpenSSH_9.2p1' }\n${ standin }host ${ machine.key.type } ${ machine.key.key }\n`, '');
         }
       });
 
@@ -349,6 +349,19 @@ function rig(t, { accepts = ['publickey'], password = crypto.randomBytes(24).toS
         proc.end(255, '', 'user@host: Permission denied (publickey).\n');
 
         return;
+      }
+      // A Windows machine has no /bin/sh: cmd.exe says so, and runs the PowerShell it is given as `windows` answers it.
+      if (machine.windows) {
+        const [exe] = args.at(-1).split(' ');
+        const script = exe === 'powershell.exe' ? Buffer.from(args.at(-1).split(' ').at(-1), 'base64').toString('utf16le') : '';
+
+        machine.asked = [...machine.asked || [], script || args.at(-1)];
+
+        if (args.at(-1) === 'exit 0') {
+          return proc.end(0);
+        }
+
+        return script ? proc.end(...machine.windows(script)) : proc.end(1, '', '\'exec\' is not recognized as an internal or external command\r\n');
       }
       const remote = realSpawn('/bin/sh', ['-c', args[args.length - 1]], {
         cwd: home, env: { HOME: home, SHELL: machine.shell || '/bin/sh', USER: 'user', PATH: '/usr/bin:/bin' }, stdio: ['ignore', 'pipe', 'pipe'],
@@ -547,7 +560,7 @@ test('a key machine connects once its line is in authorized_keys, and the check 
   m.authorize(id);
   const checked = await m.svc.check(m.where(id));
 
-  assert.deepEqual(checked, { status: 200, state: 'connected', detail: {}, tools: { tmux: 'tmux 3.3a', claude: '2.1.353 (Claude Code)', agy: false } });
+  assert.deepEqual(checked, { status: 200, state: 'connected', detail: {}, tools: { tmux: 'tmux 3.3a', claude: '2.1.353 (Claude Code)', agy: false }, os: 'linux' });
   const master = m.masterCalls().at(-1).args;
 
   for (const [name, value] of [['BatchMode', 'yes'], ['IdentitiesOnly', 'yes'], ['PasswordAuthentication', 'no'], ['KbdInteractiveAuthentication', 'no'], ['IdentityAgent', 'none']]) {
@@ -1709,4 +1722,62 @@ test('a machine whose check found no tmux has terminals that say a drop ends the
   // And it is still known after a restart, from the machine's folder.
   assert.equal(m.service().terminal({ machine: id, session: `wb-${ id }-t1`, folder: '~' }).status, 503);
   assert.equal(JSON.parse(fs.readFileSync(path.join(m.root, id, 'tools.json'), 'utf8')).tmux, false);
+});
+
+/* ── A Windows machine ──────────────────────────────────────────────────────────────────────── */
+
+const WINDOWS_SAID = '@wb-tools@\r\ntmux\r\nclaude 2.1.353 (Claude Code)\r\nagy \r\nos windows\r\nname Microsoft Windows 11 Pro\r\nbash C:\\Program Files\\Git\\bin\\bash.exe\r\npwsh yes\r\n@wb-end@\r\n';
+
+test('a Windows machine is known by its server, checked by PowerShell once /bin/sh is not there, and its folders and terminals are PowerShell\'s', async(t) => {
+  const m = rig(t);
+  const id = newId();
+
+  m.windows = (script) => (script.includes('@wb-tools@') ? [0, WINDOWS_SAID]
+    : script.includes('GetDrives') ? [0, '@wb-folder@/c/Users/dev/site\r\napp\r\n.git\r\n'] : [0, '@wb-folder@/c/Users/dev/site\r\n']);
+  assert.equal((await m.add(id)).os, 'windows');
+  m.authorize(id);
+  const checked = await m.svc.check(m.where(id));
+
+  assert.deepEqual(checked, { status: 200, state: 'connected', detail: {}, tools: { tmux: false, claude: '2.1.353 (Claude Code)', agy: false }, os: 'windows' });
+  assert.deepEqual(m.svc.system(id), { os: 'windows', name: 'Microsoft Windows 11 Pro', bash: 'C:\\Program Files\\Git\\bin\\bash.exe' });
+  const folder = await m.svc.folder({ ...m.where(id), folder: '~/site', list: true });
+
+  assert.deepEqual([folder.folder, folder.folders], ['/c/Users/dev/site', ['app', '.git']]);
+  const session = `wb-${ id }-t1`;
+  const open = m.svc.terminal({ machine: id, folder: '/c/Users/dev/site', session });
+
+  assert.match(open.argv.at(-1), /^pwsh\.exe -NoLogo -NoExit -EncodedCommand /);
+  assert.equal(open.tmux, false);
+  open.release();
+  assert.equal((await m.svc.terminalEnd({ ...m.where(id), session })).ended, true);
+  assert.equal(m.asked.at(-1), 'exit 0', 'no tmux session to end: it went with its connection');
+});
+
+test('a check of a machine with neither says it could not read the tools, and a Linux one says what it runs', async(t) => {
+  const m = rig(t);
+  const id = newId();
+
+  m.windows = () => [1, '', 'no'];
+  await m.add(id);
+  m.authorize(id);
+  assert.notEqual((await m.svc.check(m.where(id))).os, 'windows');
+  assert.deepEqual(m.svc.system(id).os, '');
+  assert.deepEqual(machinesSystem('os Darwin\nname macOS\n'), { os: 'macos', name: 'macOS' });
+  assert.deepEqual(machinesSystem('os Linux\nname Debian GNU/Linux 13 (trixie)\n'), { os: 'linux', name: 'Debian GNU/Linux 13 (trixie)' });
+  assert.equal(machinesSystem('os MINGW64_NT-10.0-22631\nname\n').os, 'windows');
+  assert.equal(machinesSystem('os FreeBSD\n').os, '');
+});
+
+test('a user name with a space or a domain is one ssh reads as it was typed', { skip: !fs.existsSync('/usr/bin/ssh') }, async(t) => {
+  const m = rig(t);
+
+  for (const user of ['Jo Doe', 'corp\\dev', 'dev@corp.example', 'dev']) {
+    const id = newId();
+
+    await m.add(id);
+    await m.svc.check({ ...m.where(id), user });
+    const read = execFileSync('/usr/bin/ssh', ['-G', '-F', path.join(m.root, id, 'config'), `wb-${ id }`], { encoding: 'utf8' });
+
+    assert.match(read, new RegExp(`^user ${ user.replace(/[\\.]/g, '\\$&') }$`, 'm'));
+  }
 });

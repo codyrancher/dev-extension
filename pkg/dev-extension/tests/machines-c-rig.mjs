@@ -146,11 +146,11 @@ export const askMixin = {
 /** A stand-in for ConversationTab: its title, its actions, and a button for each event it emits. */
 const ChatTab = {
   name:  'ConversationTab',
-  props: ['conversation', 'agent', 'cli', 'active', 'busy', 'actions', 'keepsOnClose'],
+  props: ['conversation', 'agent', 'cli', 'cliOn', 'active', 'busy', 'actions', 'keepsOnClose'],
   emits: ['rename', 'stop', 'close', 'popout', 'fork'],
   render() {
     return h('div', {
-      'data-stub': 'ConversationTab', 'data-agent': this.agent || '', 'data-cli': this.cli || '', 'data-actions': (this.actions || []).join(','), 'data-busy': this.busy ? '1' : null,
+      'data-stub': 'ConversationTab', 'data-agent': this.agent || '', 'data-cli': this.cli || '', 'data-cli-on': this.cliOn || '', 'data-actions': (this.actions || []).join(','), 'data-busy': this.busy ? '1' : null,
     }, [
       h('span', { 'data-title': '' }, this.conversation?.title || 'Conversation'),
       h('button', { 'data-rename': '', onClick: () => this.$emit('rename', 'Renamed') }),

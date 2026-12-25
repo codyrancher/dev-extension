@@ -18779,6 +18779,11 @@ async function newConversation({
     await endHeldConversation(made.id).catch(() => false);
     throw failure(503, `The agent pod made ${ made.id } for machine workspace ${ machine.workspace }: its agents-api is older than this Workbench, so ask again once it has been replaced.`);
   }
+  // One that would run the machine's own claude in the place of Workbench's.
+  if (machine?.agent && made.machineAgent !== machine.agent) {
+    await endHeldConversation(made.id).catch(() => false);
+    throw failure(503, `The agent pod made ${ made.id } without Workbench's agent on ${ machine.name }: its agents-api is older than this Workbench, so ask again once it has been replaced.`);
+  }
   if (made.error) {
     console.error(`[dev-api] conversation ${ made.id }: ${ made.error }`);
   }
@@ -19297,16 +19302,12 @@ async function conversationCreate(body, req) {
     }
     await privateOwn(person, own);
   }
-  let machine = null;
-
   if (onMachine) {
     // A workspace's pod never, with a proof or without: its member's agent would run on the person's machine (spec 5.4).
     machinesRight(req ? (await routeGuard.caller(req).catch(() => null))?.class : '', MACHINES_CHAT.op);
     if (!person?.owner) {
       throw failure(403, 'A machine workspace is a person\'s own, and this caller is nobody\'s.');
     }
-    // Read in the caller's own namespace, so another person's machine workspace is a 404.
-    machine = await machines.chatPlace(machinesWho(person), onMachine);
   }
   if (ask.workspace && req) {
     const instance = await installationNamed(ask.workspace);
@@ -19344,6 +19345,8 @@ async function conversationCreate(body, req) {
     }
   }
   const launch = await launchOfAsk(ask.cli, ask.launch);
+  // Read in the caller's own namespace, so another person's machine workspace is a 404.
+  const machine = onMachine ? await machines.chatPlace(machinesWho(person), onMachine, { cli: launch.cli, agent: ask.machineAgent }) : null;
   // A workspace the caller's running pod does not mount yet (plan 2.1 rev 1): made, kept waiting with its first
   // message, and started once the pod has restarted with its tree, never now.
   const waits = !!ask.workspace && await conversationWaits(person);
@@ -19411,6 +19414,7 @@ async function conversationCreate(body, req) {
     workspace: ask.workspace,
     ...(own ? { private: own } : {}),
     ...(onMachine ? { machineWorkspace: onMachine } : {}),
+    ...(machine?.agent ? { machineAgent: machine.agent } : {}),
     cli:       launch.cli,
     ...Object.fromEntries(['model', 'effort', 'mode'].filter((k) => launch[k]).map((k) => [k, launch[k]])),
     // What its start ran, else its flag as agents-api wrote it ('' for none): the page routes it by this until the

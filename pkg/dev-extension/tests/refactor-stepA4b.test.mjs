@@ -878,7 +878,7 @@ test('the routes are dev-api\'s own: dispatched with their bodies, documented, a
   }
   // Each write is a helper dev-api's own workspace service uses, and so goes where it goes.
   // Since multi-user P3.4 whether the caller's pod mounts the workspace yet is asked between the two (plan 2.1 rev 1).
-  assert.match(slice('conversationCreate'), /const launch = await launchOfAsk\(ask\.cli, ask\.launch\);\n(?:\s+\/\/.*\n)*\s+const waits = !!ask\.workspace && await conversationWaits\(person\);\n\s+const born = await newConversation\(\{\n\s+adapter: body\?\.adapter \|\| '', workspace: ask\.workspace, location: locationSlug\(ask\.from\), title: ask\.title, launch, own, machine,\n\s+\}\);\n\s+const \{ id, title \} = born;/);
+  assert.match(slice('conversationCreate'), /const launch = await launchOfAsk\(ask\.cli, ask\.launch\);\n(?:\s+\/\/.*\n)*\s+const machine = onMachine \? await machines\.chatPlace\(.*\) : null;\n(?:\s+\/\/.*\n)*\s+const waits = !!ask\.workspace && await conversationWaits\(person\);\n\s+const born = await newConversation\(\{\n\s+adapter: body\?\.adapter \|\| '', workspace: ask\.workspace, location: locationSlug\(ask\.from\), title: ask\.title, launch, own, machine,\n\s+\}\);\n\s+const \{ id, title \} = born;/);
   assert.match(slice('conversationCreate'), /await stageContext\(id, ask\.context\);[\s\S]*await queueFirstMessage\(id, ask\.prompt\)/);
   assert.match(slice('conversationEnd'), /await endHeldConversation\(id\)/);
   assert.match(slice('conversationQueue'), /await queueFirstMessage\(id, text\)/);
@@ -1254,7 +1254,7 @@ test('new routes, not a new version, and nothing the agent pod\'s template hashe
   assert.equal(AGENTS_API_VERSION, 3);
   assert.ok(service.includes("['/conversations/fork', async(input) => {"), 'agents-api writes /conversations/fork');
   assert.ok(service.includes("['/conversations/screen', async(url) => {"), 'agents-api reads /conversations/screen');
-  assert.match(read('../../scripts/gen-seed.mjs'), /'pane-fork\.mjs', 'pane-send\.mjs', 'ui-aggregator-api\/owner-name\.mjs', 'mcp-tools\.mjs', 'mcp-sync\.mjs'\];/);
+  assert.match(read('../../scripts/gen-seed.mjs'), /'pane-fork\.mjs', 'pane-send\.mjs', 'ui-aggregator-api\/owner-name\.mjs', 'mcp-tools\.mjs', 'mcp-sync\.mjs', 'machine-paths\.mjs'\];/);
   const generated = read('seed.generated.ts');
   const files = Function(`return ${ generated.slice(generated.indexOf('{'), generated.lastIndexOf('}') + 1) }`)();
 

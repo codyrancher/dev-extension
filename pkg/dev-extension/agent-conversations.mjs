@@ -440,7 +440,7 @@ export function activityBackground(a, podStartedMs = 0, now = Date.now()) {
  * the id, and inherits nothing - nor do facts from before its generation (factsOfGeneration).
  *
  * @param {Map<string, object>} held
- * @param {{ id: string, born: string, stamped?: boolean, title: string, cli: string, cost?: number|null, asking?: boolean, launch?: object|null }} dir
+ * @param {{ id: string, born: string, stamped?: boolean, title: string, cli: string, cost?: number|null, asking?: boolean, launch?: object|null, machineAgent?: string }} dir
  * @param {object|null} found The facts the listing has for it, if any.
  * @param {{ podStartedMs?: number, at: number, now: number }} when `at` is when the facts were
  *   read, which is the moment their ages are counted from.
@@ -525,6 +525,8 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
       transcript:   fact?.transcript || '',
       // What its pane was started with (launchOfFile): the chat's model pill draws it until the CLI says.
       ...(dir.launch ? { launch: dir.launch } : {}),
+      // Workbench's own agent working on a machine (machine-agent.mjs), not the machine's CLI.
+      ...(dir.machineAgent ? { machineAgent: dir.machineAgent } : {}),
       ...(dir.adapter ? { adapter: dir.adapter } : {}),
       ...(ask ? { ask } : {}),
     },

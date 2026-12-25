@@ -242,7 +242,9 @@ test('3. a CLI that takes its tools on ACP gets them on session/new and session/
     name: 'x', command: 'c', args: [], env: [{ name: 'K', value: 'v' }],
   }]);
   // What agents-api builds a structured chat's start from carries them, and the adapter sends them on.
-  assert.match(read('seed/agent/state-api.mjs'), /\n {4}mcpServers: {2}\(await seedModule\('mcp-sync\.mjs'\)\)\?\.acpServers\(effectiveCli, home\) \|\| \[\],\n {4}\.\.\.machine,\n {2}\};\n\}/);
+  assert.match(read('seed/agent/state-api.mjs'), /\n {4}mcpServers: {2}\(await seedModule\('mcp-sync\.mjs'\)\)\?\.acpServers\(effectiveCli, home\) \|\| \[\],\n {4}\.\.\.machine,\n {4}\.\.\.working && \{\n.*\n {4}\},\n {2}\};\n\}/);
+  // Workbench's own agent on a machine is the pod's, with the pod's tools: what it is given says nothing of them.
+  assert.doesNotMatch(/\.\.\.working && \{\n.*\n/.exec(read('seed/agent/state-api.mjs'))[0], /mcpServers/);
   // A machine chat's options come after, and give it none of the pod's tools (spec M10).
   assert.match(read('seed/agent/state-api.mjs'), /\n {4}machine: {4}true,\n(?: {4}\/\/.*\n)? {4}mcpServers: \[\],\n/);
   for (const sessionId of ['', 'held-1']) {
@@ -397,7 +399,11 @@ test('6. no MCP server, config or script is named outside the registry, its sync
   };
 
   walk(root);
-  assert.deepEqual(Object.keys(found).sort(), ['pkg/dev-extension/agent-mcp.ts', 'pkg/dev-extension/seed/agent/agy-acp-adapter.mjs', 'pkg/dev-extension/seed/agent/state-api.mjs']);
+  assert.deepEqual(Object.keys(found).sort(), ['pkg/dev-extension/agent-mcp.ts', 'pkg/dev-extension/seed/agent/agy-acp-adapter.mjs', 'pkg/dev-extension/seed/agent/machine-agent.mjs', 'pkg/dev-extension/seed/agent/machine-shell.mjs', 'pkg/dev-extension/seed/agent/state-api.mjs']);
+  // Which of them its shell runs in the pod, for an agent whose commands are a machine's: by the scripts' shape, and by
+  // claude's own file.
+  assert.deepEqual(found['pkg/dev-extension/seed/agent/machine-agent.mjs'].map((line) => /"\/bin\/sh \$\{ seed \}\/"\*-mcp\.sh\)/.test(line)), [true]);
+  assert.deepEqual(found['pkg/dev-extension/seed/agent/machine-shell.mjs'].map((line) => /JSON\.parse\(read\('\.claude\.json'\)\)\.mcpServers/.test(line)), [true]);
   // The page names each tool's script from the registry; agents-api hands on what the sync answers; the adapter passes
   // on what it was handed.
   assert.ok(found['pkg/dev-extension/agent-mcp.ts'].every((line) => /`\$\{ name \}-mcp\.sh`|\/seed\/<name>-mcp\.sh|"\$0" -mcp\.sh|\/seed\/\*-mcp\.sh/.test(line)), found['pkg/dev-extension/agent-mcp.ts'].join('\n'));

@@ -129,7 +129,7 @@ before(async() => {
   for (const name of fs.readdirSync(path.join(PKG, 'seed/agent')).filter((n) => /\.(mjs|py)$/.test(n) || n === 'machine-askpass.sh')) {
     fs.copyFileSync(path.join(PKG, 'seed/agent', name), path.join(seedDir(), name));
   }
-  for (const shared of ['chat-read.mjs', 'chat-frames.mjs', 'chat-socket.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'agent-reads.mjs', 'terminal-socket.mjs', 'dev-api/ws-frame.mjs', 'agy-state.mjs', 'seed/claude-defaults.mjs']) {
+  for (const shared of ['machine-paths.mjs', 'chat-read.mjs', 'chat-frames.mjs', 'chat-socket.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'agent-reads.mjs', 'terminal-socket.mjs', 'dev-api/ws-frame.mjs', 'agy-state.mjs', 'seed/claude-defaults.mjs']) {
     fs.copyFileSync(path.join(PKG, shared), path.join(seedDir(), path.basename(shared)));
   }
   fs.writeFileSync(path.join(seedDir(), 'sessions.sh'), fs.readFileSync(path.join(PKG, 'seed/agent/sessions.sh'), 'utf8')

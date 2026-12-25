@@ -75,6 +75,8 @@ export function machineWorkspaceChats(answer, name, names = null, made = []) {
       id:      String(c.id),
       title:   named?.title || '',
       cli:     c.cli || named?.cli || '',
+      // Workbench's own agent working there, or the machine's CLI.
+      ours:    c.machineAgent === 'workbench',
       agent:   ['working', 'input', 'idle', 'finished'].includes(c.state) ? c.state : '',
       alive:   Boolean(c.alive),
       resting: Boolean(c.resting),
@@ -124,10 +126,13 @@ export function machineTabs(terminals = [], chats = []) {
  *
  * Signed in, it is the chat's `cli` not signed in on the machine (C3: agents-api's `signedOut`, from the last turn
  * there), with a terminal on the machine as its button (`terminal`), where the fix is; a sign-in line says first.
+ *
+ * `ours`: Workbench's own agent, which runs here with the person's sign-in: it answers, and its work there waits.
  */
-export function machineChatNotice(machine, cli = 'claude') {
+export function machineChatNotice(machine, cli = 'claude', ours = false) {
   const name = machine?.name || 'the machine';
-  const waits = 'Anything you send waits until it signs in again.';
+  const what = ours ? 'Claude\'s work there' : 'Anything you send';
+  const waits = `${ what } waits until it signs in again.`;
 
   switch (machine?.state) {
   case 'new':
@@ -137,7 +142,7 @@ export function machineChatNotice(machine, cli = 'claude') {
   case 'connecting':
     return { text: `Connecting to ${ name }…`, tone: 'waiting', spinner: true };
   case 'unreachable':
-    return { text: `${ name } is not answering. Anything you send waits until it answers.`, tone: 'attention' };
+    return { text: `${ name } is not answering. ${ what } waits until it answers.`, tone: 'attention' };
   case 'key-refused':
     return {
       text: `${ name } refused the key. ${ waits }`, tone: 'error', button: 'Add the key line', action: 'key',
@@ -155,7 +160,7 @@ export function machineChatNotice(machine, cli = 'claude') {
       text: `${ name }'s host key changed. ${ waits }`, tone: 'error', ...keyChangedButton(machine),
     };
   default: {
-    const words = Array.isArray(machine?.signedOut) && machine.signedOut.includes(cli) ? machineSignedOutWords(machine, cli) : null;
+    const words = !ours && Array.isArray(machine?.signedOut) && machine.signedOut.includes(cli) ? machineSignedOutWords(machine, cli) : null;
 
     return words && { ...words, tone: 'attention', action: 'terminal' };
   }
@@ -199,7 +204,7 @@ export function machineTerminalBox({
   } = report || {};
 
   if (state === 'open' && !status) {
-    return tmux === false && !typed ? { text: `No tmux on ${ name }: this terminal ends if the connection drops.`, tone: 'muted' } : null;
+    return tmux === false && !typed ? { text: `${ machine?.os === 'windows' ? 'This' : `No tmux on ${ name }: this` } terminal ends if the connection drops.`, tone: 'muted' } : null;
   }
   if (Number(status?.code) === 409) {
     switch (machine?.state) {

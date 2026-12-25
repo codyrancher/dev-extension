@@ -1,3 +1,4 @@
+0.3.1066 2026-12-25 On a machine, New starts your own Workbench Claude, working there with your skills and tools and nothing to install. Windows PCs can be added too; that part is new and untried on a real one.
 0.3.1065 2026-12-25 Claude reads a message you send while it works at its next step. Tool calls say when they started. Chats keep their history through a restart or compaction, and queued messages too.
 0.3.1064 2026-12-24 A pull request's Overview says who filed the issue it closes, linked to their GitHub page.
 0.3.1063 2026-12-24 A machine no longer needs a workspace: create them on it and remove them from its card whenever you like. A new chat never shows the messages or price of an ended one.

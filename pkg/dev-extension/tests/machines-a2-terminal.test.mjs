@@ -150,7 +150,7 @@ before(async() => {
   for (const sub of [seed, bin, path.join(dir, 'agent', 'sessions'), path.join(dir, 'workspaces'), path.join(dir, 'proc')]) {
     fs.mkdirSync(sub, { recursive: true });
   }
-  for (const file of ['seed/agent/state-api.mjs', 'seed/agent/machine-ssh.mjs', 'seed/agent/machine-askpass.sh', 'seed/agent/pty-relay.py', 'terminal-socket.mjs', 'conversation-id.mjs', 'dev-api/ws-frame.mjs']) {
+  for (const file of ['seed/agent/state-api.mjs', 'seed/agent/machine-ssh.mjs', 'seed/agent/machine-windows.mjs', 'machine-paths.mjs', 'seed/agent/machine-askpass.sh', 'seed/agent/pty-relay.py', 'terminal-socket.mjs', 'conversation-id.mjs', 'dev-api/ws-frame.mjs']) {
     fs.copyFileSync(path.join(PKG, file), path.join(seed, path.basename(file)));
   }
   // `withtmux` has the machine's tmux on its PATH; `notmux` has a PATH with a shell and nothing else of note.

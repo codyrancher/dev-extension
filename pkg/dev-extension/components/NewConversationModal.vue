@@ -39,7 +39,8 @@ export default {
     /**
      * The CLIs to choose from, as CLI_CHOICES has them. One with `disabled` is shown, not chosen, and its `description`
      * says why: a machine workspace's are its check's (machineNewChoices), so one not found there is "Not found on
-     * <machine>" (machines spec N3). None given is every CLI, as anywhere the agent pod runs them.
+     * <machine>" (machines spec N3). None given is every CLI, as anywhere the agent pod runs them. One whose id is not
+     * its CLI's (the machine's own Claude, beside Workbench's) says which in `cli`.
      */
     clis: {
       type:    Array,
@@ -71,10 +72,10 @@ export default {
   computed: {
     /** '' in each select is Settings' default, so say which one. */
     unset() {
-      const d = this.defaults?.[this.cli] || {};
+      const d = this.defaults?.[this.runs] || {};
       const label = (key) => {
         const value = d[key];
-        const model = key === 'model' && (this.choices?.[this.cli]?.models || []).find((m) => m.value === value);
+        const model = key === 'model' && (this.choices?.[this.runs]?.models || []).find((m) => m.value === value);
 
         return `Default (${ (model && model.label) || value || `${ this.cliLabel }'s own` })`;
       };
@@ -82,8 +83,13 @@ export default {
       return { model: label('model'), effort: label('effort'), mode: label('mode') };
     },
 
+    /** The CLI the choice runs. */
+    runs() {
+      return this.cliChoices.find((c) => c.id === this.cli)?.cli || this.cli;
+    },
+
     cliLabel() {
-      return CLI_CHOICES.find((c) => c.id === this.cli)?.label || this.cli;
+      return CLI_CHOICES.find((c) => c.id === this.runs)?.label || this.runs;
     },
 
     cliChoices() {
@@ -162,8 +168,8 @@ export default {
         v-if="cli"
         :key="cli"
         v-model:value="launch"
-        :cli="cli"
-        :choices="choices ? choices[cli] : null"
+        :cli="runs"
+        :choices="choices ? choices[runs] : null"
         :unset="unset"
       />
       <UiText

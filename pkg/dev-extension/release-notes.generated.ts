@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1066",
+    "date": "2026-12-25",
+    "summary": "On a machine, New starts your own Workbench Claude, working there with your skills and tools and nothing to install. Windows PCs can be added too; that part is new and untried on a real one."
+  },
+  {
     "version": "0.3.1065",
     "date": "2026-12-25",
     "summary": "Claude reads a message you send while it works at its next step. Tool calls say when they started. Chats keep their history through a restart or compaction, and queued messages too."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1037",
     "date": "2026-12-21",
     "summary": "The menu button's spoken name no longer doubles a period when Live and a failing hook both need you."
-  },
-  {
-    "version": "0.3.1036",
-    "date": "2026-12-21",
-    "summary": "Tabs across Workbench now have flat square edges with a bottom line and no rounded or turned-up corners."
   }
 ];
 

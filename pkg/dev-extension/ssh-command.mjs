@@ -9,7 +9,7 @@
 const TAKES_VALUE = new Set('BbcDEeFIiJLlmOoPpQRSWw');
 /** As dev-api checks them (dev-api/machines.mjs, MACHINES_HOST and MACHINES_USER). */
 const HOST = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})$/;
-const USER = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/;
+const USER = /^[A-Za-z_](?:[A-Za-z0-9_. @\\-]{0,62}[A-Za-z0-9_.-])?$/;
 
 export const SSH_COMMAND_EXAMPLE = 'ssh dev@home-server';
 
@@ -106,7 +106,10 @@ export function sshCommand(text) {
 
 /** The plain command for a machine already added: `ssh dev@home-server`, with `-p` only for a port that is not 22. */
 export function sshCommandFor({ host, user, port }) {
-  return `ssh ${ (Number(port) || 22) === 22 ? '' : `-p ${ Number(port) } ` }${ user }@${ host }`;
+  const to = `${ user }@${ host }`;
+
+  // In double quotes where a shell would read a space or a backslash as its own: cmd and PowerShell take no others alike.
+  return `ssh ${ (Number(port) || 22) === 22 ? '' : `-p ${ Number(port) } ` }${ /[ \\]/.test(to) ? `"${ to }"` : to }`;
 }
 
 /**
@@ -115,6 +118,14 @@ export function sshCommandFor({ host, user, port }) {
  */
 export function sshAddKeyCommand(command, publicKey) {
   return `${ command } "umask 077; mkdir -p ~/.ssh; printf '\\n%s\\n' '${ publicKey }' >> ~/.ssh/authorized_keys"`;
+}
+
+/**
+ * The same for a Windows machine, run on it in PowerShell as an administrator: sshd reads an administrator's keys from
+ * one file, and only while nobody but Administrators and SYSTEM, named here by their SIDs, may write it.
+ */
+export function windowsAddKeyCommand(publicKey) {
+  return `$f = "$env:ProgramData\\ssh\\administrators_authorized_keys"; Add-Content $f "\`n${ publicKey }"; icacls $f /inheritance:r /grant "*S-1-5-32-544:F" "*S-1-5-18:F"`;
 }
 
 /** Whether a refusal's `methods` (`publickey,password`) has one a password answers. Nothing said is taken as yes: asking is how to find out. */

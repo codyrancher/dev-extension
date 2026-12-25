@@ -100,34 +100,46 @@ export const MACHINE_TERMINAL_CHOICE = {
 };
 
 /**
- * A machine workspace's + New (screens-s1.md, section 9, P1b): the CLIs, Choose model and effort…, a divider, then
- * Terminal. A CLI runs on the machine, so one its check did not find stays in its place, disabled, saying why (N3);
- * `tools` is the machine's check, a version for each found, false for each not, null before any check.
+ * A machine workspace's + New: Workbench's own Claude working on the machine, which needs nothing there; the CLIs the
+ * machine itself has, each signed in there; Choose model and effort…, a divider, then Terminal (screens-s1.md, section
+ * 9). One its check did not find there stays in its place, disabled, saying why (N3); `tools` is that check, a version
+ * for each found, false for each not, null before any check. A Windows machine's own are not run by Workbench yet.
+ *
+ * A row's `cli` and `machineAgent` are what POST /conversations is asked for.
  */
 export function machineNewChoices(machine) {
   const name = machine?.name || 'the machine';
   const tools = machine?.tools || {};
-  const why = (id) => (tools[id] === false ? `Not found on ${ name }` : `Not checked on ${ name } yet`);
-  const found = CLI_CHOICES.filter((choice) => tools[choice.id]);
+  const [claude] = CLI_CHOICES;
+  const theirs = machine?.os === 'windows' ? [] : CLI_CHOICES.map((choice) => ({
+    ...choice,
+    id:           `machine-${ choice.id }`,
+    label:        `${ name }'s ${ choice.label }`,
+    what:         `The one installed on ${ name }, with its own sign-in and settings.`,
+    cli:          choice.id,
+    machineAgent: 'machine',
+    ...(tools[choice.id] ? { description: 'With its own sign-in' } : { disabled: true, description: tools[choice.id] === false ? `Not found on ${ name }` : `Not checked on ${ name } yet` }),
+  }));
 
   return [
-    ...NEW_CONVERSATION_CHOICES.map((choice) => {
-      if (choice.id === 'choose') {
-        return found.length ? choice : { ...choice, disabled: true };
-      }
-
-      return tools[choice.id] ? choice : { ...choice, disabled: true, description: why(choice.id) };
-    }),
+    {
+      ...claude,
+      what:         `Your Workbench Claude, with your skills and agents, working on ${ name }.`,
+      cli:          claude.id,
+      machineAgent: 'workbench',
+      // What tells the two Claudes apart, where there are two.
+      ...(theirs.length ? { description: 'With your skills and tools' } : {}),
+    },
+    ...theirs,
+    NEW_CONVERSATION_CHOICES.find((choice) => choice.id === 'choose'),
     { id: 'divider', divider: true },
     MACHINE_TERMINAL_CHOICE,
   ];
 }
 
-/** + New's face on a machine: Settings' CLI (`cli`, '' for claude) when the check found it there, else Terminal. */
+/** + New's face on a machine: Workbench's Claude, or the machine's Antigravity for whom Settings starts that (`cli`). */
 export function machineNewFace(machine, cli = '') {
-  const wanted = cli || 'claude';
-
-  return machine?.tools?.[wanted] ? wanted : MACHINE_TERMINAL_CHOICE.id;
+  return cli === 'agy' && machine?.os !== 'windows' && machine?.tools?.agy ? 'machine-agy' : 'claude';
 }
 
 /** A CLI's mark by id, for the places that have the id and not the choice. */

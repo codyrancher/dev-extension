@@ -9,6 +9,7 @@ import {
 } from './sfc-mount-rig.mjs';
 import * as words from '../machine-words.mjs';
 import * as ssh from '../ssh-command.mjs';
+import { machinePathKept } from '../machine-paths.mjs';
 import { footerStatus, machineRow } from '../footer-status.mjs';
 import { CREATE_WORKSPACE_PROMPT, makePrompt } from '../make-prompts.mjs';
 import * as workspaceFilter from '../workspace-filter.mjs';
@@ -151,6 +152,11 @@ test('where it is, its sign-in, its key and tools, and its folders with ~ for th
   assert.equal(words.machineFolderShown('/root/app', machine({ user: 'root' })), '~/app');
   assert.equal(words.machineFolderShown('/home/devops/app', machine()), '/home/devops/app', 'another user\'s home is shown whole');
   assert.equal(words.machineFolderShown('/srv/app', machine()), '/srv/app');
+  for (const [folder, user, shown] of [
+    ['/c/Users/dev/site', 'dev', '~\\site'], ['/c/Users/dev', 'corp\\Dev', '~'], ['/c/users/DEV/site', 'dev@corp.example', '~\\site'], ['/c/Users/devops', 'dev', 'C:\\Users\\devops'], ['/d', 'dev', 'D:\\'], ['/', 'dev', '\\'],
+  ]) {
+    assert.equal(words.machineFolderShown(folder, machine({ os: 'windows', user })), shown, folder);
+  }
 });
 
 test('the card\'s one split button in each state: its face, whether only the face waits, and its caret (section 3)', () => {
@@ -208,6 +214,12 @@ test('the confirmations say what goes and what stays (section 6, M9, W6)', () =>
   assert.deepEqual([useKey.title, useKey.confirmLabel, useKey.danger, useKey.whole], ['Sign in to home with a key?', 'Use a key', undefined, ['dev', 'home']]);
   assert.equal(useKey.message, 'Workbench adds one line to ~/.ssh/authorized_keys for dev on home, then tries the key. If home takes it, it signs in with the key from now on and no longer needs the password.');
   assert.deepEqual(words.machineUseKeyResult(machine(), true), { tone: 'done', text: 'home now signs in with a key.' });
+  const pc = machine({ os: 'windows', signIn: 'password' });
+
+  assert.match(words.machineUseKeyQuestion(pc).message, /^Workbench adds one line to authorized_keys for dev on home,/);
+  assert.match(words.machineRemoveQuestion(pc).note, /ends in workbench-k3x9q2m7ab from it on home yourself\.$/);
+  assert.match(words.machineKeyPlace(pc), /administrators_authorized_keys, or to \.ssh\\authorized_keys in their home if they are not an administrator there$/);
+  assert.deepEqual(words.machineToolRows(pc.tools, { os: 'windows' }), []);
   assert.deepEqual(words.machineUseKeyResult(machine(), false), {
     tone: 'attention', text: 'home does not take keys, so it still signs in with the password. The line Workbench added ends in workbench-k3x9q2m7ab. You can remove it.',
   });
@@ -471,8 +483,8 @@ test('the card in each state that has a fix: its state line, the fix\'s content,
 
   assert.deepEqual([...served.host.querySelectorAll('[data-testid="machine-state-line"] [data-stub="UiText"]')].map(said),
     ['home refused the key.', 'What is open keeps working.'], 'each line its own, while masters still serve the open tabs');
-  assert.match(refused.text(), /Add this line to ~\/\.ssh\/authorized_keys for dev on home ?:/);
-  assert.deepEqual([...refused.host.querySelectorAll('[data-stub="UiText"][nowrap]')].map((el) => [said(el), el.getAttribute('size')]), [['dev', 'sm'], ['home', 'sm']], 'names do not break at a hyphen');
+  assert.match(refused.text(), /On home ?, for dev ?, add this line to ~\/\.ssh\/authorized_keys:/);
+  assert.deepEqual([...refused.host.querySelectorAll('[data-stub="UiText"][nowrap]')].map((el) => [said(el), el.getAttribute('size')]), [['home', 'sm'], ['dev', 'sm']], 'names do not break at a hyphen');
   assert.equal(said(refused.q('[data-testid="machine-key-line"]')), KEY);
   assert.deepEqual(['copy', 'copy-label'].map((a) => refused.q('[data-testid="machine-key-line"]').getAttribute(a)), [KEY, 'Copy the line'], 'the line itself is what Copy copies');
   assert.equal(refused.face().dataset.face, 'check');
@@ -628,7 +640,7 @@ test('the sheet: what a machine is and is for, the card\'s parts, and a primary 
   t.after(() => c.unmount());
   await flush();
   assert.equal(c.q('[data-stub="UiModal"]').dataset.title, 'home');
-  assert.match(c.text(), /^A machine Workbench signs in to over SSH\. Its workspaces' terminals and chats run on it\./);
+  assert.match(c.text(), /^A machine Workbench signs in to over SSH\. Its workspaces' terminals and chats work on it\./);
   const keys = c.q('[data-testid="machine-changed-keys"]');
 
   assert.deepEqual([...keys.querySelectorAll('[data-stub="UiCode"]')].map((el) => [said(el), el.hasAttribute('wrap'), el.hasAttribute('balance')]), [[FP, true, true], [FP2, true, true]], 'whole, in even lines, to compare by character');
@@ -818,7 +830,7 @@ test('one line says how to connect: the name follows it until one is typed, and 
   t.after(() => s.unmount());
   await flush();
   assert.deepEqual(s.title(), ['Add a machine', '']);
-  assert.match(s.text(), /^A computer you reach over SSH, such as a server or a VM\. Each of its folders can be a workspace, with terminals and chats that run on it\./);
+  assert.match(s.text(), /^A computer you reach over SSH, such as a server, a VM or a Windows PC\. Each of its folders can be a workspace, with terminals and chats that work on it\./);
   assert.deepEqual([...s.host.querySelectorAll('[data-stub="UiInput"]')].map((el) => [el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.value]),
     [['SSH command', 'ssh dev@home-server', ''], ['Name', 'home-server', '']]);
   assert.deepEqual([s.label(), s.rows()], ['Connect', []]);
@@ -917,6 +929,21 @@ test('a machine that takes only keys gives one command to run, with the person\'
   assert.equal(s.result(), 'home refused the key. Run the command above, then connect again.');
   await s.press();
   assert.deepEqual([s.connected.length, calls.passwords], [1, []]);
+});
+
+test('a Windows PC is known by its SSH server: where its fingerprint is, and one PowerShell command that adds the key', async(t) => {
+  const { Sheet } = adder({ scan: [{ type: 'ssh-ed25519', fingerprint: FP, os: 'windows' }], checks: [refusal('publickey')] });
+  const s = sheet(Sheet);
+
+  t.after(() => s.unmount());
+  await flush();
+  await s.type('SSH command', 'dev@home.example.com');
+  await s.press();
+  assert.ok(s.text().includes('ssh-keygen -lf C:\\ProgramData\\ssh\\ssh_host_ed25519_key.pub'), s.text());
+  await s.press();
+  assert.match(s.text(), /Run this on home ?in PowerShell as an administrator, then connect\. It adds Workbench's key\./);
+  assert.equal(s.q('[data-testid="add-machine-key-command"]').getAttribute('copy'), ssh.windowsAddKeyCommand(KEY));
+  assert.match(s.text(), /If dev is not an administrator there, add only the key line, to \.ssh\\authorized_keys in their home\./);
 });
 
 test('password and key are changed for each other, and dev-api is told when it goes back to the key', async(t) => {
@@ -1068,6 +1095,7 @@ function opener({ tree = { '~/': ['/home/dev', ['app', 'Home Server', '.config']
     UiInput:              Input,
     ...words,
     ...ssh,
+    machinePathKept,
     addMachineWorkspace:  async(id, asked) => {
       calls.added.push([id, asked]);
       const next = add.shift();
@@ -1122,6 +1150,39 @@ function folderSheet(Sheet, props = {}) {
   };
 }
 
+test('on Windows the folders are Windows\' own: backslashes, either typed, up to the drives, and one named for the folder', async(t) => {
+  const { Sheet, calls } = opener({
+    tree: {
+      '~\\': ['/c/Users/dev', ['Home Server']], '~\\Home Server\\': ['/c/Users/dev/Home Server', []], 'C:\\Users\\': ['/c/Users', ['dev']], 'C:\\': ['/c', ['Users']], '\\': ['/', ['c', 'd']], 'D:\\': ['/d', ['work']], 'D:/work/': ['/d/work', []],
+    },
+  });
+  const pc = machine({ os: 'windows', tools: { tmux: false, claude: false, agy: false } });
+  const s = folderSheet(Sheet, { machine: pc, machines: [pc] });
+  const up = async() => {
+    click(s.q('[data-testid="open-folder-up"]'));
+    await flush(10);
+
+    return s.input().value;
+  };
+
+  t.after(() => s.unmount());
+  await flush(10);
+  assert.deepEqual([s.input().value, s.input().getAttribute('placeholder'), s.names()], ['~\\', '~\\', ['Home Server']]);
+  assert.equal(said(s.q('[data-testid="open-folder-no-tmux"]')), 'A terminal ends if the connection drops.', 'no word of a tmux Windows has none of');
+  click(s.rows()[0]);
+  await flush(10);
+  assert.equal(s.input().value, '~\\Home Server\\');
+  assert.deepEqual([await up(), await up(), await up(), await up()], ['~\\', 'C:\\Users\\', 'C:\\', '\\']);
+  assert.deepEqual([s.names(), s.q('[data-testid="open-folder-up"]')], [['C:', 'D:'], null], 'the drives, with nothing above them');
+  click(s.rows()[1]);
+  await flush(10);
+  assert.deepEqual([s.input().value, s.names()], ['D:\\', ['work']]);
+  await s.type('D:/work/');
+  key(s.input(), 'Enter');
+  await flush(10);
+  assert.deepEqual(calls.added, [['k3x9q2m7ab', { name: 'work', folder: 'D:/work' }]]);
+});
+
 test('Create workspace on a machine starts in the home, goes in and up by press, and makes one named for the folder', async(t) => {
   const { Sheet, calls } = opener({
     tree: {
@@ -1133,7 +1194,7 @@ test('Create workspace on a machine starts in the home, goes in and up by press,
   t.after(() => s.unmount());
   await flush(10);
   assert.deepEqual([s.q('[data-stub="UiModal"]').dataset.title, s.q('[data-stub="UiModal"]').dataset.subtitle], ['Create a workspace on home', 'dev@home.invalid']);
-  assert.match(s.text(), /^Pick its folder\. Its terminals and chats run there\./);
+  assert.match(s.text(), /^Pick its folder\. Its terminals and chats work there\./);
   assert.deepEqual([calls.read, s.input().value, s.names()], [['~/'], '~/', ['app', 'Home Server']], 'hidden ones are left out');
   assert.equal(s.q('[data-testid="open-folder-no-tmux"]'), null);
   click(s.rows()[1]);

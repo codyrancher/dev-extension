@@ -6,6 +6,7 @@
 // 2. Its fingerprint: Continue pins it, and nothing signs in before (M3). The key is then tried, as ssh does first, and
 //    the refusal names what the machine does take.
 // 3. The password, when it takes one; else one command that adds Workbench's key. Either can be changed for the other.
+//    A Windows machine, which its SSH server says it is, is given PowerShell's.
 //
 // 4. Connected, and that is all a machine needs: a workspace on it is offered, never made or asked for (the person,
 //    2026-12-24: workspaces come and go while the machine stays).
@@ -17,10 +18,10 @@ import {
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
 import {
-  machineKeyKind, machinePrompt, machineUnreachableSentence, machineWhere,
+  machineHostKeyFile, machineKeyKind, machinePrompt, machineUnreachableSentence, machineWhere,
 } from '../../machine-words.mjs';
 import {
-  machineNameFrom, sshAddKeyCommand, sshCommand, sshCommandFor, sshTakesPassword, SSH_COMMAND_EXAMPLE,
+  machineNameFrom, sshAddKeyCommand, sshCommand, sshCommandFor, sshTakesPassword, SSH_COMMAND_EXAMPLE, windowsAddKeyCommand,
 } from '../../ssh-command.mjs';
 import {
   addMachine, checkMachine, pinMachine, removeMachine, scanMachine, setMachinePassword,
@@ -110,9 +111,17 @@ export default {
       return machineKeyKind(this.offered?.type);
     },
 
+    windows() {
+      return (this.offered?.os || this.made?.os) === 'windows';
+    },
+
+    hostKeyFile() {
+      return machineHostKeyFile(this.kind.file, this.windows ? 'windows' : '');
+    },
+
     /** What adds the key, run where the person signs in to it from already: with their own command, options and all. */
     addKey() {
-      return sshAddKeyCommand(this.asked.command || sshCommandFor(this.made), this.made.publicKey || '');
+      return this.windows ? windowsAddKeyCommand(this.made.publicKey || '') : sshAddKeyCommand(this.asked.command || sshCommandFor(this.made), this.made.publicKey || '');
     },
 
     face() {
@@ -419,7 +428,7 @@ export default {
     async copyKey() {
       try {
         await navigator.clipboard.writeText(String(this.made.publicKey || ''));
-        this.result = { tone: 'done', text: 'Copied. Add it to ~/.ssh/authorized_keys there.' };
+        this.result = { tone: 'done', text: `Copied. Add it to ${ this.windows ? '' : '~/.ssh/' }authorized_keys there.` };
       } catch (e) {
         this.result = { tone: 'error', text: e?.message || String(e) };
       }
@@ -443,10 +452,10 @@ export default {
       <template v-if="step === 'where'">
         <Stack gap="1">
           <UiText as="p">
-            A computer you reach over SSH, such as a server or a VM.
+            A computer you reach over SSH, such as a server, a VM or a Windows PC.
           </UiText>
           <UiText as="p">
-            Each of its folders can be a workspace, with terminals and chats that run on it.
+            Each of its folders can be a workspace, with terminals and chats that work on it.
           </UiText>
         </Stack>
         <Stack
@@ -505,7 +514,7 @@ export default {
             size="sm"
             tone="muted"
           >
-            To check it, run <UiCode>ssh-keygen -lf /etc/ssh/ssh_host_{{ kind.file }}_key.pub</UiCode> on <UiText
+            To check it, run <UiCode>ssh-keygen -lf {{ hostKeyFile }}</UiCode> on <UiText
               size="sm"
               tone="muted"
               nowrap
@@ -543,7 +552,10 @@ export default {
           />
         </UiField>
         <template v-else>
-          <UiText>
+          <UiText v-if="windows">
+            Run this on <UiText nowrap>{{ made.name }}</UiText> in PowerShell as an administrator, then connect. It adds Workbench's key.
+          </UiText>
+          <UiText v-else>
             Run this where you already sign in to <UiText nowrap>{{ made.name }}</UiText>, then connect. It adds Workbench's key.
           </UiText>
           <UiCode
@@ -555,6 +567,13 @@ export default {
           >
             {{ addKey }}
           </UiCode>
+          <UiText
+            v-if="windows"
+            size="sm"
+            tone="muted"
+          >
+            If {{ made.user }} is not an administrator there, add only the key line, to .ssh\authorized_keys in their home.
+          </UiText>
         </template>
       </Stack>
 

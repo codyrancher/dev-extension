@@ -1014,10 +1014,10 @@ export function useConversation(source: () => ConversationSource) {
    */
   const shellAt = computed(() => argv.value.indexOf('/seed/shell.sh'));
   const paneId = computed(() => (shellAt.value >= 0 ? argv.value[shellAt.value + 1] : from.value.session));
-  /** Whether it runs on one of the person's machines, whose page says some of what the red line would (C3). */
-  const onMachine = computed(() => !!conversationMachine(paneId.value));
   /** dev-api's conversations document, as last heard (onConversations, below): each pane's cost and CLI. */
   const heardList = ref<any>(conversationsHeard.answer || null);
+  /** Whether a machine's own CLI holds it, whose page says some of what the red line would (C3): not Workbench's agent there. */
+  const onMachine = computed(() => !!conversationMachine(paneId.value) && (heardList.value?.conversations || []).find((c: any) => c?.id === paneId.value)?.machineAgent !== 'workbench');
   /*
    * The pane's CLI. First what the pane itself runs, from its own record as dev-api's document carries it
    * (agents-api reads it off the pane); then what its command names (shell.sh's fourth argument); then what

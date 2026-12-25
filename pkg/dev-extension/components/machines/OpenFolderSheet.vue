@@ -10,6 +10,7 @@ import {
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
 import { machineFolderShown, machineWhere } from '../../machine-words.mjs';
+import { machinePathKept } from '../../machine-paths.mjs';
 import { folderWorkspaceName } from '../../ssh-command.mjs';
 import { addMachineWorkspace, machineWorkspacePath, readMachineFolders } from '../../machines-api';
 
@@ -49,8 +50,8 @@ export default {
     seq += 1;
 
     return {
-      /** What is typed: a folder and, after its last `/`, the start of a name in it. */
-      path:   '~/',
+      /** What is typed: a folder and, after its last slash, the start of a name in it. */
+      path:   this.machine.os === 'windows' ? '~\\' : '~/',
       /** The folder the list is of: as asked (`~/`), as the machine resolved it, and the folders in it. */
       listed: { asked: '', folder: '', folders: [] },
       busy:   '',
@@ -60,13 +61,23 @@ export default {
   },
 
   computed: {
-    /** The part of the path that is a whole folder, up to its last `/`; `~` is the home before its slash is typed. */
+    /** What goes between folders: Windows' own, though either is read. */
+    slash() {
+      return this.machine.os === 'windows' ? '\\' : '/';
+    },
+
+    /** Where the last folder in the path ends: after its last slash. */
+    dirEnd() {
+      return Math.max(this.path.lastIndexOf('/'), this.path.lastIndexOf(this.slash)) + 1;
+    },
+
+    /** The part of the path that is a whole folder; `~` is the home before its slash is typed. */
     dir() {
-      return this.path === '~' ? '~/' : this.path.slice(0, this.path.lastIndexOf('/') + 1);
+      return this.path === '~' ? `~${ this.slash }` : this.path.slice(0, this.dirEnd);
     },
 
     leaf() {
-      return this.path === '~' ? '' : this.path.slice(this.path.lastIndexOf('/') + 1);
+      return this.path === '~' ? '' : this.path.slice(this.dirEnd);
     },
 
     /** The rows: the listed folder's own while the typed one is read, narrowed by the name begun; hidden ones when asked. */
@@ -91,7 +102,9 @@ export default {
     },
 
     noTmux() {
-      return this.machine.tools?.tmux === false;
+      const { name, os, tools } = this.machine;
+
+      return tools?.tmux === false ? `${ os === 'windows' ? 'A' : `${ name } has no tmux, so a` } terminal ends if the connection drops.` : '';
     },
 
     /** The workspace the folder typed is already, or undefined: it is opened, not made again. */
@@ -133,7 +146,17 @@ export default {
   methods: {
     /** A folder as the field has it: `~` for the home, and a slash after it. */
     shown(folder) {
-      return `${ machineFolderShown(folder, this.machine).replace(/\/$/, '') }/`;
+      return `${ machineFolderShown(folder, this.machine).replace(/[\\/]$/, '') }${ this.slash }`;
+    },
+
+    /** Above every folder of a Windows machine are its drives, each kept as a letter (machine-paths.mjs). */
+    drives() {
+      return this.machine.os === 'windows' && this.listed.folder === '/';
+    },
+
+    /** Into the folder of a row. */
+    intoRow(row) {
+      this.into(this.drives() ? `${ row.toUpperCase() }:\\` : `${ this.listed.asked }${ row }${ this.slash }`);
     },
 
     /** The folders in `dir`. An answer to a path typed past since is not shown. */
@@ -171,7 +194,7 @@ export default {
     },
 
     async open() {
-      const asked = this.path.length > 1 ? this.path.replace(/\/+$/, '') || '/' : this.path;
+      const asked = this.path.length > 1 ? this.path.replace(this.slash === '/' ? /\/+$/ : /[\\/]+$/, '') || '/' : this.path;
 
       if (this.busy === 'open' || !asked) {
         return;
@@ -187,7 +210,7 @@ export default {
 
       try {
         for (;;) {
-          const name = folderWorkspaceName(asked, this.machine.name, taken);
+          const name = folderWorkspaceName(this.slash === '/' ? asked : machinePathKept(asked), this.machine.name, taken);
 
           try {
             const made = await addMachineWorkspace(this.machine.id, { name, folder: asked });
@@ -227,14 +250,14 @@ export default {
   >
     <Stack gap="5">
       <UiText as="p">
-        Pick its folder. Its terminals and chats run there.
+        Pick its folder. Its terminals and chats work there.
       </UiText>
       <Stack gap="2">
         <UiField label="Folder">
           <UiInput
             ref="path"
             v-model="path"
-            placeholder="~/"
+            :placeholder="`~${ slash }`"
             aria-label="Folder"
             autocomplete="off"
             :disabled="busy === 'open'"
@@ -274,7 +297,7 @@ export default {
               as="button"
               compact
               data-testid="open-folder-row"
-              @click="into(`${ listed.asked }${ row }/`)"
+              @click="intoRow(row)"
             >
               <template #glyph>
                 <UiIcon
@@ -284,7 +307,7 @@ export default {
                 />
               </template>
               <template #name>
-                {{ row }}
+                {{ drives() ? `${ row.toUpperCase() }:` : row }}
               </template>
             </UiNavItem>
             <UiText
@@ -303,7 +326,7 @@ export default {
         tone="muted"
         data-testid="open-folder-no-tmux"
       >
-        {{ machine.name }} has no tmux, so a terminal ends if the connection drops.
+        {{ noTmux }}
       </UiText>
       <UiResultLine
         :id="ids.result"

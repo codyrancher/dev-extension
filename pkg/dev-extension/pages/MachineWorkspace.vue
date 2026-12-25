@@ -30,7 +30,7 @@ import { watch, nudge } from '../events';
 import { readPrefs, onPrefs, patchPrefs } from '../prefs';
 import { focusConversation } from '../chat-focus';
 import { updateWords } from '../chat-state.mjs';
-import { CLI_CHOICES, machineNewChoices, machineNewFace } from '../agent-clis.mjs';
+import { machineNewChoices, machineNewFace } from '../agent-clis.mjs';
 import {
   createConversation, machineConversationNames, onConversations, renameConversation, restConversation, whileHeld,
 } from '../conversations';
@@ -106,7 +106,7 @@ export default {
       sheet:     false,
       adding:    false,
       /** Another folder of the machine is being opened, from its sheet. */
-      opening:   false,
+      creating:  false,
       more:      false,
       // A phone's open tab, in its sheet (UiModal); the strip's tabs are rows there.
       phoneTab:  '',
@@ -179,7 +179,7 @@ export default {
 
     /** The dialog's CLIs: + New's own rows for them, so one not found on the machine is disabled there too (N3). */
     newClis() {
-      return this.newChoices.filter((r) => CLI_CHOICES.some((c) => c.id === r.id));
+      return this.newChoices.filter((r) => r.cli);
     },
 
     folder() {
@@ -482,12 +482,13 @@ export default {
     },
 
     /**
-     * A chat on the machine: made by dev-api with the workspace's name, so agents-api starts its CLI on the machine in
-     * the workspace's folder, and shown. Never the pod's coding-agent setup (N2): the CLI and its sign-in are the
-     * machine's. `launch` is the dialog's model, effort and mode.
+     * A chat on the machine, with one of + New's rows (`id`): made by dev-api with the workspace's name, so agents-api
+     * starts it in the workspace's folder there, and shown. `launch` is the dialog's model, effort and mode.
      */
-    async newChat(cli, launch = {}) {
-      if (this.opening || !this.workspace) {
+    async newChat(id, launch = {}) {
+      const { cli, machineAgent } = this.newChoices.find((r) => r.id === id) || {};
+
+      if (this.opening || !this.workspace || !cli) {
         return;
       }
       this.opening = true;
@@ -495,7 +496,7 @@ export default {
       try {
         // One that meets the hold on restarts waits for it, saying when beside + New (UP-4).
         const made = await whileHeld(() => createConversation({
-          ...launch, machineWorkspace: this.workspace.name, cli, start: true,
+          ...launch, machineWorkspace: this.workspace.name, machineAgent, cli, start: true,
         }), (held) => {
           this.held = held ? updateWords('start', held) : '';
         });
@@ -515,7 +516,7 @@ export default {
           const before = (this.heard?.conversations || []).find((row) => row?.id === made.id);
 
           this.made = [...this.made, {
-            id: made.id, title: made.title || '', cli: made.cli || cli, agent: '', alive: true, resting: false, born: Date.now(),
+            id: made.id, title: made.title || '', cli: made.cli || cli, ours: machineAgent === 'workbench', agent: '', alive: true, resting: false, born: Date.now(),
             over: before ? machineChatGeneration(before) : '',
           }];
         }
@@ -822,7 +823,7 @@ export default {
           this.adding = true;
         } else if (id === 'open-folder') {
           this.sheet = false;
-          this.opening = true;
+          this.creating = true;
         } else if (id === 'remove') {
           this.sheet = false;
           if (await asker?.removeMachine(machine)) {
@@ -1038,7 +1039,7 @@ export default {
         <UiSplitButton
           variant="secondary"
           block
-          :label="newFace === 'terminal' ? 'New terminal' : 'New conversation'"
+          label="New conversation"
           testid="machine-terminal-new-phone"
           :options="newChoices"
           :value="newFace"
@@ -1054,7 +1055,7 @@ export default {
               :spin="opening"
               size="sm"
             />
-            <UiText>{{ newFace === 'terminal' ? 'New terminal' : 'New conversation' }}</UiText>
+            <UiText>New conversation</UiText>
           </Row>
         </UiSplitButton>
         <UiSplitButton
@@ -1103,6 +1104,7 @@ export default {
               :conversation="chatOf(tab.name)"
               :agent="chatOf(tab.name).agent"
               :cli="chatOf(tab.name).cli"
+              :cli-on="chatOf(tab.name).ours ? '' : machine.name"
               :active="tab.active"
               :busy="stopping === tab.name"
               :actions="chatRunning(chatOf(tab.name)) ? ['stop'] : []"
@@ -1324,7 +1326,7 @@ export default {
       </UiModal>
       <NewConversationModal
         v-if="choosing"
-        :initial-cli="newFace === 'terminal' ? '' : newFace"
+        :initial-cli="newFace"
         :clis="newClis"
         :busy="opening"
         :held="held"
@@ -1362,11 +1364,11 @@ export default {
         @close="adding = false"
       />
       <OpenFolderSheet
-        v-if="opening && machine"
+        v-if="creating && machine"
         :machine="machine"
         :machines="machines"
         @changed="read"
-        @close="opening = false"
+        @close="creating = false"
       />
     </Stack>
   </Page>

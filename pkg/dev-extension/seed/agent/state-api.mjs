@@ -1164,6 +1164,8 @@ async function readIdentity(lib, id, transcript, deadline) {
     ...(asking ? { asking } : {}),
     ...(launch ? { launch } : {}),
     ...(isStructuredMode(adapterFlag) ? { adapter: adapterFlag } : {}),
+    // On a machine, whose agent: Workbench's own (machine-agent.mjs), or none said for the machine's own CLI.
+    ...(agentPlace(id) ? { machineAgent: 'workbench' } : {}),
   };
 }
 
@@ -2221,7 +2223,24 @@ const CONVERSATION = /^(agent(?:_[a-z0-9-]+)?-\d+|[phm]-[a-z0-9-]+(?:_[a-z0-9-]+
 // A machine workspace's runs on its machine (machine-transport.mjs), never in this pod: no pane and no terminal here.
 const onMachine = (id) => id.startsWith('m-');
 /** A machine chat's place (A3) as /conversations/new kept it, and null for one in the pod. */
-const machinePlace = (id, dir) => (onMachine(id) ? JSON.parse(fs.readFileSync(`${ dir }/${ id }.machine`, 'utf8')) : null);
+const placeOf = (id, dir) => (onMachine(id) ? JSON.parse(fs.readFileSync(`${ dir }/${ id }.machine`, 'utf8')) : null);
+const machinePlace = (id, dir) => {
+  const place = placeOf(id, dir);
+
+  return place?.agent === 'workbench' ? null : place;
+};
+/** Where a chat of Workbench's own agent on a machine works (machine-agent.mjs): its claude is this pod's, as any other chat's is. */
+const agentPlace = (id, dir = SESSIONS_DIR) => {
+  try {
+    const place = placeOf(id, dir);
+
+    return place?.agent === 'workbench' ? place : null;
+  } catch {
+    return null;
+  }
+};
+/** Their chats' folders here (machine-agent.mjs): root's, where this is root, since a pane's user can write in /tmp. */
+const MACHINE_AGENTS = process.env.STATE_API_MACHINE_AGENTS || (process.getuid?.() === 0 ? '/run/machine-agents' : `/tmp/machine-agents-${ process.getuid?.() }`);
 /** Its history here: the home its CLI's transcript is read from, which the transport fills from the machine. */
 const machineCache = (id) => `${ AGENT_ROOT }/.machine-cache/${ id }`;
 /** A workspace's name and where a conversation was started from, as sessions.sh checks them. */
@@ -2395,15 +2414,20 @@ const WRITES = [
     if (refusal) {
       return refusal;
     }
-    // A machine workspace's: `m-<workspace>-<n>`, and where it runs, `{ id, workspace, folder }`, kept as `<id>.machine`.
+    // A machine workspace's: `m-<workspace>-<n>`, and where it runs, `{ id, workspace, folder }`, kept as `<id>.machine`;
+    // with `agent: 'workbench'` and the machine's `name`, it is Workbench's own agent working there (machine-agent.mjs).
     const machine = input.machine ?? null;
-    const { id: mid, workspace: mws, folder } = machine || {};
+    const { id: mid, workspace: mws, folder, name, agent } = machine || {};
+    const ours = agent === 'workbench';
     const place = [mid, mws, folder].every((v) => typeof v === 'string') && /^[a-z0-9]{10}$/.test(mid) && PROJECT.test(mws) && /^[^\x00-\x1f\x7f]{1,4096}$/.test(folder)
-      ? { id: mid, workspace: mws, folder }
+      ? { id: mid, workspace: mws, folder, ...ours && { name, agent } }
       : null;
 
-    if (machine && !place) {
-      return { status: 400, error: 'machine is { id, workspace, folder }: a machine of this pod\'s, a workspace name and a path on it.' };
+    if (machine && (!place || (ours && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(String(name ?? ''))))) {
+      return { status: 400, error: 'machine is { id, workspace, folder }: a machine of this pod\'s, a workspace name and a path on it, and its name with an agent of Workbench\'s.' };
+    }
+    if (ours && out.adapter === 'acp') {
+      return { status: 400, error: 'Workbench\'s agent on a machine is Claude.' };
     }
     if ([out.workspace, out.private, place].filter(Boolean).length > 1) {
       return { status: 400, error: 'A conversation is one workspace\'s: a workspace, a private workspace or a machine workspace.' };
@@ -2449,7 +2473,7 @@ const WRITES = [
     }
 
     return {
-      status: 200, id, title, adapter, ...(errors.length ? { error: errors.join(' ') } : {}),
+      status: 200, id, title, adapter, ...ours && { machineAgent: agent }, ...(errors.length ? { error: errors.join(' ') } : {}),
     };
   }],
   ['/conversations/rename', aboutOne({ title: { required: false } }, ({ id, title }) => runWrite(['rename', id, title]), ({ title }) => ({ title }))],
@@ -2750,6 +2774,11 @@ function seedModule(name) {
 
 /** A conversation's working directory as this process reaches it: its workspace's checkout, or the drawer's shared one. */
 async function paneWorkdir(id) {
+  const at = agentPlace(id);
+
+  if (at) {
+    return (await seedModule('machine-agent.mjs'))?.mountedPath(at.name, at.folder) || '';
+  }
   const ids = await seedModule('conversation-id.mjs');
   const project = ids?.conversationProject(id) ?? null;
   const own = ids?.conversationPrivate?.(id) || '';
@@ -3199,6 +3228,14 @@ async function paneRead(url) {
   }
   if (!Object.hasOwn(PANE_READS, what)) {
     return refused(`what is one of ${ Object.keys(PANE_READS).join(', ') }.`);
+  }
+  const at = what === 'files' && agentPlace(id);
+
+  if (at) {
+    const [service, lib] = [await machinesOf(), await seedModule('machine-agent.mjs')];
+    const text = service && lib ? await lib.machineFiles(service, at) : null;
+
+    return text === null ? refused(`${ at.name }'s files cannot be listed now.`) : { status: 200, ok: true, id, what, text };
   }
   const asked = await PANE_READS[what](id, url);
 
@@ -4304,10 +4341,17 @@ async function buildStructuredAttachOpts(id, opts = {}) {
 
   const sessionId = readSessionId(id, sessionsDir);
   const machine = place && await machineOpts(id, place, { cli: effectiveCli, home, sessionId, sessionsDir });
-
+  const agent = agentPlace(id, sessionsDir);
+  // The guide is not written for one on a machine: its folder is there, and `words` is what it is told (session-guide.sh).
   machine || await prepareStructuredEnv({
-    cli: effectiveCli, cwd, home, prefix: env.CLAUDE_CODE_SHELL_PREFIX || '',
+    cli: effectiveCli, cwd, home, prefix: agent ? 'a machine' : env.CLAUDE_CODE_SHELL_PREFIX || '',
   });
+  const working = agent && await agentOpts(id, agent);
+
+  if (working?.mounted) {
+    // Read over the connection at every start, on a checkout of any size.
+    env.CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS = '1';
+  }
 
   return {
     adapter:     effectiveAdapter,
@@ -4331,7 +4375,23 @@ async function buildStructuredAttachOpts(id, opts = {}) {
     // For a CLI that takes its tools on ACP's session/new rather than from a file (mcp-tools.mjs, SINKS' `acp`).
     mcpServers:  (await seedModule('mcp-sync.mjs'))?.acpServers(effectiveCli, home) || [],
     ...machine,
+    ...working && {
+      cwd: working.cwd, workdir: working.cwd, spawn: working.spawn, extraArgs: ['--append-system-prompt', working.words],
+    },
   };
+}
+
+/** Workbench's own agent on a machine, ready to start: its connection, its shell and its files (machine-agent.mjs). */
+async function agentOpts(id, place) {
+  const [service, lib] = [await machinesOf(), await seedModule('machine-agent.mjs')];
+
+  if (!service || !lib) {
+    throw new Error('This agent pod cannot work on machines: machine-ssh.mjs or machine-agent.mjs is not in its seed.');
+  }
+
+  return lib.machineAgent({
+    service, conv: id, place, base: MACHINE_AGENTS, seed: SEED, root: `${ AGENT_ROOT }/.machines`, uid: PANE_UID, log: say,
+  });
 }
 
 let machineChats = null;
@@ -4378,7 +4438,7 @@ function machineCopy(at, place, cli, sessionId, home) {
 
   return sessionId && machineChats.machineHistory(at, home, cli === 'agy'
     ? [`${ logs }/transcript_full.jsonl`, `${ logs }/transcript.jsonl`]
-    : [`.claude/projects/${ place.folder.replace(/\//g, '-') }/${ sessionId }.jsonl`]);
+    : [`.claude/projects/${ place.folder.replace(/[^A-Za-z0-9]/g, '-') }/${ sessionId }.jsonl`]);
 }
 
 /**
@@ -4631,7 +4691,7 @@ async function restStructured(id, reason) {
   onMachine(id) && await (async() => {
     const place = machinePlace(id, SESSIONS_DIR);
 
-    await machineCopy(await machineAt(id, place), place, mode === 'acp' ? 'agy' : 'claude', readSessionId(id), machineCache(id));
+    place && await machineCopy(await machineAt(id, place), place, mode === 'acp' ? 'agy' : 'claude', readSessionId(id), machineCache(id));
   })().catch(() => {});
   await adapterManager.close(id, { reason }).catch((e) => say(`rest ${ id }: adapter close failed: ${ e?.message || e }`));
   say(`RESTED ${ id } ${ mode } ${ reason }`);

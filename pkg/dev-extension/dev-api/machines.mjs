@@ -26,6 +26,7 @@
 import { personIdNamespace } from '../person-id.mjs';
 import { ROUTE_STATUS } from './route-status.mjs';
 import { machineNotEndedSaid, machineUnreachableSentence } from '../machine-words.mjs';
+import { machinePathKept } from '../machine-paths.mjs';
 
 /** The labels that list each kind of record. */
 export const MACHINES_KIND = { key: 'dev.rancher.io/kind', value: 'machine' };
@@ -37,6 +38,8 @@ export const MACHINES_WORKSPACE_PREFIX = 'machine-workspace-';
 export const MACHINES_STATES = ['new', 'connecting', 'connected', 'key-refused', 'password-refused', 'host-key-changed', 'unreachable'];
 /** Where a machine workspace's page is (the machine workspace route, plan step C1). */
 export const MACHINES_PAGE = '/dashboard/dev/c/_/machine-workspaces/';
+/** What a check may say a machine runs; '' for one checked before it was asked, which is not Windows. */
+export const MACHINES_SYSTEMS = ['linux', 'macos', 'windows'];
 /** The tools a check looks for. */
 export const MACHINES_TOOLS = ['tmux', 'claude', 'agy'];
 
@@ -122,8 +125,8 @@ const MACHINES_ID = /^[a-z0-9]{10}$/;
 const MACHINES_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 /** A host name or IPv4 address, or an IPv6 address; never a leading `-`, which ssh would read as an option. */
 const MACHINES_HOST = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})$/;
-/** A POSIX user name, which ssh takes as the login; never a leading `-`. */
-const MACHINES_USER = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/;
+/** A user name, which ssh takes as the login; never a leading `-`. Windows has names with a space, and `corp\dev` or `dev@corp.example`. */
+const MACHINES_USER = /^[A-Za-z_](?:[A-Za-z0-9_. @\\-]{0,62}[A-Za-z0-9_.-])?$/;
 /** A machine workspace's name, as a workspace's: a Kubernetes name that also fits the conversation id's `m-<name>`. */
 const MACHINES_WORKSPACE_NAME = /^[a-z0-9]([-a-z0-9]{0,38}[a-z0-9])?$/;
 /** What ssh-keygen -lf prints for a key. */
@@ -187,6 +190,17 @@ export function machinesChatAsked(body) {
   return name;
 }
 
+/** Whose agent that body asks for on the machine (`machineAgent`): `workbench`, `machine`, or '' for its CLI's own. */
+export function machinesAgentAsked(body) {
+  const asked = body?.machineAgent ?? '';
+
+  if (!['', 'workbench', 'machine'].includes(asked) || (asked && !machinesChatAsked(body))) {
+    throw machinesFail(400, '"machineAgent" is "workbench" or "machine", with a machineWorkspace.');
+  }
+
+  return asked;
+}
+
 /**
  * Whether `id` is a chat of machine workspace `name` as agents-api makes one: `m-<name>[_<location>]-<n>`. Asked by
  * name, never by prefix: `m-lab-` is also the start of workspace `lab-2`'s ids.
@@ -237,14 +251,15 @@ export function machinesAsked(body) {
 
 /**
  * The folder a machine workspace is asked for, as the person or the agent wrote it: absolute, or from the user's home
- * (`~` or `~/...`). The machine resolves it; this only refuses what no folder can be.
+ * (`~` or `~/...`), or as Windows writes either, which is kept as `/c/...` (machine-paths.mjs). The machine resolves
+ * it; this only refuses what no folder can be.
  */
 export function machinesFolderAsked(folder) {
-  const text = String(folder ?? '');
+  const text = machinePathKept(String(folder ?? ''));
 
   // A control character would end the line it is sent on, or hide what it names.
   if (!text || text.length > 1024 || /[\x00-\x1f\x7f]/.test(text) || !/^(?:\/|~$|~\/)/.test(text)) {
-    throw machinesFail(400, 'A folder is a path from / or from ~/, such as ~/home-server.');
+    throw machinesFail(400, 'A folder is a path from / or from ~/, such as ~/home-server, or on Windows from a drive, such as C:\\Users.');
   }
 
   return text;
@@ -335,6 +350,11 @@ function machinesTools(raw) {
   }));
 }
 
+/** What a check, or a scan, said the machine runs. */
+const machinesOs = (raw) => (MACHINES_SYSTEMS.includes(raw?.os) ? raw.os : '');
+/** What a machine runs: its last check's word, or until there is one, its SSH server's when its key was read. */
+const machinesRuns = (machine) => machinesOs(machine.check) || machinesOs(machine.pinned);
+
 /** A state's detail as agents-api gave it, kept to a few short plain values: what failed, the fingerprints, the prompt. */
 function machinesDetail(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -367,7 +387,7 @@ function machinesRecord(c) {
     signIn:    d.signIn === 'password' ? 'password' : 'key',
     publicKey: String(d.publicKey || ''),
     pinned:    pinned && MACHINES_FINGERPRINT.test(String(pinned.fingerprint || '')) ? {
-      type: String(pinned.type || ''), key: String(pinned.key || ''), fingerprint: String(pinned.fingerprint), at: String(pinned.at || ''),
+      type: String(pinned.type || ''), key: String(pinned.key || ''), fingerprint: String(pinned.fingerprint), at: String(pinned.at || ''), os: machinesOs(pinned),
     } : null,
     check:     machinesJson(d.check),
     // When a check began that has not answered yet, or ''.
@@ -473,6 +493,7 @@ function machinesView(machine, workspaces = [], live = null, at = Date.now()) {
     pinned:    machine.pinned ? { type: machine.pinned.type, fingerprint: machine.pinned.fingerprint } : null,
     state,
     detail,
+    os:        machinesRuns(machine),
     tools:     machinesTools(machine.check?.tools),
     signedOut: machinesSignedOut(live),
     // When it was added: the footer lists machines in that order (designs/machines/screens-s1.md, section 2).
@@ -793,7 +814,7 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
     async scan(who, id) {
       const offered = await offeredBy(who, await machineOf(who, id));
 
-      return { type: String(offered.type), fingerprint: String(offered.fingerprint) };
+      return { type: String(offered.type), fingerprint: String(offered.fingerprint), os: machinesOs(offered) };
     },
 
     /** Pins what the machine offers now, only when it is what the person confirmed (M4); else 409, and nothing pinned. */
@@ -805,7 +826,10 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       if (offered.fingerprint !== confirmed) {
         throw machinesFail(409, `${ machine.name } now offers ${ offered.fingerprint }, not the fingerprint you confirmed: compare them again before you trust it.`);
       }
-      const pinned = { type: String(offered.type), key: String(offered.key), fingerprint: String(offered.fingerprint) };
+      const os = machinesOs(offered);
+      const pinned = {
+        type: String(offered.type), key: String(offered.key), fingerprint: String(offered.fingerprint), ...(os ? { os } : {}),
+      };
 
       await agent(who, '/machines/pin', {
         id: machine.id, host: machine.host, port: machine.port, type: pinned.type, key: pinned.key,
@@ -869,7 +893,7 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
           throw machinesFail(502, `The agent pod's check of ${ machine.name } answered no state Workbench knows.`);
         }
         check = {
-          state: said.state, detail: machinesDetail(said.detail), tools: machinesTools(said.tools), at: now(),
+          state: said.state, detail: machinesDetail(said.detail), tools: machinesTools(said.tools), os: machinesOs(said), at: now(),
         };
       } catch (e) {
         await patch(who, machine, { checking: '' }).catch(() => {});
@@ -901,7 +925,7 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       // check saw, rather than leaving the machine with no check for nothing to start (it would read as not set up).
       if (accepted) {
         await patch(who, machine, {
-          signIn: 'key', check: JSON.stringify({ state: 'connected', detail: {}, tools: machinesTools(machine.check?.tools), at: now() }),
+          signIn: 'key', check: JSON.stringify({ state: 'connected', detail: {}, tools: machinesTools(machine.check?.tools), os: machinesOs(machine.check), at: now() }),
         });
       }
 
@@ -974,8 +998,11 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
      * Where a chat of machine workspace `name` runs, as agents-api is told it on `/conversations/new` (plan section 3):
      * `{ id, workspace, folder }`, read in the caller's own namespace, so another person's workspace is a 404. Made
      * whatever the machine's state: agents-api holds a chat that cannot reach its machine until it can.
+     *
+     * `cli` runs there as the machine has it (`agent` `machine`, all agy can be), or is Workbench's own claude working
+     * there (`workbench`, claude's when none is asked): then with the machine's `name`, which its files are kept under.
      */
-    async chatPlace(who, name) {
+    async chatPlace(who, name, { cli = 'claude', agent: asked = '' } = {}) {
       const workspace = await workspaceOf(who, name);
       const machine = await machineOf(who, workspace.machine).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
 
@@ -983,7 +1010,16 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
         throw machinesFail(409, `The machine ${ workspace.name } was on has been removed, so nothing can run there.`);
       }
 
-      return { id: machine.id, workspace: workspace.name, folder: workspace.folder };
+      const ours = asked ? asked === 'workbench' : cli !== 'agy';
+
+      if (ours && cli === 'agy') {
+        throw machinesFail(400, 'Workbench\'s own agent on a machine is Claude: Antigravity runs as the machine has it.');
+      }
+      if (!ours && machinesRuns(machine) === 'windows') {
+        throw machinesFail(400, `${ machine.name } is a Windows machine, where only Workbench's Claude works for now.`);
+      }
+
+      return { id: machine.id, workspace: workspace.name, folder: workspace.folder, ...(ours ? { name: machine.name, agent: 'workbench' } : {}) };
     },
 
     async workspaceGet(who, name) {
@@ -997,7 +1033,7 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       return {
         workspace: machinesWorkspaceView(workspace),
         machine:   machine ? {
-          id: machine.id, name: machine.name, state, detail, tools: machinesTools(machine.check?.tools), signedOut: machinesSignedOut(live), signIn: machine.signIn,
+          id: machine.id, name: machine.name, state, detail, os: machinesRuns(machine), tools: machinesTools(machine.check?.tools), signedOut: machinesSignedOut(live), signIn: machine.signIn,
         } : null,
         // `running` only where agents-api said (T5): a tab it said nothing of closes as it did before.
         terminals: workspace.terminals.map((t) => {

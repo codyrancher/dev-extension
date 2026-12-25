@@ -103,7 +103,7 @@ function cluster({ leaky = false } = {}) {
 
 /** A person's agents-api, as agents-api.mjs's client is used: `write(path, body)`, recorded. */
 function pod({
-  offered = FP, check = { state: 'connected', detail: {}, tools: { tmux: '3.3a', claude: '2.1.0', agy: 'not found' } }, folder = (f) => f.replace(/^~/, '/home/dev'), folders = undefined, refuse = {}, accepted = true,
+  offered = FP, os = '', check = { state: 'connected', detail: {}, tools: { tmux: '3.3a', claude: '2.1.0', agy: 'not found' } }, folder = (f) => f.replace(/^~/, '/home/dev'), folders = undefined, refuse = {}, accepted = true,
 } = {}) {
   const writes = [];
   const client = {
@@ -114,7 +114,7 @@ function pod({
       }
       switch (p) {
       case '/machines/key': return { publicKey: PUBLIC(body.id) };
-      case '/machines/scan': return { type: 'ssh-ed25519', key: 'AAAAC3NzaC1lZDI1NTE5AAAAIHost', fingerprint: offered };
+      case '/machines/scan': return { type: 'ssh-ed25519', key: 'AAAAC3NzaC1lZDI1NTE5AAAAIHost', fingerprint: offered, ...(os ? { os } : {}) };
       case '/machines/pin': return { pinned: true };
       case '/machines/password': return null;
       case '/machines/check': return check;
@@ -377,7 +377,7 @@ test('before the pin, the password and the check are 409 and nothing reaches the
   assert.deepEqual(r.pods[A].writes, [], 'not a key, not a password, not a connection');
   const scanned = await r.service.scan(r.who(A), machine.id);
 
-  assert.deepEqual(scanned, { type: 'ssh-ed25519', fingerprint: FP }, 'the scan is allowed: it is how the fingerprint is shown');
+  assert.deepEqual(scanned, { type: 'ssh-ed25519', fingerprint: FP, os: '' }, 'the scan is allowed: it is how the fingerprint is shown');
 });
 
 test('the password goes to the pod and nowhere else: no answer, log line or error says it (M-P3)', async(t) => {
@@ -428,7 +428,7 @@ test('a check keeps what it said, and the list says it; a refusal stays until th
   const check = await r.service.check(r.who(A), machine.id);
 
   assert.deepEqual(check, {
-    state: 'key-refused', detail: { line: 'ignored' }, tools: { tmux: null, claude: null, agy: null }, at: '2026-12-20T12:00:00.000Z',
+    state: 'key-refused', detail: { line: 'ignored' }, tools: { tmux: null, claude: null, agy: null }, os: '', at: '2026-12-20T12:00:00.000Z',
   });
   assert.deepEqual(r.pods[A].writes.at(-1), ['/machines/check', {
     id: machine.id, host: ADD.host, port: 22, user: 'dev', signIn: 'key',
@@ -612,7 +612,7 @@ test('the agent makes a workspace on a connected machine\'s folder: 201 with its
   const got = await r.service.workspaceGet(r.who(A), 'home-server');
 
   assert.deepEqual(got.machine, {
-    id: machine.id, name: 'home-server', state: 'connected', detail: {}, tools: { tmux: '3.3a', claude: '2.1.0', agy: false }, signedOut: [], signIn: 'key',
+    id: machine.id, name: 'home-server', state: 'connected', detail: {}, tools: { tmux: '3.3a', claude: '2.1.0', agy: false }, os: '', signedOut: [], signIn: 'key',
   });
   assert.deepEqual(got.terminals, []);
   // Taken, from either machine: names are unique among the person's machine workspaces (W2).
@@ -712,7 +712,7 @@ test('an address, user and port that ssh could read as an option, or that are no
   assert.equal(machinesAsked({ ...ADD, host: '10.0.0.5' }).host, '10.0.0.5');
   assert.equal(machinesAsked({ ...ADD, host: 'fd00::5' }).host, 'fd00::5');
   for (const [field, value] of [
-    ['host', '-oProxyCommand=x'], ['host', '-p2222'], ['host', '-x'], ['host', ''], ['host', 'a b'], ['host', 'a;b'], ['user', '-l'], ['user', 'a b'], ['user', ''], ['port', 0], ['port', 65536], ['port', '22x'],
+    ['host', '-oProxyCommand=x'], ['host', '-p2222'], ['host', '-x'], ['host', ''], ['host', 'a b'], ['host', 'a;b'], ['user', '-l'], ['user', 'a\nb'], ['user', 'corp\\'], ['user', '"dev'], ['user', ''], ['port', 0], ['port', 65536], ['port', '22x'],
     ['signIn', 'agent'], ['name', ''], ['name', '-x'], ['name', 'a'.repeat(64)],
   ]) {
     assert.throws(() => machinesAsked({ ...ADD, [field]: value }), (e) => e.status === 400, `${ field } ${ value }`);
@@ -772,4 +772,33 @@ test('MACHINE_PASSWORD is a secret key, and lint-ui refuses a plain input bound 
   assert.deepEqual(SECRET_INPUT_KEYS, CONNECTION_SECRET_KEYS, 'lint-ui\'s list is the connections\' list');
   assert.equal(secretInputIssues('<UiInput v-model="values.MACHINE_PASSWORD" />').length, 1);
   assert.equal(secretInputIssues('<UiSecretInput v-model="values.MACHINE_PASSWORD" />').length, 0);
+});
+
+// ── A Windows machine ────────────────────────────────────────────────────────────────────────────────────────────
+
+test('a machine is Windows by its SSH server\'s word from its key on, then by its check\'s; a word nobody knows is none', async() => {
+  const r = rig({ pod: { os: 'windows', check: { state: 'key-refused', detail: {}, tools: null } } });
+  const { machine } = await r.service.add(r.who(A), ADD);
+
+  assert.equal((await r.service.scan(r.who(A), machine.id)).os, 'windows');
+  assert.equal((await r.service.pin(r.who(A), machine.id, { fingerprint: FP })).machine.os, 'windows');
+  await r.service.check(r.who(A), machine.id);
+  assert.equal((await r.service.list(r.who(A))).machines[0].os, 'windows', 'a check that did not get in says nothing of it');
+  const linux = rig({ pod: { check: { state: 'connected', detail: {}, tools: null, os: 'linux' } } });
+
+  assert.equal((await linux.service.check(linux.who(A), (await connected(linux)).id)).os, 'linux');
+  assert.equal((await linux.service.list(linux.who(A))).machines[0].os, 'linux');
+  const odd = rig({ pod: { check: { state: 'connected', detail: {}, tools: null, os: '<b>' } } });
+
+  await connected(odd);
+  assert.equal((await odd.service.list(odd.who(A))).machines[0].os, '');
+});
+
+test('a folder typed as Windows has it is asked for and kept as /c/...; a Windows user name is taken', () => {
+  assert.equal(machinesFolderAsked('C:\\Users\\dev\\site'), '/c/Users/dev/site');
+  assert.equal(machinesFolderAsked('~\\site'), '~/site');
+  assert.throws(() => machinesFolderAsked('C:site'), (e) => e.status === 400 && /on Windows from a drive/.test(e.message));
+  for (const user of ['Jo Doe', 'corp\\dev', 'dev@corp.example']) {
+    assert.equal(machinesAsked({ ...ADD, user }).user, user);
+  }
 });

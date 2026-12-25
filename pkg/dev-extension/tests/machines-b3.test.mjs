@@ -233,7 +233,7 @@ test('who may start one: the person, from their page or their own agent pod; nev
  * server.mjs's conversationCreate and newConversation, run for `person` calling as `caller`, against the cluster
  * above and an agents-api that answers `made(body)` for `/conversations/new`: every write it was asked, in `writes`.
  */
-function creator({ caller = 'person', person = A, made = () => ({ id: 'm-lab-1', title: 'FAKE a chat', adapter: 'stream-json' }) } = {}) {
+function creator({ caller = 'person', person = A, made = (body) => ({ id: 'm-lab-1', title: 'FAKE a chat', adapter: 'stream-json', ...(body.machine?.agent ? { machineAgent: body.machine.agent } : {}) }) } = {}) {
   const c = cluster(records());
   const writes = [];
   const said = [];
@@ -297,7 +297,7 @@ test('a chat in one of the caller\'s machine workspaces: read in their namespace
   const answer = await r.conversationCreate({ machineWorkspace: 'lab', prompt: 'hostname; pwd', start: true, prepare: true, from: 'assistant' }, {});
 
   assert.deepEqual(r.writes[0], ['/conversations/new', {
-    adapter: 'stream-json', workspace: '', location: 'assistant', title: '', machine: { id: LAB, workspace: 'lab', folder: '/home/dev/lab' },
+    adapter: 'stream-json', workspace: '', location: 'assistant', title: '', machine: { id: LAB, workspace: 'lab', folder: '/home/dev/lab', name: 'lab', agent: 'workbench' },
   }]);
   assert.deepEqual(r.writes.slice(1), [['queue', 'm-lab-1', 'hostname; pwd'], ['start', 'm-lab-1']], 'its first message, then its start');
   assert.deepEqual([answer.id, answer.workspace, answer.machineWorkspace, answer.started], ['m-lab-1', '', 'lab', true]);
@@ -315,6 +315,60 @@ test('a chat in one of the caller\'s machine workspaces: read in their namespace
   assert.equal('machine' in plain.writes[0][1], false);
   assert.deepEqual(plain.calls, [], 'nothing of the machines is read for it');
   // Mutations: `machine` left out of /conversations/new's body - the deepEqual; chatPlace in B's namespace - the paths.
+});
+
+test('whose agent works there: Workbench\'s Claude unless the machine\'s is asked for, which agy always is', async() => {
+  const asked = async(ask, options) => {
+    const r = creator(options);
+    const answer = await r.conversationCreate({ machineWorkspace: 'lab', ...ask }, {});
+    const { machine } = r.writes[0][1];
+
+    return [machine.agent || '', machine.name || '', answer.machineAgent || ''];
+  };
+
+  assert.deepEqual(await asked({}), ['workbench', 'lab', 'workbench']);
+  assert.deepEqual(await asked({ cli: 'claude', machineAgent: 'workbench' }), ['workbench', 'lab', 'workbench']);
+  assert.deepEqual(await asked({ cli: 'claude', machineAgent: 'machine' }), ['', '', '']);
+  assert.deepEqual(await asked({ cli: 'agy' }), ['', '', '']);
+  await assert.rejects(asked({ cli: 'agy', machineAgent: 'workbench' }), (e) => e.status === 400 && /is Claude/.test(e.message));
+  for (const bad of [{ machineWorkspace: 'lab', machineAgent: 'mine' }, { machineAgent: 'workbench' }]) {
+    assert.throws(() => conversationRequest(bad), (e) => e.status === 400 && /"machineAgent" is/.test(e.message));
+  }
+});
+
+test('an agents-api that knows nothing of Workbench\'s agent there is not left running the machine\'s in its place', async() => {
+  const r = creator({ made: () => ({ id: 'm-lab-1', title: '', adapter: 'stream-json' }) });
+
+  await assert.rejects(r.conversationCreate({ machineWorkspace: 'lab', prompt: 'hi', start: true }, {}), (e) => e.status === 503 && /ask again once it has been replaced/.test(e.message));
+  assert.deepEqual(r.writes.slice(1), [['end', 'm-lab-1']], 'ended, with nothing sent to it');
+});
+
+test('on a Windows machine only Workbench\'s own agent is started', async() => {
+  const place = (check, pinned = {}) => {
+    const kept = records();
+    const lab = kept.find((x) => x.metadata.name === `machine-${ LAB }`);
+
+    lab.data.check = JSON.stringify({ state: 'connected', detail: {}, ...check });
+    lab.data.pinned = JSON.stringify({ type: 'ssh-ed25519', key: 'x', fingerprint: `SHA256:${ 'x'.repeat(43) }`, ...pinned });
+
+    return (options) => machinesService({ k8s: cluster(kept).k8s, randomId: () => 'x' }).chatPlace({ userId: A.userId }, 'lab', options);
+  };
+
+  for (const at of [place({ os: 'windows' }), place({}, { os: 'windows' })]) {
+    assert.equal((await at()).agent, 'workbench');
+    for (const options of [{ agent: 'machine' }, { cli: 'agy' }]) {
+      await assert.rejects(at(options), (e) => e.status === 400 && /lab is a Windows machine/.test(e.message));
+    }
+  }
+  assert.equal('agent' in await place({ os: 'linux' })({ agent: 'machine' }), false);
+});
+
+test('a row says it is Workbench\'s agent there, only on a machine', () => {
+  const row = (id, record) => agentsListingRow({ id, ...record });
+
+  assert.equal(row('m-lab-1', { machineAgent: 'workbench' })?.machineAgent, 'workbench');
+  assert.equal('machineAgent' in (row('m-lab-1', {}) || {}), false);
+  assert.equal('machineAgent' in (row('agent-1', { machineAgent: 'workbench' }) || {}), false);
 });
 
 test('another person\'s machine workspace is a 404, a workspace\'s pod a 403, and nothing is made for either', async() => {

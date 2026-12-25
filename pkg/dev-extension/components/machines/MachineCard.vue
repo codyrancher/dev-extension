@@ -15,7 +15,7 @@ import HoverCard from '../HoverCard.vue';
 import { NarrowMixin } from '../../design/narrow';
 import {
   MACHINE_KEY_NOT_READ, machineActions, machineFingerprintShort, machineFolderShown, machinePrompt, machineSignInWords, machineStateLines,
-  machineToolRows, machineWhere,
+  machineKeyPlace, machineToolRows, machineWhere,
 } from '../../machine-words.mjs';
 import { checkMachine, setMachinePassword, machineWorkspacePath } from '../../machines-api';
 
@@ -122,6 +122,10 @@ export default {
       return machineStateLines(this.machine);
     },
 
+    keyPlace() {
+      return machineKeyPlace(this.machine);
+    },
+
     /** Its line to add to authorized_keys, when it refused the key. */
     keyLine() {
       return this.machine.state === 'key-refused' ? String(this.machine.publicKey || '') : '';
@@ -158,7 +162,7 @@ export default {
     },
 
     toolRows() {
-      return machineToolRows(this.machine.tools);
+      return machineToolRows(this.machine.tools, { os: this.machine.os });
     },
 
     workspaces() {
@@ -316,7 +320,7 @@ export default {
             A machine Workbench signs in to over SSH.
           </UiText>
           <UiText as="p">
-            Its workspaces' terminals and chats run on it.
+            Its workspaces' terminals and chats work on it.
           </UiText>
         </Stack>
         <Stack gap="2">
@@ -347,13 +351,13 @@ export default {
             gap="1"
           >
             <UiText size="sm">
-              Add this line to ~/.ssh/authorized_keys for <UiText
+              On <UiText
                 size="sm"
                 nowrap
-              >{{ machine.user }}</UiText> on <UiText
+              >{{ machine.name }}</UiText>, for <UiText
                 size="sm"
                 nowrap
-              >{{ machine.name }}</UiText>:
+              >{{ machine.user }}</UiText>, add this line to {{ keyPlace }}:
             </UiText>
             <UiCode
               block
