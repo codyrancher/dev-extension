@@ -129,7 +129,8 @@ before(async() => {
   fs.writeFileSync(path.join(dir, 'bin/claude'), `#!/bin/sh\necho "$@" >> ${ dir }/pod-claude\nexit 1\n`, { mode: 0o755 });
   // The pod's connection helper, which a pod chat asks at every start (claude-stream-connection.mjs): never a machine's.
   fs.writeFileSync(path.join(seedDir(), 'claude-platform-env.mjs'), `import fs from 'node:fs';\nfs.appendFileSync(${ JSON.stringify(path.join(dir, 'pod-connection')) }, process.argv.slice(2).join(' ') + '\\n');\n`);
-  fs.writeFileSync(path.join(dir, 'bin/tmux'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  // As the real one with nothing running: a failure that says nothing is not an answer (state-api.mjs, listedHere).
+  fs.writeFileSync(path.join(dir, 'bin/tmux'), '#!/bin/sh\necho "no server running on /tmp/tmux-1000/default" >&2\nexit 1\n', { mode: 0o755 });
   fs.writeFileSync(path.join(dir, 'bin/kubectl'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   fs.writeFileSync(path.join(machineHome(), '.local/bin/claude'), `#!/bin/sh\nexec ${ process.execPath } ${ STUB } "$@"\n`, { mode: 0o755 });
   execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', '', '-f', path.join(dir, 'hostkey')]);

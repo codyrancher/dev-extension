@@ -1,5 +1,5 @@
 {
- "source": "read-only listing of the P2 test Rancher p2-fresh (Rancher v2.15.3 in Docker on EC2) after setup, 2026-11-28; derived objects (pods, ReplicaSets), the namespaces' default ServiceAccount and kube-root-ca.crt, and the APIService Kubernetes registers for a CRD group left out; the aggregator's APIService is written <UI_AGG_APISERVICE>, its name in ui-aggregator-api/names.mjs",
+ "source": "read-only listing of the P2 test Rancher p2-fresh (Rancher v2.15.3 in Docker on EC2) after setup, 2026-11-28; derived objects (pods, ReplicaSets), the namespaces' default ServiceAccount and kube-root-ca.crt, and the APIService Kubernetes registers for a CRD group left out; the aggregator's APIService is written <UI_AGG_APISERVICE>, its name in ui-aggregator-api/names.mjs; LimitRange dev-agents/agent added by hand with the overload release",
  "at": "2026-11-28T18:08:29.979Z",
  "objects": [
   "APIService <UI_AGG_APISERVICE>",
@@ -50,6 +50,7 @@
   "Deployment dev-system/github-browser",
   "Deployment dev-system/ui-aggregator-api",
   "Lease dev-system/dev-api-holder",
+  "LimitRange dev-agents/agent",
   "Namespace dev-agents",
   "Namespace dev-system",
   "Role cattle-ui-plugin-system/dev-api",

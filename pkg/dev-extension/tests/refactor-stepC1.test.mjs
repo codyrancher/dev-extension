@@ -701,7 +701,9 @@ test('the install bodies: its own account and Deployment, rights narrowed to its
   assert.equal(container.image, 'node:24');
   assert.deepEqual(container.command, ['node', '/seed/server.mjs']);
   assert.deepEqual(container.ports, [{ name: 'https', containerPort: UI_AGG_PORT }]);
-  assert.deepEqual(container.readinessProbe, { httpGet: { scheme: 'HTTPS', path: UI_AGG_READY_PATH, port: 'https' }, periodSeconds: 5 });
+  assert.deepEqual(container.readinessProbe, {
+    httpGet: { scheme: 'HTTPS', path: UI_AGG_READY_PATH, port: 'https' }, periodSeconds: 5, timeoutSeconds: 5, failureThreshold: 12,
+  });
   assert.equal(container.livenessProbe, undefined, 'a liveness probe would restart a pod that is only slow, which is an outage');
   assert.deepEqual(pod.volumes, [{ name: 'seed', configMap: { name: UI_AGG_NAME } }]);
   assert.ok(container.env.some((e) => e.name === 'NODE_EXTRA_CA_CERTS'));

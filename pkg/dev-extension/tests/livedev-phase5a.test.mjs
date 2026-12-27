@@ -117,7 +117,7 @@ test('GET / answers { api: "ok", release } from the release read at start; its s
   assert.ok(server.indexOf('const releaseCopyState = (() => {') < server.indexOf('const routes = ['), 'known before the first request');
   // Who reads GET / today: the Deployment's readiness probe, which looks at the status alone, so the field changes
   // nothing for it. Nothing in the page, the services or the seed reads the body.
-  assert.match(read('api-bootstrap.ts'), /readinessProbe: \{ httpGet: \{ path: '\/', port: API_PORT \}, periodSeconds: 10 \}/);
+  assert.match(read('api-bootstrap.ts'), /readinessProbe: \{ httpGet: \{ path: '\/', port: API_PORT \}, \.\.\.SERVICE_READINESS\[API_NAME\] \}/);
   for (const file of pageFiles()) {
     assert.doesNotMatch(read(file), /\.api === 'ok'|api: 'ok'/, `${ file } reads no GET / body`);
   }
@@ -486,6 +486,8 @@ const DRIVERS = {
   'ensure.ts:ensureCurrent': 'creates the agent objects replaceIfStale orders by version',
 };
 const ORDERED = [
+  // The overload release: what the agent pod asks of the node, from its next start on.
+  'agent.ts:ensureAgentRequests',
   // Multi-user R2 (P2.15, pm B4): DEV_SECRET_OWNER taken off dev-api's Deployment.
   'api-bootstrap.ts:dropSecretOwnerEnv',
   'api-bootstrap.ts:ensureGithubBrowserCurrent', 'api-bootstrap.ts:ensureRules', 'api-bootstrap.ts:ensureSourceConfigMap', 'api-bootstrap.ts:ensureTemplate', 'api-bootstrap.ts:ensureUiAggregatorApi', 'api-bootstrap.ts:ensureUiAggregatorApiService', 'api-bootstrap.ts:ensureVersioned',

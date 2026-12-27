@@ -997,11 +997,14 @@ test('every install and reconciler site of step C4\'s table, and every entry poi
   const silent = Object.entries(SITES).filter(([, where]) => where.includes('install') || where.includes('reconciler')).map(([key]) => key);
 
   assert.deepEqual(silent.sort(), [
+    'agent.ts:ensureAgentRequests',
     // Multi-user R2 (P2.15, pm B4): DEV_SECRET_OWNER taken off dev-api's Deployment.
     'api-bootstrap.ts:dropSecretOwnerEnv',
     'api-bootstrap.ts:ensure', 'api-bootstrap.ts:ensureGithubBrowser', 'api-bootstrap.ts:ensureGithubBrowserCurrent', 'api-bootstrap.ts:ensureRules', 'api-bootstrap.ts:ensureSourceConfigMap',
     // Multi-user P1's verification: external-services-api's pod template kept this release's.
     'api-bootstrap.ts:ensureTemplate', 'api-bootstrap.ts:ensureVersioned',
+    // The overload release: what our pods ask of the node.
+    'api-bootstrap.ts:patchContainer',
     'api-bootstrap.ts:reconcileApiMounts', 'api-bootstrap.ts:rollDeployment', 'apps-plus.ts:ensureAppsPlusCrds', 'apps.ts:ensureDefaultApp', 'apps.ts:stampRendered',
     'certs.ts:ensureCertController', 'certs.ts:ensureOn', 'ensure.ts:replaceIfStale',
     // P2: the Cluster check and setup's marker on dev-system.

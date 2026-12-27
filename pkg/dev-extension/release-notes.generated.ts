@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1068",
+    "date": "2026-12-27",
+    "summary": "Workbench keeps answering when the machine is full: it reserves processor and memory for itself, and listing your chats no longer starts thousands of processes."
+  },
+  {
     "version": "0.3.1067",
     "date": "2026-12-27",
     "summary": "Typing in a long chat no longer lags, and a working agent's words no longer freeze the page: only the message that changed is drawn again."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1039",
     "date": "2026-12-21",
     "summary": "Review the new commits now runs on its own after you asked for changes or left comments, not only when you are asked again; an approval still stays quiet."
-  },
-  {
-    "version": "0.3.1038",
-    "date": "2026-12-21",
-    "summary": "A Rancher outage or a slow network while your hooks load no longer turns hooks off in that tab as if a hook had hung."
   }
 ];
 

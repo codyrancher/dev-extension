@@ -25,14 +25,13 @@
  *
  * ── The one design decision worth arguing with ──────────────────────────────────────────────
  *
- * This does NOT reimplement what the seed scripts do. It runs them.
+ * This does NOT reimplement what the seed scripts do, with one exception. It runs them, cached and
+ * shared: a dozen tabs asking at once cost ONE run of the script, not a dozen, and what the script
+ * prints is written in one place.
  *
- * Every answer below is the output of the same `/seed/sessions.sh` the exec path called, cached
- * and shared. Reimplementing the logic in JavaScript would have been faster to read and would
- * have drifted the first time somebody edited the shell - and `sessions.sh` says in its own
- * comments that three browser parsers depend on its exact output. One source of truth, and the
- * win is kept anyway: a dozen tabs asking at once now cost ONE run of the script, not a dozen
- * forks, because the cache coalesces them.
+ * The exception is what `/seed/sessions.sh` lists (session-facts.mjs). It starts some ten processes
+ * for each conversation there ever was, every few seconds, and a full machine never got to its end.
+ * A test holds the two to the same bytes.
  *
  * ── What it must never do ───────────────────────────────────────────────────────────────────
  *
@@ -155,8 +154,11 @@ const TOKEN_FILE = process.env.STATE_API_TOKEN_FILE || '/tmp/.state-api/token';
 const FRESH_MS = 2_500;
 /** How long a stale answer may still be served when the reader behind it is failing. */
 const STALE_FLOOR_MS = 120_000;
-/** A script that has not finished by here is killed; the caller gets the last good answer. */
-const RUN_TIMEOUT_MS = 20_000;
+/**
+ * A cached read that has not finished by here is killed. Long, because nobody waits on it (WAIT_MS) and there is one at a
+ * time: killed at 20 s on a full machine, a run of 41 s was begun again for ever and never answered (2026-12-27).
+ */
+const RUN_TIMEOUT_MS = 60_000;
 /** A single script's output is bounded: this pod has conversations in it worth more than a read. */
 const MAX_OUTPUT = 4 * 1024 * 1024;
 /** A request that cannot be answered by here gives up rather than holding a connection open. */
@@ -440,7 +442,7 @@ async function cached(key, argv, freshMs = FRESH_MS) {
   }
   async function read() {
     try {
-      const { out, err, code } = await runScript(argv);
+      const { out, err, code } = await listedHere(argv) || await runScript(argv);
 
       /*
        * A non-zero exit is a failure, not an answer.
@@ -478,6 +480,39 @@ async function cached(key, argv, freshMs = FRESH_MS) {
   await refresh().catch(() => {});
 
   return held;
+}
+
+let sessionLists = null;
+
+/** What `sessions.sh` lists, read by this process (session-facts.mjs); null for the script to say: another verb, or a seed without the module. */
+async function listedHere([, script, ...args]) {
+  if (script !== `${ SEED }/sessions.sh`) {
+    return null;
+  }
+  const [lib, reads] = await Promise.all([seedImport('session-facts.mjs', 'sessions.sh lists the conversations'), conversationReads()]);
+
+  sessionLists = sessionLists || (lib && reads && lib.sessionFacts({
+    root: AGENT_ROOT,
+    async tmux(format) {
+      const { out, err, code } = await runScript(asPaneUser(['tmux', 'list-sessions', '-F', format]));
+
+      // No server, or no tmux yet, is an answer: nothing runs. Any other failure is not, or every chat would read as ended.
+      if (code !== 0 && code !== 127 && !/no server running|\((?:No such file or directory|Connection refused)\)/.test(err)) {
+        throw new Error(`tmux list-sessions: ${ err.trim().split('\n')[0] || `exit ${ code }` }`);
+      }
+
+      return code === 0 ? out : '';
+    },
+    async who(id) {
+      const [manual, prompted, pane, transcript] = await Promise.all([`${ SESSIONS_DIR }/${ id }/.title`, `${ SESSIONS_DIR }/${ id }/.prompt-title`, `${ PANES_DIR }/${ id }`, `${ SESSIONS_DIR }/${ id }.id`].map(readSmall));
+      const ai = reads.cleanTitle(manual) ? '' : await aiTitleOf(reads, `${ PROJECTS_DIR }/${ `${ AGENT_ROOT }/conversations`.replace(/\//g, '-') }/${ transcript.trim() }.jsonl`, Date.now() + WAIT_MS);
+
+      return { title: reads.titleOf(id, manual, ai || prompted), cli: reads.cliOf(pane) };
+    },
+  }));
+  const out = await sessionLists?.(...args);
+
+  return typeof out === 'string' ? { out, err: '', code: 0 } : null;
 }
 
 /** Wait for a promise, but not past `ms`. A slow script keeps running for whoever asks next. */
@@ -862,20 +897,35 @@ function containerStartedMs() {
   return containerStarted;
 }
 
+/** What readSmall read, by path, until the file moves: a listing asks for a few hundred of them every few seconds. */
+const smallHeld = new Map();
+
 /** A small plain file's text, or '' for anything else: a link, a second name for a file, a FIFO, too big. */
 async function readSmall(file) {
   const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
   let handle;
 
   try {
+    const now = await fs.promises.lstat(file);
+    const key = [now.ino, now.size, now.mtimeMs, now.ctimeMs].join();
+
+    if (smallHeld.get(file)?.key === key) {
+      return smallHeld.get(file).text;
+    }
     handle = await fs.promises.open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     const stat = await handle.stat();
 
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > SMALL_FILE_MAX) {
       return '';
     }
+    const text = await handle.readFile('utf8');
 
-    return await handle.readFile('utf8');
+    if (smallHeld.size > 5000) {
+      smallHeld.clear();
+    }
+    smallHeld.set(file, { key, text });
+
+    return text;
   } catch {
     return '';
   } finally {
@@ -3551,7 +3601,12 @@ async function conversationStream(req, res, url) {
  * (wedged, go). Any reply counts as answering, a 401 and a 404 included - what is being watched
  * for is a process that has stopped replying at all, and a caller holding a stale token is not
  * that, and would not be helped by a restart that keeps the token.
+ *
+ * How long is counted in looks of its own, not read off the clock: the clock also ran through an idle
+ * night before the first ask, and through a full machine keeping this process from running, and an
+ * exit for either ends every structured chat for nothing.
  */
+const WATCHDOG_LOOK_MS = 30_000;
 let asked = 0;
 /** When a request last arrived, and when one was last replied to. The pair is the liveness test. */
 let lastAsked = 0;
@@ -3570,16 +3625,17 @@ const served = Object.create(null);
 let answered = Date.now();
 
 function watchdog() {
+  let looks = 0;
+  let last = answered;
   const timer = setInterval(() => {
-    // Nothing is outstanding: every request that arrived has been replied to. Idle, not wedged.
-    if (lastAsked <= answered) {
-      return;
-    }
-    if (Date.now() - answered > WATCHDOG_MS) {
+    // Nothing outstanding, or something answered since the last look: idle or slow, not wedged.
+    looks = lastAsked > answered && last === answered ? looks + 1 : 0;
+    last = answered;
+    if (looks * WATCHDOG_LOOK_MS >= WATCHDOG_MS) {
       say(`asked ${ Math.round((Date.now() - lastAsked) / 1000) }s ago and answered nothing for ${ Math.round((Date.now() - answered) / 1000) }s; exiting for the supervisor`);
       process.exit(3);
     }
-  }, 30_000);
+  }, WATCHDOG_LOOK_MS);
 
   timer.unref?.();
 }

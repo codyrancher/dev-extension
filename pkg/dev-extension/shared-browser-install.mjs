@@ -1,20 +1,26 @@
 // What the installer keeps current of the shared browser's Deployment, and when it may: the probes that restart its
-// container once Chromium is gone and cannot be started again, and the flags Chromium starts with. Until 2026-12-15 the
+// container once Chromium is gone and cannot be started again, the flags Chromium starts with and its requests. Until 2026-12-15 the
 // Deployment was only ever created, so a cluster that had one would have kept a pod that stays Running with no Chromium.
 //
 // Changing either replaces the pod, which ends every workspace's browser context, so an existing Deployment is changed
 // only while nobody is using the browser. Pure, for node tests; api.ts's ensureGithubBrowserCurrent reads and writes.
 
-/** Whether Chromium answers. curl's own limit is under the probe's, so a silent one is a failure and not a timeout. */
-const SHARED_BROWSER_ASK = { command: ['curl', '-sf', '-m', '5', '-o', '/dev/null', 'http://127.0.0.1:9222/json/version'] };
+/**
+ * Whether Chromium answers. One that is gone refuses the connection at once. One that takes it and says nothing (curl's
+ * 28) is hung on an idle machine and only starved on a full one, where a restart makes it slower still: 21 of them in
+ * four hours on 2026-12-27. So silence is no miss while the machine's load is twice its processors or more.
+ */
+const SHARED_BROWSER_ASK = {
+  command: ['sh', '-c', 'curl -sf -m 15 -o /dev/null http://127.0.0.1:9222/json/version; said=$?; [ $said -eq 28 ] && [ "$(cut -d. -f1 /proc/loadavg)" -ge $((2 * $(nproc))) ] && exit 0; exit $said'],
+};
 
-/** Two minutes to start in, then a restart of the container after four misses in a row, half a minute apart. */
+/** Five minutes to start in, then a restart of the container after four misses in a row: a minute for one that is gone. */
 export const SHARED_BROWSER_PROBES = {
   startupProbe: {
-    exec: SHARED_BROWSER_ASK, periodSeconds: 10, timeoutSeconds: 8, successThreshold: 1, failureThreshold: 12,
+    exec: SHARED_BROWSER_ASK, periodSeconds: 10, timeoutSeconds: 30, successThreshold: 1, failureThreshold: 30,
   },
   livenessProbe: {
-    exec: SHARED_BROWSER_ASK, periodSeconds: 30, timeoutSeconds: 8, successThreshold: 1, failureThreshold: 4,
+    exec: SHARED_BROWSER_ASK, periodSeconds: 15, timeoutSeconds: 30, successThreshold: 1, failureThreshold: 4,
   },
 };
 
@@ -27,10 +33,10 @@ function sharedBrowserProbeOf(probe) {
 
 /**
  * The Deployment as it should be, from the one in the cluster: the probes and CHROME_CLI set on the browser's container,
- * and everything else as it stands (its image above all, which an existing cluster keeps). null when it is current, or
- * when it has no such container.
+ * what it asks of the node when that changes (`requests`, undefined to leave it), and everything else as it stands (its
+ * image above all, which an existing cluster keeps). null when it is current, or when it has no such container.
  */
-export function sharedBrowserDeploymentNext(live, { name, chromeCli }) {
+export function sharedBrowserDeploymentNext(live, { name, chromeCli, requests }) {
   const containers = live?.spec?.template?.spec?.containers || [];
   const mine = containers.find((c) => c?.name === name);
 
@@ -39,7 +45,7 @@ export function sharedBrowserDeploymentNext(live, { name, chromeCli }) {
   }
   const probes = Object.keys(SHARED_BROWSER_PROBES);
   const env = mine.env || [];
-  const current = env.find((e) => e?.name === 'CHROME_CLI')?.value === chromeCli &&
+  const current = requests === undefined && env.find((e) => e?.name === 'CHROME_CLI')?.value === chromeCli &&
     probes.every((key) => sharedBrowserProbeOf(mine[key]) === sharedBrowserProbeOf(SHARED_BROWSER_PROBES[key]));
 
   if (current) {
@@ -47,7 +53,7 @@ export function sharedBrowserDeploymentNext(live, { name, chromeCli }) {
   }
   const set = { name: 'CHROME_CLI', value: chromeCli };
   const next = {
-    ...mine, ...SHARED_BROWSER_PROBES, env: env.some((e) => e?.name === 'CHROME_CLI') ? env.map((e) => (e?.name === 'CHROME_CLI' ? set : e)) : [...env, set],
+    ...mine, ...SHARED_BROWSER_PROBES, ...(requests === undefined ? {} : { resources: { requests: requests || {} } }), env: env.some((e) => e?.name === 'CHROME_CLI') ? env.map((e) => (e?.name === 'CHROME_CLI' ? set : e)) : [...env, set],
   };
 
   return {

@@ -322,6 +322,9 @@ case "$VERB" in
   states|states-all|state)
     # What each conversation's pane is doing, for the status dot on its tab.
     #
+    # agents-api answers these itself (session-facts.mjs), in these bytes: a rule changed here is changed there. This is
+    # for a caller that runs it by exec, and it starts some ten processes for each conversation there ever was.
+    #
     # Computed in the pod because the two facts that decide it are reachable from nowhere else.
     # A pane is a tmux session, and a tmux server is per user and answers only to a process
     # inside this pod - so whether a conversation is still running is a question only here can

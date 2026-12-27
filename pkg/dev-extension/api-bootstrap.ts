@@ -39,6 +39,9 @@ import {
   SHARED_BROWSER_PROBES, sharedBrowserDeploymentNext, sharedBrowserInUse, sharedBrowserTurn,
 } from './shared-browser-install.mjs';
 import {
+  SERVICE_LOOK_MS, SERVICE_READINESS, SERVICE_REQUESTS, SERVICE_REQUESTS_ANNOTATION, podWaitsForRoom, serviceAsksInFull, serviceRequestNext, serviceRequestsOf, serviceRequestsRecord, serviceRoom,
+} from './service-requests.mjs';
+import {
   activeBase, clusterBase, CREDENTIALS_SECRET, DEFAULT_CLUSTER, DEV_API, DEV_SYSTEM_NAMESPACE, devFetch, GITHUB_BROWSER_CDP, GITHUB_BROWSER_IMAGE, GITHUB_BROWSER_NAME, GLOBAL_SERVICE_ACCOUNT, lastMeStatus, meNow, readClusters, readMe,
 } from './api';
 import type { Json, Store } from './api';
@@ -441,9 +444,14 @@ async function ensure(type: string, namespace: string | null, name: string, body
     return;
   }
 
+  const asks = type === 'apps.deployments' && await requestInBody(name, body, base);
+
   try {
     await devFetch(`${ base }/v1/${ type }`, { method: 'POST', body: JSON.stringify(body) });
     noteInstall(`${ type }/${ name }`, null);
+    if (asks) {
+      lookForRoom(String(namespace), name, base);
+    }
   } catch (e: any) {
     const why = String(e?.message || e);
 
@@ -787,25 +795,89 @@ async function rollWorkspaceApi(namespace: string, base = activeBase()): Promise
   await rollDeployment(namespace, API_NAME, base);
 }
 
+let nodeRoomRead: { base: string; at: number; room: Promise<Json> } | null = null;
+
+/** The room on a cluster's node (service-requests.mjs), read once for a load's writes, which take from it as they go. */
+export function nodeRoom(base: string): Promise<Json> {
+  if (nodeRoomRead?.base !== base || Date.now() - nodeRoomRead.at > SERVICE_LOOK_MS) {
+    nodeRoomRead = {
+      base, at: Date.now(), room: devFetch(`${ base }/v1/nodes?exclude=metadata.managedFields&exclude=status.images`).then((list) => serviceRoom(list?.data), () => null),
+    };
+  }
+
+  return nodeRoomRead.room;
+}
+
+/** The container of a service's Deployment that Workbench made: `api`, or the browser's, named as its Deployment is. */
+function serviceContainer(deployment: Json, name: string): Json {
+  return (deployment?.spec?.template?.spec?.containers || []).find((c: Json) => c?.name === 'api' || c?.name === name);
+}
+
+/** What a service's next pod is to ask of the node, or undefined to leave it (service-requests.mjs, serviceRequestNext). */
+async function requestNext(name: string, live: Json, base: string, how: { rolling?: boolean; alone?: boolean; waits?: boolean } = {}): Promise<Json> {
+  const container = SERVICE_REQUESTS[name] && serviceContainer(live, name);
+
+  // Nothing to raise between releases, so the node is not read.
+  if (!container || (!how.rolling && !how.waits && serviceAsksInFull(live))) {
+    return undefined;
+  }
+
+  return serviceRequestNext({
+    name, object: live, resources: container.resources, room: how.waits ? null : await nodeRoom(base), ...how,
+  });
+}
+
+/** Whether a service's new pod found no room on the node. Its pods are read only when one of them is not up. */
+async function waitsForRoom(namespace: string, name: string, live: Json, base: string): Promise<boolean> {
+  if (!live?.status?.unavailableReplicas) {
+    return false;
+  }
+  const pods = await devFetch(`${ base }/api/v1/namespaces/${ namespace }/pods?labelSelector=app%3D${ name }`).catch(() => null);
+
+  return (pods?.items || []).some((pod: Json) => pod?.metadata?.labels?.app === name && podWaitsForRoom(pod));
+}
+
+/** Have a service's Deployment about to be made ask for what the node has room for; whether it asks for anything. */
+async function requestInBody(name: string, body: Json, base: string): Promise<boolean> {
+  const request = await requestNext(name, body, base);
+
+  if (request) {
+    serviceContainer(body, name).resources = { requests: serviceRequestsOf(request) };
+    body.metadata.annotations = { ...(body.metadata.annotations || {}), [SERVICE_REQUESTS_ANNOTATION]: serviceRequestsRecord(request) };
+  }
+
+  return !!request;
+}
+
 /** The roll above, for any Deployment this page runs from a source ConfigMap: dev-api's, external-services-api's. */
 async function rollDeployment(namespace: string, name: string, base = activeBase()): Promise<void> {
   // A live build never writes this: its version can outrank the release's (channel.ts).
   if (CHANNEL === 'live') {
     return;
   }
-
-  const rolled = await devFetch(`${ base }/v1/apps.deployments/${ namespace }/${ name }`, {
+  const spec = {
+    strategy: { type: 'RollingUpdate', rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } },
+    template: { metadata: { annotations: { [RESTART_ANNOTATION]: new Date().toISOString(), [SOURCE_ANNOTATION]: OUR_VERSION } } },
+  };
+  /*
+   * What the pod asks of the node and how long its readiness waits go with the roll, so a release replaces it once. In a
+   * strategic merge, which finds the container by its name: a merge patch would have to send every container back, and
+   * lose what changed since the read. Only for a container that is there, since a name that is not would be added.
+   */
+  const live = await devFetch(`${ base }/v1/apps.deployments/${ namespace }/${ name }`).catch(() => null);
+  const container = serviceContainer(live, name);
+  const request = await requestNext(name, live, base, { rolling: true });
+  const write = container ? patchContainer(namespace, name, base, { name: container.name, readinessProbe: SERVICE_READINESS[name] }, request, spec) : devFetch(`${ base }/v1/apps.deployments/${ namespace }/${ name }`, {
     method:  'PATCH',
     headers: { 'Content-Type': 'application/merge-patch+json' },
-    body:    JSON.stringify({
-      spec: {
-        strategy: { type: 'RollingUpdate', rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } },
-        template: { metadata: { annotations: { [RESTART_ANNOTATION]: new Date().toISOString(), [SOURCE_ANNOTATION]: OUR_VERSION } } },
-      },
-    }),
-  }).then(() => true).catch((e: Json) => (Number(e?.status) === 404 ? null : false));
+    body:    JSON.stringify({ spec }),
+  });
+  const rolled = await write.then(() => true).catch((e: Json) => (Number(e?.status) === 404 ? null : false));
 
   if (rolled) {
+    if (request?.cpu) {
+      lookForRoom(namespace, name, base);
+    }
     // The one moment "Updating cluster services" is true; the readiness reads clear it when the roll is done.
     // Only on the local cluster, whose rows those reads are.
     if (base === clusterBase(DEFAULT_CLUSTER)) {
@@ -828,6 +900,56 @@ async function rollDeployment(namespace: string, name: string, base = activeBase
   }
 }
 
+/** One container of a service's Deployment changed by name, with what it asks of the node (`request`, undefined for no change) and its record. */
+async function patchContainer(namespace: string, name: string, base: string, container: Json, request: Json, spec: Json = {}): Promise<Json> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+  const resources = request && { resources: { requests: serviceRequestsOf(request) } };
+
+  return devFetch(`${ base }/apis/apps/v1/namespaces/${ namespace }/deployments/${ name }`, {
+    method:  'PATCH',
+    headers: { 'Content-Type': 'application/strategic-merge-patch+json' },
+    body:    JSON.stringify({
+      ...(request ? { metadata: { annotations: { [SERVICE_REQUESTS_ANNOTATION]: serviceRequestsRecord(request) } } } : {}),
+      spec: { ...spec, template: { ...spec.template, spec: { containers: [{ ...container, ...resources }] } } },
+    }),
+  });
+}
+
+/** Look once more after a write that asked for room: a new pod that found none is made to ask for nothing. */
+function lookForRoom(namespace: string, name: string, base: string): void {
+  setTimeout(() => {
+    fitDeployment(namespace, name, base, null, true).catch(() => undefined);
+  }, SERVICE_LOOK_MS);
+}
+
+/**
+ * A service already on this release's source, asking for what the node has room for now (service-requests.mjs): more
+ * than when it was rolled, when there is; nothing, when its new pod waits for room while the old one serves. `look`
+ * is that second case alone. Each change replaces the pod, the new one Ready before the old one goes.
+ */
+async function fitDeployment(namespace: string, name: string, base: string, read: Json = null, look = false): Promise<void> {
+  const live = read || await devFetch(`${ base }/v1/apps.deployments/${ namespace }/${ name }`).catch(() => null);
+  const waits = await waitsForRoom(namespace, name, live, base);
+  const request = look && !waits ? undefined : await requestNext(name, live, base, { waits });
+
+  if (!request) {
+    return;
+  }
+  const what = `apps.deployments/${ name } requests`;
+
+  await patchContainer(namespace, name, base, { name: serviceContainer(live, name).name }, request).then(() => {
+    noteInstall(what, null);
+    if (waits) {
+      note('install', `${ name } found no room on the node, so it asks for none until tomorrow`);
+    } else {
+      lookForRoom(namespace, name, base);
+    }
+  }, (e: Json) => noteInstall(what, String(e?.message || e).slice(0, 200)));
+}
+
 /**
  * Finish a roll a closed tab left undone: when this load wrote nothing but the source holds this release's, roll the
  * service unless its pod template says its pods were rolled onto this release (`SOURCE_ANNOTATION`). Ordered by version
@@ -843,14 +965,18 @@ async function rollOntoSource(namespace: string, name: string, base = activeBase
   if (await installPinned(`configmaps/${ name }`)) {
     return;
   }
-  const live = await devFetch(`${ base }/v1/apps.deployments/${ namespace }/${ name }?exclude=spec.template.spec&exclude=status&exclude=metadata.managedFields`).catch(() => null);
+  const live = await devFetch(`${ base }/v1/apps.deployments/${ namespace }/${ name }?exclude=metadata.managedFields`).catch(() => null);
   const rolledFor = String(live?.spec?.template?.metadata?.annotations?.[SOURCE_ANNOTATION] || '');
 
-  // None yet (`ensure` makes it, marked), this release's already, or a later release's.
-  if (!live || rolledFor === OUR_VERSION || (rolledFor && laterThan(rolledFor, OUR_VERSION) && !pinnedHere())) {
+  // None yet (`ensure` makes it, marked), or a later release's.
+  if (!live || (rolledFor && laterThan(rolledFor, OUR_VERSION) && !pinnedHere())) {
     return;
   }
-  await rollDeployment(namespace, name, base);
+  if (rolledFor === OUR_VERSION) {
+    await fitDeployment(namespace, name, base, live);
+  } else {
+    await rollDeployment(namespace, name, base);
+  }
 }
 
 /**
@@ -1541,7 +1667,7 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
               // Each person's home (multi-user phase 2), which dev-api makes and keeps their data in. Writable, for that.
               usersOnPod.mount,
             ],
-            readinessProbe: { httpGet: { path: '/', port: API_PORT }, periodSeconds: 10 },
+            readinessProbe: { httpGet: { path: '/', port: API_PORT }, ...SERVICE_READINESS[API_NAME] },
           }],
           volumes: [
             { name: 'seed', configMap: { name: API_NAME } },
@@ -1873,9 +1999,18 @@ async function ensureTemplate(namespace: string, name: string, body: Json, base 
 
       return modes && modes.indexOf(was) > modes.indexOf(e.value) ? { ...e, value: was } : e;
     });
+    // What it asks of the node is no difference by itself: fitDeployment changes it, and an administrator may.
+    if (Object.keys(running[i]?.resources || {}).length) {
+      container.resources = running[i].resources;
+    }
   }
   if (templateHolds(live.spec?.template, template)) {
     return false;
+  }
+  const request = await requestNext(name, live, base, { rolling: true });
+
+  if (request) {
+    serviceContainer({ spec: { template } }, name).resources = { requests: serviceRequestsOf(request) || {} };
   }
   // The live template's annotations (the last roll's stamp) stay: what changes is what the release says. A rewrite rolls
   // the pods onto the source this release holds, so it is marked as one (SOURCE_ANNOTATION).
@@ -1886,10 +2021,19 @@ async function ensureTemplate(namespace: string, name: string, body: Json, base 
     await devFetch(url, {
       method: 'PUT',
       body:   JSON.stringify({
-        ...live, metadata: { ...live.metadata, labels: { ...(live.metadata?.labels || {}), [VERSION_LABEL]: OUR_VERSION } }, spec: { ...live.spec, template },
+        ...live,
+        metadata: {
+          ...live.metadata,
+          labels: { ...(live.metadata?.labels || {}), [VERSION_LABEL]: OUR_VERSION },
+          ...(request ? { annotations: { ...(live.metadata?.annotations || {}), [SERVICE_REQUESTS_ANNOTATION]: serviceRequestsRecord(request) } } : {}),
+        },
+        spec: { ...live.spec, template },
       }),
     });
     noteInstall(`apps.deployments/${ name }`, null);
+    if (request?.cpu) {
+      lookForRoom(namespace, name, base);
+    }
 
     return true;
   } catch (e: any) {
@@ -2126,9 +2270,10 @@ let githubBrowserTimer: ReturnType<typeof setTimeout> | null = null;
 let githubBrowserQuietAt = 0;
 
 /**
- * An existing shared browser given this release's probes and Chromium flags (shared-browser-install.mjs), in the version
- * order the other installers keep. It replaces the pod once, so it waits until two reads a minute apart find nobody
- * using the browser, asking again every few minutes while this page is open; a page opened later asks for itself.
+ * An existing shared browser given this release's probes and Chromium flags (shared-browser-install.mjs) and a request
+ * for room on the node (service-requests.mjs), in the version order the other installers keep. It replaces the pod
+ * once, so it waits until two reads a minute apart find nobody using the browser, asking again every few minutes while
+ * this page is open; a page opened later asks for itself.
  */
 async function ensureGithubBrowserCurrent(): Promise<void> {
   // A live build never writes this: its version can outrank the release's (channel.ts).
@@ -2143,11 +2288,28 @@ async function ensureGithubBrowserCurrent(): Promise<void> {
   const path = `${ activeBase() }/v1/apps.deployments/${ DEV_SYSTEM_NAMESPACE }/${ GITHUB_BROWSER_NAME }`;
   const live = await devFetch(path).catch(() => null);
   const stamped = String(live?.metadata?.labels?.[VERSION_LABEL] || '');
-  const next = live && sharedBrowserDeploymentNext(live, { name: GITHUB_BROWSER_NAME, chromeCli: GITHUB_BROWSER_CHROME_CLI });
 
   // A later release's Deployment is left alone, unless the pin names this release: then it is put back.
-  if (!next || (stamped && laterThan(stamped, OUR_VERSION) && !pinnedHere())) {
+  if (!live || (stamped && laterThan(stamped, OUR_VERSION) && !pinnedHere())) {
     return;
+  }
+  // Its pod is replaced by one made after it is gone, so one that finds no room leaves no browser: that one is changed
+  // now, since nobody can be using it.
+  if (await waitsForRoom(DEV_SYSTEM_NAMESPACE, GITHUB_BROWSER_NAME, live, activeBase())) {
+    await fitDeployment(DEV_SYSTEM_NAMESPACE, GITHUB_BROWSER_NAME, activeBase(), live, true);
+
+    return;
+  }
+  const request = await requestNext(GITHUB_BROWSER_NAME, live, activeBase(), { alone: true });
+  const next = sharedBrowserDeploymentNext(live, {
+    name: GITHUB_BROWSER_NAME, chromeCli: GITHUB_BROWSER_CHROME_CLI, requests: request && serviceRequestsOf(request),
+  });
+
+  if (!next) {
+    return;
+  }
+  if (request) {
+    next.metadata = { ...next.metadata, annotations: { ...(next.metadata?.annotations || {}), [SERVICE_REQUESTS_ANNOTATION]: serviceRequestsRecord(request) } };
   }
   const [browser, listing] = await Promise.all([
     devFetch(`${ DEV_API }/browser/contexts`, { timeoutMs: 15_000 }).catch(() => null),
@@ -2172,6 +2334,9 @@ async function ensureGithubBrowserCurrent(): Promise<void> {
     await devFetch(path, { method: 'PUT', body: JSON.stringify({ ...next, metadata: { ...next.metadata, labels: { ...(next.metadata?.labels || {}), [VERSION_LABEL]: OUR_VERSION } } }) });
     noteInstall(what, null);
     verifyInstallNow();
+    if (request) {
+      lookForRoom(DEV_SYSTEM_NAMESPACE, GITHUB_BROWSER_NAME, activeBase());
+    }
   } catch (e: any) {
     const why = String(e?.message || e);
 

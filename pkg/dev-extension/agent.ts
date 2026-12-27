@@ -44,7 +44,10 @@ import { AGENT_FILES } from './seed.generated';
 import { forkTitle } from './pane-fork.mjs';
 import { holdForkStart } from './start-holds.mjs';
 import { MCP_GUIDANCE, mcpSeedFiles, withMcpBoot } from './agent-mcp';
-import { OUR_VERSION, VERSION_LABEL } from './api';
+import {
+  OUR_VERSION, VERSION_LABEL, clusterBase, devFetch, installPinned, laterThan, nodeRoom, pinnedHere,
+} from './api';
+import { agentLimitRange, agentPodStuck, agentRequestNext } from './service-requests.mjs';
 // One name, from the module that owns the Secret; credential.ts imports nothing from here, so
 // this is not a cycle.
 
@@ -397,6 +400,45 @@ export function agentSteps(): InstallStep[] {
 }
 
 /**
+ * What the agent pod asks of the node from its next start on (overload S2), as a LimitRange in its namespace and not in
+ * its Deployment: see agentRequestNext. Nothing here replaces a running pod. One that was never placed, for want of the
+ * room these requests ask for, is deleted once the LimitRange asks for nothing, so the next one starts.
+ */
+export async function ensureAgentRequests(): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+  if (await installPinned(`limitranges/${ AGENT_OBJECT }`)) {
+    return;
+  }
+  const base = clusterBase('local');
+  const path = `${ base }/api/v1/namespaces/${ AGENT_NS }/limitranges`;
+  const [live, list] = await Promise.all([
+    devFetch(`${ path }/${ AGENT_OBJECT }`).catch((e: Json) => (Number(e?.status) === 404 ? null : undefined)),
+    devFetch(`${ base }/api/v1/namespaces/${ AGENT_NS }/pods?labelSelector=app%3D${ AGENT_OBJECT }`).catch(() => null),
+  ]);
+  const stamped = String(live?.metadata?.labels?.[VERSION_LABEL] || '');
+
+  // Unread, or a later release's, which the pin on this one puts back (ensure.ts, replaceIfStale).
+  if (live === undefined || !list || (stamped && laterThan(stamped, OUR_VERSION) && !pinnedHere())) {
+    return;
+  }
+  const pods = (list.items || []).filter((pod: Json) => pod?.metadata?.labels?.app === AGENT_OBJECT);
+  const request = agentRequestNext({ limitRange: live, pods, room: await nodeRoom(base) });
+  const next = request ? agentLimitRange({
+    live, namespace: AGENT_NS, name: AGENT_OBJECT, labels: { app: AGENT_OBJECT, [VERSION_LABEL]: OUR_VERSION }, request,
+  }) : live;
+
+  if (request) {
+    await devFetch(live ? `${ path }/${ AGENT_OBJECT }` : path, { method: live ? 'PUT' : 'POST', body: JSON.stringify(next) });
+  }
+  for (const pod of pods.filter((p: Json) => agentPodStuck(p, next))) {
+    await devFetch(`${ base }/api/v1/namespaces/${ AGENT_NS }/pods/${ pod.metadata.name }`, { method: 'DELETE' });
+  }
+}
+
+/**
  * Make the agent pod exist, and make it the source this bundle carries.
  *
  * Called when the bundle loads, in front of a page, on behalf of somebody who may not be allowed
@@ -417,7 +459,9 @@ export function ensureAgent(): Promise<void> {
 
   // The agent pod Extension Studio kept was retired here first while it existed; Studio and its
   // namespace were removed on 2026-11-12, so step 21 of the data-model refactor took that lookup out.
-  ensureAgentInFlight = ensureCurrent([...sharedSteps(), ...agentSteps()])
+  // Its requests first, so a pod these make or replace starts with them; without them it starts as it did.
+  ensureAgentInFlight = ensureAgentRequests().catch(() => undefined)
+    .then(() => ensureCurrent([...sharedSteps(), ...agentSteps()]))
     .then(() => ensureAgentCredentialPolicy().catch(() => undefined))
     .finally(() => {
       ensureAgentInFlight = null;

@@ -1,1 +1,1 @@
-0.3.1067	19c4e946b44b0aed	Typing in a long chat no longer lags, and a working agent's words no longer freeze the page: only the message that changed is drawn again.
+0.3.1068	19c4e946b44b0aed	Workbench keeps answering when the machine is full: it reserves processor and memory for itself, and listing your chats no longer starts thousands of processes.

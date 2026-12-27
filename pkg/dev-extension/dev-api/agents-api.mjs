@@ -146,8 +146,11 @@ export function agentsApiPassRoute(pathname) {
  * vintage.
  *
  *   use      the answer is good
- *   start    nothing is listening, or the token is not the pod's (a 401: the pod restarted and
- *            minted another). `state-api.sh start` starts it, or just says the token when it runs.
+ *   start    nothing is listening (the connection was refused), or the token is not the pod's (a 401:
+ *            the pod restarted and minted another). `state-api.sh start` starts it, or just says the
+ *            token when it runs. Never for an answer that did not come in time or a connection that
+ *            broke: something took that connection, so an exec finds it running and only adds to what
+ *            it is slow under (49 of them in four hours on a full machine, 2026-12-27).
  *   restart  it is older than this dev-api reads, or does not serve the path asked for (a 404 from
  *            the right version: a service started before the seed had the route; or a 405, which
  *            is how one from before the writes answered every POST). Replaced once the kubelet
@@ -182,7 +185,7 @@ export function agentsApiDecision(answer, {
     wanted = holder ? 'start' : 'token';
   } else if ((status === 404 || status === 405) && version === want) {
     wanted = 'restart';
-  } else if (!status && !AGENTS_API_NO_SERVICE.has(answer?.code)) {
+  } else if (!status && answer?.code === 'ECONNREFUSED') {
     wanted = 'start';
   } else {
     return 'wait';

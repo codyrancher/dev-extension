@@ -79,6 +79,7 @@ import {
   UI_AGG_INSTALLATION_VALUES, UI_AGG_STREAMS, UI_AGG_STREAMERS,
 } from './ui-aggregator-api/names.mjs';
 import { uiAggGroupEnv } from './ui-aggregator-group.mjs';
+import { SERVICE_READINESS } from './service-requests.mjs';
 
 /** The RoleBinding in kube-system that lets the process read the front proxy's settings. */
 export const UI_AGG_AUTH_READER = 'ui-aggregator-api-auth-reader';
@@ -248,7 +249,7 @@ export function uiAggregatorObjects({ namespace }) {
               volumeMounts:   [{ name: 'seed', mountPath: '/seed', readOnly: true }],
               // Over HTTPS on the serving port, so Ready means the listener answers TLS; the path says
               // whether the certificate it serves is one the APIService trusts.
-              readinessProbe: { httpGet: { scheme: 'HTTPS', path: UI_AGG_READY_PATH, port: 'https' }, periodSeconds: 5 },
+              readinessProbe: { httpGet: { scheme: 'HTTPS', path: UI_AGG_READY_PATH, port: 'https' }, ...SERVICE_READINESS[UI_AGG_NAME] },
             }],
             volumes: [{ name: 'seed', configMap: { name } }],
           },

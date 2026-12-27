@@ -40,8 +40,13 @@ test('nothing listening is a start for the lease holder, and nothing for anyone 
   const refused = { status: 0, code: 'ECONNREFUSED' };
 
   assert.equal(agentsApiDecision(refused), 'start');
-  assert.equal(agentsApiDecision({ status: 0, code: 'TimeoutError' }), 'start');
   assert.equal(agentsApiDecision(refused, { holder: false }), 'wait');
+});
+
+test('a service that is slow, or broke off, took the connection: it is there, and nothing is run at it', () => {
+  for (const code of ['TimeoutError', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_CONNECT_TIMEOUT', 'ECONNRESET', 'UND_ERR_SOCKET', '']) {
+    assert.equal(agentsApiDecision({ status: 0, code }), 'wait', code);
+  }
 });
 
 test('no Service to reach is not something an exec can fix', () => {

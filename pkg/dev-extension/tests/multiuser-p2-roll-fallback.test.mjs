@@ -102,7 +102,10 @@ async function rolls() {
   const file = path.join(dir, `roll-${ Math.random() }.ts`);
 
   fs.writeFileSync(file, [
+    `import { SERVICE_LOOK_MS, SERVICE_READINESS, SERVICE_REQUESTS, SERVICE_REQUESTS_ANNOTATION, podWaitsForRoom, serviceAsksInFull, serviceRequestNext, serviceRequestsOf, serviceRequestsRecord, serviceRoom } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'service-requests.mjs')).href) };`,
     'type Json = any;',
+    'let nodeRoomRead: any = null;',
+    'const noteInstall = () => undefined;',
     'const T = () => (globalThis as any).rf;',
     `const BASE = ${ JSON.stringify(K) };`,
     'const activeBase = () => BASE;',
@@ -121,6 +124,7 @@ async function rolls() {
     'const sourcesHeld = new Set<string>(T().held);',
     fnOf(api, 'function sourceKey('),
     fnOf(api, 'export function laterThan('),
+    ...['export function nodeRoom(', 'function serviceContainer(', 'async function requestNext(', 'async function waitsForRoom(', 'async function patchContainer(', 'function lookForRoom(', 'async function fitDeployment('].map((head) => fnOf(api, head)),
     fnOf(api, 'async function rollDeployment('),
     fnOf(api, 'async function rollOntoSource('),
     'export { rollDeployment, rollOntoSource };',

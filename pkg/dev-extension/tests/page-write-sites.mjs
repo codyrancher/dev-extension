@@ -125,6 +125,9 @@ export const SITES = {
   'api-bootstrap.ts:ensureVersioned':                 ['install'],
   'api-bootstrap.ts:reconcileApiMounts':              ['install'],
   'api-bootstrap.ts:rollDeployment':                  ['install'],
+  // The overload release: what our pods ask of the node (service-requests.mjs), in the roll above or, later, when there is room.
+  'api-bootstrap.ts:patchContainer':                  ['install'],
+  'agent.ts:ensureAgentRequests':                     ['install'],
   // Multi-user R2 (P2.15, pm B4): DEV_SECRET_OWNER taken off dev-api's Deployment, ordered by version.
   'api-bootstrap.ts:dropSecretOwnerEnv':              ['install'],
   // Since multi-user P2.13 dev-api's PATCH /me/secrets, and saveSecretsViaSteve on a dev-api without it; since P3.5 no aggregator road.

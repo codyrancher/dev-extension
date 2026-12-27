@@ -48,6 +48,9 @@ export function installersOf({ api, ensure, apps }) {
     `import { uiAggregatorObjects, uiAggMerge, UI_AGG_OWNED, UI_AGG_AUTH_READER, UI_AGG_AGGREGATE_LABEL } from '${ url('ui-aggregator-install.mjs') }';`,
     `import { UI_AGG_NAME, UI_AGG_APISERVICE, UI_AGG_CALLERS, UI_AGG_GROUP, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH, UI_AGG_SCALERS, UI_AGG_READERS, UI_AGG_WRITERS, UI_AGG_KUBE_WRITERS, UI_AGG_STREAMERS } from '${ url('ui-aggregator-api/names.mjs') }';`,
     `import { RELEASE_PIN_NAMESPACE, RELEASE_PIN_NAME, releasePinOf, releasePinUnread, releasePinStops, releasePinLine, releasePinHere, releaseRecordRecentlyAbsent, noteReleaseRecordAbsent } from '${ url('release-pin.mjs') }';`,
+    // Since the overload release: what our pods ask of the node.
+    `import { SERVICE_LOOK_MS, SERVICE_READINESS, SERVICE_REQUESTS, SERVICE_REQUESTS_ANNOTATION, podWaitsForRoom, serviceAsksInFull, serviceRequestNext, serviceRequestsOf, serviceRequestsRecord, serviceRoom } from '${ url('service-requests.mjs') }';`,
+    'let nodeRoomRead = null;',
     'const T = globalThis.__p5a;',
     // Retries far off are counted, not run; the CRDs' short waits are run at once.
     'const setTimeout = (fn, ms) => { T.timers.push(ms); if (ms <= 2000) { Promise.resolve().then(fn); } return 0; };',
@@ -88,8 +91,8 @@ export function installersOf({ api, ensure, apps }) {
     'const DEFINITION_STAMP = \'dev.rancher.io/definition-stamp\';',
     `function extensionVersion() { return '${ OURS }'; }`,
     ...['clusterBase', 'laterThan', 'noteInstall', 'installProblems', 'ensure', 'ensureDevNamespace', 'rollDeployment', 'ensureSourceConfigMap', 'ensureVersioned', 'ensureUiAggregatorApi', 'ensureUiAggregatorApiService'].map((name) => fnFrom(api, name)),
-    // A tree from before N=15's fix has neither.
-    ...['sourceKey', 'rollOntoSource', 'sourceAnnotations'].filter((name) => api.includes(`function ${ name }(`)).map((name) => fnFrom(api, name)),
+    // A tree from before N=15's fix, or from before the overload release, has none of these.
+    ...['sourceKey', 'rollOntoSource', 'sourceAnnotations', 'nodeRoom', 'serviceContainer', 'requestNext', 'waitsForRoom', 'requestInBody', 'patchContainer', 'lookForRoom', 'fitDeployment'].filter((name) => api.includes(`function ${ name }(`)).map((name) => fnFrom(api, name)),
     pinBlock,
     ...['objectPath', 'objectExists', 'createIfAbsent'].map((name) => fnFrom(pod, name)),
     ensureTs,

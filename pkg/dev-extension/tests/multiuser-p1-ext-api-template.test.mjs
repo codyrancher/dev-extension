@@ -46,7 +46,10 @@ async function pageModule() {
   const file = path.join(dir, `template-${ Math.random() }.ts`);
 
   fs.writeFileSync(file, [
+    `import { SERVICE_LOOK_MS, SERVICE_READINESS, SERVICE_REQUESTS, SERVICE_REQUESTS_ANNOTATION, podWaitsForRoom, serviceAsksInFull, serviceRequestNext, serviceRequestsOf, serviceRequestsRecord, serviceRoom } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'service-requests.mjs')).href) };`,
     'type Json = any;',
+    'let nodeRoomRead: any = null;',
+    'const lookForRoom = () => undefined;',
     'const T = () => (globalThis as any).p1t;',
     'const BASE = \'/k8s/clusters/local\';',
     'const activeBase = () => BASE;',
@@ -65,6 +68,7 @@ async function pageModule() {
     sliceOf(api, 'export function laterThan('),
     sliceOf(api, 'const TEMPLATE_PROOF_MODES', ';\n'),
     sliceOf(api, 'export function templateHolds('),
+    ...['export function nodeRoom(', 'function serviceContainer(', 'async function requestNext('].map((head) => sliceOf(api, head)),
     sliceOf(api, 'async function ensureTemplate('),
     'export { ensureTemplate };',
   ].join('\n'));
@@ -92,9 +96,9 @@ function asServed(body = BODY, { labels = { app: EXT_API_NAME } } = {}) {
   for (const e of container.env.filter((x) => x.valueFrom?.fieldRef)) {
     e.valueFrom.fieldRef.apiVersion = 'v1';
   }
-  Object.assign(container.readinessProbe, {
-    timeoutSeconds: 1, successThreshold: 1, failureThreshold: 3,
-  });
+  container.readinessProbe = {
+    timeoutSeconds: 1, successThreshold: 1, failureThreshold: 3, ...container.readinessProbe,
+  };
   container.readinessProbe.httpGet.scheme = 'HTTP';
   pod.volumes.find((v) => v.configMap).configMap.defaultMode = 420;
 

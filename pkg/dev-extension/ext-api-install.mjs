@@ -8,6 +8,7 @@
 
 import { PROOF_KEY_MOUNT, PROOF_KEY_SECRET } from './workspace-proof.mjs';
 import { NODE_USERS, NODE_USERS_MOUNT } from './node-folders.mjs';
+import { SERVICE_READINESS } from './service-requests.mjs';
 
 export const EXT_API_NAME = 'external-services-api';
 /**
@@ -140,7 +141,7 @@ export function extApiObjects({ namespace, workspacesHostPath, usersHostPath = N
                 // a person who joined after the first one keeps their GitHub store there, as their record says.
                 { name: 'users', mountPath: NODE_USERS_MOUNT },
               ],
-              readinessProbe: { httpGet: { path: '/', port: EXT_API_PORT }, periodSeconds: 5 },
+              readinessProbe: { httpGet: { path: '/', port: EXT_API_PORT }, ...SERVICE_READINESS[EXT_API_NAME] },
             }],
             volumes: [
               { name: 'seed', configMap: { name } },
