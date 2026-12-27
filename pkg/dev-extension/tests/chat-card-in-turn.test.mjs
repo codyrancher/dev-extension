@@ -121,7 +121,7 @@ function all(node, keep, under = []) {
 }
 
 test('in the turn, the card is drawn right after the turn\'s records, where its record goes, and only while it asks', () => {
-  const [loop] = all(root, (n) => n.tag === 'template' && dir(n, 'for') === 'm in rendered');
+  const [loop] = all(root, (n) => n.tag === 'OneTurn' && dir(n, 'for') === 'm in rendered');
   const boxes = all(loop.node, (n) => attr(n, 'data-testid') === 'chat-dialog-box');
 
   assert.equal(boxes.length, 1, 'one card in a turn');

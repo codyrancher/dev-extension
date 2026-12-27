@@ -361,9 +361,11 @@ defineExpose({ scrollToEnd, atBottom });
       <Stack gap="4">
         <UiText v-if="!turns.length && empty" as="p" size="sm" tone="muted">{{ empty }}</UiText>
 
+        <!-- Drawn again only when it or something it is handed changes; the turn with the open question in it, every time. -->
         <ChatTurn
           v-for="(turn, idx) in turns"
           :key="turn.key"
+          v-memo="[turn, idx === turns.length - 1, times, toolIo, thoughts, commands, agent, subagents, working, reconnecting, asking && turn.asking ? {} : null]"
           :turn="turn"
           :latest="idx === turns.length - 1"
           :times="times"

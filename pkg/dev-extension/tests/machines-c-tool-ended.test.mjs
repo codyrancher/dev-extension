@@ -237,6 +237,8 @@ async function inline() {
   const ChatToolRow = setupFrom('components/chat/ChatToolRow.vue', { vue: Vue, '../../ui': ui, './ToolTime.vue': stand });
   const ChatTurn = setupFrom('components/chat/ChatTurn.vue', {
     vue:                          Vue,
+    '../../now':                  { useNow: () => Vue.ref(Date.now()) },
+    '../../time-format.mjs':      await import('../time-format.mjs'),
     '../../chat-state.mjs':       await import('../chat-state.mjs'),
     './ChatToolRow.vue':          { default: ChatToolRow },
     './ChatAskRecord.vue':        stand,

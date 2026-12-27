@@ -14,7 +14,9 @@
  * such - that is the whole reason the pending list exists.
  */
 import { computed, ref } from 'vue';
-import { ago, fullTime, heldBadge, toolGroup } from '../../chat-state.mjs';
+import { fullTime, heldBadge, toolGroup } from '../../chat-state.mjs';
+import { useNow } from '../../now';
+import { agoCompact } from '../../time-format.mjs';
 import ChatToolRow from './ChatToolRow.vue';
 import ChatAskRecord from './ChatAskRecord.vue';
 import ChatHookBlock from './ChatHookBlock.vue';
@@ -107,7 +109,8 @@ const held = computed(() => !!(props.turn.failed || props.turn.inQueue || props.
  * A held message has it too, times shown or not. Its state used to stand in this slot instead, so
  * a message stuck at the foot of the log said nothing about whether it was a minute old or a day.
  */
-const stamp = computed(() => ((props.times || held.value) && props.turn.at ? ago(props.turn.at) : ''));
+const now = useNow(15_000);
+const stamp = computed(() => ((props.times || held.value) && props.turn.at ? agoCompact(props.turn.at, now.value) : ''));
 
 /** What it is waiting on, beside the time, for a message the transcript does not have yet. */
 const state = computed(() => {

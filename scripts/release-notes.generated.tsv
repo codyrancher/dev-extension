@@ -1,1 +1,1 @@
-0.3.1066	19c4e946b44b0aed	On a machine, New starts your own Workbench Claude, working there with your skills and tools and nothing to install. Windows PCs can be added too; that part is new and untried on a real one.
+0.3.1067	19c4e946b44b0aed	Typing in a long chat no longer lags, and a working agent's words no longer freeze the page: only the message that changed is drawn again.

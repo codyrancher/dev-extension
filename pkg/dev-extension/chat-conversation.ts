@@ -32,7 +32,7 @@
 
 import { canonicalTool, formatToolOutput, turnBlocks } from './chat-format.mjs';
 import {
-  computed, nextTick, onBeforeUnmount, onMounted, ref, watch,
+  computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch,
 } from 'vue';
 import {
   parseTranscript, renderMarkdown, renderPlain, linkPaths, toolSummary, projectKey,
@@ -42,7 +42,7 @@ import {
 import {
   ago, deriveState, foldModel, noModelEvidence, parseEntries, reconcilePending, unwrapPasted,
   questionStep, isPreviewQuestion, chatAboutKey, paneAsk, isCliText, promptKey, matchesPromptKey, sentSeen,
-  sentVerdict, storedPending, sentCheckWait, resendPlan, SENT_SLACK_MS, updateWords, RAW_WORDS, machineHeldTurn,
+  sentVerdict, storedPending, sentCheckWait, resendPlan, SENT_SLACK_MS, updateWords, RAW_WORDS, machineHeldTurn, keptMessages,
 } from './chat-state.mjs';
 import {
   dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen, composerDraft, paneHasComposer, chatRowOnScreen, onLastRow, permissionDetail,
@@ -1073,7 +1073,8 @@ export function useConversation(source: () => ConversationSource) {
 
   /* ── What it is ───────────────────────────────────────────────────────────────────────────── */
 
-  const messages = ref<ChatMessage[]>([]);
+  // Shallow: a message is replaced, never changed in place, and a long chat's thousands of calls are read on every event.
+  const messages = shallowRef<ChatMessage[]>([]);
   const lines = ref<string[]>([]);
   const remainder = ref('');
   const offset = ref(0);
@@ -1123,6 +1124,7 @@ export function useConversation(source: () => ConversationSource) {
    * The permissions and plans this page put up, by their call, and what was chosen (QH3). A permission leaves nothing
    * in the transcript of its own, so this is its record, for as long as the page is open: no store of its own.
    */
+  // Written one call at a time: a turn reads its own calls' alone, so an answer draws its turn and no other.
   const asks = ref<Record<string, AskMemo>>({});
 
   /** The call a permission or plan card is about: its adapter's, its hook's, or for a plan without one, what it says. */
@@ -1141,11 +1143,8 @@ export function useConversation(source: () => ConversationSource) {
     const d = pane.value.dialog;
 
     if (call && d?.type === 'permission' && !asks.value[call]) {
-      asks.value = {
-        ...asks.value,
-        [call]: {
-          asked: true, agent: d.detail?.agent || '', description: d.detail?.description || d.detail?.title || d.prompt || '', command: d.detail?.command || '',
-        },
+      asks.value[call] = {
+        asked: true, agent: d.detail?.agent || '', description: d.detail?.description || d.detail?.title || d.prompt || '', command: d.detail?.command || '',
       };
     }
   });
@@ -1213,16 +1212,13 @@ export function useConversation(source: () => ConversationSource) {
     const decision = decisionOf(chosen);
     const last = messages.value[messages.value.length - 1];
 
-    asks.value = {
-      ...asks.value,
-      [call]: {
-        ...(asks.value[call] || {}),
-        asked:   true,
-        decision,
-        label:   chosen.label || '',
-        words:   decision === 'deny' ? String(chosen.text || '').trim() : '',
-        turnKey: asks.value[call]?.turnKey || last?.key || '',
-      },
+    asks.value[call] = {
+      ...(asks.value[call] || {}),
+      asked:   true,
+      decision,
+      label:   chosen.label || '',
+      words:   decision === 'deny' ? String(chosen.text || '').trim() : '',
+      turnKey: asks.value[call]?.turnKey || last?.key || '',
     };
   }
   /**
@@ -1653,46 +1649,80 @@ export function useConversation(source: () => ConversationSource) {
   /** The agent's last turn: one before it has ended whatever its adapter says, as the agent speaks again only once a turn's calls are done. */
   const lastSaid = computed(() => shown.value.map((m) => m.role).lastIndexOf('assistant'));
 
-  const turns = computed<ConversationTurn[]>(() => shown.value.map((m, at) => inOrder({
-    ...m,
-    ...agyReportNote(m),
-    ...(askingTurn.value && m.key === askingTurn.value ? { asking: true } : {}),
-    html:     m.role === 'user' ? renderPlain(m.text, m.parts) : '',
-    queued:   !!m.queued,
-    inQueue:  !!m.inQueue,
-    failed:   !!m.failed,
-    waking:   waitsOnWake(m),
-    unconfirmed: !!(m as any).unconfirmed && !m.failed,
-    // Through the canonical layer on the way to the view: a tool call arrives here in whatever
-    // vocabulary its CLI writes, and leaves with the badge and the one-line summary the view
-    // draws, keyed on what the call DID. See chat-format.mjs - this is the one place a message
-    // becomes something drawable, so it is the one place that has to do it.
-    // A question or a plan answered is its record, in place of its row; still waiting, it is the card at the end.
-    toolRows: m.tools.filter((t: ChatToolCall) => !recordOf(t) && !(ASKING_TOOLS.has(t.name) && t.result === undefined && pane.value.dialog)).map((t: ChatToolCall) => {
-      const call = canonicalTool(t);
-      // The images a tool read in agy's transcript are named (`media`), not carried: drawn once read.
-      const read = (Array.isArray((t as any).media) ? (t as any).media : []).map((one: any) => thumbs.value[one?.path]).filter((d: string) => d && d.startsWith('data:'));
+  /** The remembered permissions with no call in this transcript, by the turn each is drawn under: its own, else the last. */
+  const looseCalls = computed(() => {
+    const under: Record<string, string[]> = {};
+    const calls = Object.entries(asks.value).filter(([call]) => !call.startsWith('plan:') && !drawnCalls.value.has(call));
 
-      // A backgrounded command's output file (agy's `outputFile`), as a path the log opens like any other.
-      const output = typeof (t as any).outputFile === 'string' && (t as any).outputFile ? ` · output ${ escapeText((t as any).outputFile) }` : '';
-      const decided = permissionMark(t, asks.value[t.id] || null, agentWord());
+    for (const [call, memo] of calls) {
+      const key = shown.value.some((m) => m.key === memo.turnKey) ? memo.turnKey : shown.value.at(-1)?.key;
 
-      // Turned down, or stopped while it asked, is the person's doing: muted, never in the error tone of a call that failed.
-      const quiet = decided && (decided.word === 'Denied' || !decided.word) ? { resultIsError: false } : {};
-      const ended = callEnded(t.result, decided, m.ended || (at < lastSaid.value ? 'completed' : ''));
+      (under[key || ''] ||= []).push(call);
+    }
 
-      return {
-        ...call, ...(read.length && !call.images?.length ? { images: read } : {}), summaryHtml: linkPaths(`${ escapeText(call.summary) }${ output }`), ...(decided ? { decided, ...quiet } : {}), ...(ended ? { ended } : {}),
-      };
-    }),
-    records: [
-      ...m.tools.map((t: ChatToolCall) => recordOf(t)).filter(Boolean),
-      ...Object.entries(asks.value)
-        .filter(([call, memo]) => !drawnCalls.value.has(call) && !call.startsWith('plan:') && (memo.turnKey === m.key || (at === shown.value.length - 1 && !shown.value.some((x) => x.key === memo.turnKey))))
-        .map(([call, memo]) => looseRecord(memo, call))
-        .filter(Boolean),
-    ] as AskRecord[],
-  } as ConversationTurn)));
+    return under;
+  });
+
+  /**
+   * Each turn worked out once, and again only when something it reads changes: a computed of its own, kept by its message.
+   * One list worked every turn out for each word that streamed in, 400 ms of a desktop's page at 200 turns and 4,000 calls
+   * (2026-12-27). What a turn takes from its place in the list is `place`, so another turn's news is not its own.
+   */
+  const drawnTurns = new WeakMap<object, { place: string; turn: { value: ConversationTurn } }>();
+  const turns = computed<ConversationTurn[]>(() => shown.value.map((m, at) => {
+    const asking = !!askingTurn.value && m.key === askingTurn.value;
+    const past = at < lastSaid.value;
+    const loose = looseCalls.value[m.key] || [];
+    const place = JSON.stringify([asking, past, loose]);
+    let kept = drawnTurns.get(m);
+
+    if (kept?.place !== place) {
+      kept = { place, turn: computed(() => drawnTurn(m, { asking, past, loose })) };
+      drawnTurns.set(m, kept);
+    }
+
+    return kept!.turn.value;
+  }));
+
+  function drawnTurn(m: any, { asking, past, loose }: { asking: boolean; past: boolean; loose: string[] }): ConversationTurn {
+    return inOrder({
+      ...m,
+      ...agyReportNote(m),
+      ...(asking ? { asking: true } : {}),
+      html:     m.role === 'user' ? renderPlain(m.text, m.parts) : '',
+      queued:   !!m.queued,
+      inQueue:  !!m.inQueue,
+      failed:   !!m.failed,
+      waking:   waitsOnWake(m),
+      unconfirmed: !!(m as any).unconfirmed && !m.failed,
+      // Through the canonical layer on the way to the view: a tool call arrives here in whatever
+      // vocabulary its CLI writes, and leaves with the badge and the one-line summary the view
+      // draws, keyed on what the call DID. See chat-format.mjs - this is the one place a message
+      // becomes something drawable, so it is the one place that has to do it.
+      // A question or a plan answered is its record, in place of its row; still waiting, it is the card at the end.
+      toolRows: m.tools.filter((t: ChatToolCall) => !recordOf(t) && !(ASKING_TOOLS.has(t.name) && t.result === undefined && pane.value.dialog)).map((t: ChatToolCall) => {
+        const call = canonicalTool(t);
+        // The images a tool read in agy's transcript are named (`media`), not carried: drawn once read.
+        const read = (Array.isArray((t as any).media) ? (t as any).media : []).map((one: any) => thumbs.value[one?.path]).filter((d: string) => d && d.startsWith('data:'));
+
+        // A backgrounded command's output file (agy's `outputFile`), as a path the log opens like any other.
+        const output = typeof (t as any).outputFile === 'string' && (t as any).outputFile ? ` · output ${ escapeText((t as any).outputFile) }` : '';
+        const decided = permissionMark(t, asks.value[t.id] || null, agentWord());
+
+        // Turned down, or stopped while it asked, is the person's doing: muted, never in the error tone of a call that failed.
+        const quiet = decided && (decided.word === 'Denied' || !decided.word) ? { resultIsError: false } : {};
+        const ended = callEnded(t.result, decided, m.ended || (past ? 'completed' : ''));
+
+        return {
+          ...call, ...(read.length && !call.images?.length ? { images: read } : {}), summaryHtml: linkPaths(`${ escapeText(call.summary) }${ output }`), ...(decided ? { decided, ...quiet } : {}), ...(ended ? { ended } : {}),
+        };
+      }),
+      records: [
+        ...m.tools.map((t: ChatToolCall) => recordOf(t)).filter(Boolean),
+        ...loose.map((call) => looseRecord(asks.value[call], call)).filter(Boolean),
+      ] as AskRecord[],
+    } as ConversationTurn);
+  }
 
   /**
    * The turn with its words among its steps, where they came. A turn that spoke only after its steps is drawn as it
@@ -2216,7 +2246,7 @@ export function useConversation(source: () => ConversationSource) {
       historyStart.value = frame.from;
       const all = lines.value.concat(remainder.value.trim() ? [remainder.value] : []);
 
-      messages.value = parseTranscript(all);
+      messages.value = keptMessages(messages.value, parseTranscript(all));
       entries.value = parseEntries(all);
       prepended.value++;
     } catch (e: any) {
@@ -2401,7 +2431,7 @@ export function useConversation(source: () => ConversationSource) {
       offset.value = size;
       const all = lines.value.concat(remainder.value.trim() ? [remainder.value] : []);
 
-      messages.value = parseTranscript(all);
+      messages.value = keptMessages(messages.value, parseTranscript(all));
       entries.value = parseEntries(all);
       // The first load lands at the bottom, where the conversation is; after that, only while
       // the person is already there, so reading back is not interrupted. The host decides;
@@ -3809,7 +3839,7 @@ export function useConversation(source: () => ConversationSource) {
 
     // Stopped while it asked: its record says so, not that it was answered somewhere else.
     if (waiting && !asks.value[waiting]?.decision) {
-      asks.value = { ...asks.value, [waiting]: { ...(asks.value[waiting] || {}), asked: true, stopped: true } };
+      asks.value[waiting] = { ...(asks.value[waiting] || {}), asked: true, stopped: true };
     }
     // Interrupted on the socket, waiting for one to open if it must: never Escape typed at a terminal it does not have.
     if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
@@ -5852,7 +5882,7 @@ export function useConversation(source: () => ConversationSource) {
           });
           const first = !prevLen && mergedTurns.length > 0;
 
-          messages.value = mergedTurns;
+          messages.value = keptMessages(messages.value, mergedTurns);
           pruneDelivered();
           if (first) {
             restarted.value++;

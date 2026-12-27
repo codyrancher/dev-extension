@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1067",
+    "date": "2026-12-27",
+    "summary": "Typing in a long chat no longer lags, and a working agent's words no longer freeze the page: only the message that changed is drawn again."
+  },
+  {
     "version": "0.3.1066",
     "date": "2026-12-25",
     "summary": "On a machine, New starts your own Workbench Claude, working there with your skills and tools and nothing to install. Windows PCs can be added too; that part is new and untried on a real one."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1038",
     "date": "2026-12-21",
     "summary": "A Rancher outage or a slow network while your hooks load no longer turns hooks off in that tab as if a hook had hung."
-  },
-  {
-    "version": "0.3.1037",
-    "date": "2026-12-21",
-    "summary": "The menu button's spoken name no longer doubles a period when Live and a failing hook both need you."
   }
 ];
 

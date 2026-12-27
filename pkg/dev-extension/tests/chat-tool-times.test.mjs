@@ -75,10 +75,10 @@ test('in a structured chat a compaction\'s summary is a summary and claude\'s no
   assert.equal(normalizeAdapterTurn({ id: 'a', role: 'assistant', text: summary }, 0).role, 'assistant');
 });
 
-/** ToolTime.vue as the build compiles it, over a clock the test turns. */
-function toolTime(clock) {
-  const file = 'components/chat/ToolTime.vue';
-  const { descriptor } = parse(read(file), { filename: 'ToolTime.vue', sourceMap: false });
+/** ToolTime.vue (or TurnTime.vue) as the build compiles it, over a clock the test turns. */
+function toolTime(clock, name = 'ToolTime') {
+  const file = `components/chat/${ name }.vue`;
+  const { descriptor } = parse(read(file), { filename: `${ name }.vue`, sourceMap: false });
   const script = compileScript(descriptor, { id: 'tool-time', inlineTemplate: true, isProd: true, genDefaultAs: '_sfc_main' });
   const asked = [];
   const deps = {
@@ -128,6 +128,20 @@ test('ToolTime counts seconds for the first minute, then minutes, with the momen
   await Vue.nextTick();
   assert.equal(said(row).textContent, '5m ago');
   assert.deepEqual([...new Set(asked)].sort((a, b) => a - b), [1000, 15_000]);
+});
+
+test('a turn\'s age goes on by itself in both chats, since a turn that has not changed is not drawn again', async() => {
+  const clock = Vue.ref(START + 3000);
+  const { ToolTime: TurnTime, asked } = toolTime(clock, 'TurnTime');
+  const { host } = mount(() => Vue.h('b', [Vue.h(TurnTime, { at: new Date(START).toISOString() })]));
+
+  assert.equal(host.textContent, 'just now');
+  clock.value = START + 5 * 60_000;
+  await Vue.nextTick();
+  assert.equal(host.textContent, '5m ago');
+  assert.deepEqual(asked, [15_000]);
+  assert.match(read('components/ChatPane.vue'), /<TurnTime :at="m\.at" \/>/);
+  assert.match(read('components/chat/ChatTurn.vue'), /const now = useNow\(15_000\);\nconst stamp = computed\([^\n]*agoCompact\(props\.turn\.at, now\.value\)/);
 });
 
 test('both chats draw it: on every call\'s row, and on a folded run its last call\'s, only while it is folded', () => {

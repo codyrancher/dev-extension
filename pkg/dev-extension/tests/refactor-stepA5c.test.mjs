@@ -1003,6 +1003,7 @@ async function pageRig({ devApi, id, hidden = false }) {
     `import { deriveState, parseEntries, noModelEvidence } from '${ at('chat-state.mjs') }';`,
     `import { settlePicked } from '${ at('chat-model.mjs') }';`,
     `import { agyPhase, agyTailText } from '${ at('agent-clis.mjs') }';`,
+    `import { keptMessages } from '${ at('chat-state.mjs') }';`,
     `import { chatTroubleNone, chatTroubleFailed, chatTroubleDue, chatTroubleLine } from '${ at('chat-quiet.mjs') }';`,
     `import { chatCacheKey, chatCacheSnapshot, chatCacheJoins, chatCacheFits, chatCacheHeld, chatCacheHold, chatCacheLetGo, chatCacheStore } from '${ at('chat-cache.mjs') }';`,
     'type ChatToolCall = any;',

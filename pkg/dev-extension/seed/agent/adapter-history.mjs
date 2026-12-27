@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { truncateToolOutput } from './provider-adapter.mjs';
+import { lightened, truncateToolOutput } from './provider-adapter.mjs';
 
 export const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
 export const DEFAULT_MAX_TURNS = 200;
@@ -20,10 +20,6 @@ export const DEFAULT_MAX_TURNS = 200;
 export const HISTORY_MAX_BYTES = 1024 * 1024 * 1024;
 /** As much of a call's output as the chat draws of it: a long history is sent to the page whole. */
 const HISTORY_OUTPUT_CHARS = 6000;
-/** How much of a long history's calls goes out in full, newest first: every state sent to the page carries all of it. */
-const HISTORY_CALLS_CHARS = 1_000_000;
-/** What is kept of each longer value of the calls before those. */
-const HISTORY_OLD_CHARS = 500;
 /** How long claudeHistory works before it lets agents-api's other chats have a turn. */
 const HISTORY_SLICE_MS = 8;
 /** claude's lines about its own requests: a fifth of a long transcript's bytes, and nothing the chat draws. */
@@ -315,23 +311,6 @@ export function beyondTail(filePath) {
   } catch {
     return 0;
   }
-}
-
-/** A long history light enough to send: every word and every call, the long inputs and outputs of its oldest calls cut. */
-function lightened(turns) {
-  const cut = (key, v) => (typeof v === 'string' && v.length > HISTORY_OLD_CHARS ? `${ v.slice(0, HISTORY_OLD_CHARS) }…` : v);
-  let left = HISTORY_CALLS_CHARS;
-
-  for (const call of turns.flatMap((t) => t.toolCalls || []).reverse()) {
-    left -= JSON.stringify([call.rawInput, call.rawOutput])?.length || 0;
-    // What was asked of the person, or planned for them, is read again.
-    if (left < 0 && !['AskUserQuestion', 'ExitPlanMode'].includes(call.title)) {
-      call.rawInput = JSON.parse(JSON.stringify(call.rawInput ?? null, cut));
-      call.rawOutput = cut('', call.rawOutput);
-    }
-  }
-
-  return turns;
 }
 
 /**

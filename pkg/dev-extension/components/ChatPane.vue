@@ -24,13 +24,13 @@
 // This component is also three slots now - `transcript`, `message` and `composer` - each
 // defaulting to exactly the markup it drew before. A host that wants the same conversation in
 // a different shape overrides one of them rather than forking the file.
-import { markRaw, ref, watch } from 'vue';
+import { computed, markRaw, ref, watch } from 'vue';
 import { useConversation, customizeFor } from '../chat-conversation';
 import { appLinkPressed, linkPaths, renderMarkdown, thumbInto } from '../chat';
 import { hasWorkbenchFence, parseChatBlocks } from '../chat-blocks.mjs';
 import { hasActiveChatHooks } from '../hooks/loader';
 import { readLook } from '../look';
-import { heldBadge, queuedTitle, toolGroup, updateWords } from '../chat-state.mjs';
+import { alike, heldBadge, queuedTitle, toolGroup, updateWords } from '../chat-state.mjs';
 import { startHeldOf, releaseStart } from '../start-holds.mjs';
 import { conversationLaunch } from '../conversations';
 import { thoughtPreview } from '../chat-format.mjs';
@@ -54,6 +54,7 @@ import SubagentLaunch from './chat/SubagentLaunch.vue';
 import SubagentAnnouncer from './chat/SubagentAnnouncer.vue';
 import CredentialWait from './chat/CredentialWait.vue';
 import ToolTime from './chat/ToolTime.vue';
+import TurnTime from './chat/TurnTime.vue';
 import { credentialWaitsOf } from '../chat-transcript.mjs';
 import { STRIP_STATE_RESERVE, showLabel, stripState, workingLabel } from '../subagent-show.mjs';
 import {
@@ -77,11 +78,14 @@ import { pressHold } from '../chat-press-hold.mjs';
  */
 const MINE_SEEK_PAGES = 24;
 
+/** One turn of the transcript: what it is handed, as a component, so that what it reads draws it alone. */
+const OneTurn = (_props, { slots }) => slots.default();
+
 export default {
   name: 'ChatPane',
 
   components: {
-    Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, UiWorking, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, ChatAskRecord, ChatHookBlock, ChatHookModalHost, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait, ToolTime
+    OneTurn, Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, UiWorking, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, ChatAskRecord, ChatHookBlock, ChatHookModalHost, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait, ToolTime, TurnTime
   },
 
   mixins: [ask],
@@ -190,10 +194,12 @@ export default {
       return parseChatBlocks(text, (md) => linkPaths(renderMarkdown(md)), { turnKey: block ? `${ block.key }:said` : m.key });
     }
 
-    function isLatestTurn(m) {
-      const list = conversation.turns.value;
+    // By key, so what asks this of a turn is drawn again when the answer changes and not each time any turn does.
+    const latestKey = computed(() => conversation.turns.value.at(-1)?.key || '');
+    const lastSaidKey = computed(() => conversation.turns.value.findLast((t) => t.role === 'assistant')?.key || '');
 
-      return list.length > 0 && list[list.length - 1]?.key === m?.key;
+    function isLatestTurn(m) {
+      return !!latestKey.value && latestKey.value === m?.key;
     }
 
     return {
@@ -203,6 +209,8 @@ export default {
       hookConversation,
       turnSegments,
       isLatestTurn,
+      lastSaidKey,
+      waitsRead: new WeakMap(),
       agyModes:        AGY_MODES,
       secretWarningText: CONNECTION_CHAT_WARNING,
       signinChat:      SIGNIN_CHAT,
@@ -387,7 +395,7 @@ export default {
      * is about what happens next, not about what was said. An update waiting for a restart is a line of its own.
      */
     /** What each message was refused for want of, by its key: what the agent said and what its tools answered. */
-    credentialWaitsByKey() {
+    credentialWaitsByKey(_, before) {
       const out = {};
       const latestByService = {};
 
@@ -395,7 +403,10 @@ export default {
         if (m.role !== 'assistant' && m.role !== 'note') {
           continue;
         }
-        const waits = credentialWaitsOf(m.text, m.tools);
+        // Read once a turn: a turn that changes is another object (chat-conversation.ts, turns).
+        const waits = this.waitsRead.get(m) || credentialWaitsOf(m.text, m.tools);
+
+        this.waitsRead.set(m, waits);
 
         if (waits.length) {
           out[m.key] = waits;
@@ -409,7 +420,8 @@ export default {
         out[key] = out[key].filter((w) => latestByService[w.service] === key);
       }
 
-      return out;
+      // The table it was while it says the same: every turn reads it, and is drawn again for a new one.
+      return before && alike(before, out) ? before : out;
     },
     /** The key of the very last rendered turn, so only a live wait at the bottom of the transcript pops up automatically. */
     lastTurnKey() {
@@ -1241,9 +1253,7 @@ export default {
       if (!m || !m.thinking || m.text || !this.working) {
         return false;
       }
-      const last = [...this.turns].reverse().find((t) => t.role === 'assistant');
-
-      if (!last || last.key !== m.key) {
+      if (this.lastSaidKey !== m.key) {
         return false;
       }
 
@@ -1644,12 +1654,18 @@ export default {
       :working="working"
       :status="pane.status"
     >
+      <!--
+        v-memo: drawn again only for what the transcript itself reads, which its slot follows on its own. Without it each
+        letter typed and each poll drew every turn again, since Vue compares nothing inside a slot's default content:
+        89 ms a letter on a desktop in a chat of 200 turns, 6 to 18 with it (2026-12-27).
+      -->
       <Box
         ref="log"
         scroll="y"
         fill
         gutter="transcript"
         inset-top
+        v-memo="[]"
         @click="onLogClick"
         @keydown.enter="onLogClick"
         @scroll.passive="onScroll"
@@ -1690,9 +1706,14 @@ export default {
               Nothing has been said yet.
             </template>
           </UiText>
-          <template
+          <!--
+            Each turn in a component of its own, handed nothing but the turn: `turns` keeps the ones that did not change, and
+            what else a turn reads it follows by itself. A step of a working agent draws its own turn, not two hundred.
+          -->
+          <OneTurn
             v-for="m in rendered"
             :key="m.key"
+            v-memo="[m]"
           >
             <!-- What the person has not seen of a discussion starts here: a 1px accent rule and "New". -->
             <Row
@@ -1812,7 +1833,7 @@ export default {
                       size="xs"
                       :tone="m.failed ? 'error' : m.queued && !(m.structured && heldBadgeOf(m)) ? 'attention' : 'muted'"
                     >
-                      {{ when(m.at) }}
+                      <TurnTime :at="m.at" />
                     </UiText>
                     <!-- A structured message's state is its socket's: held, on its way, or refused (heldBadge, both skins). -->
                     <UiBadge
@@ -2569,7 +2590,7 @@ export default {
               :latest="m.key === lastTurnKey"
               @connected="credentialReplaced"
             />
-          </template>
+          </OneTurn>
           <Row
             v-if="pathError && !pathError.key"
             gap="2"

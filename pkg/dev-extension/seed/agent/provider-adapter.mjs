@@ -371,6 +371,32 @@ export function truncateToolOutput(rawOutput, maxChars = MAX_TOOL_OUTPUT_CHARS) 
   return rawOutput;
 }
 
+/** How much of a chat's calls goes out in full, newest first: every state sent to the page carries all of it. */
+const HISTORY_CALLS_CHARS = 1_000_000;
+/** What is kept of each longer value of the calls before those. */
+const HISTORY_OLD_CHARS = 500;
+/**
+ * Turns light enough to send whole on every change: every word and every call, the long inputs and outputs of the oldest
+ * calls cut. In place. A history's as it is read, and a running chat's as each turn ends (emitEvent).
+ */
+export function lightened(turns) {
+  const cut = (key, v) => (typeof v === 'string' && v.length > HISTORY_OLD_CHARS ? `${ v.slice(0, HISTORY_OLD_CHARS) }…` : v);
+  let left = HISTORY_CALLS_CHARS;
+
+  for (const call of turns.flatMap((t) => t.toolCalls || []).reverse()) {
+    const size = JSON.stringify([call.rawInput, call.rawOutput])?.length || 0;
+
+    left -= size;
+    // What was asked of the person, or planned for them, is read again.
+    if (left < 0 && size > HISTORY_OLD_CHARS && !['AskUserQuestion', 'ExitPlanMode'].includes(call.title)) {
+      call.rawInput = JSON.parse(JSON.stringify(call.rawInput ?? null, cut));
+      call.rawOutput = cut('', call.rawOutput);
+    }
+  }
+
+  return turns;
+}
+
 /**
  * Deep-clone a canonical state object so subscribers cannot mutate server-owned state.
  *
@@ -445,6 +471,10 @@ export class ProviderAdapter extends EventEmitter {
    * @param {object} [payload]
    */
   emitEvent(type, payload = {}) {
+    // A long day's outputs made each state 22 MB (2026-12-27), sent whole to every open page on every change.
+    if (type === ADAPTER_EVENT_TYPES.TURN_END) {
+      lightened(this.state.turns || []);
+    }
     this.state.seq += 1;
     const event = {
       seq:     this.state.seq,

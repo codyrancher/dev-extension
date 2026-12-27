@@ -144,6 +144,8 @@ async function inline() {
   const stand = { default: primitive('Stand') };
   const ChatTurn = setupFrom('components/chat/ChatTurn.vue', {
     vue:                         Vue,
+    '../../now':                  { useNow: () => Vue.ref(Date.now()) },
+    '../../time-format.mjs':      await import('../time-format.mjs'),
     '../../chat-state.mjs':      await import('../chat-state.mjs'),
     './ChatToolRow.vue':         stand,
     './ChatAskRecord.vue':       stand,

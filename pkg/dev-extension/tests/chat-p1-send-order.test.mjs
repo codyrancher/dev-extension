@@ -145,7 +145,7 @@ test('waitsOnWake: only a structured message that has left and is not settled, a
   assert.equal(mod.waitsOnWake(copy), false, 'ready');
   assert.equal(mod.wakingCount.value, 0);
   // Both skins draw the badge from the turn, which takes it from here, never from a mark kept on the message.
-  assert.match(chatSource, /\n {4}failed: {3}!!m\.failed,\n {4}waking: {3}waitsOnWake\(m\),\n/);
+  assert.match(chatSource, /\n {6}failed: {3}!!m\.failed,\n {6}waking: {3}waitsOnWake\(m\),\n/);
   assert.match(chatSource, /const wakingCount = computed\(\(\) => pending\.value\.filter\(waitsOnWake\)\.length\);/);
   assert.doesNotMatch(chatSource, /waking: (?:true|false)\b/, 'nothing marks a message waking or not');
   // The words that land after their Enter are sent after the draw, so the box is drawn empty again (not A, B, A).

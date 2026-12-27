@@ -18,7 +18,7 @@ test('finding 1: the empty line is drawn only while the transcript draws nothing
   assert.match(pane.slice(head, at), /^<UiText\n\s+v-if="!rendered\.length && !error"\n/);
   // `rendered` is the list the transcript walks, and it is every drawn turn: the conversation's, and what the person sent.
   assert.match(pane, /rendered:\s+conversation\.turns,/);
-  assert.match(pane.slice(at), /<template\n\s+v-for="m in rendered"\n/);
+  assert.match(pane.slice(at), /<OneTurn\n\s+v-for="m in rendered"\n/);
   assert.doesNotMatch(pane, /v-if="!messages\.length/, 'no other empty line on the conversation\'s turns alone');
   // The automations log's inline chat and its turns: the drawn list too (ChatTurns' empty line).
   const inline = read('components/chat/InlineChat.vue');

@@ -1649,6 +1649,45 @@ export function heldBadge(turn, agent = 'the agent', { waking = false } = {}) {
 }
 
 /**
+ * Whether two values read from JSON say the same.
+ *
+ * @param {any} a
+ * @param {any} b
+ * @returns {boolean}
+ */
+export function alike(a, b) {
+  if (a === b) {
+    return true;
+  }
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) {
+    return false;
+  }
+  const keys = Object.keys(a);
+
+  return keys.length === Object.keys(b).length && keys.every((k) => Object.hasOwn(b, k) && alike(a[k], b[k]));
+}
+
+/**
+ * A list of messages read again, with each one that says what it said before as the object it was. agents-api sends a
+ * chat's whole state each time it changes, and a turn is worked out and drawn once per message (`turns`), so without
+ * this one new step drew two hundred turns again.
+ *
+ * @template {{ key: string }} T
+ * @param {T[]} before
+ * @param {T[]} now
+ * @returns {T[]}
+ */
+export function keptMessages(before, now) {
+  const by = new Map(before.map((m) => [m.key, m]));
+
+  return now.map((m) => {
+    const was = by.get(m.key);
+
+    return was && alike(was, m) ? was : m;
+  });
+}
+
+/**
  * The key of the person's newest message on a machine chat while the machine has not taken it (C8), or ''. agents-api
  * names what it holds for a machine that is not answering (`machineHeld`, their texts) and keeps the turn `working`
  * from the send, so without this the message was drawn as sent, with the agent at work on it. A message sent while an

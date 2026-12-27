@@ -78,7 +78,7 @@ async function makeAdapterRig() {
     `import { chatTroubleNone, chatTroubleFailed, chatTroubleDue, chatTroubleLine } from ${ JSON.stringify(chatQuietImport) };`,
     `import { formatToolOutput } from ${ JSON.stringify(chatFormatImport) };`,
     `import { isCompactText, noteOf } from ${ JSON.stringify(new URL('../chat-transcript.mjs', import.meta.url).href) };`,
-    `import { promptKey, RAW_WORDS } from ${ JSON.stringify(chatStateImport) };`,
+    `import { keptMessages, promptKey, RAW_WORDS } from ${ JSON.stringify(chatStateImport) };`,
     `import { decisionOf, planKey } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-ask-record.mjs')).href) };`,
     `import { freshSteps, stepChoose, stepDialog, stepQuestions } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-ask-steps.mjs')).href) };`,
     'type ChatMessage = any;',

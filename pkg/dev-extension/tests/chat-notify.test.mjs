@@ -151,7 +151,7 @@ test('20: a credential wait is drawn only when Workbench confirms the credential
     assert.match(body, new RegExp(`if \\(await ${ check }\\(\\) === false\\) \\{\\n\\s+return true;`), `require${ need } and the chat read the same thing`);
     assert.doesNotMatch(connect.slice(connect.indexOf(`export async function ${ check }(`)).split('\n}\n')[0], /\bask\(/);
   }
-  assert.match(source('components/ChatPane.vue'), /const waits = credentialWaitsOf\(m\.text, m\.tools\);/);
+  assert.match(source('components/ChatPane.vue'), /const waits = this\.waitsRead\.get\(m\) \|\| credentialWaitsOf\(m\.text, m\.tools\);/);
   assert.match(source('components/chat/ChatTurn.vue'), /\? credentialWaitsOf\(props\.turn\.text, props\.turn\.toolRows\)/);
 });
 
