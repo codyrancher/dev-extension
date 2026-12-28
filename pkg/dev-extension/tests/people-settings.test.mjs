@@ -195,3 +195,46 @@ test('a search that failed does not say that nobody matches', async() => {
   assert.equal(await type('zedd'), 'Rancher\'s users could not be searched. Type again to try again.');
   sheet.unmount();
 });
+
+for (const [file, call, option] of [
+  ['GiveAccessSheet', 'givePersonAccess', { id: 'u-lee', name: 'Lee Doe', username: 'lee' }],
+  ['GroupAccessSheet', 'setAccessGroup', { id: 'group://team', name: 'The team' }],
+]) {
+  test(`${ file }: the one picked in Workbench's own box is the one who gets access, and a refusal names them`, async() => {
+    const given = [];
+    let refuse = 'Rancher did not answer.';
+    const UiCombobox = compile('ui/base/UiCombobox.vue', { openSuggestions: () => () => {} });
+    const AccessPicker = compile('components/settings/AccessPicker.vue', {
+      ...stubs(['Row', 'Stack', 'UiField', 'UiText']),
+      UiModal: stub('UiModal', { slots: ['footer'] }), UiResultLine: { render() { return Vue.h('p', { role: 'alert' }, this.$slots.default()); } },
+      UiSplitButton, UiNoticeRow, UiCombobox, NarrowMixin: { data: () => ({ narrow: false }) },
+    });
+    const save = async(...sent) => {
+      if (refuse) {
+        throw new Error(refuse);
+      }
+      given.push(sent);
+    };
+    const Sheet = compile(`components/settings/${ file }.vue`, {
+      AccessPicker, searchRancherUsers: async() => [option], searchRancherGroups: async() => [option], [call]: save,
+    });
+    const sheet = mount(() => Vue.h(Sheet));
+
+    await flush();
+    sheet.host.querySelector('input').dispatchEvent(new window.Event('focus'));
+    await flush();
+    sheet.host.querySelector('[role="option"]').dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    await flush();
+    assert.equal(sheet.host.querySelector('input').value, option.name);
+    click(sheet.host.querySelector('[data-pick="save"]'));
+    await flush();
+    const said = text(sheet.host.querySelector('[role="alert"]'));
+
+    assert.ok(said.includes(option.name) && said.endsWith(': Rancher did not answer.') && !said.endsWith('..'), said);
+    refuse = '';
+    click(sheet.host.querySelector('[data-pick="save"]'));
+    await flush();
+    assert.deepEqual(given.map(([id]) => id), [option.id]);
+    sheet.unmount();
+  });
+}

@@ -102,8 +102,9 @@ export default {
       this.runSearch(q);
     },
 
-    onSelect(option) {
-      this.picked = option;
+    /** UiCombobox says the option's value. */
+    onSelect(value) {
+      this.picked = this.options.find((o) => o.value === value) || null;
       this.query = this.pickedName;
       this.error = '';
     },
@@ -120,7 +121,7 @@ export default {
         this.$emit('saved', this.picked);
         setTimeout(() => this.$emit('close'), 500);
       } catch (e) {
-        this.error = `${ this.couldNot(this.pickedName) }: ${ e?.message || e }.`;
+        this.error = `${ this.couldNot(this.pickedName) }: ${ String(e?.message || e).replace(/\.+$/, '') }.`;
       } finally {
         this.saving = false;
       }
