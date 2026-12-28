@@ -108,7 +108,8 @@ function parts({
     line('const reviewStore = '), slice('partsPersonOf'), slice('partsPerson'), slice('partsAt'), slice('partsRoot'), slice('personOwns'), slice('workspaceOwnerOf'),
     slice('partsRootOfWorkspace'), slice('jiraKey'), slice('jiraFile'),
     line('const dependabotFile = '), slice('readStoreDoc'), slice('writeStoreDoc'), slice('recordJiraChange'), slice('jiraChanges'),
-  ].join('\n'), ['partsPersonOf', 'partsRoot', 'partsRootOfWorkspace', 'jiraFile', 'dependabotFile', 'recordJiraChange', 'jiraChanges', 'readStoreDoc', 'writeStoreDoc']);
+    slice('pendingJiraRecommendation'), slice('pendingJiraAsked'),
+  ].join('\n'), ['partsPersonOf', 'partsRoot', 'partsRootOfWorkspace', 'jiraFile', 'dependabotFile', 'recordJiraChange', 'jiraChanges', 'readStoreDoc', 'writeStoreDoc', 'pendingJiraAsked']);
   const docs = reviewDocsFor({
     fs,
     path,
@@ -144,6 +145,8 @@ test('the Jira change log, a bug\'s triage and the Dependabot map are each perso
   assert.deepEqual((await p.as(A, () => p.jiraChanges(1))).map((c) => [c.key, c.owner]), [['SURE-1', A]]);
   assert.deepEqual((await p.as(C, () => p.jiraChanges(1))).map((c) => [c.key, c.owner]), [['SURE-2', C]]);
   assert.equal(await p.as(C, () => p.readStoreDoc(p.jiraFile('SURE-1', 'recommendation.json'))), null, 'A\'s triage is not C\'s');
+  assert.deepEqual(await p.as(A, () => p.pendingJiraAsked('SURE-1')), { move: 'triage' });
+  await assert.rejects(p.as(C, () => p.pendingJiraAsked('SURE-1')), { status: 404, message: 'There is no pending recommendation for SURE-1.' });
   assert.equal(await p.as(A, () => p.readStoreDoc(p.dependabotFile())), null, 'C\'s Dependabot map is not A\'s');
   assert.ok(fs.existsSync(path.join(p.workspaces, '.artifacts', '.jira', 'changes.json')), 'A\'s where they always were');
   assert.ok(fs.existsSync(path.join(p.users, 'u-c', 'artifacts', '.dependabot', 'reviews.json')), 'C\'s in C\'s home');

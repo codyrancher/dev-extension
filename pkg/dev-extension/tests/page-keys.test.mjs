@@ -250,6 +250,12 @@ test('AppShell, which every Dev page is drawn in, moves the page\'s scroller wit
   assert.match(shell, /<aside\n\s+v-if="[^"]+"\n\s+ref="nav"/);
   // Inert only while a phone's nav is open over it (the nav's own tests): the keys move it otherwise.
   assert.match(shell, /<main\n\s+ref="main"\n\s+class="main-layout ui-shell__main"\n\s+:inert="\(lifted && drawerOpen\) \|\| null"\n\s+>/);
-  // Nothing takes focus to make this work: no tabindex, no focus() on the page.
-  assert.doesNotMatch(shell, /tabindex|\.focus\(/);
+  // Nothing takes focus to make this work: no tabindex, and no focus() but ☰'s as a phone's nav closes, in the header,
+  // where the keys are still the page's.
+  const toggle = /focusToggle\(\) \{\n\s+this\.\$refs\.toggle\?\.querySelector\('button'\)\?\.focus\(\{ preventScroll: true \}\);\n\s+\}/;
+
+  assert.match(shell, toggle);
+  assert.doesNotMatch(shell.replace(toggle, ''), /tabindex|\.focus\(/);
+  assert.equal(shell.split('this.focusToggle()').length - 1, 2, 'the nav closed, and a dialog taking its place');
+  assert.doesNotMatch(shell.slice(shell.indexOf('    onPagePress(event) {')), /focusToggle/, 'and no key of the page');
 });

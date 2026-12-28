@@ -38,7 +38,7 @@ import {
   LABEL_WORKSPACE, LABEL_APP, LABEL_CLUSTER, APP_INSTANCE,
 } from './config/constants';
 import { noteRancherAnswer } from './session-guard';
-import { meRecordPlace } from './me-record.mjs';
+import { meRecordFinishForm, meRecordPlace } from './me-record.mjs';
 import { holdForAdmin } from './admin-hold.mjs';
 import { workspaceNamespace } from './api-workspaces';
 import { resetUiAggRetries } from './api-bootstrap';
@@ -906,8 +906,8 @@ export interface MeRecord {
   agentFor?: string;
   /** Someone else's Finish adopted this person. */
   finishedBy?: { owner: string; name: string; setup: boolean };
-  /** Finish is not done, and this person waits on it: `setup` when there is nothing to adopt. */
-  finish?: 'needed' | 'setup';
+  /** The setup isn't finished, and this person waits on it (me-record.mjs meRecordFinishForm). */
+  finish?: 'needed' | 'setup' | 'whose';
 }
 
 /**
@@ -951,8 +951,8 @@ export async function readMe(force = false): Promise<MeRecord | null> {
       meNow.known = true;
       meNow.finish = '';
     }
-    if (e?.status === 409 && (e.finish === 'needed' || e.finish === 'setup')) {
-      meNow.finish = e.finish;
+    if (e?.status === 409) {
+      meNow.finish = meRecordFinishForm(e) || meNow.finish;
     }
 
     return meNow.record;
@@ -963,14 +963,12 @@ export async function readMe(force = false): Promise<MeRecord | null> {
   return meReading;
 }
 
-/** What an installation from before multi-user is told, as dev-api tells it (route-guard.mjs ROUTE_GUARD_UNFINISHED.needed). */
-export const NOT_MOVED_YET = 'Workbench\'s data here is from before multi-user, and this version can\'t take it over yet. Nothing on this Rancher has been changed or deleted.';
+/** What a page is told until the setup is finished, as dev-api tells it (route-guard.mjs ROUTE_GUARD_UNFINISHED). */
+export const NOT_MOVED_YET = 'Workbench\'s setup isn\'t finished. An administrator finishes it by opening Workbench. Nothing is lost.';
 
 /** The error of a read of the person's own documents while GET /me names no place for them: 409, as dev-api's person routes. */
 export function notMovedYet(): Error {
-  const old = meNow.finish === 'needed' || !!meNow.record;
-
-  return Object.assign(new Error(old ? NOT_MOVED_YET : 'Workbench\'s API has not said where your settings are kept. It may still be starting: try again in a moment.'), { status: 409 });
+  return Object.assign(new Error(meNow.finish || meNow.record ? NOT_MOVED_YET : 'Workbench\'s API has not said where your settings are kept. It may still be starting: try again in a moment.'), { status: 409 });
 }
 
 /**

@@ -5,7 +5,8 @@
 //   A  starting      four rows, the current one running with its time in the trail
 //   B  slow          the current row warns; dev-api restarts it (or, with no dev-api route, the person may)
 //   C  restarted     an info line above the rows, with the 12-hour clock time
-//   D  cannot        a cause, the stuck row failed with the cluster's words, and "Ask the agent to fix it"
+//   D  cannot        a cause, the stuck row failed with the cluster's words, and "Ask the agent to fix it"; with no room
+//                    for it only that, and Make room
 //   E  server        one line above the rail while the dev server or the dependencies come up, and when stuck
 //   F  waiting       the page cannot read the workspace
 //   G  paused        "Start it"
@@ -15,23 +16,26 @@
 // changes and not every second.
 import { startReading, startVerdict } from './workspace-start.mjs';
 import { formatSpacedDuration } from './time-format.mjs';
-import { ROOM_NONE, roomSince, roomWorkspaceView } from './room-words.mjs';
+import { roomSince, roomWorkspaceView } from './room-words.mjs';
 import { identityQuoted } from './workspace-identity.mjs';
 
-/** The four rows, in order. A label never changes with the state, so nothing jumps as the rows tick over. */
+/**
+ * The four rows, in order. A label never changes with the state, so nothing jumps as the rows tick over. `cluster` is the
+ * step as the cluster has it, for the agent that is asked to fix it.
+ */
 export const START_VIEW_ROWS = [
-  { step: 'pod', label: 'Creating its pod', words: 'creating its pod' },
-  { step: 'schedule', label: 'Finding room on a node', words: 'finding room on a node' },
-  { step: 'images', label: 'Getting images', words: 'getting images' },
-  { step: 'containers', label: 'Starting its containers', words: 'starting its containers' },
+  { step: 'pod', label: 'Getting it ready', words: 'getting it ready', cluster: 'it has no pod yet' },
+  { step: 'schedule', label: 'Finding a place for it', words: 'finding a place for it', cluster: 'its pod is on no node' },
+  { step: 'images', label: 'Downloading what it needs', words: 'downloading what it needs', cluster: 'an image of its pod is not pulled' },
+  { step: 'containers', label: 'Starting it', words: 'starting it', cluster: 'its containers do not run' },
 ];
 
 /** Why it can't start, as the line under the heading says it. */
 export const START_VIEW_CAUSES = {
   'stuck-twice': 'It got stuck twice, so Workbench stopped trying.',
-  'no-room':     ROOM_NONE,
-  image:         'One of its images can\'t be downloaded.',
-  crash:         'Its container keeps stopping as it starts.',
+  unplaced:      'This Rancher refused to run it.',
+  image:         'Something it needs can\'t be downloaded.',
+  crash:         'It keeps stopping as it starts.',
 };
 
 /**
@@ -136,18 +140,23 @@ export async function startRead({
   return { ...startVerdict(reading, {}, now), fallback: true };
 }
 
-/** The A line: why it is starting, the first that is true. None blames idleness: there is no idle stop any more. */
-function startLine({ autoStarted, createdAt, now }) {
+/**
+ * The A line: why it is starting, the first that is true. `waitedAt` is when this page first saw it wait for room, 0 if
+ * it never did; a page opened later cannot know, so the last line is true of every start.
+ */
+function startLine({ autoStarted, createdAt, waitedAt, now }) {
+  const made = startViewMs(createdAt);
+  // By when the wait began: one made a moment before has never run, however long it then waited.
+  const first = made && (waitedAt || now) - made < START_VIEW_FIRST_MS ? 'Its first start downloads what it needs, so it can take a few minutes.' : '';
+
+  if (waitedAt) {
+    return ['There is room for it now.', autoStarted ? '' : first].filter(Boolean).join(' ');
+  }
   if (autoStarted) {
     return 'It was paused. Opening it starts it again.';
   }
-  const made = startViewMs(createdAt);
 
-  if (made && now - made < START_VIEW_FIRST_MS) {
-    return 'Its first start downloads what it needs, so it can take a few minutes.';
-  }
-
-  return 'Its pod stopped, so it\'s starting again.';
+  return first || 'It wasn\'t running, so it\'s starting again.';
 }
 
 /** The four rows for a start at `step`, the current one in `current` with what goes under it. */
@@ -166,7 +175,7 @@ function startRows(step, current, { trail = '', quote = '', fix = '', images = n
     return {
       step:  row.step,
       state: current,
-      label: pulling ? `Downloading images · ${ Math.min(images.pulled, images.total) } of ${ images.total }` : row.label,
+      label: pulling ? `${ row.label } · ${ Math.min(images.pulled, images.total) } of ${ images.total }` : row.label,
       trail,
       quote: current === 'warn' || current === 'error' ? quote : '',
       fix,
@@ -177,12 +186,12 @@ function startRows(step, current, { trail = '', quote = '', fix = '', images = n
 /**
  * The view of a start (A to D): `verdict` is startRead's; `refused` is `{ message }` when the start request itself
  * was refused. Answers `{ kind, heading, line, notice, rows, action, prompt }`; `action` is null when there is nothing
- * to do, else `{ face, menu, about }` for SetupAction. `canMake`: something here can be paused for it (roomCanMake).
+ * to do, else `{ face, menu, about }` for SetupAction. `canMake`: something here can be paused for it (roomCanPause).
  *
  * In all of these `title` is what the workspace is called in front of a person, and `name` what an agent looks it up by.
  */
 export function startViewOfStart({
-  name, title = name, verdict, refused = null, autoStarted = false, createdAt = '', canMake = false, now = Date.now(),
+  name, title = name, verdict, refused = null, autoStarted = false, createdAt = '', waitedAt = 0, canMake = false, now = Date.now(),
 }) {
   if (refused) {
     const message = clause(refused.message) || 'no reason given';
@@ -204,13 +213,27 @@ export function startViewOfStart({
   const restarted = !fallback && v.restarted ? v.restarted : null;
   const stepWords = (step) => START_VIEW_ROWS.find((r) => r.step === step)?.words || 'a step';
   const notice = restarted && !(v.state === 'cannot' && v.cause === 'stuck-twice') ? `Workbench started it again at ${ startViewClock(startViewMs(restarted.at)) } because ${ stepWords(restarted.step) } took too long.` : '';
+
+  // The cluster tries it again by itself, so there is nothing to find out and no step to look at.
+  if (v.state === 'cannot' && v.cause === 'no-room') {
+    const pause = { id: 'pause', label: 'Pause it' };
+
+    return {
+      kind:    'cannot',
+      heading: `${ identityQuoted(title) } is waiting for room`,
+      line:    'It starts by itself as soon as there is enough.',
+      notice:  '',
+      rows:    [],
+      action:  { ...(canMake ? { face: { id: 'make-room', label: 'Make room' }, menu: [pause] } : { face: pause, menu: [] }), about: title },
+      prompt:  '',
+    };
+  }
   // With no dev-api record there is no automatic restart, so "stuck twice" can't be known: it is only slow.
   const slow = v.state === 'slow' || (fallback && v.state === 'cannot' && v.cause === 'stuck-twice');
 
   if (v.state === 'cannot' && !slow) {
-    const label = START_VIEW_ROWS.find((r) => r.step === v.step)?.label || START_VIEW_ROWS[0].label;
+    const at = START_VIEW_ROWS.find((r) => r.step === v.step) || START_VIEW_ROWS[0];
     const quote = String(v.quote || '').trim();
-    const [face, ...first] = v.cause === 'no-room' && canMake ? [{ id: 'make-room', label: 'Make room' }, ASK] : [ASK];
 
     return {
       kind:    'cannot',
@@ -218,12 +241,12 @@ export function startViewOfStart({
       line:    `${ START_VIEW_CAUSES[v.cause] || START_VIEW_CAUSES['stuck-twice'] } The agent can find out why and fix it.`,
       notice,
       rows:    startRows(v.step, 'error', { quote }),
-      action:  { face, menu: [...first, { id: 'restart', label: 'Restart it' }, { id: 'pause', label: 'Pause it' }], about: title },
-      prompt:  `Workspace ${ name } can't start. It is stuck at "${ label }"${ quote ? `, and the cluster says: ${ clause(quote) }` : '' }. Find out why, fix it, and start it again.`,
+      action:  { face: ASK, menu: [{ id: 'restart', label: 'Restart it' }, { id: 'pause', label: 'Pause it' }], about: title },
+      prompt:  `Workspace ${ name } can't start. It is stuck at "${ at.label }" (${ at.cluster })${ quote ? `, and the cluster says: ${ clause(quote) }` : '' }. Find out why, fix it, and start it again.`,
     };
   }
   const base = {
-    kind: 'start', heading: `Starting ${ identityQuoted(title) }`, line: startLine({ autoStarted, createdAt, now }), notice, prompt: '',
+    kind: 'start', heading: `Starting ${ identityQuoted(title) }`, line: startLine({ autoStarted, createdAt, waitedAt, now }), notice, prompt: '',
   };
 
   if (slow) {
@@ -325,7 +348,7 @@ export function startViewOfRoom({ name, title = name, now = Date.now(), ...of })
 /**
  * The view for what the page knows, one of: `{ kind: 'waiting', since }`, `{ kind: 'stopped' }`, `{ kind: 'room', line,
  * held, takenOut, withAgent, canMake }`, `{ kind: 'server', leased, since, logLine, logSince }`, or `{ kind: 'start',
- * verdict, refused, autoStarted, createdAt, canMake }`; `name` on all, and its `title` where it has one.
+ * verdict, refused, autoStarted, createdAt, waitedAt, canMake }`; `name` on all, and its `title` where it has one.
  */
 export function startView(input, now = Date.now()) {
   if (!input) {
@@ -348,7 +371,7 @@ export function startView(input, now = Date.now()) {
 }
 
 /** `?start-preview=` names: each draws a fixture, and nothing on the page writes while one is shown. */
-export const START_PREVIEWS = ['pod', 'schedule', 'images', 'containers', 'slow', 'restarted', 'no-room', 'image', 'crash', 'stuck-twice', 'refused', 'e-dev', 'e-dev-stuck', 'e-deps', 'e-deps-stuck', 'f', 'f-late', 'g', 'roll'];
+export const START_PREVIEWS = ['pod', 'schedule', 'images', 'containers', 'slow', 'restarted', 'no-room', 'unplaced', 'image', 'crash', 'stuck-twice', 'refused', 'e-dev', 'e-dev-stuck', 'e-deps', 'e-deps-stuck', 'f', 'f-late', 'g', 'roll'];
 
 /**
  * A fixture input for `?start-preview=<state>`, timed from `at` (when the page loaded) so its trail ticks; null for a
@@ -376,6 +399,9 @@ export function startPreviewInput(state, { name, at = Date.now() } = {}) {
   });
   case 'no-room': return start({
     state: 'cannot', cause: 'no-room', step: 'schedule', since: ago(8000), quote: '0/1 nodes are available: 1 Insufficient memory. preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod.',
+  });
+  case 'unplaced': return start({
+    state: 'cannot', cause: 'unplaced', step: 'schedule', since: ago(8000), quote: '0/1 nodes are available: 1 node(s) had untolerated taint {maintenance: true}.',
   });
   case 'image': return start({
     state: 'cannot', cause: 'image', step: 'images', since: ago(30_000), quote: 'lscr.io/linuxserver/chromium:latest: Back-off pulling image "lscr.io/linuxserver/chromium:latest"',

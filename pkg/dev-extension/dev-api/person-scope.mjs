@@ -5,10 +5,10 @@
 // request, so it runs inside `run(person, fn)`, an AsyncLocalStorage context, and everything under it reads `now()`.
 // A call that finds no person anywhere gets nobody's token, never the "standing owner" phase 1 fell back to.
 //
-// Who the people are is their records (dev-api/person-record.mjs, one ConfigMap `dev-u-<id>/person` each). Until the
-// person-adopt migration has made the existing person's record there is nobody: R2 reads only the new places, so
-// before Finish, or after a restore set that record to `restored` (2.8), no loop runs and every person route answers
-// 409 (route-guard.mjs). R1's legacy record, phase 1's standing owner held in memory, is gone with the standing owner.
+// Who the people are is their records (dev-api/person-record.mjs, one ConfigMap `dev-u-<id>/person` each). Until
+// somebody has set Workbench up (`POST /system/adopt`) there is nobody: no loop runs and every person route answers
+// 409 (route-guard.mjs). The record that setup made still says so once its person's access is removed, since everybody
+// else would be shut out with them; only one an old Undo set to `restored` does not.
 //
 // `borrowed` keeps R1's counts, reported with `since` (this process's start), so whoever watched them before R2
 // shipped reads the same fields. R2 deleted every fallback they counted; only `legacyPlace` can still move: a kind
@@ -22,8 +22,10 @@ import { personRecordsFrom, PERSON_RECORD_AGENT_POD } from './person-record.mjs'
 
 /** The one agent pod there is until phase 3, as a record's `agentPod` names it. */
 export const PERSON_SCOPE_AGENT_POD = PERSON_RECORD_AGENT_POD;
-/** The migration whose active record means the existing person is adopted (2.8's rule for `applied`). */
+/** What wrote the record that means Workbench is set up. */
 export const PERSON_SCOPE_ADOPTED_BY = 'person-adopt';
+/** The holder of what the agent pod's person had when nobody is known to be them: an owner, and nobody's name. */
+export const PERSON_SCOPE_NOBODY = '-';
 /** Each fallback R1 counted (section 1). R2 deleted them, and the counts stay in the report, reading 0. */
 export const PERSON_SCOPE_BORROWED = ['standingOwner', 'onlyStore', 'newestOwner', 'legacyPlace', 'adminLegacyOwner'];
 
@@ -45,9 +47,9 @@ export function personScopeActive(record) {
   return !!record && String(record.state || 'active') === 'active' && !!record.owner;
 }
 
-/** Whether person-adopt is applied: an active record it wrote exists (2.8). Its reports are not consulted. */
+/** Whether Workbench is set up: the record its setup made is there, its person's access removed or not. */
 export function personScopeAdopted(records) {
-  return (records || []).some((r) => personScopeActive(r) && r.adoptedBy === PERSON_SCOPE_ADOPTED_BY);
+  return (records || []).some((r) => !!r?.owner && r.state !== 'restored' && r.adoptedBy === PERSON_SCOPE_ADOPTED_BY);
 }
 
 /**
@@ -99,8 +101,8 @@ export function personScopeFor({
   }
 
   /**
-   * Whether person-adopt is applied (2.8): an active record it wrote exists. null when the records cannot be read,
-   * which is falsy for a caller that only asks whether, and no reason to tell anyone the update is unfinished.
+   * Whether Workbench is set up (personScopeAdopted). null when the records cannot be read, which is falsy for a caller
+   * that only asks whether, and no reason to tell anyone the setup is unfinished.
    */
   async function adopted() {
     const seen = await read();
@@ -135,6 +137,16 @@ export function personScopeFor({
     }
 
     return seen.all.find((r) => personScopeActive(r) && (userId ? r.userId === userId && r.agentPod !== PERSON_SCOPE_AGENT_POD : r.agentPod === PERSON_SCOPE_AGENT_POD)) || null;
+  }
+
+  /**
+   * Whose the agent pod's own conversations are, as an owner name: its person's, though their access is removed, else
+   * PERSON_SCOPE_NOBODY. Never '': an administrator passes on what nobody owns, and would read an earlier person's.
+   */
+  async function agentOwner() {
+    const named = (await read())?.all.find((r) => r.owner && r.state !== 'restored' && r.agentPod === PERSON_SCOPE_AGENT_POD);
+
+    return named?.owner || PERSON_SCOPE_NOBODY;
   }
 
   /**
@@ -292,6 +304,6 @@ export function personScopeFor({
   }
 
   return {
-    run, now: current, acting, agentLoops, each, people, agent, adopted, byOwner, forCaller, scope, count, report,
+    run, now: current, acting, agentLoops, each, people, agent, agentOwner, adopted, byOwner, forCaller, scope, count, report,
   };
 }

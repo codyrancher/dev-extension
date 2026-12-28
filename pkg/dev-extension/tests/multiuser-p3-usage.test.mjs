@@ -108,6 +108,7 @@ function rig({ saved = {} } = {}) {
     personPodNamespace,
     personIdNamespace,
     agentPlacesAdopted,
+    agentGate:           { enter: async() => {} },
     personPodRunningNow: (namespace) => running.get(namespace) ?? true,
     personPodRunning:    { get: (namespace) => ({ guess: guesses.has(namespace) }) },
     agentPodIn:          async(namespace) => (running.get(namespace) === false ? fail(404) : pod(namespace)),

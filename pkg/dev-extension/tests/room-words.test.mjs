@@ -59,7 +59,7 @@ test('the sheet: one thing can start now while busy, several cannot all, and a f
   assert.equal(roomSheetWords({ level: 'busy', reason: 'started' }).what, 'A lot was started here in the last few minutes and is still coming up.');
   assert.deepEqual(['started', 'processor', 'memory', 'pods', ''].map((reason) => roomSheetWords({ level: 'full', reason }).what), [
     'What was just started is still coming up, so there is no room for anything else yet.',
-    'All of its processor is in use.',
+    'Almost all of its processor is in use.',
     'Almost all of its memory is in use.',
     'It has no room to start anything else right now.',
     'It has no room to start anything else right now.',
@@ -67,6 +67,15 @@ test('the sheet: one thing can start now while busy, several cannot all, and a f
   assert.equal(roomSheetWords({ level: 'busy' }).next, 'What you start waits in line and starts by itself. Pause something to make room sooner.');
   assert.equal(roomSheetWords({ level: 'full', capacity: roomPreviewCapacity('others', NOW) }).next, 'What you start waits in line and starts by itself when there is room. Other people\'s work is using most of it.');
   assert.deepEqual(roomSheetWords({ level: 'busy', eased: true }), { title: 'This Rancher has room again', what: '', next: 'What was in line is starting.' });
+  // For one thing the cluster has no room for, which can be so on a Rancher that is hardly used.
+  const none = (state) => Object.values(roomSheetWords({ level: 'full', capacity: roomPreviewCapacity(state, NOW), none: '“Fix #101”' }));
+
+  assert.deepEqual(none('busy'), [
+    'There is no room for “Fix #101”', 'Everything that runs keeps room for itself, even while it is idle. Too little is left.', 'Pause something to make room. “Fix #101” starts by itself as soon as there is enough.',
+  ]);
+  assert.equal(none('viewer')[2], '“Fix #101” starts by itself as soon as there is enough.', 'with nothing this person may pause');
+  assert.equal(roomSheetWords({ level: 'full', capacity: roomPreviewCapacity('busy', NOW), none: '“Fix #101”', making: true }).next, 'Making room. “Fix #101” starts by itself as soon as there is enough.');
+  assert.deepEqual(roomSheetWords({ level: 'full', eased: true, none: '“Fix #101”' }), { title: 'There is room for “Fix #101” now', what: '', next: 'It is starting.' });
   assert.equal(roomBar({ level: 'full', reason: 'memory', memory: { used: 27 * (1024 ** 3), of: 32 * (1024 ** 3) } }).valueText, '27 of 32 GB');
   assert.equal(roomBar({ level: 'busy', reason: 'started', processor: { share: 40 } }), null);
 });
@@ -101,6 +110,12 @@ test('nothing that would lose something is one press, and the question says what
   assert.equal(roomUserRow(theirs).press, 'ask');
   assert.equal(roomPauseQuestion(theirs).input, true);
   assert.match(roomPauseQuestion(theirs).message, /kept\. Alex sees that you paused it, and why\.$/);
+  // Whoever paused it is not told to open it: its owner does.
+  const goesOn = (of) => /It goes on when .*? to\./.exec(roomPauseQuestion(user({ doing: [{ kind: 'working' }], ...of })).message)[0];
+
+  assert.deepEqual([{}, { mine: false, owner: 'Alex', needsReason: true }, { mine: undefined, owner: 'Alex', needsReason: true }, { mine: false, owner: '' }].map(goesOn), [
+    'It goes on when you open the workspace and ask it to.', 'It goes on when Alex opens the workspace and asks it to.', 'It goes on when Alex opens the workspace and asks it to.', 'It goes on when its owner opens the workspace and asks it to.',
+  ]);
   // One of the person's own tools: no workspace round it, so nothing of it is kept.
   assert.doesNotMatch(roomPauseQuestion(user({ workspace: '', tool: 'u-registry' })).message, /are kept/);
 });
@@ -124,10 +139,13 @@ test('one of the person\'s own tools is stopped, and everything in it goes', () 
   assert.deepEqual([roomPauseQuestion(tool).title, roomPauseQuestion(tool).message, roomPauseQuestion(tool).confirmLabel], [
     'Stop Registry?', 'Everything in it is deleted, its sign-in too. It starts empty next time.', 'Stop it',
   ]);
-  const said = (state, of) => words.roomPausingWords({ state, why: 'it did not answer' }, { tool: roomUserRow(of).tool });
+  const said = (state, of) => words.roomPausingWords({ state, why: 'It timed out.' }, { tool: roomUserRow(of).tool });
 
-  assert.deepEqual(['pausing', 'paused', 'refused'].map((state) => said(state, tool)), ['Stopping…', 'Stopped', 'It was not stopped: it did not answer.']);
-  assert.deepEqual(['pausing', 'paused', 'refused'].map((state) => said(state, user())), ['Pausing…', 'Paused', 'It was not paused: it did not answer.']);
+  assert.deepEqual(['pausing', 'paused', 'refused'].map((state) => said(state, tool)), ['Stopping…', 'Stopped', 'It was not stopped. It timed out.']);
+  assert.deepEqual(['pausing', 'paused', 'refused'].map((state) => said(state, user())), ['Pausing…', 'Paused', 'It was not paused. It timed out.']);
+  assert.equal(words.roomRefused(''), 'It was not paused. It did not answer.', 'with no reason given');
+  assert.equal(words.roomRefused('its agent still runs.'), 'It was not paused. Its agent still runs.', 'a sentence of its own, whatever was sent');
+  assert.equal(words.roomRefused('Its agent still runs. Try again.', { named: '“Fix #101”' }), '“Fix #101” was not paused. Its agent still runs. Try again.', 'where no row beside it says which');
 });
 
 test('the largest: five rows, idle first, each in the place it was first drawn', () => {
@@ -152,6 +170,32 @@ test('the largest: five rows, idle first, each in the place it was first drawn',
   assert.deepEqual([others.busy[0].whose, others.busy[0].words, others.busy[0].press], ['Alex\'s', 'Ask Alex to pause it.', '']);
   assert.ok(others.rest, 'Rancher itself uses the most');
   assert.equal(first.rest, null);
+});
+
+test('for one thing with no room, an idle workspace helps as much as a busy one: no share is said, and idle ones are listed', () => {
+  const base = roomPreviewCapacity('busy', NOW);
+  const capacity = { ...base, level: 'ok', reason: '', users: [base.users[0], { ...base.users[6], share: 0 }], others: { count: 3, share: 41 }, rest: { share: 60 } };
+  const of = roomUsers(capacity, { none: '“Fix #101”', now: NOW });
+
+  assert.deepEqual([of.heading, of.idle.map((row) => [row.title, row.share]), of.busy.map((row) => row.share), of.others, of.rest], [
+    'Running here', [['Review #41', '']], [''], { text: 'Other people\'s workspaces, 3', share: '' }, null,
+  ]);
+  const alone = { ...capacity, users: [base.users[0]] };
+
+  assert.match(roomUsers(alone, { none: '“Fix #101”', now: NOW }).note, /^Nothing here is idle\. Pausing one/);
+  assert.equal(roomUsers(alone, { none: '“Fix #101”', making: true, now: NOW }).note, '', 'not while a pause is making room');
+  assert.deepEqual([roomUsers(capacity, { now: NOW }).heading, roomUsers(capacity, { now: NOW }).idle[0].share], ['Using the most processor', '0%']);
+});
+
+test('one that has left the reading says so, and offers nothing: pausing it would make no room', () => {
+  const idle = user({ workspace: 'lte-a', ask: false, doing: [], share: 0, gone: true });
+  const used = user({ workspace: 'lte-b' });
+  const of = roomUsers({ level: 'full', reason: 'processor', users: [idle, used] }, { order: [{ key: 'w:lte-a', idle: true }], now: NOW });
+
+  assert.deepEqual([of.idle[0].words, of.idle[0].share, of.idle[0].press, of.idle[0].off, of.idle[0].working], ['Uses next to nothing now.', '', '', true, false]);
+  assert.match(of.note, /^Nothing idle is using much\./);
+  assert.equal(roomUserRow({ ...used, gone: true }, NOW).working, false, 'nor does it say what it did last');
+  assert.equal(roomUserRow({ ...idle, mayPause: false }, NOW).off, false, 'with no button, there is none to turn off');
 });
 
 test('nothing idle is said of what the rows are now, not of what they were when the sheet opened', () => {
@@ -188,6 +232,14 @@ test('the workspace\'s own page', () => {
   assert.deepEqual(seen({ takenOut: true }), ['“lte-issue-101” was not made', 'It was taken out of line.', ['Make it now']]);
   assert.deepEqual(seen({ takenOut: true, mayMake: false })[2], null, 'a viewer is told, and offered nothing');
   assert.deepEqual(seen({ line: line({ mine: false, mayStartNow: false, mayTakeOut: false }) }), ['“lte-issue-101” is 3rd in line', 'It starts by itself when there is room.', null]);
+});
+
+test('the question before starting something on a full Rancher names it', () => {
+  const asked = (of) => words.roomStartQuestion(of).title;
+
+  assert.deepEqual([line(), line({ kind: 'tool', what: 'Dev server for “Fix #101”' }), { id: 'q-1' }].map(asked), [
+    'Start “Fix #101” on a full Rancher?', 'Start Dev server for “Fix #101” on a full Rancher?', 'Start it on a full Rancher?',
+  ]);
 });
 
 test('a conversation and the sign', () => {

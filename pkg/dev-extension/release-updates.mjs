@@ -953,13 +953,16 @@ export function releaseUpdatesBackBlock({
 }) {
   const started = Date.parse(verify?.rollback?.at || record?.startedAt || '') || now;
   const installing = record?.purpose === 'rollback' && record.version === to ? record : null;
+  // Installed back while this page still runs the version left: the reload is what puts a service back, so it waits
+  // for that, rather than counting time as if it were under way (the re-grade's cold reader did not know which).
+  const waitsForReload = installing?.state === 'installed' && ours && ours !== to;
   const out = [];
 
   if (!chosen) {
     const first = rows[0];
 
     out.push({
-      id: 'failed', label: first ? first.what.split(':')[0].replace(/ didn't start on .*/, '') : 'Workbench', status: 'failed', words: 'Didn\'t start', failure: { what: first ? first.what : `Workbench ${ left } didn't start properly.`, quote: first ? first.quote : '', fix: installing?.state === 'installed' ? `Workbench ${ to } is installed again: reload this page to finish going back.` : `Workbench is going back to ${ to } by itself. There is nothing to press.` },
+      id: 'failed', label: first ? first.what.split(':')[0].replace(/ didn't start on .*/, '') : 'Workbench', status: 'failed', words: 'Didn\'t start', failure: { what: first ? first.what : `Workbench ${ left } didn't start properly.`, quote: first ? first.quote : '', fix: waitsForReload ? `Workbench ${ to } is installed again: reload this page to finish going back.` : `Workbench is going back to ${ to } by itself. There is nothing to press.` },
     });
   }
   out.push({
@@ -969,10 +972,6 @@ export function releaseUpdatesBackBlock({
 
   for (const row of RELEASE_TRACK_ROWS) {
     const r = back[row.id];
-
-    // Installed back while this page still runs the version left: the reload is what puts a service back, so it waits
-    // for that, rather than counting time as if it were under way (the re-grade's cold reader did not know which).
-    const waitsForReload = installing?.state === 'installed' && ours && ours !== to;
 
     out.push({
       ...row, status: r?.ok ? 'ready' : waitsForReload ? 'pending' : installing?.state === 'installed' ? 'running' : 'pending', words: r?.ok ? `Back on ${ to }` : waitsForReload ? 'Goes back when this page reloads' : installing?.state === 'installed' ? `Going back to ${ to } · ${ releaseUpdatesDuration(now - (Date.parse(installing.at) || now)) }` : 'Waiting',

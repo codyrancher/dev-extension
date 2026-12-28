@@ -8,7 +8,8 @@
  *   draws it on every route; it is an end.
  * - `drawer`: GET /me answered a record and the person is not an administrator (decision 17, design review §12): the
  *   drawer is theirs and the pages are not yet, so every route draws one state that opens it.
- * - `blocked`: dev-api not answering a page that is not an administrator's (`needs-admin`).
+ * - `blocked`: dev-api not answering a page that is not an administrator's, or asking an administrator something first
+ *   (`needs-admin`).
  * - `consent`, `progress`, `ready`, `removing`, `removed`: setup and removal (P2's design 1.2 to 2.5).
  * - `checking`: a page that is not an administrator's, before dev-api has said whether it may open Workbench. Its
  *   pages are not drawn on a guess, so nothing of theirs is read or shown first (R4-M1's "Checking").
@@ -25,7 +26,7 @@ export function gateView({
   if (p === 'notice' || p === 'remove-review' || p === 'no-access' || p === 'access-removed') {
     return p;
   }
-  if (p === 'down') {
+  if (p.startsWith('down')) {
     return 'blocked';
   }
   if (p === 'consent' || p.startsWith('checks-')) {
@@ -54,8 +55,9 @@ export function gateView({
   if (phase === 'needs-consent') {
     return 'consent';
   }
-  // While setup this page started (or follows) is under way, the rows stay up even once dev-api answers.
-  if (phase === 'bootstrapping' || (setupStartedAt && !setupDoneAt) || (page && admin)) {
+  // While setup this page started (or follows) is under way, the rows stay up even once dev-api answers; and so do they
+  // for an administrator on a cluster whose setup never finished, or with a question left from it (V64).
+  if (phase === 'bootstrapping' || (phase === 'needs-finish' && admin) || (setupStartedAt && !setupDoneAt) || (page && admin)) {
     return 'progress';
   }
   if (admin === false && !checked) {

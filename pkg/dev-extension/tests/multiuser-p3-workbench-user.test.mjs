@@ -111,7 +111,7 @@ test('N=42: the guard lets a user through on their own routes (`p:me`) alone, an
   assert.equal(routeGuardRule(person(false, true), routeGuardParse('p')).pass, true);
   assert.equal(routeGuardRule(person(false, true), routeGuardParse('a')).status, 403);
   // Before Finish a user gets what is unfinished, as everyone does.
-  assert.equal(routeGuardRule({ ...person(false, true), finish: 'needed' }, me).status, 409);
+  assert.equal(routeGuardRule({ ...person(false, true), finish: 'setup' }, me).status, 409);
   // Mutation: drop the guard's `own` pass - the first `their own` assertions fail.
 });
 
@@ -216,12 +216,12 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
 /** personHere as server.mjs has it: `person` with no record yet, `caller` as the guard classified them. */
 function personHere({ person, caller }) {
   const made = [];
-  const fn = new Function('personOf', 'personFinished', 'routeGuard', 'personMade', 'failure', `${ slice('personHere') }\nreturn personHere;`)(
+  const fn = new Function('personOf', 'personFinished', 'routeGuard', 'personMade', 'failure', 'adoptAsked', `${ slice('personHere') }\nreturn personHere;`)(
     async() => person, async() => {}, { caller: async() => caller }, (p) => {
       made.push(p.owner);
 
       return { ...p, record: true };
-    }, failure,
+    }, failure, async() => false,
   );
 
   return fn({}).then((p) => ({ p, made }), (e) => ({ status: e.status, error: e.message, made }));

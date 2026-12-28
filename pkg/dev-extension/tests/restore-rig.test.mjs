@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { chatSocketQuery } from '../chat-socket.mjs';
 import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 import { pageTurns } from './page-turns-rig.mjs';
+import { mountSeed } from './seed-mount-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RIG = path.join(PKG, 'tests/fixtures/restore-rig');
@@ -69,8 +70,11 @@ async function until(check, what, ms = 30_000) {
 let tmp;
 let api;
 
-/** agents-api over the test's folder, its CLIs the rig's stand-ins; `restart` is a release's: TERM, then up again. */
-async function startAgents() {
+/**
+ * agents-api over the test's folder, its CLIs the rig's stand-ins; `restart` is a release's: TERM, then up again.
+ * `update` is what comes before that: the seed mounted anew under it.
+ */
+async function startAgents(tmp) {
   const seed = path.join(tmp, 'seed');
   const w = path.join(tmp, 'agent');
   const home = path.join(w, '.home');
@@ -79,24 +83,24 @@ async function startAgents() {
   for (const d of [seed, bin, path.join(w, 'sessions'), path.join(w, 'conversations'), home, path.join(tmp, 'proc')]) {
     fs.mkdirSync(d, { recursive: true });
   }
-  for (const file of SEED_MODULES) {
-    fs.copyFileSync(path.join(PKG, file), path.join(seed, path.basename(file)));
-  }
+  const files = Object.fromEntries(SEED_MODULES.map((file) => [path.basename(file), fs.readFileSync(path.join(PKG, file), 'utf8')]));
   const sessionsSh = fs.readFileSync(path.join(PKG, 'seed/agent/sessions.sh'), 'utf8')
     .replace(/^(SESSIONS|WORKDIR|AGENT_HOME|PANES|IMAGES)=\/workspace\//gm, `$1=${ w }/`)
     .replace('/bin/sh /seed/sessions.sh', `/bin/sh ${ seed }/sessions.sh`);
 
-  write(path.join(seed, 'sessions.sh'), sessionsSh);
-  write(path.join(seed, 'shell.sh'), '#!/bin/sh\nexit 0\n');
-  write(path.join(seed, 'rancher-credential.sh'), '#!/bin/sh\nexit 0\n');
-  write(path.join(seed, 'pty-relay.py'), 'import sys\nsys.exit(0)\n');
+  Object.assign(files, {
+    'sessions.sh': sessionsSh, 'shell.sh': '#!/bin/sh\nexit 0\n', 'rancher-credential.sh': '#!/bin/sh\nexit 0\n', 'pty-relay.py': 'import sys\nsys.exit(0)\n',
+  });
+  mountSeed(seed, files);
   write(path.join(bin, 'tmux'), '#!/bin/sh\necho "no server running on /tmp/tmux-1000/default" >&2\nexit 1\n');
   write(path.join(bin, 'kubectl'), "#!/bin/sh\necho 'Error from server (NotFound): not found' >&2\nexit 1\n");
   fs.symlinkSync(process.execPath, path.join(bin, 'node'));
   write(path.join(tmp, 'proc/stat'), `cpu 1 2 3\nbtime ${ Math.floor(Date.now() / 1000) - 3600 }\n`);
   write(path.join(tmp, 'token'), TOKEN, 0o600);
 
-  const agents = { w, home, bin, stderr: '' };
+  const agents = {
+    w, home, bin, stderr: '', update: () => mountSeed(seed, files),
+  };
 
   agents.launch = async() => {
     const port = await freePort();
@@ -174,7 +178,7 @@ async function startAgents() {
 before(async() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'restore-rig-'));
   fs.chmodSync(tmp, 0o755);
-  api = await startAgents();
+  api = await startAgents(tmp);
 });
 
 after(() => {
@@ -349,4 +353,18 @@ test('pod claude: a chat on Claude Platform on AWS comes back by itself once its
   assert.deepEqual(await listed(id), { alive: true, state: 'idle' });
   assert.ok(!api.stderr.includes(`restored structured session ${ rested }`));
   assert.equal((await listed(rested)).alive, false);
+});
+
+test('an update mounted under a running agents-api: what it had not loaded yet works, and a file that is not there is said in the log (V49)', async() => {
+  // A process of its own time: the tests before this one have made theirs load most of the seed.
+  await api.restart();
+  api.update();
+  const read = (route) => fetch(`http://127.0.0.1:${ api.port }${ route }`, { headers: { 'x-state-token': TOKEN } }).then((r) => r.text());
+
+  // The sign-in's wait for its pane, which said "pane-send.mjs is not in its seed".
+  assert.doesNotMatch(await read('/conversations/read?id=agent-1&what=ready&wait=1'), /is not in its seed/);
+  assert.doesNotMatch(api.stderr, /pane-send\.mjs could not be loaded/);
+  // The rig's seed has no agent-tools.mjs.
+  assert.match(await read('/tools'), /agent-tools\.mjs is not in its seed/);
+  assert.match(api.stderr, /agent-tools\.mjs could not be loaded, so what needs it does not work: /);
 });

@@ -42,7 +42,9 @@ const task = () => new Promise((resolve) => setTimeout(resolve, 0));
 const PAGE = 'https://rancher.test/dashboard/dev/c/_/my-work';
 
 /** The phone's width, and whether the last press gave the page its activation, as the test sets them. */
-const screen = { narrow: true, active: true };
+const screen = Vue.reactive({ narrow: true, active: true });
+/** NarrowMixin over that width. */
+const NarrowMixin = { computed: { narrow: () => screen.narrow } };
 
 Object.defineProperty(globalThis, 'navigator', {
   configurable: true,
@@ -1725,7 +1727,7 @@ test('a phone\'s open nav is drawn over every dialog up: the shell lifted, the d
     pageKeysTop:        () => 0,
     adoptNativeTitles:  () => () => undefined,
     calmAppTooltips:    () => undefined,
-    isNarrow:           () => screen.narrow,
+    NarrowMixin,
     openLayer:          layers.openLayer,
     modalStack:         modalStackModule.modalStack,
   }[name]) ?? assert.fail(`AppShell imports ${ name }, which this test does not hand in`));
@@ -1829,7 +1831,7 @@ test('a phone\'s open nav is drawn over every dialog up: the shell lifted, the d
 test('a dialog opened from a phone\'s nav: the nav goes with its entry, and Back or × lands on the page, not in the nav', async() => {
   const { drawerHistory } = drawerHistoryModule;
   const Shell = sfc('ui/layout/AppShell.vue', (name) => ({
-    pageKeysScroller: () => null, pageKeysTop: () => 0, adoptNativeTitles: () => () => undefined, calmAppTooltips: () => undefined, isNarrow: () => screen.narrow, openLayer: layers.openLayer, modalStack: modalStackModule.modalStack,
+    pageKeysScroller: () => null, pageKeysTop: () => 0, adoptNativeTitles: () => () => undefined, calmAppTooltips: () => undefined, NarrowMixin, openLayer: layers.openLayer, modalStack: modalStackModule.modalStack,
   }[name]) ?? assert.fail(`AppShell imports ${ name }, which this test does not hand in`));
   const shell = sfc('pages/DevShell.vue', (name) => ({ dismissLayers: layers.dismissLayers }[name] || (() => undefined)), { template: false });
 
@@ -1887,6 +1889,75 @@ test('a dialog opened from a phone\'s nav: the nav goes with its entry, and Back
       await page.unload();
     }
   }
+});
+
+test('a phone\'s closed nav is out of reach, and what had the focus in it gives it to ☰: closed by itself, or by a dialog opened from it', async() => {
+  const Shell = sfc('ui/layout/AppShell.vue', (name) => ({
+    pageKeysScroller: () => null, pageKeysTop: () => 0, adoptNativeTitles: () => () => undefined, calmAppTooltips: () => undefined, NarrowMixin, openLayer: layers.openLayer, modalStack: modalStackModule.modalStack,
+  }[name]) ?? assert.fail(`AppShell imports ${ name }, which this test does not hand in`));
+
+  reset();
+  const tab = tabHistory();
+  const page = await openPage(tab);
+  const at = Vue.reactive({ open: false, list: false });
+  const el = document.createElement('div');
+  const app = createApp({
+    render: () => [
+      h(Shell, { drawerOpen: at.open, onCloseDrawer: () => { at.open = false; at.list = false; } }, {
+        'mobile-toggle': () => h('button', { class: 'toggle' }), header: () => h('button', { class: 'bell' }), nav: () => h('button', { class: 'row' }),
+      }),
+      // A list opened from a row, over the nav and not in it, as a popover is.
+      at.list ? h('button', { class: 'of-the-list' }) : null,
+    ],
+  });
+  const one = (name) => el.querySelector(`.${ name }`);
+  const focused = () => document.activeElement?.className;
+  const inert = () => el.querySelector('aside').hasAttribute('inert');
+  const opened = async(from) => {
+    at.open = true;
+    at.list = from === 'of-the-list';
+    await Vue.nextTick();
+    assert.equal(inert(), false, 'open, its rows are live');
+    one(from).focus();
+  };
+
+  document.body.appendChild(el);
+  app.mount(el);
+  try {
+    assert.equal(inert(), true, 'closed, Tab goes past its rows');
+
+    await opened('row');
+    at.open = false;
+    await Vue.nextTick();
+    assert.deepEqual([focused(), inert()], ['toggle', true], 'closed with the focus on a row');
+
+    await opened('bell');
+    at.open = false;
+    await Vue.nextTick();
+    assert.equal(focused(), 'bell', 'a focus that is not in the nav stays where it is');
+
+    for (const from of ['row', 'of-the-list']) {
+      await opened(from);
+      await page.open('sheet');
+      await tab.settle();
+      assert.equal(inert(), true, `${ from }: the nav went as the sheet came`);
+      assert.ok(page.panel('sheet').contains(document.activeElement));
+      page.panel('sheet').querySelector('[data-testid="sheet-close"]').click();
+      await tab.settle();
+      await tab.settle();
+      assert.deepEqual(page.up(), []);
+      assert.equal(focused(), 'toggle', `${ from }: the sheet closed`);
+    }
+
+    screen.narrow = false;
+    await Vue.nextTick();
+    assert.equal(inert(), false, 'at a desktop\'s width the nav is a column, always live');
+  } finally {
+    screen.narrow = true;
+    app.unmount();
+    el.remove();
+  }
+  await page.unload();
 });
 
 test('what waits for the closed dialogs\' entries runs once every one of them has been taken, not after the first', async() => {

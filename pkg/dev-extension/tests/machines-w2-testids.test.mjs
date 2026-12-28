@@ -39,7 +39,7 @@ test('a machine workspace and a pod workspace of one name draw different row ids
   const { machine, pod } = rows();
   const drawn = ids.filter((id) => id.what !== 'where');
 
-  assert.deepEqual(drawn.map((id) => id.what).sort(), ['actions', 'actions', 'row', 'run'], 'the link, both splits and the state');
+  assert.deepEqual(drawn.map((id) => id.what).sort(), ['actions', 'actions', 'row', 'row', 'run'], 'the name as a link and as words alone, both splits and the state');
   for (const id of drawn) {
     assert.equal(id.expr, 'row.key', `${ id.what } by the row's key`);
     assert.notEqual(idOf(id, machine), idOf(id, pod), `${ id.what }: two rows, two ids`);

@@ -52,8 +52,41 @@ export const LIVE_VUE_CONFIG = String.raw`// Written by the Dev extension (pkg/d
 // The build is run from pkg/dev-extension, so that is the working directory and the config found there.
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
 const LiveDonePlugin = require('./live-done-plugin.js');
+
+/** The module the shell makes of the package's models, lists, detail and edit pages, by its place under the package. */
+const AUTO_IMPORT = 'node_modules/@rancher/auto-import';
+
+/**
+ * The shell makes that module once, as webpack starts. A watch lives for weeks, so a model deleted since then failed
+ * every build after it, and a new one was in none, until the pod started again (0.3.1070). Here it is made again at
+ * each build that finds other files in its folders, which are watched for that.
+ */
+function followAutoImport(modules, pkg) {
+  const { contextFolders, generateTypeImport } = require(path.join(pkg, '.shell', 'pkg', 'auto-import.js'));
+  let made = modules.getModuleList()[AUTO_IMPORT];
+
+  return {
+    apply(compiler) {
+      // Before the virtual modules' own tap, which is where webpack is told which of them are newer than the last build.
+      compiler.hooks.watchRun.tap({ name: 'LiveAutoImport', before: 'VirtualModulesPlugin' }, () => {
+        const now = generateTypeImport('@pkg', pkg);
+
+        if (now !== made) {
+          modules.writeModule(AUTO_IMPORT, now);
+          made = now;
+        }
+      });
+      compiler.hooks.afterCompile.tap('LiveAutoImport', (compilation) => {
+        for (const folder of contextFolders.map((name) => path.join(pkg, name))) {
+          (fs.existsSync(folder) ? compilation.contextDependencies : compilation.missingDependencies).add(folder);
+        }
+      });
+    },
+  };
+}
 
 const loaded = require(path.join(process.cwd(), 'vue.config.js'));
 const base = typeof loaded === 'function' ? loaded() : loaded;
@@ -128,6 +161,7 @@ base.configureWebpack = (config) => {
   // node_modules is the workspace's, written by its own install and never by an edit; watching it would be
   // tens of thousands of inotify watches for nothing.
   config.watchOptions = { ignored: /node_modules/, aggregateTimeout: 1500 };
+  config.plugins.push(followAutoImport(config.plugins.find((p) => typeof p.getModuleList === 'function' && AUTO_IMPORT in p.getModuleList()), process.cwd()));
   config.plugins.push(new LiveDonePlugin({ dir: process.env.LIVE_DIR, root: process.env.LIVE_ROOT }));
 
   return answer;

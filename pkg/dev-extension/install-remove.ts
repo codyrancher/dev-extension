@@ -26,8 +26,9 @@ import { listMachines, removeMachine } from './machines-api';
 import { machineKeyComment } from './machine-words.mjs';
 import { FLEET_TLS_SETTING, FLEET_TLS_SYSTEM_STORE } from './fleet-tls.mjs';
 import { readDrawerState, writeDrawerState } from './drawer';
-import { identityOf } from './workspace-identity.mjs';
+import { identityOf, identityTitle } from './workspace-identity.mjs';
 import { meRecordNamespace } from './me-record.mjs';
+import { WORKSPACE_TITLE_ANNOTATION } from './config/constants';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -183,7 +184,7 @@ export async function readRemovalFacts(): Promise<Json> {
   return {
     workspaces:        workspaces.length,
     // What readRemovalHolds asks each about; `lte-pr-<n>` is a pull request's, whose own commits are on GitHub.
-    checkouts:         workspaces.map((i) => ({ name: i.metadata.name, repo: i.spec?.values?.repo || 'rancher/dashboard', pr: identityOf(i).pr })),
+    checkouts:         workspaces.map((i) => ({ name: i.metadata.name, title: i.metadata.annotations?.[WORKSPACE_TITLE_ANNOTATION] || '', repo: i.spec?.values?.repo || 'rancher/dashboard', pr: identityOf(i).pr })),
     previews,
     shares,
     clouds:            instances.filter(isCloud).map((i) => ({
@@ -216,23 +217,26 @@ export async function readRemovalFacts(): Promise<Json> {
 
 /**
  * What the workspaces hold that GitHub does not, by asking each checkout as a workspace's own delete does: those with
- * something, and those that could not be asked. Four at a time, so a Rancher with many is not swamped.
+ * something, and those that could not be asked, by the title Workspaces has for each. Four at a time, so a Rancher with
+ * many is not swamped.
  */
-export async function readRemovalHolds(checkouts: { name: string; repo: string; pr: number }[]): Promise<{ unpushed: { name: string; what: string }[]; unchecked: string[] }> {
+export async function readRemovalHolds(checkouts: { name: string; title: string; repo: string; pr: number }[]): Promise<{ unpushed: { name: string; what: string }[]; unchecked: string[] }> {
   const { workspaceHolds } = await import('./workspace-tools');
   const { onlyHere } = await import('./workspace-holds.mjs');
+  const { knownStatus } = await import('./workspace-status');
   const waiting = [...checkouts];
   const unpushed: { name: string; what: string }[] = [];
   const unchecked: string[] = [];
 
   await Promise.all([1, 2, 3, 4].map(async() => {
     for (let c = waiting.shift(); c; c = waiting.shift()) {
+      const name = identityTitle(c, knownStatus(c.name)?.title || '');
       const holds = await workspaceHolds(c.name, c.pr ? { repo: c.repo, pr: c.pr } : {}).catch(() => null);
 
       if (!holds?.known) {
-        unchecked.push(c.name);
+        unchecked.push(name);
       } else if (onlyHere(holds)) {
-        unpushed.push({ name: c.name, what: onlyHere(holds) });
+        unpushed.push({ name, what: onlyHere(holds) });
       }
     }
   }));

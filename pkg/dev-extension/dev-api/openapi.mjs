@@ -356,7 +356,7 @@ export const OPENAPI = {
       get: {
         operationId: 'getWorkspaceStart',
         summary:     'Where a local workspace\'s start is, from its Deployment, newest pod and that pod\'s events, and dev-api\'s one restart of a start that stalls.',
-        description: '`state`: stopped, starting, slow (dev-api restarts it once), cannot, running, or unknown (a preview, another cluster, being made or removed). `step`: pod, schedule, images, containers, since `since` (ms). `images`: {pulled, total, pulling}. `cause`: no-room, image, crash, stuck-twice, with `quote` the cluster\'s words or the log\'s last lines. `restarted`: {at, step}. Times are ms; what does not apply is \'\' or null.',
+        description: '`state`: stopped, starting, slow (dev-api restarts it once), cannot, running, or unknown (a preview, another cluster, being made or removed). `step`: pod, schedule, images, containers, since `since` (ms). `images`: {pulled, total, pulling}. `cause`: no-room, unplaced (a refusal room does not cure), image, crash, stuck-twice, with `quote` the cluster\'s words or the log\'s last lines. `restarted`: {at, step}. Times are ms; what does not apply is \'\' or null.',
         responses:   {
           200: { description: '{name, state, step, since, images, cause, quote, restarted, runningSince, startedAt}.' }, 404: { description: 'No such workspace.' },
         },
@@ -465,7 +465,7 @@ export const OPENAPI = {
     '/tools/{workspace}/{kind}': {
       get: {
         operationId: 'toolState',
-        summary:     'One tool: whether it is there, whether it answers, and when its lease ends. `noRoom` when no node has room for its pod yet.',
+        summary:     'One tool: whether it is there, whether it answers, and when its lease ends. `noRoom` when no node has room for its pod yet; `problem`, a sentence for a person, when it will not start by waiting.',
         responses:   { 200: { description: 'The tool.' } },
       },
       post: {
@@ -528,6 +528,7 @@ export const OPENAPI = {
           '`release` is the release runner\'s (Phase 5b), held or not: `state` idle, queued or waiting (a shipped sha',
           'in `pending`), building (the Job\'s `steps` and the end of its `log`), published, ready (the charts index',
           'lists it), failed (`why`), skipped or dropped; `index.newest` is the newest version the charts index lists.',
+          '`release.live` says why the live build of the commit last shipped failed, and is empty otherwise.',
         ].join('\n'),
         responses: { 200: { description: 'The slot, or `state: off`.' } },
       },
@@ -771,9 +772,9 @@ export const OPENAPI = {
         operationId: 'readMe',
         summary:     'The caller\'s own record (multi-user phase 2): `{ owner, userId, name, agentPod, adopted, moved }`, with `finishedBy` and `agentFor` when they apply.',
         description: [
-          'A record exists only once the update is finished. Before that, and after an Undo, every caller is answered 409',
-          '`{ error, finish }`, `finish` being `needed`, or `setup` when there is nothing to adopt, and the page draws the gate',
-          'from it. `agentPod` is the caller\'s own agent pod (phase 3): `dev-agents/agent` for the person adopted from before',
+          'A record exists only once Workbench is set up. Before that every caller is answered 409',
+          '`{ error, finish }`, `finish` being `setup`, or `whose` while notes and chats of an earlier setup are here and nothing',
+          'says whose (POST /system/adopt), and the page draws the gate from it. `agentPod` is the caller\'s own agent pod (phase 3): `dev-agents/agent` for the person adopted from before',
           '(`adopted: true`), else `dev-u-<id>/agent`. `agentFor` is the name of the person whose agent this Rancher\'s is, for a',
           'caller with no pod (\'\' when nobody\'s is). `finishedBy` is `{ owner, name, setup }` when another administrator\'s Finish',
           'adopted them. Reading it never makes a record.',
@@ -781,7 +782,7 @@ export const OPENAPI = {
         responses:   {
           200: { description: 'The record.' },
           403: { description: 'The caller is not a person.' },
-          409: { description: 'Workbench\'s update is not finished: `{ error, finish }`.' },
+          409: { description: 'Workbench is not set up: `{ error, finish }`.' },
           503: { description: 'dev-api could not read the person records.' },
         },
       },
@@ -793,7 +794,8 @@ export const OPENAPI = {
         description: [
           '`pod` is `dev-agents/agent` for the person adopted from before (`adopted: true`), else `dev-u-<id>/agent`. `state` is',
           'stopped, starting, restarting, running, failed or no-room; a failure has `reason` (unplaceable, image, stopped, refused,',
-          'missing, slow) and the cluster\'s own `message`. `since` is when the current start or restart began. `restart` is',
+          'missing, slow) and the cluster\'s own `message`. `refused`, with a `message` for the person, is `dev-agents/agent` while',
+          'they are no administrator: only one may reach that pod. `since` is when the current start or restart began. `restart` is',
           '`{ pending, workspaces, busy }`: whether the pod waits to restart to mount `workspaces`, and what runs in it meanwhile',
           '(`{ kind, id, title, state, workspace }`). `places` is `{ credential, login }`, each `{ namespace, name }`: where this',
           'person\'s agent credential and Claude login are, the one place every reader and writer uses. The pod asks it too.',
@@ -1193,11 +1195,20 @@ export const OPENAPI = {
     '/system/adopt': {
       post: {
         operationId: 'adoptFreshInstall',
-        summary:     'Adopt the installing administrator on a brand-new fresh install.',
-        description: 'Administrators. Creates the calling administrator\'s adopted person record (`dev-u-<id>/person`) when the cluster has no person records and no legacy data to migrate. Idempotent once an adopted record exists; returns 409 if legacy data or restored records are present.',
+        summary:     'Set Workbench up: make the record of whoever its first places are for.',
+        description: [
+          'Administrators. That is whoever had them before, when a removal kept the folders, though somebody else is setting it up',
+          'now; else the caller. Another administrator gets a record and places of their own on their first route. While there are',
+          'notes and chats here and nothing says whose, it is a 409 with `finish: \'whose\'` until the body answers: `mine: true` for',
+          'the caller\'s, `mine: false` for places of their own, with what is here left as it is and shown to nobody. The next',
+          'administrator with no record is then asked the same: `GET /me` answers them that 409. For anybody else a Workbench that',
+          'is set up changes nothing, and answers whose record that is.',
+        ].join('\n'),
+        requestBody: { required: false, content: { 'application/json': { schema: { type: 'object', properties: { mine: { type: 'boolean' } } } } } },
         responses:   {
-          200: { description: '{ adopted: true, owner, userId, wrote }' },
-          409: { description: 'Legacy data or existing person records are present.' },
+          200: { description: '`{ adopted: true, owner, userId, name, wrote }`: whose record it is, which need not be the caller\'s.' },
+          409: { description: 'Nothing says whose the data here is: `{ error, finish: \'whose\' }`.' },
+          503: { description: 'What is here could not be read; ask again.' },
         },
       },
     },

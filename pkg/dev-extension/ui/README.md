@@ -18,6 +18,7 @@ import { Page, Row, Stack, UiButton, UiText, UiTable } from '../ui';
 1. **No `<style>` blocks** — all styling lives in `ui/`.
 2. **No inline `style` / `:style` or `class` / `:class`** — express layout and visual variants through component props.
 3. **No raw HTML elements** (`<div>`, `<span>`, `<p>`, `<h1>`–`<h6>`, `<button>`, `<a>`, `<input>`, `<i>`, `<table>`, etc.) — compose from `ui/layout` and `ui/base` components.
+4. **No prop or event a component does not have**: Vue drops one without a word, and nothing is drawn. The linter reads what each takes from its own file. A native attribute passes where the component's own element has it.
 
 ### Inside `ui/` (library hygiene)
 1. **General-purpose only** — no one-off feature components and zero imports from domain modules (`api`, `github`, `reviews`, `workspace-*`, `pages/*`, etc.).

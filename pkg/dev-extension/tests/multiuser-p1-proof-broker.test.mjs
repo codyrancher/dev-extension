@@ -557,6 +557,52 @@ test('dev-api through the loopback port: a connection from outside the command i
   assert.deepEqual(at.devApiSeen, []);
 });
 
+test('a script in an execute-only python3, as a workspace\'s is, is refused with what to do about it, and that works', { skip: SKIP }, async(t) => {
+  const at = await rig(t, { pause: 0 });
+  let python = spawnSync('python3', ['-c', 'import os, sys; print(os.path.realpath(sys.executable))'], { encoding: 'utf8' }).stdout.trim();
+
+  // Where this runs in a workspace, python3 is that already, and cannot be copied.
+  if (spawnSync('test', ['-r', python]).status === 0) {
+    fs.copyFileSync(python, path.join(at.dir, 'python3-only-run'));
+    python = path.join(at.dir, 'python3-only-run');
+    fs.chmodSync(python, 0o111);
+  }
+  const ask = `
+import os, urllib.error, urllib.request
+try:
+    print(urllib.request.urlopen(os.environ['DEV_PROOF_API'] + '/prefs/alice').status)
+except urllib.error.HTTPError as e:
+    print(e.code, e.read().decode())
+`;
+  const ran = async(script) => {
+    const { stdout, stderr, code } = await broker(at.env(), [python, '-c', script]).done;
+
+    assert.equal(code, 0, stderr);
+
+    return stdout.trim();
+  };
+  const refused = await ran(ask);
+
+  assert.match(refused, /^403 .*as python3 does in a workspace\. Ask with curl or node, or start the script with /);
+  assert.deepEqual(at.devApiSeen, [], 'nothing a broker cannot see goes on to dev-api');
+  assert.equal(await ran(`${ JSON.parse(refused.slice(4)).error.split('start the script with ')[1] }\n${ ask }`), '200');
+  assert.equal(at.devApiSeen.length, 1);
+});
+
+test('a stranger is refused while the command runs a program that cannot be read', { skip: SKIP }, async(t) => {
+  const at = await rig(t);
+  let outsider = 0;
+  const ran = await broker(at.env(), ['/bin/sh', '-c', `"${ path.join(at.dir, 'gh-real') }" 1.5 & sleep 0.2; echo "$DEV_PROOF_API"; wait`], {
+    onLine: (line) => fetch(`${ line }/prefs/alice`).then((res) => {
+      outsider = res.status;
+    }),
+  }).done;
+
+  assert.equal(ran.code, 0, ran.stderr);
+  assert.equal(outsider, 403);
+  assert.deepEqual(at.devApiSeen, []);
+});
+
 /**
  * Asks dev-api over and over while a thread of its own opens and closes descriptors the whole time, and counts the
  * answers. Node, not python3: a workspace's is execute-only, so no broker sees the descriptors of a command that is one.

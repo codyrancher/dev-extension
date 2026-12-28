@@ -484,10 +484,6 @@ test('the unseen pulse breathes a tint and a halo until seen, never the words, a
   assert.match(read('ui/base/UiDot.vue'), /animation: dev-halo 1\.4s ease-out infinite;/);
 });
 
-test('a disabled outlined button keeps a control\'s edge inside Dev', () => {
-  assert.match(TOKENS, /\.dev-root \.rc-button\.btn\.variant-secondary:disabled,[\s\S]{0,160}border-color: var\(--dev-control-border\);/);
-});
-
 test('the live note is said on "Dev Live": ↻ waiting, ⚠ in the error color failed, never a dot, and the badge fills are tokens', () => {
   const brand = read('ui/base/UiBrandButton.vue');
 

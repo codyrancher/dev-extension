@@ -478,7 +478,7 @@ export default {
             </UiText>
             <UiButton
               variant="ghost"
-              small
+              size="small"
               @click="loadHooks"
             >
               Try again

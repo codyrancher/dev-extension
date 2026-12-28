@@ -512,10 +512,7 @@ export default {
       scroll="both"
       :tone="!loading && !error && !isMedia ? 'surface' : 'sunk'"
     >
-      <UiLoading
-        v-if="loading"
-        label="Loading"
-      />
+      <UiLoading v-if="loading" />
       <UiEmptyState
         v-else-if="error"
         :title="error"

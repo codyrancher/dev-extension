@@ -143,6 +143,15 @@ export function releaseTrackHeldWords({ busy }) {
 }
 
 /**
+ * Whether agents-api runs the seed its ConfigMap holds now, by the sum of the files it started from (`loaded`) and the
+ * ConfigMap's (`held`). Its own word that the mount has not moved on is not enough: the node brings a new ConfigMap into
+ * the pod up to a minute or two after it was written, and until then the last release's seed is the one mounted (V47).
+ */
+export function releaseTrackSeedTaken(seed) {
+  return !!seed?.ok && !/^stale /.test(String(seed.seed || '')) && !!seed.sum?.loaded && seed.sum.loaded === seed.sum.held;
+}
+
+/**
  * Each row's check for `version` from release-verify.mjs's facts (`labels`, `devApi`, `aggregator`, `seed`) and the
  * pods' reasons (`reasons`, by row id), with when each first passed (`before`, the rows as last written).
  */
@@ -155,7 +164,7 @@ export function releaseTrackRows(version, facts, before = {}, now = Date.now()) 
     devApi:   labels['dev-api'] === version && ready.length > 0 && ready.every((p) => p.release === version),
     extApi:   labels['external-services-api'] === version,
     pageData: labels['ui-aggregator-api'] === version && !!f.aggregator?.ready && f.aggregator?.release === version,
-    agent:    !!f.seed?.ok && !/^stale /.test(String(f.seed?.seed || '')),
+    agent:    releaseTrackSeedTaken(f.seed),
   };
   // What each check saw, quoted under a row that fails: the source's label, and what the pods answer as.
   const said = {
@@ -178,6 +187,8 @@ export function releaseTrackRows(version, facts, before = {}, now = Date.now()) 
   // Its page says what the row waits for, rather than that it is late.
   if (!ok.agent && f.seed?.held) {
     rows.agent.waits = releaseTrackHeldWords(f.seed.held);
+  } else if (!ok.agent && f.seed?.ok && !/^stale /.test(String(f.seed.seed || ''))) {
+    rows.agent.waits = 'Waiting for the new files to reach the chat service';
   }
 
   return rows;

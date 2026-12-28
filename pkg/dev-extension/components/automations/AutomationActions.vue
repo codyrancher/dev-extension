@@ -72,6 +72,7 @@ export default {
       :options="[{ id: 'edit', label: 'Edit' }]"
       :menu="menu"
       :label="`Edit ${ row.name }`"
+      :menu-title="row.name"
       :more-label="`More for ${ row.name }`"
       testid="automation-actions"
       @pick="$emit('pick', $event)"

@@ -13,11 +13,12 @@ import SetupAction from './SetupAction.vue';
 import SetupRows from './SetupRows.vue';
 import RemoveDevSheet from './RemoveDevSheet.vue';
 import InstallNotice from './InstallNotice.vue';
-import { installState, retryClusterInstall } from '../../install-state';
+import { installState, retryClusterInstall, settingUpNow } from '../../install-state';
 import { probeDevApiHealth, OUR_VERSION } from '../../api';
 import { releaseNotice, watchReleaseNotice } from '../../release-notice';
 import { releaseInstallCompare } from '../../release-install.mjs';
 import { consentToInstall, recheckBeforeConsent, whenAdminKnown } from '../../install-gate';
+import { answerKept } from '../../install-setup';
 import { checksState, runInstallChecks, setAgentTlsModeSystemStore } from '../../install-checks';
 import { FLEET_TLS_SETTING_PAGE } from '../../fleet-tls.mjs';
 import {
@@ -25,7 +26,7 @@ import {
 } from '../../install-checks.mjs';
 import { installCreates, installObjectLine, installCreatesText } from '../../install-objects.mjs';
 import {
-  installRowIsSlow, installRowRetrying, installRetryMain, installHeading, installCounter, installDuration, installBrowserLine,
+  INSTALL_WHOSE, installRowIsSlow, installRowRetrying, installRetryMain, installHeading, installCounter, installDuration, installBrowserLine, installKeptLine,
 } from '../../install-messages.mjs';
 import { previewSetupRows, previewRemovalRows } from '../../install-previews.mjs';
 import { removalEnd, removalStays } from '../../install-removal.mjs';
@@ -74,7 +75,7 @@ export default {
 
   data() {
     return {
-      install: installState, checks: checksState, removal: removalState, now: Date.now(), timer: null, copied: '', showNames: false, removeSheet: false, removeReinstall: false, removeFrom: '', continuing: false, starting: false, notice: releaseNotice, fleetError: '', health: null, stopHealth: null,
+      install: installState, checks: checksState, removal: removalState, now: Date.now(), timer: null, copied: '', showNames: false, removeSheet: false, removeReinstall: false, removeFrom: '', continuing: false, starting: false, answering: false, notice: releaseNotice, fleetError: '', health: null, stopHealth: null,
     };
   },
 
@@ -95,14 +96,30 @@ export default {
       return !!this.notice.installed && releaseInstallCompare(this.notice.installed, OUR_VERSION) > 0;
     },
 
+    /** An administrator says first whose the notes and conversations an earlier Workbench kept are (V64). */
+    whose() {
+      return this.preview ? this.preview.endsWith('-whose') : this.install.finish === 'whose';
+    },
+
+    /** That question, in place of the setup's heading and Retry setup. An answer that was refused has its row and Retry setup. */
+    asking() {
+      return this.whose && !this.rows.some((r) => r.id === 'kept' && r.status === 'failed');
+    },
+
     /**
-     * Not an administrator, and dev-api is not answering at all (1.6). Dev is for a Rancher whose one user is an
-     * administrator (the person, 2026-11-30): a refusal or a Rancher without Dev gets no card of its own.
+     * Not an administrator, and dev-api is not answering at all (1.6), or an administrator has a question to answer
+     * first. Dev is for a Rancher whose one user is an administrator (the person, 2026-11-30): a refusal or a Rancher
+     * without Dev gets no card of its own.
      */
     blocked() {
-      const phase = this.preview === 'down' ? 'needs-admin' : this.install.phase;
+      const phase = this.preview.startsWith('down') ? 'needs-admin' : this.install.phase;
       const link = `${ ORIGIN() }/dashboard/dev/c/_/my-work`;
 
+      if (phase === 'needs-admin' && this.whose) {
+        return {
+          title: 'Workbench is almost set up', text: ['An administrator has one question to answer first. This page opens Workbench then.'], face: { id: 'retry', label: 'Try again' }, menu: [{ id: 'copy', label: 'Copy a note for your administrator' }, { id: 'back', label: 'Back to Rancher' }], note: `Workbench on this Rancher has a question for an administrator. Could you open ${ link } and answer it?`,
+        };
+      }
       if (phase === 'needs-admin') {
         return {
           title: 'Workbench\'s services aren\'t answering', text: ['Workbench is installed, but its services are not answering right now. A Rancher administrator can see why by opening Workbench.'], face: { id: 'retry', label: 'Try again' }, menu: [{ id: 'copy', label: 'Copy a note for your administrator' }, { id: 'back', label: 'Back to Rancher' }], note: `Workbench's services on this Rancher aren't answering. Could you open ${ link }? It shows which one is stuck and how to fix it.`,
@@ -237,8 +254,11 @@ export default {
     },
 
     heading() {
+      if (this.asking) {
+        return INSTALL_WHOSE;
+      }
       // The setup page on a cluster that is set up (no setup under way): the rows are a report, not a setup.
-      if (this.page && !this.preview && this.install.phase !== 'bootstrapping' && !(this.install.setupStartedAt && !this.install.setupDoneAt) && !this.blocking.failed) {
+      if (this.page && !this.preview && !settingUpNow() && !this.blocking.failed) {
         return { title: 'Workbench\'s services', text: 'What runs on this cluster for your workspaces and agents.' };
       }
 
@@ -290,6 +310,19 @@ export default {
       return installRetryMain(this.trouble, this.now);
     },
 
+    /** The rows' one control: the answers to whose the kept notes are, else Retry setup for a row in trouble. */
+    progressAction() {
+      if (this.asking) {
+        return {
+          face: { id: 'mine', label: 'They\'re mine' }, menu: [{ id: 'not-mine', label: 'They\'re not mine' }], variant: 'primary', busy: this.answering, pulse: !this.answering, about: 'the notes and conversations from before', testid: 'dev-setup-whose',
+        };
+      }
+
+      return this.trouble && this.install.admin !== false ? {
+        face: { id: 'retry', label: 'Retry setup' }, menu: this.progressMenu, variant: this.retryMain ? 'primary' : 'secondary', busy: this.install.retrying, about: 'setup', testid: 'dev-setup-retry',
+      } : null;
+    },
+
     progressMenu() {
       const menu = [];
 
@@ -310,6 +343,11 @@ export default {
     /** "Workbench is ready." and how the shared browser stands: a time left only within its usual time (P2). */
     browserLine() {
       return installBrowserLine(this.browserRow, this.now);
+    },
+
+    /** What became of the notes and conversations an earlier Workbench kept, '' for nothing to say. */
+    keptLine() {
+      return installKeptLine(this.preview ? { how: this.preview.replace('ready-kept-', ''), name: 'Dana Shah' } : this.install.kept);
     },
 
     held() {
@@ -379,6 +417,11 @@ export default {
           recheckBeforeConsent().catch(() => undefined);
           this.check();
         }
+        // It says that it opens Workbench by itself, and nothing else asks on a page that is not an administrator's.
+        this.stopAsking?.();
+        this.stopAsking = view === 'blocked' && !this.preview ? subscribeNow(30_000, () => {
+          probeDevApiHealth().catch(() => undefined);
+        }) : null;
       },
     },
 
@@ -407,6 +450,7 @@ export default {
     this.gone = true;
     this.stopHealth?.();
     this.stopClock?.();
+    this.stopAsking?.();
   },
 
   methods: {
@@ -534,7 +578,15 @@ export default {
       if (this.preview) {
         return;
       }
-      if (id === 'retry') {
+      if (id === 'mine' || id === 'not-mine') {
+        // The row says how it goes, and Workbench opens.
+        if (!this.answering) {
+          this.answering = true;
+          await answerKept(id === 'mine').finally(() => {
+            this.answering = false;
+          });
+        }
+      } else if (id === 'retry') {
         await retryClusterInstall();
         await probeDevApiHealth();
       } else if (id === 'open-object' && this.trouble?.href) {
@@ -826,14 +878,14 @@ export default {
         {{ heading.text }}
       </UiText>
       <UiStatusLine
-        v-if="interrupted && !tally.failed"
+        v-if="interrupted && !tally.failed && !asking"
         state="info"
         data-testid="dev-setup-interrupted"
       >
         Setup was interrupted. It is continuing now.
       </UiStatusLine>
       <UiStatusLine
-        v-else-if="install.following"
+        v-else-if="install.following && !asking"
         state="info"
       >
         Another tab is setting Workbench up. This one follows it.
@@ -868,15 +920,10 @@ export default {
         @retry="retryBrowser"
       />
       <SetupAction
-        v-if="trouble && install.admin !== false"
-        :face="{ id: 'retry', label: 'Retry setup' }"
-        :menu="progressMenu"
-        :variant="retryMain ? 'primary' : 'secondary'"
-        :busy="install.retrying"
+        v-if="progressAction"
+        v-bind="progressAction"
         :done="copied === 'details'"
         done-label="Copied"
-        about="setup"
-        testid="dev-setup-retry"
         @pick="pickProgress"
       />
     </Card>
@@ -893,6 +940,7 @@ export default {
         Workbench is installed.
       </UiHeading>
       <UiText
+        v-if="preview || install.setupStartedAt"
         as="p"
         tone="muted"
       >
@@ -926,6 +974,13 @@ export default {
           <template #fix>
             Retry it from the menu here, or later on Tools, under the shared browser.
           </template>
+        </UiStatusLine>
+        <UiStatusLine
+          v-if="keptLine"
+          state="ok"
+          data-testid="dev-setup-kept"
+        >
+          {{ keptLine }}
         </UiStatusLine>
       </Stack>
       <SetupRows

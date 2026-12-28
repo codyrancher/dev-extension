@@ -30,7 +30,7 @@ const OLD = NOW - TREE_AGE_FLOOR_MS - 60_000;
 const registrar = (...names) => ({ at: new Date(NOW).toISOString(), workspaces: names.map((name) => ({ name })) });
 const instances = (...names) => ({ items: names.map((name) => ({ metadata: { name } })) });
 const dir = (name, mtimeMs = OLD, more = {}) => ({
-  name, isDirectory: true, isSymbolicLink: false, mtimeMs, ctimeMs: mtimeMs, ...more
+  name, isDirectory: true, isSymbolicLink: false, mtimeMs, ctimeMs: mtimeMs, birthtimeMs: mtimeMs - 1000, ...more
 });
 const gone = () => Object.assign(new Error('not found'), { status: 404 });
 
@@ -68,33 +68,33 @@ test('keep: an Installation counts even when the projection has not caught up', 
 });
 
 test('candidates: no list, no candidates, however old the trees are', () => {
-  assert.deepEqual(treeCandidates([dir('a')], null, NOW), []);
-  assert.deepEqual(treeCandidates([dir('a')], new Set(), NOW), []);
+  assert.deepEqual(treeCandidates([dir('a')], null, NOW, 0), []);
+  assert.deepEqual(treeCandidates([dir('a')], new Set(), NOW, 0), []);
 });
 
 test('candidates: a tree that is listed is kept', () => {
-  assert.deepEqual(treeCandidates([dir('a'), dir('b')], new Set(['a']), NOW), ['b']);
+  assert.deepEqual(treeCandidates([dir('a'), dir('b')], new Set(['a']), NOW, 0), ['b']);
 });
 
 test('candidates: the sixty minute floor, including exactly sixty minutes', () => {
   const keep = new Set(['x']);
 
-  assert.deepEqual(treeCandidates([dir('young', NOW - 60_000)], keep, NOW), []);
-  assert.deepEqual(treeCandidates([dir('edge', NOW - TREE_AGE_FLOOR_MS)], keep, NOW), []);
-  assert.deepEqual(treeCandidates([dir('old', NOW - TREE_AGE_FLOOR_MS - 1)], keep, NOW), ['old']);
+  assert.deepEqual(treeCandidates([dir('young', NOW - 60_000)], keep, NOW, 0), []);
+  assert.deepEqual(treeCandidates([dir('edge', NOW - TREE_AGE_FLOOR_MS)], keep, NOW, 0), []);
+  assert.deepEqual(treeCandidates([dir('old', NOW - TREE_AGE_FLOOR_MS - 1)], keep, NOW, 0), ['old']);
 });
 
 test('candidates: an unreadable age is not an old one', () => {
-  assert.deepEqual(treeCandidates([dir('a', NaN)], new Set(['x']), NOW), []);
-  assert.deepEqual(treeCandidates([dir('a', OLD, { ctimeMs: NaN })], new Set(['x']), NOW), []);
-  assert.deepEqual(treeCandidates([dir('a', OLD, { ctimeMs: undefined })], new Set(['x']), NOW), []);
+  assert.deepEqual(treeCandidates([dir('a', NaN)], new Set(['x']), NOW, 0), []);
+  assert.deepEqual(treeCandidates([dir('a', OLD, { ctimeMs: NaN })], new Set(['x']), NOW, 0), []);
+  assert.deepEqual(treeCandidates([dir('a', OLD, { ctimeMs: undefined })], new Set(['x']), NOW, 0), []);
 });
 
 test('candidates: an old mtime on a recent ctime is a tree that just arrived', () => {
   const keep = new Set(['x']);
 
-  assert.deepEqual(treeCandidates([dir('moved', OLD, { ctimeMs: NOW - 5 })], keep, NOW), []);
-  assert.deepEqual(treeCandidates([dir('touched', NOW - 5, { ctimeMs: OLD })], keep, NOW), []);
+  assert.deepEqual(treeCandidates([dir('moved', OLD, { ctimeMs: NOW - 5 })], keep, NOW, 0), []);
+  assert.deepEqual(treeCandidates([dir('touched', NOW - 5, { ctimeMs: OLD })], keep, NOW, 0), []);
 });
 
 test('candidates: hidden directories, bad names, files and symlinks are never candidates', () => {
@@ -105,7 +105,7 @@ test('candidates: hidden directories, bad names, files and symlinks are never ca
     dir('both', OLD, { isSymbolicLink: true }),
   ];
 
-  assert.deepEqual(treeCandidates(entries, new Set(['x']), NOW), []);
+  assert.deepEqual(treeCandidates(entries, new Set(['x']), NOW, 0), []);
 });
 
 test('the cluster: only a 404 is gone', async() => {
@@ -324,6 +324,7 @@ function rig(t) {
 
     if (aged.has(file)) {
       seen.ctimeMs = seen.mtimeMs;
+      seen.birthtimeMs = seen.mtimeMs - 1000;
     }
 
     return seen;
@@ -350,6 +351,7 @@ function rig(t) {
     numbersIn,
     run,
     now:           Date.now,
+    setUpAt:       async() => 0,
     listInstances: async() => instances(),
     readRegistrar: async() => ({ at: new Date().toISOString(), workspaces: [{ name: 'kept' }] }),
     readNamespace: async() => {
@@ -390,6 +392,58 @@ test('sweep: a tree with nothing behind it goes, and its artifacts are kept firs
   assert.equal(tag.pr, 7);
   assert.ok(tag.capturedAt);
 });
+
+/** server.mjs's own setUpAt, over a cluster that answers from `objects`, by path. */
+function setUpAt(objects) {
+  const server = fs.readFileSync(path.join(here, '..', 'dev-api', 'server.mjs'), 'utf8');
+  const at = server.indexOf('    setUpAt:       async() => {');
+  const code = server.slice(at + '    setUpAt:       '.length, server.indexOf('\n    },\n', at) + 6);
+  const k8s = async(url) => objects[url] || Promise.reject(gone());
+
+  return new Function('k8s', 'NAMESPACE', `return ${ code };`)(k8s, 'dev-system');
+}
+
+const OWN = '/apis/catalog.cattle.io/v1/namespaces/cattle-ui-plugin-system/uiplugins/dev-extension';
+const HOME = '/api/v1/namespaces/dev-system';
+const setUp = (agoMs) => ({ metadata: { creationTimestamp: new Date(Date.now() - agoMs).toISOString() } });
+
+test('sweep: a checkout kept when an earlier Workbench was removed is still there once the next one has a workspace', async(t) => {
+  const { root, tree, deps } = rig(t);
+
+  tree('kept');
+  tree('lte-issue-1', 9 * 60 * 60_000);
+  tree('lte-issue-2', 2 * 60 * 60_000);
+  // Set up again five hours ago: the first was kept from before, the second was made and deleted since.
+  const report = await sweepHousekeeping({ ...deps, setUpAt: setUpAt({ [OWN]: { metadata: {} }, [HOME]: setUp(5 * 60 * 60_000) }) });
+
+  assert.deepEqual(report.trees, ['lte-issue-2']);
+  assert.equal(exists(path.join(root, 'lte-issue-1', 'file')), true);
+});
+
+test('sweep: a kept checkout opened or given to another user since then is still one from before', () => {
+  const kept = dir('lte-issue-1', OLD, { birthtimeMs: OLD - 5 });
+
+  assert.deepEqual(treeCandidates([kept], new Set(['x']), NOW, OLD - 1), []);
+  assert.deepEqual(treeCandidates([{ ...kept, birthtimeMs: 0 }, { ...kept, birthtimeMs: NaN }], new Set(['x']), NOW, 0), [], 'a disk that does not say when');
+  assert.deepEqual(treeCandidates([{ ...kept, birthtimeMs: OLD }], new Set(['x']), NOW, OLD - 1), [], 'nor one that answers when it was last changed');
+});
+
+for (const [why, objects] of [
+  ['Workbench is being removed', { [OWN]: { metadata: { annotations: { 'dev.rancher.io/removal': '{}' } } }, [HOME]: setUp(9 * 60 * 60_000) }],
+  ['whether it is being removed cannot be read', { [HOME]: setUp(9 * 60 * 60_000) }],
+  ['when it was set up cannot be read', { [OWN]: { metadata: {} } }],
+]) {
+  test(`sweep: no tree goes while ${ why }`, async(t) => {
+    const { root, tree, deps } = rig(t);
+
+    tree('kept');
+    tree('lte-issue-1');
+    const report = await sweepHousekeeping({ ...deps, setUpAt: setUpAt(objects) });
+
+    assert.deepEqual([report.trees, report.errors], [[], []]);
+    assert.equal(exists(path.join(root, 'lte-issue-1')), true);
+  });
+}
 
 for (const [why, change] of [
   ['the namespace still stands', { readNamespace: async() => ({ metadata: { name: 'dev-old' } }) }],
@@ -530,6 +584,8 @@ test('sweep: a tree moved into the root is not old, whatever mtime it brought', 
   fs.writeFileSync(path.join(away, 'dashboard', 'uncommitted'), 'work');
   const when = (Date.now() - TREE_AGE_FLOOR_MS - 60_000) / 1000;
 
+  // The disk's clock has ticked since it was made, as it has for any real one: the same time twice is a disk that can't say.
+  await new Promise((resolve) => setTimeout(resolve, 30));
   fs.utimesSync(away, when, when);
   fs.renameSync(away, path.join(root, 'lte-pr-7'));
   assert.ok(Date.now() - fs.lstatSync(path.join(root, 'lte-pr-7')).mtimeMs > TREE_AGE_FLOOR_MS, 'the mtime came with it');

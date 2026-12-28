@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { skillsRowReason, skillsRowSource } from '../skills-row.mjs';
+import * as skillsRow from '../skills-row.mjs';
 import {
   Vue, click, compile, flush, mount, stub,
 } from './sfc-mount-rig.mjs';
@@ -24,9 +24,11 @@ async function skillsPage() {
   const saved = [];
   const list = ['alpha', 'beta'].map((name) => ({ name, description: '', files: 0 }));
   const Page = compile('pages/Skills.vue', {
-    ...Object.fromEntries(['Box', 'Stack', 'Row', 'UiLoading', 'UiBanner', 'UiDialog', 'UiInput', 'UiField', 'UiText', 'UiDot', 'UiBadge', 'UiChip', 'NavHead', 'HoverCard', 'UiEmptyState'].map((n) => [n, stub(n)])),
+    ...Object.fromEntries(['Box', 'Stack', 'Row', 'UiLoading', 'UiBanner', 'UiDialog', 'UiInput', 'UiField', 'UiText', 'UiDot', 'UiBadge', 'UiChip', 'NavHead', 'HoverCard', 'UiEmptyState', 'UiButton'].map((n) => [n, stub(n)])),
     PageHeader: { props: ['title'], render() { return Vue.h('header', [Vue.h('h1', this.title), this.$slots.actions?.()]); } },
-    SplitLayout, NavRow, UiTextarea, UiSplitButton, skillsRowReason, skillsRowSource,
+    SplitLayout, NavRow, UiTextarea, UiSplitButton, ...skillsRow,
+    requireSetup:      async() => true,
+    onConnectionSaved: () => () => {},
     hoverCard:    { data: () => ({ card: null }), methods: { openCard() {}, hideCard() {}, keepCard() {}, dropCard() {} } },
     ask:          { data: () => ({ asking: null }), methods: { askQuestion: async() => true } },
     listSkills:   async() => ({ skills: list, version: '1', repo: '', source: '' }),
@@ -41,6 +43,7 @@ async function skillsPage() {
     resetSkill:    async() => ({ version: '3' }),
     seedRolledOut: async() => null,
     installState:  { admin: true },
+    BLANK_CLUSTER: '_', DEV_PRODUCT: 'dev', SETTINGS_ROUTE: 'settings',
     meNow:         { record: null },
     readMe:        async() => ({}),
   });

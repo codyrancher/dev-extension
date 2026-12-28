@@ -422,7 +422,7 @@ function startRig({
     block('const PANE_START_WAIT_MS ='), block('const ADAPTERS_STRUCTURED ='), block('const PANE_SEND_FAILURE = {'),
     ...['paneWrite', 'wsStartPane', 'paneStartAdapter', 'preferredAdapterFor', 'conversationAdapterFor', 'conversationPaneStart', 'conversationCli',
       'conversationStartedAdapter', 'conversationStart', 'conversationStartNow', 'personPodConversationStart', 'startAutoRun', 'newConversation', 'conversationFork', 'typeIntoPane', 'paneOf', 'firstMessageState',
-      'wsStartRefused', 'wsFirstMissed', 'saidError'].map(slice),
+      'wsSetupPane', 'wsFirstMissed', 'saidError'].map(slice),
     block('const WS_STEPS = {'),
   ].join('\n');
   const made = built(stubs, code, ['conversationStart', 'conversationPaneStart', 'personPodConversationStart', 'startAutoRun', 'conversationFork', 'WS_STEPS']);

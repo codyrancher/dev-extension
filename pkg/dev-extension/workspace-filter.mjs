@@ -12,8 +12,18 @@ const lower = (v) => String(v || '').trim().toLowerCase();
 /** What `state:` calls a run state: a stopped workspace is paused on every page. `state:stopped` still finds them. */
 const stateWord = (state) => (lower(state) === 'stopped' ? 'paused' : lower(state));
 
+/** One taken out of line before it was made: `stopped` to dev-api, and never paused to a person, who cannot start it again. */
+const NOT_MADE = { id: 'not-made', label: 'Not made' };
+
+/** A row's state as `state:` calls it. */
+const stateOf = (row) => (row.unmade ? NOT_MADE.id : stateWord(row.run?.state));
+
 /** A `state:` term's name as the rows say it. */
 export function workspaceStateLabel(word) {
+  if (lower(word) === NOT_MADE.id) {
+    return NOT_MADE.label;
+  }
+
   return RUN_STATES[lower(word) === 'paused' ? 'stopped' : lower(word)]?.label || word;
 }
 
@@ -182,7 +192,7 @@ export function workspaceFilterMatches(row, parsed, { scope = 'mine', ignore = '
     }
   }
   if (ignore !== 'state') {
-    const state = stateWord(row.run?.state);
+    const state = stateOf(row);
 
     if (f.states.include.length && !f.states.include.includes(state)) {
       return false;
@@ -266,7 +276,7 @@ export function workspaceRepoGroups(rows = [], query = '', { scope = 'mine', sea
 /** The pickers whose options are a fixed list: every option in its order, and where a row keeps its own. */
 const LISTS = {
   role:  { options: ROLES, of: (row) => row.role },
-  state: { options: Object.entries(RUN_STATES).map(([id, { label }]) => ({ id: stateWord(id), label })), of: (row) => stateWord(row.run?.state) },
+  state: { options: [...Object.entries(RUN_STATES).map(([id, { label }]) => ({ id: stateWord(id), label })), NOT_MADE], of: stateOf },
 };
 
 /**

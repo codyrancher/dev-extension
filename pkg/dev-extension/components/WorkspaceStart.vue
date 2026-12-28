@@ -205,11 +205,13 @@ export default {
             </template>
           </UiStatusLine>
         </Stack>
+        <!-- Outlined when all there is to press is Pause it: what waits for room starts by itself. -->
         <SetupAction
           v-if="view.action"
           :face="view.action.face"
           :menu="view.action.menu"
           :about="view.action.about"
+          :variant="view.action.face.id === 'pause' ? 'secondary' : 'primary'"
           :busy="busy"
           testid="dev-workspace-start-action"
           @pick="pick"

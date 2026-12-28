@@ -18,6 +18,7 @@
 //
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name starts with `personPod` or `PERSON_POD_`.
 import { personIdNamespace, PERSON_ID_STORE_SECRET } from '../person-id.mjs';
+import { startNoRoom } from '../workspace-start.mjs';
 import { AGENT_PLACES_NAMES, agentPlacesAdopted } from './agent-places.mjs';
 import { networkPoliciesAgentsApi } from './network-policies.mjs';
 
@@ -308,7 +309,7 @@ export function personPodUnplaced(pod) {
   const refused = (pod?.status?.conditions || []).find((c) => c.type === 'PodScheduled' && c.status === 'False' && c.reason === 'Unschedulable');
   const message = String(refused?.message || '');
 
-  return refused ? { room: /Insufficient |Too many pods/.test(message), message } : null;
+  return refused ? { room: startNoRoom(message), message } : null;
 }
 
 /**

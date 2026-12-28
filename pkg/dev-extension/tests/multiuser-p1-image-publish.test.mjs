@@ -188,8 +188,10 @@ test('the release Job is handed the image by digest alone, and writes it into th
 });
 
 /** server.mjs's image phase (releaseRunnerImageStart and releaseRunnerImageFollow) over stubs. */
-function imageRig({ secret = true, compare = 'behind', files = true, job = null, log = '' } = {}) {
-  const block = server.slice(server.indexOf('async function releaseRunnerImageStart('), server.indexOf('\n}\n', server.indexOf('async function releaseRunnerImageFollow(')) + 2);
+function imageRig({
+  secret = true, compare = 'behind', files = true, job = null, log = '', makes = true,
+} = {}) {
+  const block = server.slice(server.indexOf('function releaseRunnerFailed('), server.indexOf('\n}\n', server.indexOf('async function jobDeleted(')) + 2) + server.slice(server.indexOf('async function releaseRunnerImageStart('), server.indexOf('\n}\n', server.indexOf('async function releaseRunnerImageFollow(')) + 2);
   const it = {
     calls: [], made: [], locks: [], kicks: [], removed: false, logs: [],
   };
@@ -207,7 +209,7 @@ function imageRig({ secret = true, compare = 'behind', files = true, job = null,
     console:                     { log: (line) => it.logs.push(line) },
     fs:                          { rmSync: () => { it.removed = true; } },
     releaseRunnerLockWrite:      (lock) => it.locks.push(lock),
-    releaseRunnerMakeJob:        async(state, lock, image) => it.made.push([lock.job, image]),
+    releaseRunnerMakeJob:        async(state, lock, image) => (makes ? it.made.push([lock.job, image]) : Promise.reject(new Error('no room for it'))),
     releaseRunnerKick:           (ms) => it.kicks.push(ms),
     githubRaw:                   async(p) => {
       it.calls.push(`github ${ p }`);
@@ -240,6 +242,9 @@ function imageRig({ secret = true, compare = 'behind', files = true, job = null,
         it.configMap = JSON.parse(init.body);
 
         return {};
+      }
+      if (p.includes('/jobs/') && init.method === 'DELETE') {
+        job = null;
       }
       if (p.includes('/jobs/') && !init.method) {
         if (job === null) {
@@ -286,6 +291,14 @@ test('server.mjs: the image Job is made only with a packages token, for a sha on
   });
   assert.deepEqual(rig.it.configMap.metadata.ownerReferences, [{ apiVersion: 'batch/v1', kind: 'Job', name: 'dev-release-image-0-3-900', uid: 'job-uid' }]);
   assert.ok(rig.it.calls.indexOf('POST /apis/batch/v1/namespaces/dev-system/jobs') < rig.it.calls.indexOf('POST /api/v1/namespaces/dev-system/configmaps'));
+
+  // One of that name from before: a finished one is deleted and its name waited for, a running one is not touched.
+  const at = '/apis/batch/v1/namespaces/dev-system/jobs';
+  const again = imageRig({ job: { status: { succeeded: 1 } } });
+
+  assert.equal(await again.releaseRunnerImageStart(LOCK), 'dev-release-image-0-3-900');
+  assert.deepEqual(again.it.calls.filter((c) => c.includes('/jobs')), [`GET ${ at }/dev-release-image-0-3-900`, `DELETE ${ at }/dev-release-image-0-3-900?propagationPolicy=Background`, `GET ${ at }/dev-release-image-0-3-900`, `POST ${ at }`]);
+  await assert.rejects(imageRig({ job: { status: { active: 1 } } }).releaseRunnerImageStart(LOCK), { status: 409 });
 });
 
 test('server.mjs: the image Job followed: running waits, failed fails the release, done makes the release Job with the image', async() => {
@@ -316,4 +329,12 @@ test('server.mjs: the image Job followed: running waits, failed fails the releas
   assert.equal(done.it.locks[0].image.state, 'published');
   assert.equal(done.it.locks[0].image.ref, ref);
   assert.deepEqual(doneState.release.image, { ref, pushed: true });
+
+  // The image is published and the release's own Job is refused: failed, and the lock let go.
+  const refused = imageRig({ job: { status: { succeeded: 1 } }, log: `[release] image: ${ ref } (pushed)\n`, makes: false });
+  const refusedState = { release: {} };
+
+  await refused.releaseRunnerImageFollow(refusedState, lock);
+  assert.deepEqual([refusedState.release.state, refusedState.release.why], ['failed', 'The Job could not be made: no room for it. Nothing was published.']);
+  assert.ok(refused.it.removed && !refused.it.kicks.length);
 });

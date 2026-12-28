@@ -89,12 +89,10 @@ function notes({
     people,
     personOf:        async(req) => people.forCaller(req.caller),
     routeGuard:      { caller: async(req) => req.caller },
-    meNothingHeld:   { get: async() => false },
-
-    // Every migration R2 needs is applied once person-adopt is (N=21's partial Finish: multiuser-p2-nothing-borrowed).
-    personMigrationsOpen: async() => false,
-
-    meUsers:         { get: async() => ({ items: [{ metadata: { name: 'u-n' }, displayName: 'Noor' }] }) },
+    peopleRecordsNow: async() => [],
+    adoptFound:       async() => ({ ask: false }),
+    adoptAsked:    async() => false,
+    meUsers:         { get: async() => [{ metadata: { name: 'u-n' }, displayName: 'Noor' }] },
     personEnsure:    async({ userId, displayName }) => {
       made.push({ userId, displayName });
       await new Promise((r) => setTimeout(r, 5));
@@ -204,7 +202,7 @@ test('before Finish nobody reads or writes notes, an administrator included: the
 
   strataCreateNote(await n.strataDbAt(n.STRATA_DIR), { title: 'phase 1\'s' });
   for (const who of [A, C]) {
-    const unfinished = (e) => e.status === 409 && e.message === ROUTE_GUARD_UNFINISHED.needed;
+    const unfinished = (e) => e.status === 409 && e.message === ROUTE_GUARD_UNFINISHED.setup;
 
     await assert.rejects(n.list(who), unfinished, `${ who } reads`);
     await assert.rejects(n.add(who, 'mine'), unfinished, `${ who } writes`);

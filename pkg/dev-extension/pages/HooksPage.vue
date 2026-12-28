@@ -996,7 +996,7 @@ export default {
                 <template #actions>
                   <UiButton
                     variant="secondary"
-                    small
+                    size="small"
                     data-testid="dev-hooks-start-nav"
                     @click="askNewHook('nav')"
                   >
@@ -1022,7 +1022,7 @@ export default {
               </UiText>
               <UiButton
                 variant="secondary"
-                small
+                size="small"
                 :data-testid="`dev-hooks-new-${ section.kind }`"
                 @click="askNewHook(section.kind)"
               >
@@ -1052,14 +1052,14 @@ export default {
             >
               <UiInput
                 v-model="repoInput"
-                label="Private repository"
+                aria-label="Private repository"
                 placeholder="owner/dev-extension-hooks-priv"
                 :disabled="!!repoBusy"
                 data-testid="dev-hooks-repo-input"
               />
               <UiButton
                 variant="secondary"
-                small
+                size="small"
                 :busy="repoBusy === 'save'"
                 :disabled="!!repoBusy"
                 data-testid="dev-hooks-repo-save"
@@ -1069,7 +1069,7 @@ export default {
               </UiButton>
               <UiButton
                 variant="primary"
-                small
+                size="small"
                 :busy="repoBusy === 'push'"
                 :disabled="!!repoBusy || !repoInput.trim()"
                 data-testid="dev-hooks-repo-push"
@@ -1079,7 +1079,7 @@ export default {
               </UiButton>
               <UiButton
                 variant="secondary"
-                small
+                size="small"
                 :busy="repoBusy === 'pull'"
                 :disabled="!!repoBusy || !repoInput.trim()"
                 data-testid="dev-hooks-repo-pull"

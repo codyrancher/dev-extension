@@ -35,11 +35,12 @@ async function removal(cluster) {
     'export const registerRemovalResume = () => {}; export const findChartRepo = async() => \'\';',
     'export const listMachines = () => globalThis.removalRig.listMachines(); export const removeMachine = (id) => globalThis.removalRig.removeMachine(id);',
     'export const workspaceHolds = (name, about) => globalThis.removalRig.workspaceHolds(name, about);',
+    'export const knownStatus = (name) => globalThis.removalRig.knownStatus?.(name) || null; export const WORKSPACE_TITLE_ANNOTATION = \'dev.rancher.io/title\';',
     'export const readDrawerState = () => ({}); export const writeDrawerState = () => {};',
   ].join('\n'));
   const source = fs.readFileSync(path.join(PKG, 'install-remove.ts'), 'utf8')
     .replace(/(from |import\()'(\.\/[\w./-]+\.mjs)'/g, (_, how, f) => `${ how }'${ pathToFileURL(path.join(PKG, f)).href }'`)
-    .replace(/(from |import\()'(?:vue|\.\/[\w-]+)'/g, '$1\'./stubs.mjs\'')
+    .replace(/(from |import\()'(?:vue|\.\/[\w/-]+)'/g, '$1\'./stubs.mjs\'')
     .replace('const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));', 'const sleep = async(ms: number) => { (globalThis as any).removalRig.now += ms; };')
     .replaceAll('Date.now()', '(globalThis as any).removalRig.now');
 
@@ -276,7 +277,7 @@ test('the review names each person, the projects and volumes left behind, and th
   assert.deepEqual(facts.perPerson, [{ name: 'First Person', workspaces: 1, machines: 1 }, { name: 'Someone without a name here', workspaces: 0, machines: 1 }]);
   assert.equal(facts.people, 2);
   assert.deepEqual([facts.projects, facts.volumes], [['Workbench: First Person'], 1], 'only what Workbench made');
-  assert.equal(removalGroups(facts).find((g) => g.id === 'machines').text, 'home-server and 1 of other people\'s. The 1 workspace on them leaves Workbench. No file on a machine is deleted.');
+  assert.equal(removalGroups(facts).find((g) => g.id === 'machines').text, 'home-server and 1 of other people\'s. The workspace on them leaves Workbench. No file on a machine is deleted.');
   assert.match(stays, /^1 Rancher project: Workbench: First Person\./m);
   assert.match(stays, /^1 PersistentVolume with the storage class workbench-tree\./m);
   assert.match(stays, /ends in workbench-1 on home-server\.$/m);
@@ -407,8 +408,11 @@ test('work that is not on GitHub is asked of each workspace, and one that cannot
 
   // What a workspace is for is on its labels, whatever it is called (workspace-identity.mjs).
   Object.assign(instances[1].metadata.labels, { 'dev.rancher.io/kind': 'review', 'dev.rancher.io/pr': '7', 'dev.rancher.io/leased': 'true' });
+  // One named by its person, and one by the issue it is for, as Workspaces has them.
+  instances[2].metadata.annotations = { 'dev.rancher.io/title': 'My own name' };
   const r = await removal({
     ...fakeCluster({ instances }),
+    knownStatus:    (name) => (name === 'lte-issue-1' ? { title: 'Menu stays open' } : null),
     workspaceHolds: async(name, about) => {
       asked[name] = about;
 
@@ -417,11 +421,22 @@ test('work that is not on GitHub is asked of each workspace, and one that cannot
   });
   const holds = await r.readRemovalHolds((await r.readRemovalFacts()).checkouts);
 
-  assert.deepEqual(holds, { unpushed: [{ name: 'lte-issue-1', what: '2 uncommitted files' }], unchecked: ['lte-issue-3'] });
+  assert.deepEqual(holds, { unpushed: [{ name: 'Menu stays open', what: '2 uncommitted files' }], unchecked: ['My own name'] });
   assert.deepEqual(asked['a-second-look'], { repo: 'rancher/dashboard', pr: 7 }, 'a pull request\'s own commits are not lost work');
   assert.deepEqual(removalGroups(holds).filter((g) => g.warn).map((g) => g.title), [
-    '1 workspace has work that isn\'t on GitHub: lte-issue-1 (2 uncommitted files).', '1 workspace couldn\'t be checked for work that isn\'t on GitHub: lte-issue-3.',
+    '1 workspace has work that isn\'t on GitHub: “Menu stays open” (2 uncommitted files).', '1 workspace couldn\'t be checked for work that isn\'t on GitHub: “My own name”.',
   ]);
+});
+
+test('one machine, one workspace on it and one project are each an "it"', () => {
+  const machines = (f) => removalGroups(f).find((g) => g.id === 'machines').text;
+
+  assert.match(machines({ machines: 1, machineWorkspaces: 1 }), /^The workspace on it leaves Workbench\./);
+  assert.match(machines({ machines: 2, machineWorkspaces: 3 }), /^The 3 workspaces on them leave Workbench\./);
+  const project = (...projects) => removalStays({ projects }).find((s) => /Rancher project/.test(s));
+
+  assert.equal(project('work'), '1 Rancher project: work. The access Workbench gave to it goes. Delete it on Rancher\'s Projects/Namespaces page.');
+  assert.match(project('work', 'home'), /gave to them goes\. Delete them on/);
 });
 
 test('what runs on the machines is ended before anything is deleted, and one that is off is named rather than waited for', async() => {

@@ -162,8 +162,7 @@ async function listening(t) {
     partsPerson:           () => person,
     personHere:            async() => person,
     hooksCallerOf:         async() => person,
-    listingPodOf:          () => 'dev-u-b',
-    agentRootOf:           () => path.join(users, 'u-b'),
+    agentRootFor:          () => path.join(users, 'u-b'),
     agentsHeldFor:         () => ({ conversations: new Map() }),
     agentPod:              async() => ({ metadata: { namespace: 'n', name: 'p' } }),
     podExec:               async(ns, pod, container, command) => {

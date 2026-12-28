@@ -148,7 +148,7 @@ function runner(at, person) {
     autoPath:              (...parts) => path.join(at.auto, ...parts),
     agentPod:              async() => ({ metadata: { namespace: 'dev-agents', name: 'agent-0' } }),
     // Nobody here has a pod of their own: a run that reached for one would find none.
-    agentPodOf:            async() => null,
+    agentPodIn:            async() => null,
     personPodApply:        async() => {
       throw new Error('the rig starts no person\'s own pod');
     },
@@ -173,7 +173,7 @@ function runner(at, person) {
   const code = [
     server.split('\n').find((l) => l.startsWith('const AUTO_SKIPPED = ')), block('const AUTO_NO_CREDENTIAL = {'),
     server.split('\n').find((l) => l.startsWith('const AGENT_PREFIX = ')), server.split('\n').find((l) => l.startsWith('const AUTO_POD_WAIT_MS = ')),
-    pods.code, slice('autoDirInPod'), slice('autoPodFor'), slice('autoCredential'), slice('startAutoRun'),
+    pods.code, slice('autoDirInPod'), slice('agentPodOf'), slice('autoPodFor'), slice('autoCredential'), slice('startAutoRun'),
     'return { startAutoRun, AUTO_NO_CREDENTIAL };',
   ].join('\n');
   const names = Object.keys(stubs);
@@ -253,7 +253,7 @@ test('with no credential of A\'s there is no run: it is kept as not run, says to
 });
 
 test('a run for someone with no known user id, or in a pod still installing kubectl, does not run either', async() => {
-  const nobody = runner(pod({ token: 'token-a:secret', user: UA }), { owner: '', userId: '', agentPod: 'agent' });
+  const nobody = runner(pod({ token: 'token-a:secret', user: UA }), { owner: '', userId: '', agentPod: PERSON_RECORD_AGENT_POD });
   const early = runner(pod({ token: 'token-a:secret', user: UA, kubectl: false }), RECORD_A);
 
   assert.equal((await nobody.start(SCRIPT)).run.note, nobody.AUTO_NO_CREDENTIAL.else);

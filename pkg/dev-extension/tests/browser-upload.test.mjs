@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
   evaluate, cleanAttachments, browserUploadFor,
 } from '../dev-api/browser-upload.mjs';
@@ -68,7 +69,7 @@ function held({ size = 30, keepMs = 60_000, wait = async() => {} } = {}) {
     },
   });
 
-  return { fetched, get: (id) => upload.fetchGithubAsset(`https://github.com/user-attachments/assets/${ id }`) };
+  return { fetched, get: (id, person) => upload.fetchGithubAsset(`https://github.com/user-attachments/assets/${ id }`, person) };
 }
 
 test('an attachment is fetched once for all the ranges a player asks for, together or one after another', async() => {
@@ -137,6 +138,26 @@ test('an attachment goes by itself after its time, and a range being read is rea
   assert.equal(open(), 0, 'its file is closed, and with it its room on the disk');
   await get(1);
   assert.deepEqual(fetched, ['1', '1']);
+});
+
+test('an attachment is held for whoever asked, and one nobody may read by its address is read in their own browser', async() => {
+  const { fetched, get } = held();
+  const [ann, bob] = ['u-ann', 'u-bob'].map((id) => ({ owner: `local---${ id }` }));
+
+  await Promise.all([get(1, ann), get(1, ann), get(1, bob)]);
+  assert.deepEqual(fetched, ['1', '1'], 'what one person\'s session sees is not the next one\'s');
+  const asked = [];
+  const upload = browserUploadFor({
+    cdpBase:     async(person) => Promise.reject(new Error(`the browser of ${ asked.push(person) && person.owner }`)),
+    uploadTypes: { '.png': 'image/png' },
+    extOf:       () => '.png',
+    failure:     makeFailure,
+    fetch:       async() => new Response('', { status: 404 }),
+  });
+
+  await assert.rejects(upload.fetchGithubAsset('https://github.com/user-attachments/assets/1', bob), /the browser of local---u-bob/);
+  await assert.rejects(upload.uploadToGithub(fileURLToPath(import.meta.url), 'https://github.com/owner/repo/pull/1', ann), /the browser of local---u-ann/);
+  assert.deepEqual(asked, [bob, ann]);
 });
 
 test('a fetch that failed is not held', async() => {

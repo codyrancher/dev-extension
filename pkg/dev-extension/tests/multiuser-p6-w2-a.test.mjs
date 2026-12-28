@@ -310,6 +310,22 @@ test('P6.3 F21.1: browserRelayActorOf routes workspace command proofs to the pro
   assert.equal(target?.host, 'browser.dev-u-u-b.svc.cluster.local');
 });
 
+test('P6.3 F21.1: a CDP call reaches the browser of the person its proof names, whether asked by HTTP or by socket', async() => {
+  const at = SERVER_SRC.indexOf('async function browserRelayPerson(');
+  const records = [{ owner: 'rancher-u-a', userId: 'u-a' }, { owner: 'rancher-u-b', userId: 'u-b' }];
+  // eslint-disable-next-line no-new-func
+  const make = (people, personHere, enter = async() => {}) => new Function('browserRelayActorOf', 'people', 'personHere', 'agentGate', `${ SERVER_SRC.slice(at, SERVER_SRC.indexOf('\n}\n', at) + 2) }\nreturn browserRelayPerson;`)(browserRelayActorOf, { people }, personHere, { enter });
+  const caller = { class: 'workspace', owner: 'rancher-u-a', proof: { person: 'rancher-u-b' } };
+  const here = async() => records[0];
+
+  assert.equal((await make(async() => records, here)({}, caller)).userId, 'u-b', 'the one who typed it, not the workspace\'s owner');
+  assert.equal((await make(async() => records, here)({}, { class: 'person', owner: 'u-b' })).userId, 'u-b', 'by their id as well');
+  assert.equal((await make(async() => null, here)({}, caller)).userId, 'u-a', 'whoever the request is by, when the records cannot be read');
+  assert.equal(await make(async() => { throw new Error('unread'); }, async() => { throw new Error('nobody'); })({}, caller), null);
+  await assert.rejects(make(async() => records, here, async(person) => Promise.reject(new Error(person.userId)))({}, caller), /^Error: u-b$/, 'and it says so when they may not reach it');
+  assert.equal(SERVER_SRC.split('await browserRelayPerson(req, caller)').length, 3);
+});
+
 test('P6.3 N2.8 & server.mjs wiring: endedByShare, scope=shared, POST /share, F18.5, and /members* routes are wired', () => {
   const home = tmpDir();
 

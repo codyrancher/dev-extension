@@ -223,6 +223,13 @@ def descends(pid):
     return False
 
 
+NOT_OURS = "This proof answers the command it was made for, and that command's own processes only."
+# A workspace's python3 is execute-only, for this broker's own sake, so a script in it is not told from a stranger.
+UNREAD = ('This proof answers its own command only, and cannot tell whether this request is: one of the command\'s processes hides '
+          'which connections it holds, as python3 does in a workspace. Ask with curl or node, or start the script with '
+          'import ctypes; ctypes.CDLL(None).prctl(4, 1, 0, 0, 0)')
+
+
 def serve_one(conn, session):
     with conn:
         conn.settimeout(60)
@@ -238,7 +245,7 @@ def serve_one(conn, session):
                 size += len(chunk)
                 chunks.append(chunk)
             if uid != os.getuid() or not descends(pid):
-                conn.sendall(b'403\n{"error":"This proof answers the command it was made for, and that command\'s own processes only."}')
+                conn.sendall(b'403\n' + json.dumps({'error': NOT_OURS}).encode())
                 return
             if size > 65536:
                 conn.sendall(b'413\n{"error":"A helper\'s request is a few lines."}')
@@ -291,13 +298,19 @@ def tcp_inode(peer_port, own_port):
 
 
 def holder(inode):
-    """The process of this broker's command that holds socket `inode`, or 0 when none of them does."""
-    target, me = 'socket:[%d]' % inode, os.getpid()
+    """
+    The process of this broker's command that holds socket `inode`; 0 when none does, or None when none that could be
+    read does and some could not be: the kernel hides the descriptors of a program its user may only execute.
+    """
+    target, me, unread = 'socket:[%d]' % inode, os.getpid(), False
     for entry in os.listdir('/proc'):
         if not entry.isdigit() or int(entry) == me or not descends(int(entry)):
             continue
         try:
             fds = os.listdir('/proc/%s/fd' % entry)
+        except PermissionError:
+            unread = True
+            continue
         except OSError:
             continue
         for fd in fds:
@@ -307,7 +320,7 @@ def holder(inode):
                     return int(entry)
             except OSError:
                 continue
-    return 0
+    return None if unread else 0
 
 
 def http_refusal(status, reason, message):
@@ -377,8 +390,9 @@ def proxy_one(conn, session, own_port):
             # Read first, as the helpers' socket does, so a refusal arrives as an answer rather than a reset.
             head, rest = request_head(conn)
             inode = tcp_inode(conn.getpeername()[1], own_port)
-            if not inode or not holder(inode):
-                conn.sendall(http_refusal(403, b'Forbidden', "This proof answers the command it was made for, and that command's own processes only."))
+            held = holder(inode) if inode else 0
+            if not held:
+                conn.sendall(http_refusal(403, b'Forbidden', UNREAD if held is None else NOT_OURS))
                 return
             target = urllib.parse.urlsplit(DEV_API)
             upstream = '%s:%d' % (target.hostname, target.port or 80)

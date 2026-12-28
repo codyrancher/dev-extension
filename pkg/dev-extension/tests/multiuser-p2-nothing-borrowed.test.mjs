@@ -525,8 +525,10 @@ function finishing(state) {
     personIdOf,
     failure,
     ROUTE_GUARD_UNFINISHED,
-    meNothingHeld: { get: async() => !!state.nothing },
-    meUsers:       { get: async() => ({ items: [] }) },
+    peopleRecordsNow: async() => state.records,
+    adoptFound:    async() => ({ ask: !state.nothing }),
+    adoptAsked:    async() => false,
+    meUsers:       { get: async() => [] },
     migrations:    { get: async() => null },
     personOf:      async(req) => people.forCaller(req.caller),
     routeGuard:        { caller: async(req) => req.caller },
@@ -583,7 +585,7 @@ test('before Finish every person route answers the gate\'s 409, in both forms, t
 
   assert.ok(personal.length > 150 && admin.length > 30, `${ personal.length } person routes, ${ admin.length } an administrator's`);
 
-  for (const [finish, nothing] of [['needed', false], ['setup', true]]) {
+  for (const [finish, nothing] of [['whose', false], ['setup', true]]) {
     const r = finishing({ records: [], nothing });
     const body = { error: ROUTE_GUARD_UNFINISHED[finish], finish };
     const who = Object.fromEntries(await Promise.all(Object.keys(r.callers).map(async(k) => [k, await r.of(k)])));
@@ -632,7 +634,7 @@ test('before Finish /system/health and /live still answer, so the page can read 
   }
   const after = finishing({ records: ADOPTED() });
 
-  for (const [finish, nothing] of [['needed', false], ['setup', true]]) {
+  for (const [finish, nothing] of [['whose', false], ['setup', true]]) {
     const r = finishing({ records: [], nothing });
 
     for (const p of ['/system/health', '/live']) {
@@ -658,11 +660,11 @@ test('the handlers say the same: 409 before Finish and after an Undo, nothing on
   const req = async(who) => ({ caller: await r.of(who) });
   const unfinished = (finish) => (e) => e.status === 409 && e.message === ROUTE_GUARD_UNFINISHED[finish];
 
-  // Before person-adopt: needed, or setup with nothing to adopt; nobody is made a record.
-  assert.equal(await r.personFinish(), 'needed');
-  await assert.rejects(r.meAnswer(await req('admin')), unfinished('needed'));
-  await assert.rejects(r.personHere(await req('admin')), unfinished('needed'));
-  await assert.rejects(r.personHere(await req('person')), unfinished('needed'));
+  // Before the setup: setup, or whose the data here is asked first; nobody is made a record.
+  assert.equal(await r.personFinish(), 'whose');
+  await assert.rejects(r.meAnswer(await req('admin')), unfinished('whose'));
+  await assert.rejects(r.personHere(await req('admin')), unfinished('whose'));
+  await assert.rejects(r.personHere(await req('person')), unfinished('whose'));
   state.nothing = true;
   assert.equal(await r.personFinish(), 'setup');
   await assert.rejects(r.personHere(await req('admin')), unfinished('setup'));
@@ -676,10 +678,9 @@ test('the handlers say the same: 409 before Finish and after an Undo, nothing on
   assert.equal(await r.check('agent', 'GET', '/strata/notes'), null, 'the agent is A\'s');
   // Undo sets person-adopt's record restored: before Finish again, the agent nobody's again.
   state.records = [recorded(UA, { adoptedBy: 'person-adopt', agentPod: 'dev-agents/agent', state: 'restored' }), recorded(UC)];
-  state.nothing = false;
-  assert.equal(await r.personFinish(), 'needed');
-  await assert.rejects(r.personHere(await req('admin')), unfinished('needed'));
-  assert.deepEqual(await r.check('agent', 'GET', '/strata/notes'), { status: 409, body: { error: ROUTE_GUARD_UNFINISHED.needed, finish: 'needed' } });
+  assert.equal(await r.personFinish(), 'setup');
+  await assert.rejects(r.personHere(await req('admin')), unfinished('setup'));
+  assert.deepEqual(await r.check('agent', 'GET', '/strata/notes'), { status: 409, body: { error: ROUTE_GUARD_UNFINISHED.setup, finish: 'setup' } });
   assert.deepEqual(r.made, [], 'no record is made before Finish');
   // Records that cannot be read: no reason to tell anyone to finish, and no answer either.
   const unread = finishing({ records: [], unreadable: true });

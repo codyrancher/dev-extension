@@ -37,7 +37,7 @@ import { MESSAGE_TEMPLATES, setupRequest } from '../dev-api/workspace-setup.mjs'
 import { writeForwardWanted } from '../dev-api/write-forward.mjs';
 import { credentialHelperSource } from '../workspace-credential.mjs';
 import { EXT_SERVICES_URL } from '../dev-api/external-services.mjs';
-import { liveReleaseView } from '../live-release.mjs';
+import { liveSlotBuild } from '../dev-api/live-slot.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { NODE_BUSY_SH } from '../node-busy.mjs';
 import { siteRig, compareSites, siteFiles, siteHas } from './livedev-p5b-site.mjs';
@@ -331,6 +331,8 @@ function runnerRig({ holder = true } = {}) {
       }
       throw Object.assign(new Error(`the rig has no ${ apiPath }`), { status: 404 });
     },
+    liveSlotHeld:          { status: null },
+    liveSlotBuild,
     k8sText:               async(apiPath) => {
       const m = /pods\/([^/]+)\/log\?container=([a-z]+)&tailLines=400$/.exec(apiPath);
 
@@ -942,34 +944,13 @@ test('/live\'s release field: every state, bounded', () => {
   assert.equal(views.building.lock.job, 'dev-release-0-3-812');
   assert.deepEqual(views.ready.index, { newest: '0.3.812', versions: ['0.3.812', '0.3.811'], error: '' });
   assert.ok(!('at' in views.ready.index), 'no time in it, so a read of the index that found the same versions pushes nothing');
-  // What the Live section draws of each (live-release.mjs; the Ship view's until the Live tab went).
-  const page = Object.fromEntries(Object.entries(views).map(([k, v]) => [k, liveReleaseView(v)]));
-
-  assert.deepEqual(Object.fromEntries(Object.entries(page).map(([k, v]) => [k, [v.title, v.tone, v.busy]])), {
-    idle:      ['Nothing shipped yet', 'off', false],
-    queued:    ['Shipped aaaaaaaaaaaa: reading its version', 'busy', true],
-    waiting:   ['0.3.812 from aaaaaaaaaaaa waits', 'busy', true],
-    building:  ['Building 0.3.812 · install, test, build', 'busy', true],
-    // Since Phase 5c a published release is on its way until it is installed and checked: an admin page installs it.
-    published: ['0.3.812 published', 'busy', true],
-    ready:     ['0.3.812 ready: an admin page installs it', 'busy', true],
-    failed:    ['0.3.812 failed: nothing was published', 'failed', false],
-    skipped:   ['Nothing published for 0.3.811', 'off', false],
-    dropped:   ['Nothing published', 'off', false],
-  });
-  assert.equal(page.waiting.detail, 'The charts index could not be read (x).');
-  assert.equal(page.failed.detail, 'the tests failed (exit 1): nothing was published.');
-  assert.equal(page.failed.log, '[release] FAILED: x');
-  assert.deepEqual(page.building.steps.map((s) => `${ s.label }:${ s.state }`), ['fetch the commit:ok', 'install, test, build:running', 'lay out the charts site:waiting', 'push charts:waiting']);
-  assert.equal(page.building.where, 'dev-release-0-3-812 in dev-lte-dx-exp');
-  // The log is bounded where it is kept and where it is drawn.
+  // The log is bounded where it is kept.
   const long = releaseRunnerLog({ build: Array.from({ length: 500 }, (_, i) => `line ${ i }`).join('\n') });
 
   assert.equal(long.cut, true);
   assert.equal(long.text.split('\n').length, runner.RELEASE_RUNNER_LOG_LINES);
   assert.ok(long.text.endsWith('line 499'));
   assert.ok(releaseRunnerLog({ build: 'x'.repeat(100_000) }).text.length <= runner.RELEASE_RUNNER_LOG_BYTES);
-  assert.equal(liveReleaseView({ state: 'failed', log: Array.from({ length: 200 }, (_, i) => `l${ i }`).join('\n') }).log.split('\n').length, 60);
   // GET /live carries it, in every process: read off the disk the holder writes.
   assert.match(slice('async function liveSlotAnswer('), /\n {4}release: await releaseRunnerAnswer\(\),\n/);
   assert.equal(releaseRunnerSteps(null).every((s) => s.state === 'waiting'), true);
@@ -977,6 +958,33 @@ test('/live\'s release field: every state, bounded', () => {
   assert.match(releaseRunnerNote(views.building, SHA), /^Building 0\.3\.812/);
   assert.equal(releaseRunnerNote(views.failed, SHA), '0.3.812 from aaaaaaaaaaaa failed: the tests failed (exit 1): nothing was published.');
   assert.equal(releaseRunnerNote(views.ready, SHA), '0.3.812 from aaaaaaaaaaaa is published, and dev-extension-repo lists it.');
+});
+
+test('a ship says when the live build of its commit failed: in its answer when that is known, and in /live\'s release after (LB1)', async() => {
+  const rig = runnerRig();
+  const failedAt = (sha, more = {}) => ({
+    state: 'failed', build: 12, serving: 11, sha, dirty: false, errors: [{ message: 'Module not found: Error: Can\'t resolve \'@pkg/models/gone.js\' in \'/w\'\n    at x' }], ...more,
+  });
+  const live = async(status) => {
+    rig.stubs.liveSlotHeld.status = status;
+
+    return (await rig.releaseRunnerAnswer()).live;
+  };
+
+  rig.stubs.liveSlotHeld.status = failedAt(SHA);
+  const said = 'The live build of 0.3.812 failed: Module not found: Error: Can\'t resolve \'@pkg/models/gone.js\' in \'/w\'. Live tabs stay on #11 until it builds.';
+  const answer = await shipped(rig);
+
+  assert.match(answer.note, /^Building 0\.3\.812 /);
+  assert.ok(answer.note.endsWith(` ${ said }`), answer.note);
+  assert.equal(answer.release.live, said);
+  assert.equal(await live(failedAt(SHA)), said);
+  assert.match(await live(failedAt(SHA, { dirty: true })), /^The live build of 0\.3\.812, with uncommitted changes on top, failed: Module not found/);
+  // Not of another commit, nor while it builds, nor before the build is heard of.
+  for (const status of [failedAt('b'.repeat(40)), failedAt(SHA, { state: 'building' }), failedAt(SHA, { state: 'ok', errors: [] }), null]) {
+    assert.equal(await live(status), '');
+  }
+  assert.equal(await live(failedAt(SHA, { errors: [], serving: 0, why: 'the build was killed' })), 'The live build of 0.3.812 failed: the build was killed. Live tabs have no build until it builds.');
 });
 
 test('releaseRunnerTake: the newest Ship last, the same sha once, an older one still waiting superseded, ten remembered', () => {

@@ -6,6 +6,7 @@
 // Plain JavaScript, importing only plain modules.
 import { NODE_ROOT, NODE_WORKSPACES } from './node-folders.mjs';
 import { plural } from './format.mjs';
+import { identityQuoted } from './workspace-identity.mjs';
 
 /** The UIPlugin annotation a removal's state is kept under: it outlasts dev-system until the last row (A2). */
 export const REMOVAL_ANNOTATION = 'dev.rancher.io/removal';
@@ -65,7 +66,7 @@ export function removalKeepTypes({ apps = [], instances = [], devApps = [] }) {
 /**
  * The review sheet's groups (R25): what is removed, with counts read from the cluster, a group with nothing in it
  * left out. `facts` is what install-remove.ts readRemovalFacts answers, with `unpushed` ([{ name, what }]) and
- * `unchecked` (names) from its readRemovalHolds.
+ * `unchecked` from its readRemovalHolds, each workspace by its title.
  */
 export function removalGroups(facts = {}) {
   const f = facts;
@@ -87,7 +88,7 @@ export function removalGroups(facts = {}) {
     groups.push({
       id:    'unpushed',
       warn:  true,
-      title: `${ plural(n, 'workspace has', 'workspaces have') } work that isn't on GitHub: ${ listed(f.unpushed.map((u) => `${ u.name } (${ u.what })`)) }.`,
+      title: `${ plural(n, 'workspace has', 'workspaces have') } work that isn't on GitHub: ${ listed(f.unpushed.map((u) => `${ identityQuoted(u.name) } (${ u.what })`)) }.`,
       text:  'Push it first if you want to keep it.',
     });
   }
@@ -95,7 +96,7 @@ export function removalGroups(facts = {}) {
     groups.push({
       id:    'unchecked',
       warn:  true,
-      title: `${ plural(f.unchecked.length, 'workspace', 'workspaces') } couldn't be checked for work that isn't on GitHub: ${ listed(f.unchecked) }.`,
+      title: `${ plural(f.unchecked.length, 'workspace', 'workspaces') } couldn't be checked for work that isn't on GitHub: ${ listed(f.unchecked.map(identityQuoted)) }.`,
       text:  'One that is paused can\'t be read. Start it and look first if it may hold something you want to keep.',
     });
   }
@@ -107,7 +108,7 @@ export function removalGroups(facts = {}) {
     groups.push({
       id:    'machines',
       title: `The connection to ${ plural(f.machines, 'machine') }`,
-      text:  `${ whose ? `${ whose }. ` : '' }${ f.machineWorkspaces ? `The ${ plural(f.machineWorkspaces, 'workspace') } on them ${ f.machineWorkspaces === 1 ? 'leaves' : 'leave' } Workbench. ` : '' }No file on a machine is deleted.`,
+      text:  `${ whose ? `${ whose }. ` : '' }${ f.machineWorkspaces ? `The ${ f.machineWorkspaces === 1 ? 'workspace' : `${ f.machineWorkspaces } workspaces` } on ${ f.machines === 1 ? 'it' : 'them' } ${ f.machineWorkspaces === 1 ? 'leaves' : 'leave' } Workbench. ` : '' }No file on a machine is deleted.`,
     });
   }
   // Each group only when something of it exists (`services`, `settings`, `apiService` and `types` read from the cluster;
@@ -189,7 +190,7 @@ export function removalStays({
   ];
 
   if (keepFolders) {
-    lines.push(`Everyone's notes, conversations and checkouts${ folderBytes ? ` (${ removalBytes(folderBytes) })` : '' }. A later setup brings the notes and conversations back.`);
+    lines.push(`Everyone's notes, conversations and checkouts${ folderBytes ? ` (${ removalBytes(folderBytes) })` : '' }. A later setup brings the notes and conversations back, and a checkout once a workspace with its name is made again.`);
   }
   if (clouds.length && cloudsChoice === 'leave') {
     lines.push(`The ${ plural(clouds.length, 'Rancher') } in AWS, as you chose: ${ listed(clouds.map((c) => c.name)) }. They keep costing money until you delete them on Rancher's Cluster Management page.`);
@@ -198,7 +199,9 @@ export function removalStays({
     lines.push(`The ${ plural(ec2.length, 'Rancher') } agents made on EC2: ${ listed(ec2.map((i) => (i.id ? `${ i.name } (${ i.id })` : i.name))) }. They keep costing money until you delete them in AWS, and the passwords Workbench kept for them are deleted, so note them first.`);
   }
   if (projects.length) {
-    lines.push(`${ plural(projects.length, 'Rancher project') }: ${ listed(projects) }. The access Workbench gave to them goes. Delete them on Rancher's Projects/Namespaces page.`);
+    const them = projects.length === 1 ? 'it' : 'them';
+
+    lines.push(`${ plural(projects.length, 'Rancher project') }: ${ listed(projects) }. The access Workbench gave to ${ them } goes. Delete ${ them } on Rancher's Projects/Namespaces page.`);
   }
   if (volumes) {
     lines.push(`${ plural(volumes, 'PersistentVolume') } with the storage class workbench-tree. They only point at the folders, so deleting one deletes no file.`);

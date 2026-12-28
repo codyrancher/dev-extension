@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as rules from '../install-removal.mjs';
 import { plural } from '../format.mjs';
+import { identityTitle } from '../workspace-identity.mjs';
 import { compile, flush, mount, stub, Vue } from './sfc-mount-rig.mjs';
 
 const PRIMITIVES = ['Row', 'Stack', 'UiButton', 'UiCheckbox', 'UiField', 'UiInput', 'UiRadioGroup', 'UiSkeleton', 'UiText'];
@@ -22,11 +23,12 @@ const UiModal = {
   },
 };
 
-async function sheet(facts, props = {}, holds = { unpushed: [{ name: 'lte-issue-2', what: '1 unpushed commit' }], unchecked: ['lte-issue-1'] }) {
+async function sheet(facts, props = {}, holds = { unpushed: [{ name: 'Menu stays open', what: '1 unpushed commit' }], unchecked: ['issue-1'] }) {
   const Sheet = compile('components/setup/RemoveDevSheet.vue', {
     ...Object.fromEntries(PRIMITIVES.map((name) => [name, stub(name)])),
     ...rules,
     plural,
+    identityTitle,
     UiRowTable,
     UiModal,
     UiStatusLine:     stub('UiStatusLine', { slots: ['quote', 'fix'] }),
@@ -52,7 +54,7 @@ test('what goes and for whom is said first, then the choice about what people ma
   const html = host.innerHTML;
   const order = [
     'This takes Workbench off this Rancher, for everyone who uses it.', 'First Person', 'Someone without a name here',
-    'Delete everyone\'s notes, conversations and checkouts', 'Turn this off to keep them for a later setup.', 'lte-issue-2 (1 unpushed commit)', 'for work that isn\'t on GitHub: lte-issue-1.', 'data-testid="remove-dev-clouds"',
+    'Delete everyone\'s notes, conversations and checkouts', 'Turn this off to keep them for a later setup.', '“Menu stays open” (1 unpushed commit)', 'for work that isn\'t on GitHub: “issue-1”.', 'data-testid="remove-dev-clouds"',
     ' What is removed ', ' What stays ', 'data-testid="remove-dev-word"', 'data-testid="remove-dev-face"',
   ].map((words) => [words, html.indexOf(words)]);
 
@@ -70,7 +72,11 @@ test('kept, they are named among what stays; each way in says what it takes', as
   assert.doesNotMatch(host.textContent, /A later setup brings the notes and conversations back/);
   vm.$.subTree.component.proxy.deleteFolders = false;
   await flush();
-  assert.match(host.textContent, /Everyone's notes, conversations and checkouts\. A later setup brings the notes and conversations back\./);
+  assert.match(host.textContent, /Everyone's notes, conversations and checkouts\. A later setup brings the notes and conversations back, and a checkout once a workspace with its name is made again\./);
+  assert.doesNotMatch(host.innerHTML, /Push it first|data-group="un(pushed|checked)"/, 'nothing is lost, and the warnings are not moved down among the parts');
+  vm.$.subTree.component.proxy.deleteFolders = true;
+  await flush();
+  assert.equal(host.querySelectorAll('[data-group="unpushed"], [data-group="unchecked"]').length, 2);
 
   for (const [props, words] of [[{ reinstall: true }, /so you can set it up again\./], [{ from: 'failed' }, /^\s*This takes what setup created off this Rancher\./]]) {
     const other = await sheet(FACTS, props);

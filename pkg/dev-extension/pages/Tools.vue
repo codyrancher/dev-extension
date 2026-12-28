@@ -18,6 +18,7 @@ import {
   TOOLS, TOOL_ORDER, WORKSPACE_TOOL, toolComing, toolHref, toolLogsHref, startTool, renewTool, isUserToolKind,
 } from '../tools';
 import { knownStatus, workspaceTitle } from '../workspace-status';
+import { identityQuoted } from '../workspace-identity.mjs';
 import { lineLeft, lineNow, startAnswered, watchRoom } from '../room';
 import { roomInLine } from '../room-words.mjs';
 import RoomAction from '../components/room/RoomAction.vue';
@@ -704,6 +705,7 @@ export default {
 
     roomInLine,
     toolComing,
+    identityQuoted,
 
     /** What a workspace is called, as the sidebar calls it. */
     workspaceTitleOf(name) {
@@ -1710,7 +1712,8 @@ export default {
               </UiText>
               <UiText
                 v-else-if="instanceState(row)"
-                :tone="row.noRoom && !row.removing ? 'attention' : 'muted'"
+                :tone="(row.noRoom || row.problem) && !row.removing ? 'attention' : 'muted'"
+                :title="row.problem ? row.detail : undefined"
               >
                 {{ instanceState(row) }}
               </UiText>
@@ -1855,7 +1858,7 @@ export default {
                 {{ latestAdminStopFor(hook).by }} stopped it{{ formatStopTime(latestAdminStopFor(hook).at) }}: “{{ latestAdminStopFor(hook).reason }}”
               </template>
               <template v-else>
-                {{ latestAdminStopFor(hook).by }} stopped the one running for {{ workspaceTitleOf(latestAdminStopFor(hook).workspace) }}{{ formatStopTime(latestAdminStopFor(hook).at) }}: “{{ latestAdminStopFor(hook).reason }}”
+                {{ latestAdminStopFor(hook).by }} stopped the one running for {{ identityQuoted(workspaceTitleOf(latestAdminStopFor(hook).workspace)) }}{{ formatStopTime(latestAdminStopFor(hook).at) }}: “{{ latestAdminStopFor(hook).reason }}”
               </template>
             </UiStatusLine>
 
@@ -1877,8 +1880,9 @@ export default {
                   {{ roomInLine(toolLine(row)) }}
                 </UiText>
                 <UiText
-                  v-else-if="row.noRoom"
+                  v-else-if="row.noRoom || row.problem"
                   tone="attention"
+                  :title="row.problem ? row.detail : undefined"
                 >
                   {{ toolComing(row) }}
                 </UiText>

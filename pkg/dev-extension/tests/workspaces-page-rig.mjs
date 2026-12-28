@@ -21,21 +21,22 @@ const UI = [
 /** A table as it draws: each row's cells, by its key. */
 const UiRowTable = {
   props: ['columns', 'rows'],
+  emits: ['press'],
   render() {
-    return Vue.h('div', this.rows.map((row) => Vue.h('div', { 'data-row': row.key }, this.columns.map((c, col) => Vue.h('div', { 'data-col': col }, this.$slots.cell({ row, col }))))));
+    return Vue.h('div', this.rows.map((row) => Vue.h('div', { 'data-row': row.key, 'data-still': String(!!row.still), onClick: (event) => event.target.dataset.row && this.$emit('press', row) }, this.columns.map((c, col) => Vue.h('div', { 'data-col': col }, this.$slots.cell({ row, col }))))));
   },
 };
 /** A split button as it draws: its face, then its caret's rows. */
 const UiSplitButton = {
-  props: ['options', 'menu', 'testid'],
+  props: ['options', 'menu', 'testid', 'label'],
   emits: ['pick'],
   render() {
-    return Vue.h('div', { 'data-testid': this.testid }, [...this.options, ...(this.menu || []).filter((m) => m.label)].map((m) => Vue.h('button', { 'data-id': m.id, onClick: () => this.$emit('pick', m.id) }, m.label)));
+    return Vue.h('div', { 'data-testid': this.testid, 'data-label': this.label }, [...this.options, ...(this.menu || []).filter((m) => m.label)].map((m) => Vue.h('button', { 'data-id': m.id, onClick: () => this.$emit('pick', m.id) }, m.label)));
   },
 };
 
-/** The page over `list`, its agent path and its starts recorded; `room` is room-rig.mjs's roomModule, `started` what a start answers. */
-export function page({ start, list = [], room = roomModule(), started = {}, narrow = false } = {}) {
+/** The page over `list` (and `all`, as an administrator, `shared` with `me`), its agent path and its starts recorded; `room` is room-rig.mjs's roomModule, `started` what a start answers. */
+export function page({ start, list = [], all = null, shared = [], me = null, fresh = [], room = roomModule(), started = {}, narrow = false } = {}) {
   const calls = { prompts: [], starts: [] };
   const deps = {
     ...Object.fromEntries(UI.map((name) => [name, stub(name, { slots: name === 'Page' ? ['actions'] : [] })])),
@@ -61,8 +62,8 @@ export function page({ start, list = [], room = roomModule(), started = {}, narr
     subscribeNow:        () => () => {},
     everyWhileShown:     () => () => {},
     listAllWorkspaces:   async() => list,
-    listWorkspacesAll:   async() => [],
-    listSharedWorkspaces: async() => [],
+    listWorkspacesAll:   async() => all || [],
+    listSharedWorkspaces: async() => shared,
     markWorkspaceSeen:   async() => {},
     takeRegistrar:       () => null,
     registrarState:      {},
@@ -72,9 +73,9 @@ export function page({ start, list = [], room = roomModule(), started = {}, narr
 
       return started;
     }),
-    meNow:               { record: null },
+    meNow:               { record: me },
     readMe:              async() => null,
-    installState:        { admin: false },
+    installState:        { admin: !!all },
     meRecordKeeps,
     listApps:            async() => [],
     watch:               () => () => {},
@@ -96,7 +97,7 @@ export function page({ start, list = [], room = roomModule(), started = {}, narr
     attentionReason:     () => '',
     workspaceTitle:      (w) => w.title || w.name,
     identityQuoted,
-    unread:              () => false,
+    unread:              (name) => fresh.includes(name),
     loadSeen:            async() => {},
     agentLabel:          () => '',
     agentOf:             () => null,
@@ -127,13 +128,17 @@ export function mounted(Page, query = {}) {
   document.body.appendChild(host);
   const app = Vue.createApp({ render: () => Vue.h(Page, { ref: 'page' }) });
 
+  const pushed = [];
+
   app.config.globalProperties.$route = { query };
+  app.config.globalProperties.$router = { push: (to) => pushed.push(to) };
   app.config.globalProperties.$store = {};
   app.directive('clean-tooltip', {});
   const root = app.mount(host);
 
   return {
     host,
+    pushed,
     view:   root.$refs.page,
     button: () => host.querySelector('[data-testid="dev-workspaces-create"]'),
     unmount() {

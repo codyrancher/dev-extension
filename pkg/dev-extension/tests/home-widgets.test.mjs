@@ -74,7 +74,7 @@ test('Customize is one card at the end of the column, naming widgets on the page
   assert.ok(!exists('components/home/LayoutPrompts.vue'), 'the copy rows are gone');
   assert.doesNotMatch(page, /HoverCard|customizeOpen|@mouseenter="showCustomize"/, 'no hover card and no phone dialog');
   // Only for someone with an agent of their own (multi-user phase 2, design B3): null, not known yet, draws nothing.
-  assert.match(page, /<Card\n\s+v-if="drawable && widgets\.length && agentOwn === true"\n\s+data-testid="my-work-customize-card"/);
+  assert.match(page, /<Card\n\s+v-if="drawable && connected && widgets\.length && agentOwn === true"\n\s+data-testid="my-work-customize-card"/);
   assert.match(page, /:options="\[\{ id: 'face', label: customize\.face \}\]"\n\s+:menu="customizeCaret"/);
   assert.match(page, /await promptAgentWith\(prompt, 'my-work-layout', 'An agent changes My Work\\'s layout for you\.'\);/);
   assert.doesNotMatch(page, /label: 'Customize'/, 'not in the phone\'s page menu either');

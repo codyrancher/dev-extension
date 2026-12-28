@@ -19,7 +19,7 @@ const SetupAction = {
   props: ['face', 'menu', 'about', 'busy', 'variant', 'testid'],
   emits: ['pick'],
   render() {
-    return Vue.h('div', [this.face, ...this.menu].map((row) => Vue.h('button', { 'data-id': row.id, onClick: () => this.$emit('pick', row.id) }, row.label)));
+    return Vue.h('div', [this.face, ...this.menu].map((row) => Vue.h('button', { 'data-id': row.id, 'data-variant': this.variant, onClick: () => this.$emit('pick', row.id) }, row.label)));
   },
 };
 
@@ -29,7 +29,7 @@ const stubsOf = (source) => Object.fromEntries([...source.matchAll(/^import ([\s
   .map((name) => [name, /^[A-Z][a-z]/.test(name) ? stub(name, { slots: ['trail'] }) : () => {}]));
 
 /** The page open on a workspace that reads as `workspace`, its starts answered by `answers` in turn. */
-async function open({ workspace = paused, capacity = null, answers = [], setup = null, listed = null, query = {}, instance = null, status = null, server = () => ({}) } = {}) {
+async function open({ workspace = paused, capacity = null, answers = [], setup = null, listed = null, query = {}, instance = null, status = null, start = null, server = () => ({}) } = {}) {
   const module = roomModule((path, init) => (path === '/capacity' ? capacity : server(path, init)));
   const starts = [];
   const source = read('pages/WorkspaceDetail.vue').replace(/^(import .*';) \/\/.*$/gm, '$1');
@@ -55,6 +55,7 @@ async function open({ workspace = paused, capacity = null, answers = [], setup =
     setWorkspaceRunningVia:  async() => ({}),
     retrySetup:              async(...a) => { starts.push(['make', ...a]); return null; },
     readMe:                  async() => null,
+    workspaceStart:          async() => start && { state: 'running', ...start },
     knownStatus:             () => status,
     workspaceTitle:          identityTitle,
     identityQuoted,
@@ -98,7 +99,7 @@ async function open({ workspace = paused, capacity = null, answers = [], setup =
   await flush(12);
 
   return {
-    module, starts, page: root.$refs.page, text: () => host.textContent, at: (q) => host.querySelector(q), buttons: () => [...host.querySelectorAll('button')].map((b) => b.textContent.trim()),
+    module, starts, page: root.$refs.page, set: (next) => { state.workspace = next; }, text: () => host.textContent, at: (q) => host.querySelector(q), buttons: () => [...host.querySelectorAll('button')].map((b) => b.textContent.trim()),
     async press(id) {
       click(host.querySelector(`[data-id="${ id }"]`));
       await flush(12);
@@ -128,6 +129,13 @@ test('it is called what the lists call it: its own title, else its issue\'s, els
   await flush(8);
   assert.equal(up.page.asking.question.title, 'Pause “Menu stays open”?');
   assert.match(up.page.clusterGoneWords, /^“Menu stays open” was made on cluster /);
+  assert.match(up.page.asking.question.message, /when you open the workspace and ask it to/);
+  up.page.asking.answer(false);
+  await flush();
+  up.page.workspace = { ...up.page.workspace, shareRole: 'collaborator', ownerDisplayName: 'Alex Example' };
+  up.page.pauseWorkspace();
+  await flush(8);
+  assert.match(up.page.asking.question.message, /when Alex opens the workspace and asks it to/, 'one that is shared goes on when its owner asks');
   up.close();
   // Asked for and not made yet: only its setup knows what it is about.
   const line = { ...roomPreviewCapacity('busy', AT).line[0], workspace: NAME, kind: 'workspace', place: 2 };
@@ -204,6 +212,120 @@ test('asked for and not made yet: only its Installation is there, and the page s
   assert.match(it.text(), /“issue-101” is 2nd in line/);
   assert.deepEqual(it.starts, []);
   it.close();
+});
+
+test('a pause that did not happen says which was not paused, and why', async() => {
+  const it = await open({
+    workspace: { ...running, title: 'Menu stays open' }, server: (path) => {
+      if (path.endsWith('/pause')) {
+        return { ask: false, doing: [] };
+      }
+      throw new Error('Its agent still runs: “Why is it red?”. Try again.');
+    },
+  });
+
+  it.page.pauseWorkspace();
+  await flush(12);
+  assert.equal(it.page.error, '“Menu stays open” was not paused. Its agent still runs: “Why is it red?”. Try again.');
+  it.close();
+});
+
+test('started, and the cluster has no room for it: one sentence and Make room, though this Rancher is not busy', async() => {
+  const start = { state: 'cannot', cause: 'no-room', step: 'schedule', since: AT, quote: '0/1 nodes are available: 1 Insufficient cpu.' };
+  const base = roomPreviewCapacity('busy', AT);
+  const waits = { name: NAME, title: 'Menu stays open', state: 'starting', replicas: 1, ready: 0 };
+  const it = await open({ workspace: waits, start, capacity: { ...base, level: 'ok', reason: '', line: [] } });
+
+  assert.match(it.text(), /“Menu stays open” is waiting for room\s*It starts by itself as soon as there is enough\./);
+  assert.doesNotMatch(it.text(), /node|pod|Insufficient|agent/i);
+  assert.deepEqual(it.buttons(), ['Make room', 'Pause it']);
+  assert.equal(it.at('[data-id="make-room"]').dataset.variant, 'primary');
+  await it.press('make-room');
+  assert.equal(it.module.room.sheet.none, '“Menu stays open”');
+  it.page.start = null;
+  await flush();
+  assert.deepEqual([it.module.room.sheet.open, it.module.room.sheet.found], [true, false], 'a start that could not be read says nothing');
+  it.page.start = { state: 'starting', step: 'containers', since: AT };
+  await flush();
+  assert.equal(it.module.room.sheet.found, true, 'and the sheet hears that it has room');
+  assert.match(it.text(), /Starting “Menu stays open”\s*There is room for it now\./, 'and the page behind it says so too');
+
+  // Paused in another tab, or refused for something else: nothing of it is starting.
+  for (const over of [{ workspace: { ...paused, title: 'Menu stays open' }, start: null }, { start: { ...start, cause: 'crash' } }]) {
+    Object.assign(it.page, { workspace: { ...waits }, start });
+    await flush();
+    await it.press('make-room');
+    assert.deepEqual([it.module.room.sheet.open, it.module.room.sheet.found], [true, false]);
+    Object.assign(it.page, over);
+    await flush();
+    assert.deepEqual([it.module.room.sheet.open, it.module.room.sheet.found], [false, false]);
+  }
+  it.close();
+
+  const alone = await open({ workspace: waits, start, capacity: { level: 'ok', note: '', users: [] } });
+
+  assert.match(alone.text(), /It starts by itself as soon as there is enough\./);
+  assert.deepEqual(alone.buttons(), ['Pause it']);
+  assert.equal(alone.at('[data-id="pause"]').dataset.variant, 'secondary', 'which is not what the page wants pressed');
+  alone.close();
+});
+
+test('the start after a wait says there is room; one that was pressed, and one after it ran, say why it starts', async() => {
+  const waits = { state: 'cannot', cause: 'no-room', step: 'schedule', since: AT };
+  const coming = { name: NAME, state: 'starting', replicas: 1, ready: 0, createdAt: new Date(AT - 3 * 24 * 3600_000).toISOString() };
+  const found = async(it) => {
+    it.page.start = { state: 'starting', step: 'containers', since: AT };
+    await flush(8);
+
+    return it.text();
+  };
+  // Opened while it already starts, as after a reload: nothing here says why.
+  const later = await open({ workspace: coming, start: { state: 'starting', step: 'containers', since: AT } });
+
+  assert.match(later.text(), /It wasn't running, so it's starting again\./);
+  Object.assign(later.page, { start: waits });
+  await flush();
+  assert.match(await found(later), /There is room for it now\./);
+  // It runs, and starts again later: that start is another one.
+  later.set({ ...running, createdAt: coming.createdAt });
+  await later.page.refresh();
+  assert.equal(later.page.roomWaitedAt, 0);
+  later.close();
+
+  // Its turn in line came: this page may ask for the start itself in the same moment, which changes nothing.
+  const capacity = roomPreviewCapacity('full', AT);
+  const line = { ...capacity.line[0], workspace: NAME, kind: 'start', mayStartNow: true, level: 'busy' };
+  const inLine = () => open({ capacity: { ...capacity, line: [line] }, answers: [{ running: false }], server: (path) => (path === '/capacity/line' ? { done: [line.id], refused: [], line: [] } : {}) });
+  const turn = await inLine();
+
+  turn.module.push({ ...capacity, line: [], ended: [{ id: line.id, how: 'started' }] });
+  turn.set(coming);
+  await turn.page.refresh();
+  assert.match(await found(turn), /There is room for it now\./);
+  turn.close();
+
+  const pressed = await inLine();
+
+  await pressed.press('start');
+  pressed.module.push({ ...capacity, line: [], ended: [{ id: line.id, how: 'started' }] });
+  pressed.set(coming);
+  await pressed.page.refresh();
+  assert.doesNotMatch(await found(pressed), /There is room/, 'Start now did not wait for any');
+  assert.match(pressed.text(), /Starting /);
+  pressed.close();
+
+  // Paused while it waited, then started again from here.
+  const over = await open({ workspace: coming, start: waits, server: (path) => (path.endsWith('/pause') ? { ask: false, doing: [] } : {}) });
+
+  await over.press('pause');
+  assert.equal(over.page.roomWaitedAt, 0);
+  over.page.roomWaitedAt = AT;
+  over.page.startStopped();
+  assert.equal(over.page.roomWaitedAt, 0);
+  over.page.roomWaitedAt = AT;
+  over.page.restartWorkspace();
+  assert.equal(over.page.roomWaitedAt, 0);
+  over.close();
 });
 
 test('taken out before it was made: Make it now', async() => {

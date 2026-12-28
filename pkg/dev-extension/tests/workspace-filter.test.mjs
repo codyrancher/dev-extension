@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   workspaceRepoOf, parseWorkspaceFilter, workspaceFilterMatches,
-  workspaceOptions, workspaceRepoGroups,
+  workspaceOptions, workspaceRepoGroups, workspaceStateLabel,
 } from '../workspace-filter.mjs';
 
 const makeRow = ({
@@ -60,6 +60,16 @@ test('workspaceFilterMatches combines free text, owner search in all scope, and 
   assert.deepEqual(rows.filter((r) => workspaceFilterMatches(r, 'role:reviewer table')).map((r) => r.name), ['lte-pr-202']);
   assert.deepEqual(rows.filter((r) => workspaceFilterMatches(r, 'carol', { scope: 'mine' })).map((r) => r.name), []);
   assert.deepEqual(rows.filter((r) => workspaceFilterMatches(r, 'carol', { scope: 'all' })).map((r) => r.name), ['lte-issue-303']);
+});
+
+test('one that was not made is found as that, and never under Paused', () => {
+  const rows = [makeRow({ name: 'lte-issue-101', state: 'stopped' }), { ...makeRow({ name: 'lte-issue-102', state: 'stopped' }), unmade: true }];
+  const found = (query) => rows.filter((row) => workspaceFilterMatches(row, query)).map((row) => row.name);
+
+  assert.deepEqual([found('state:paused'), found('state:not-made'), found('-state:paused')], [['lte-issue-101'], ['lte-issue-102'], ['lte-issue-102']]);
+  assert.deepEqual(workspaceOptions(rows, '', 'state').items.map((it) => [it.id, it.label, it.count]), [['paused', 'Paused', 1], ['not-made', 'Not made', 1]]);
+  assert.deepEqual(workspaceOptions(rows.slice(0, 1), '', 'state').items.length, 1, 'offered only where there is one');
+  assert.equal(workspaceStateLabel('not-made'), 'Not made');
 });
 
 test('picker groups count within the rest of the active filter (ignoring their own qualifier)', () => {

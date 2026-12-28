@@ -61,7 +61,7 @@ test('N=22\'s state in R2 (Finish undone, two stores, no DEV_SECRET_OWNER) is be
   assert.equal(await people.adopted(), false);
   assert.deepEqual(await people.people(), [], 'no loop runs for the person Finish had adopted');
   assert.equal(await people.agent(), null, 'the agent pod is nobody\'s');
-  assert.equal(page.record, false, 'their page has no record, and no legacy one: personFinish says needed, and the guard 409s');
+  assert.equal(page.record, false, 'their page has no record, and no legacy one: personFinish says setup, and the guard 409s');
   assert.equal('legacy' in page, false);
   // Mutations: personScopeUndone exported again, or `secretOwner:` handed to extServicesClient, and the first test
   // fails; a restored person-adopt record read as adopted, and this one does.

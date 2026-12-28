@@ -743,7 +743,6 @@ export default {
             :menu="[]"
             value="read"
             :data-testid="`ended-share-conv-${ s.id }`"
-            @run="open(s)"
             @pick="open(s)"
           >
             <Row

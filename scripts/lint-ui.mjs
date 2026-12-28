@@ -14,6 +14,8 @@ const PKG = path.join(here, '..', 'pkg', 'dev-extension');
 const { checkAppVueFile, checkUiLibraryFile, checkLibraryImports } = require(path.join(PKG, 'eslint', 'ui-library-rules.cjs'));
 // Every secret goes in UiSecretInput (onboarding P3): its own module, so a test can run the rule without the linter.
 const { secretInputIssues } = await import(path.join(PKG, 'eslint', 'secret-input-rule.mjs'));
+// Nothing is handed a prop or an event it does not have, which Vue drops without a word: a module of its own, as above.
+const { partAttrIssues } = await import(path.join(PKG, 'eslint', 'part-attrs-rule.mjs'));
 // ── workspace design ── the catalog's own sources are the library, and may import what they wrap.
 const catalog = JSON.parse(fs.readFileSync(path.join(PKG, 'ui', 'catalog.json'), 'utf8'));
 const librarySources = new Set(Object.values({ ...catalog.layout, ...catalog.base }).map((entry) => entry.source));
@@ -44,7 +46,7 @@ const targets = explicit.length
     ...walk(path.join(PKG, 'pages')).filter((f) => f.endsWith('.vue')),
     ...walk(path.join(PKG, 'components')).filter((f) => f.endsWith('.vue') || f.endsWith('.ts')),
     // ── workspace design ── the resource views are feature files too, for the import rule.
-    ...['edit', 'list', 'detail'].flatMap((dir) => walk(path.join(PKG, dir)).filter((f) => f.endsWith('.vue'))),
+    ...['edit', 'list', 'detail', 'promptRemove'].flatMap((dir) => walk(path.join(PKG, dir)).filter((f) => f.endsWith('.vue'))),
   ];
 
 /**
@@ -115,6 +117,10 @@ for (const abs of targets) {
   }
   if (/^(components|pages)\//.test(rel) && rel.endsWith('.vue')) {
     issues = [...issues, ...bannerColorIssues(src), ...secretInputIssues(src)];
+  }
+  // Every .vue file, the library's own and allowlisted ones too.
+  if (rel.endsWith('.vue')) {
+    issues = [...issues, ...partAttrIssues(abs, src)];
   }
 
   for (const v of issues) {

@@ -4,11 +4,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { mountSeed, seedFiles } from './seed-mount-rig.mjs';
 import { agentsApiSupervisor, agentsApiSeedStale, AGENTS_API_VERSION } from '../dev-api/agents-api.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -19,7 +21,6 @@ test('no seed module is imported relative to this file; each goes through the mo
   const code = service.split('\n').filter((line) => !/^\s*(\*|\/\/|\/\*)/.test(line)).join('\n');
 
   assert.doesNotMatch(code, /import\(['`]\.\//, 'a relative import names the timestamped directory');
-  assert.match(service, /import\(`\$\{ pathToFileURL\(`\$\{ SEED \}\/\$\{ name \}`\)\.href \}\?seed=/);
   assert.match(service, /const SEED_IMPORT_RETRY_MS = 30_000;/);
   for (const loader of ['chatReader', 'agentReads', 'conversationReads', 'paneForks', 'seedModule']) {
     const at = service.indexOf(`function ${ loader }(`);
@@ -29,40 +30,38 @@ test('no seed module is imported relative to this file; each goes through the mo
   }
 });
 
-test('a module first imported after the mount moved on comes from the seed that is there', async() => {
-  // A mount as the kubelet makes one: <seed>/..data -> a timestamped directory, files linked through it.
+test('every seed module agents-api names loads after an update, from the seed that is there, though it had loaded others before (V49)', async(t) => {
   const seed = fs.mkdtempSync(path.join(os.tmpdir(), 'seed-'));
-  const first = path.join(seed, '..2026_11_15_02_29_59.1');
 
-  fs.mkdirSync(first);
-  fs.symlinkSync(path.basename(first), path.join(seed, '..data'));
-  fs.writeFileSync(path.join(first, 'probe.mjs'), 'export const said = "first";\n');
-  fs.symlinkSync('..data/probe.mjs', path.join(seed, 'probe.mjs'));
+  t.after(() => fs.rmSync(seed, { recursive: true, force: true }));
+  const files = seedFiles();
+  const first = mountSeed(seed, { ...files, 'probe.mjs': 'export const said = "first";\n' });
   // The loader as it ships, against this seed.
   const start = service.indexOf('const SEED_DATA = ');
   const end = service.indexOf('\n}\n', service.indexOf('function seedImport(')) + 3;
-  const { pathToFileURL } = await import('node:url');
   const said = [];
   // eslint-disable-next-line no-new-func
-  const make = new Function('SEED', 'fs', 'pathToFileURL', 'say', `${ service.slice(start, end) }\nreturn { seedImport, seedHeader, seedNow };`);
-  const loader = make(seed, fs, pathToFileURL, (line) => said.push(line));
+  const make = new Function('SEED', 'fs', 'crypto', 'pathToFileURL', 'say', `${ service.slice(start, end) }\nreturn { seedImport, seedHeader };`);
+  const loader = make(seed, fs, crypto, pathToFileURL, (line) => said.push(line));
 
-  assert.equal(loader.seedHeader(), path.basename(first));
-  // The kubelet swaps a new seed in and deletes the old directory.
-  const second = path.join(seed, '..2026_11_15_02_31_10.2');
+  assert.equal(loader.seedHeader(), first);
+  assert.equal((await loader.seedImport('probe.mjs')).said, 'first');
+  const second = mountSeed(seed, { ...files, 'probe-2.mjs': 'export const said = "second";\n' });
 
-  fs.mkdirSync(second);
-  fs.writeFileSync(path.join(second, 'probe.mjs'), 'export const said = "second";\n');
-  fs.symlinkSync(path.basename(second), path.join(seed, '..data.tmp'));
-  fs.renameSync(path.join(seed, '..data.tmp'), path.join(seed, '..data'));
-  fs.rmSync(first, { recursive: true, force: true });
+  assert.equal((await loader.seedImport('probe-2.mjs'))?.said, 'second');
+  assert.equal(loader.seedHeader(), `stale ${ first } ${ second }`);
+  const names = new Set(service.split('\n').filter((line) => /seed(Import|Module)\b/.test(line)).flatMap((line) => line.match(/(?<=')[\w-]+\.mjs(?=')/g) || []));
 
-  assert.equal((await loader.seedImport('probe.mjs'))?.said, 'second', 'loaded through the mount, not the deleted directory');
-  assert.equal(loader.seedHeader(), `stale ${ path.basename(first) } ${ path.basename(second) }`);
-  // A module that is not there is null, said once, and not remembered for ever.
-  assert.equal(await loader.seedImport('missing.mjs', 'nothing'), null);
+  assert.ok(names.size > 20 && names.has('ws-frame.mjs') && names.has('mcp-sync.mjs'), [...names].join(' '));
+  for (const name of names) {
+    assert.ok(await loader.seedImport(name), `${ name }: ${ said.join('; ') }`);
+  }
+  assert.deepEqual(said, []);
+  // One that is not there is null, said once with what is missing for it, and not remembered for ever.
+  assert.equal(await loader.seedImport('missing.mjs', 'nothing works'), null);
+  assert.equal(await loader.seedImport('missing.mjs', 'nothing works'), null);
   assert.equal(said.length, 1);
-  fs.rmSync(seed, { recursive: true, force: true });
+  assert.match(said[0], /^missing\.mjs could not be loaded, so nothing works: .*; trying again in 30s$/s);
 });
 
 test('dev-api replaces an agents-api that says its seed is stale, once per backoff, and only then', async() => {

@@ -34,7 +34,9 @@ test('the routes: the state, an agent\'s ask that can wait, and the page\'s not 
 test('an upload that finds the browser signed out asks, in both places it can find out', () => {
   const uploadSrc = read('dev-api/browser-upload.mjs');
 
-  assert.equal((uploadSrc.match(/await githubSigninAsk\(githubSigninWho\(file\), `uploading \$\{ name \}`\)\.catch\(\(\) => \{\}\);/g) || []).length, 2);
+  assert.equal((uploadSrc.match(/await githubSigninAsk\(githubSigninWho\(file\), `uploading \$\{ name \}`, person\)\.catch\(\(\) => \{\}\);/g) || []).length, 2);
+  // The page knows it by these words, and tries again once the person has signed in.
+  assert.ok(isGithubSignedOutError(new Error(/new Error\(`([^`]* signed out of GitHub[^`]*)`/.exec(uploadSrc)[1])));
   assert.match(server, /function githubSigninWho\(file\) \{\n\s+return \(\/\\\/workspaces\\\/\(\[a-z0-9\]\[a-z0-9-\]\*\)\\\/\/\.exec/);
 });
 

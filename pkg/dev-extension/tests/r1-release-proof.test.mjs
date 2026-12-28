@@ -132,7 +132,20 @@ test('dev-api makes the Job with a proof for the workspace\'s owner now, naming 
     // Who shipped, which is not whose the workspace is: the proof is for its owner now, as its Installation says.
     version: '0.3.999', sha: 'a'.repeat(40), workspace: WORKSPACE, namespace: `dev-${ WORKSPACE }`, job: JOB, owner: 'local---user-fakeb1',
   };
+  let before409 = null;
   const k8s = async(url, opts = {}) => {
+    if (before409 && url.endsWith(`/jobs/${ JOB }`)) {
+      return before409;
+    }
+    if (opts.method === 'DELETE') {
+      assert.ok(url.endsWith(`/jobs/${ JOB }?propagationPolicy=Background`));
+      before409 = null;
+
+      return {};
+    }
+    if (opts.method === 'POST' && before409) {
+      throw Object.assign(new Error('already there'), { status: 409 });
+    }
     if (opts.method === 'POST') {
       posted.push(JSON.parse(opts.body));
 
@@ -144,7 +157,7 @@ test('dev-api makes the Job with a proof for the workspace\'s owner now, naming 
     throw Object.assign(new Error('not found'), { status: 404 });
   };
   const make = (keys) => new Function('releaseRunnerJob', 'releaseRunnerHeld', 'credentialHelperSource', 'EXT_SERVICES_URL', 'secretFromStores', 'k8s', 'failure', 'wsProofKeys', 'INSTANCES', // eslint-disable-line no-new-func
-    'proofReleaseMint', 'crypto', 'RELEASE_RUNNER_DEADLINE_SECONDS', 'console', `${ slice('releaseRunnerProof') }\n${ slice('releaseRunnerMakeJob') }\nreturn releaseRunnerMakeJob;`)(
+    'proofReleaseMint', 'crypto', 'RELEASE_RUNNER_DEADLINE_SECONDS', 'console', `${ slice('releaseRunnerProof') }\n${ slice('jobDeleted') }\n${ slice('releaseRunnerMakeJob') }\nreturn releaseRunnerMakeJob;`)(
     releaseRunnerJob, {}, () => '#!/bin/sh\n', 'http://ext.test', async() => '', k8s, (status, message) => Object.assign(new Error(message), { status }), keys, '/instances',
     proofReleaseMint, crypto, RELEASE_RUNNER_DEADLINE_SECONDS, { log() {} },
   );
@@ -168,6 +181,14 @@ test('dev-api makes the Job with a proof for the workspace\'s owner now, naming 
   await make(null)({ release: {} }, lock, '');
   assert.equal(env('fetch').RELEASE_GIT_PROOF, undefined);
   // Mutation: `proof: ''` in releaseRunnerMakeJob - the first assertion fails.
+
+  // A finished Job of the same name is deleted and the new one made; one still running is not this runner's to stop.
+  posted.length = 0;
+  before409 = { status: { succeeded: 1 } };
+  await make(KEYS)({ release: {} }, lock, '');
+  assert.equal(posted.length, 1);
+  before409 = { status: { active: 1 } };
+  await assert.rejects(make(KEYS)({ release: {} }, lock, ''), { status: 409 });
 });
 
 test('under enforce a release proof gets git and whoami from its Job\'s own pod, and is refused everywhere else', async(t) => {

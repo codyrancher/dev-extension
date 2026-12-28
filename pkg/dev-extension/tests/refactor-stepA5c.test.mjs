@@ -1228,8 +1228,8 @@ test('dev-api: the route, documented, a plain GET of it a 426, counted, and in /
   assert.match(read('dev-api/openapi.mjs'), /'\/conversations\/\{id\}\/chat': \{[\s\S]*?operationId: 'followConversationChat'/);
   assert.match(server, /\['GET', convRoute\('\/chat\(\?:\/\[A-Za-z0-9_-\]\+\)\?'\), async\(\) => \{\n\s+throw failure\(426, /);
   // The caller's own pod's agents-api since multi-user P3.4, and counted open while it is, so that pod is not stopped under it.
-  assert.match(slice('serveChat'), /agentsApiFor\(person\)\.upgrade\(`\/conversations\/chat\?id=\$\{ encodeURIComponent\(id\) \}&\$\{ chatSocketQuery\(ask\) \}`, \{ kind: 'chat' \}\)/);
-  assert.match(slice('serveChat'), /passSocket\(\{\n\s+socket, head, key, up, person, id, open: chatsOpen, tally: chatTally,/);
+  assert.match(slice('serveChat'), /agentsApiUpgrade\(req, `\/conversations\/chat\?id=\$\{ encodeURIComponent\(id\) \}&\$\{ chatSocketQuery\(ask\) \}`, \{ kind: 'chat' \}\)/);
+  assert.match(slice('serveChat'), /passSocket\(\{\n\s+socket, head, key, up, person: req\.devPerson, id, open: chatsOpen, tally: chatTally,/);
   assert.match(slice('passSocket'), /socket\.on\('close', personPodStream\(person\)\);/);
   assert.match(slice('passSocket'), /socket\.pipe\(upstream\);\n\s+upstream\.pipe\(socket\);/);
   for (const name of ['serveChat', 'refuseChat', 'refuseSocket', 'passSocket']) {

@@ -1122,9 +1122,19 @@ test('the helper\'s failures say why, wait out a rollout\'s window, and carry no
     assert.equal(gone.code, 1);
     assert.match(gone.stderr, /external-services-api could not be reached: .*ECONNREFUSED/);
 
+    // The e2e runner's pod, on the same tree with its namespace's default account: sent to dev-shell, and nobody asked.
+    const mints = apiserver.asked.length;
+
+    fs.writeFileSync(path.join(it.ws, '.pod-sa', 'token'), podToken('dev-lte-alice-e2e', 'default'));
+    const tool = await run(helper, ['token'], { env: it.env });
+
+    said.push(tool.stderr);
+    assert.equal(tool.code, 1);
+    assert.equal(tool.stderr, 'git-credential-dev: only the workspace\'s own pod is given this; run it through dev-shell.\n');
+    assert.equal(apiserver.asked.length, mints);
+
     // A pod with no account token cannot say which workspace it is, and asks nobody.
     fs.rmSync(path.join(it.ws, '.pod-sa', 'token'));
-    const mints = apiserver.asked.length;
     const none = await run(helper, ['get'], { input: GIT_ASK, env: it.env });
 
     said.push(none.stderr);

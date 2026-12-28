@@ -303,7 +303,7 @@ export function installLeftover(facts) {
       line: {
         id:     'leftover',
         state:  'info',
-        text:   'Conversations from an earlier setup are still on this node. Setup brings them back.',
+        text:   'Notes and conversations from an earlier Workbench are still here. Setup brings them back for whoever they belong to.',
         quote:  [Number.isFinite(Number(k.conversations)) ? plural(Number(k.conversations), 'conversation') : '', gb].filter(Boolean).join(' · '),
         fix:    '',
         blocks: false,

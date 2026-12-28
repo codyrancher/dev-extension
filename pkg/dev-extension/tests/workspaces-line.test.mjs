@@ -110,6 +110,27 @@ test('a title inside a sentence is in quotes: what an administrator is asked, an
   assert.equal(it.view.error, '“Menu stays open”: It did not answer.');
 });
 
+test('a pause that did not happen says which was not paused, and why', async(t) => {
+  const it = await shown(t, {
+    list: [], room: roomModule((path) => {
+      if (path.endsWith('/pause')) {
+        return { ask: false, doing: [] };
+      }
+      throw new Error('Its agent still runs: “Why is it red?”. Try again.');
+    }),
+  });
+
+  await it.view.pauseRow({ name: 'lte-a', title: 'Menu stays open', isMine: true, inSharedScope: false, ownerName: 'Alex Example' });
+  assert.equal(it.view.error, '“Menu stays open” was not paused. Its agent still runs: “Why is it red?”. Try again.');
+});
+
+test('one shared by somebody else says who has to open it for its agent to go on', async(t) => {
+  const it = await shown(t, { list: [], room: roomModule((path) => (path.endsWith('/pause') ? { ask: true, doing: [{ kind: 'working' }] } : {})) });
+
+  await it.view.pauseRow({ name: 'lte-theirs', title: 'Theirs', isMine: false, inSharedScope: true, ownerName: 'Alex Example' });
+  assert.match(it.calls.asked.message, /It goes on when Alex opens the workspace and asks it to\./);
+});
+
 test('Pause asks when its agent has begun to work, and a no pauses nothing; Start waits for room and opens the sheet', async(t) => {
   const room = roomModule((path) => (path.endsWith('/pause') ? { ask: true, doing: [{ kind: 'working' }] } : {}));
   const [line] = roomPreviewCapacity('busy', AT).line;

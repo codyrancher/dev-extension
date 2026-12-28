@@ -106,6 +106,21 @@ test('the item is the first state that applies: a problem, then low on room, the
   assert.equal(footerStatus({ admin: true, health: health('unknown') }), null);
 });
 
+test('while Workbench is being set up nothing says that all is up, and its own browser is still coming', () => {
+  const said = (input) => {
+    const status = footerStatus({ settingUp: true, admin: true, ranchers: [host()], ...input });
+
+    return [status.state, status.glyph, status.tone, status.words, status.problemKey];
+  };
+  const low = instance('beta', { room: room('warn', [{ what: 'disk', free: '3 GiB', health: 'warn' }]) });
+
+  assert.deepEqual(said({}), ['working', 'spinner', 'waiting', 'Setting up', '']);
+  assert.deepEqual(said({ health: health('down', 'Missing X server') }), ['working', 'spinner', 'waiting', 'Setting up', '']);
+  assert.equal(footerStatus({ settingUp: true, admin: true, health: health('down') }).rows[0].word, 'Starting');
+  assert.equal(said({ ranchers: [host(), low] })[3], 'Setting up');
+  assert.equal(said({ ranchers: [host(), instance('alpha', { phase: 'error', room: null })] })[3], 'alpha failed', 'a real problem is still one');
+});
+
 test('the rows, in today\'s order, named with their words; who sees the shared browser; the problems\' key', () => {
   const status = footerStatus({
     admin:  true,
@@ -280,14 +295,20 @@ function removeMachine(calls) {
 
 /** DevSidebar with everything it imports recorded: its chores, its reads, and the footer's item. */
 function sidebar({
-  mode = 'footer', admin = true, ranchers = [host(), instance('alpha')], clusters = [{ id: 'local' }, { id: 'c-alpha' }], handFails = false, component = null, narrow = false, capacity = null,
+  mode = 'footer', admin = true, ranchers = [host(), instance('alpha')], clusters = [{ id: 'local' }, { id: 'c-alpha' }], handFails = false, component = null, narrow = false, capacity = null, settingUp = Vue.ref(false),
 } = {}) {
   const calls = {
     watched: {}, sweeps: [], picker: 0, setups: null, handed: [], reads: [], stops: [], due: 0, nudged: [], asked: [], useKeyFails: false,
   };
   const deps = {
     ...footerModule,
-    nextStuckAt: (waits) => {
+    footerStatus: (now) => {
+      calls.settingUp = now.settingUp;
+
+      return footerModule.footerStatus(now);
+    },
+    settingUpNow: () => settingUp.value,
+    nextStuckAt:  (waits) => {
       calls.due++;
 
       return footerModule.nextStuckAt(waits);
@@ -539,6 +560,18 @@ test('a busy or full Rancher says so beside This Rancher in the list, and the it
   }), ['This Rancher, low on disk: 3 GiB free', 'attention', 'Low on disk: 3 GiB free'], 'what it is short of says more');
 });
 
+test('the item is told that Workbench is being set up, and when it is done, as the setup rows are (R22)', async(t) => {
+  const settingUp = Vue.ref(true);
+  const side = sidebar({ settingUp });
+
+  t.after(() => side.unmount());
+  await flush();
+  assert.equal(side.calls.settingUp, true);
+  settingUp.value = false;
+  await flush();
+  assert.equal(side.calls.settingUp, false);
+});
+
 test('a problem pulses UiDot\'s own pulse until the list is opened, and the live region says it once', async(t) => {
   const side = sidebar();
 
@@ -634,6 +667,22 @@ test('a Rancher that is up with its cluster missing is not connected only when t
   const labels = [...listPanel().querySelectorAll('button[aria-label]')].map((el) => el.getAttribute('aria-label'));
 
   assert.ok(labels.includes('gamma, creating · 2 of 4'), 'of the four steps');
+});
+
+test('a spinner is in the color of its words: the item\'s, a Rancher\'s and a machine\'s', async(t) => {
+  const side = sidebar({ ranchers: [host(), instance('gamma', { phase: 'provisioning', step: 1, url: '', room: null })] });
+
+  t.after(() => side.unmount());
+  await flush();
+  side.calls.watched['/me/machines'].cb({ machines: [machineOf('lab', { state: 'connecting' })] });
+  await flush();
+  click(side.item());
+  await flush();
+  const list = listPanel();
+  const spun = [side.item(), list.querySelector('[data-rancher="local/gamma"]'), list.querySelector('[data-stub="MachineCard"] [data-machine]')];
+
+  assert.deepEqual(spun.map((row) => row.querySelector('[data-stub="UiSpinner"]').getAttribute('tone')), ['waiting', 'waiting', 'waiting']);
+  assert.deepEqual(spun.map((row) => row.querySelector('[data-stub="UiText"]').getAttribute('tone')), ['waiting', 'waiting', 'waiting']);
 });
 
 test('UiNavItem caps its name\'s width when asked, and only then', async(t) => {

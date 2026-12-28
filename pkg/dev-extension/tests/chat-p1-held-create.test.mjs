@@ -194,6 +194,7 @@ function workspaceRig(r, { made = [] } = {}) {
         ...(record.held ? { held: { ...record.held } } : {}),
       });
     },
+    partsPerson:             () => ({ owner: 'mona' }),
     wsSetupKick:             () => {},
     workspaceMoved:          () => {},
     templatePrompt:          async(template) => `FAKE ${ template }`,
@@ -238,7 +239,7 @@ function workspaceRig(r, { made = [] } = {}) {
   const code = [
     line('const CONVERSATION_ID ='), line('const PANE_START_WAIT_MS ='), line('const ADAPTERS_STRUCTURED ='), 'const PANE_SEND_FAILURE = {};',
     ...['stageContext', 'queueFirstMessage', 'wsConversation', 'wsConversationGiven', 'requestNote', 'requestDeferredNote', 'workspaceRequest',
-      'paneWrite', 'wsStartPane', 'paneStartAdapter', 'wsStartRefused', 'wsFirstMissed', 'saidError', 'wsGivePending', 'wsSetupRun'].map(slice),
+      'paneWrite', 'wsStartPane', 'paneStartAdapter', 'wsSetupPane', 'wsFirstMissed', 'saidError', 'wsGivePending', 'wsSetupRun'].map(slice),
     steps,
   ].join('\n');
   const fns = built({ ...stubs, CONV_ID_PATTERN }, code, ['workspaceRequest', 'wsSetupRun', 'wsConversation']);

@@ -89,7 +89,7 @@ const SEED = process.env.STATE_API_SEED || '/seed';
  * before the kubelet had swapped it in; the swap then deleted the directory it was running from, and
  * typing into any pane failed with "pane-send.mjs is not in its seed" while the file was right there.
  *
- * So modules are imported through the mount's own path, a failure is tried again after a while, and
+ * So modules are imported from the folder mounted now, a failure is tried again after a while, and
  * every answer says which seed this process loaded and whether the mount has moved on since
  * (`X-State-Seed`): dev-api's supervisor replaces a process whose seed is stale.
  */
@@ -103,6 +103,21 @@ function seedNow() {
   }
 }
 const SEED_LOADED = seedNow();
+/** A sum of the files this process started from, which dev-api compares with the seed's ConfigMap (server.mjs releaseVerifySeedSum); '' when they could not be read. */
+const SEED_SUM = (() => {
+  const dir = `${ SEED }/${ SEED_LOADED }`;
+  const hash = crypto.createHash('sha256');
+
+  try {
+    for (const name of SEED_LOADED ? fs.readdirSync(dir).sort() : []) {
+      hash.update(`${ name }\0`).update(fs.readFileSync(`${ dir }/${ name }`)).update('\0');
+    }
+
+    return SEED_LOADED ? hash.digest('hex').slice(0, 16) : '';
+  } catch {
+    return '';
+  }
+})();
 
 /** `X-State-Seed`: the seed directory this process loaded, or `stale <loaded> <mounted>` once the mount has moved on. */
 function seedHeader() {
@@ -115,8 +130,9 @@ const SEED_IMPORT_RETRY_MS = 30_000;
 const seedImports = new Map();
 
 /**
- * A seed module, or null. Through the mount (`<seed>/<name>`, keyed by the directory it came from),
- * and a failure is said once and tried again after SEED_IMPORT_RETRY_MS rather than for ever never.
+ * A seed module, or null. From the mounted folder by its own name: node keeps every link it has followed for the life of
+ * the process, so once anything was loaded, `<seed>/<name>` led to the folder an update has deleted (V49). A failure is
+ * said, with `what` is missing for it, and tried again after SEED_IMPORT_RETRY_MS rather than for ever never.
  */
 function seedImport(name, what = '') {
   const held = seedImports.get(name);
@@ -126,7 +142,7 @@ function seedImport(name, what = '') {
   }
   const entry = { at: Date.now(), ok: false, promise: null };
 
-  entry.promise = import(`${ pathToFileURL(`${ SEED }/${ name }`).href }?seed=${ encodeURIComponent(seedNow()) }`).then((lib) => {
+  entry.promise = import(pathToFileURL(`${ SEED }/${ seedNow() }/${ name }`).href).then((lib) => {
     entry.ok = true;
 
     return lib;
@@ -1839,7 +1855,7 @@ const ROUTES = [
   // Which seed this process loaded and which is mounted now. A new path, so a process from before
   // it answers 404 and dev-api's supervisor replaces it: how the one stranded on 2026-11-15 was.
   ['/seed', async() => ({
-    version: VERSION, ok: true, loaded: SEED_LOADED, mounted: seedNow(), stale: seedHeader().startsWith('stale '),
+    version: VERSION, ok: true, loaded: SEED_LOADED, mounted: seedNow(), stale: seedHeader().startsWith('stale '), sum: SEED_SUM,
   })],
   ['/sessions', async() => body(await settled('list', ['/bin/sh', `${ SEED }/sessions.sh`, 'list']))],
   // Whether a pane could run Claude Code now, and how far the pod's install of it has got (agent-tools.mjs): what the
@@ -2814,7 +2830,7 @@ function asPaneUser(argv) {
 
 /** A module the seed carries beside this one, loaded when first wanted and remembered, failure included: see chatReader. */
 function seedModule(name) {
-  return seedImport(name, 'the pane routes that need it are not served');
+  return seedImport(name, 'what needs it does not work');
 }
 
 /** A conversation's working directory as this process reaches it: its workspace's checkout, or the drawer's shared one. */

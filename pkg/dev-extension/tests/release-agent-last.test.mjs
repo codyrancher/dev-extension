@@ -59,7 +59,7 @@ test('the tab that upgrades back to the release it runs runs its installers agai
 
   assert.ok(rerun > 0 && rerun < say.indexOf('await installersRan(again)') && say.indexOf('await installersRan(again)') < say.indexOf('ranAt: new Date().toISOString()'), 'before ranAt starts the ten minutes');
   assert.match(say, /!rerunsMade\.has\(rerun\) && releaseInstallRerunDue\(record, performance\.timeOrigin\);[\s\S]*if \(again\) \{\s+rerunsMade\.add\(rerun\);/, 'once per install');
-  assert.match(body(read('release-install.ts'), 'async function installersRan(', '\n}\n'), /import\('\.\/install-rerun'\)\.then\(\(\{ rerunInstallers \}\) => rerunInstallers\(\)\)/);
+  assert.match(body(read('release-install.ts'), 'async function installersRan(', '\n}\n'), /import\(\/\* webpackMode: "eager" \*\/ '\.\/install-rerun'\)\.then\(\(\{ rerunInstallers \}\) => rerunInstallers\(\)\)/);
   assert.match(read('install-rerun.ts'), /forgetReleasePin\(\);\s+await rerunInstall\(\)\.catch\(\(\) => undefined\);\s+await ensureAgent\(\)\.catch\(\(\) => undefined\);/, 'the pin read again, the services, then the agent');
   assert.match(read('install-state.ts'), /export async function rerunInstall\(\): Promise<void> \{\s+await retryHandler\?\.\(\);\s+\}/, 'no Retry setup extras');
 });
@@ -77,7 +77,7 @@ test('a rollback that failed its checks is checked every minute, and settles as 
     labels:     Object.fromEntries(RELEASE_COPY_SERVICES.map((s) => [s, s === 'external-services-api' ? label : '0.3.888'])),
     devApi:     [{ pod: 'dev-api-1', ready: true, release: '0.3.888' }],
     aggregator: { ready: true, release: '0.3.888', error: '' },
-    seed:       { ok: true, seed: '..2026_12_07_16_40_00.1', label: '0.3.888', error: '' },
+    seed:       { ok: true, seed: '..2026_12_07_16_40_00.1', sum: { loaded: 'a1', held: 'a1' }, label: '0.3.888', error: '' },
   });
 
   assert.equal(releaseVerifyRechecks(failed), true);

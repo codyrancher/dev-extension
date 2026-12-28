@@ -64,8 +64,8 @@ export function onlyHere(holds) {
 }
 
 /** The delete's question (workspace-inventory.mjs deleteQuestion), with what would be lost said first. */
-export function deleteQuestionWith(name, holds) {
-  const question = deleteQuestion(name);
+export function deleteQuestionWith(title, holds) {
+  const question = deleteQuestion(title);
   const lost = onlyHere(holds);
 
   if (lost) {

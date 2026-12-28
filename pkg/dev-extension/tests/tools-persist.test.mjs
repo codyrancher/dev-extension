@@ -588,7 +588,7 @@ test('Stop deletes the tool\'s namespace, then its volume and the folder on the 
     log, k8s, releaseFor, state,
   } = stopRig();
   // eslint-disable-next-line no-new-func
-  const stopPersonalTool = new Function('userToolIsKind', 'failure', 'hooksCallerOf', 'hooksStoreRequireCaller', 'userToolPersonalNamespace', 'k8s', 'toolsMoved', 'console', 'inToolTurn', 'userToolDataReleaseFor', `${ fn('personalToolOf') }\n${ fn('stopPersonalTool') }\nreturn stopPersonalTool;`)(
+  const stopPersonalTool = new Function('userToolIsKind', 'failure', 'hooksCallerOf', 'hooksStoreRequireCaller', 'userToolPersonalNamespace', 'k8s', 'toolsMoved', 'console', 'inToolTurn', 'userToolDataReleaseFor', `${ ['personalToolOf', 'personalToolRelease', 'stopPersonalTool'].map((name) => fn(name)).join('\n') }\nreturn stopPersonalTool;`)(
     (kind) => kind.startsWith('u-'),
     failure,
     async() => ({ userId: UID, owner: 'local---u-test1' }),
@@ -676,7 +676,7 @@ test('an administrator\'s stop of a personal tool takes its disk too; a workspac
     console:                    { log: () => {} },
   };
   // eslint-disable-next-line no-new-func
-  const adminStopUserTool = new Function(...Object.keys(deps), `${ fn('adminStopUserTool') }\nreturn adminStopUserTool;`)(...Object.values(deps));
+  const adminStopUserTool = new Function(...Object.keys(deps), `${ fn('personalToolRelease') }\n${ fn('adminStopUserTool') }\nreturn adminStopUserTool;`)(...Object.values(deps));
 
   await adminStopUserTool(UID, KIND, {}, { reason: 'too much memory' });
   assert.deepEqual(log, ['turn user-tools', `DELETE /api/v1/namespaces/${ NS }`, `DELETE /api/v1/persistentvolumes/${ PV }`, `rm ${ DIR }`, 'moved']);
@@ -788,19 +788,19 @@ test('nothing stops a personal tool by itself: the reaper skips it, and only the
   const deletes = [...server.matchAll(/k8s\(`\/api\/v1\/namespaces\/\$\{ ([^}]+) \}`, \{ method: 'DELETE' \}\)/g)].map((m) => `${ enclosing(m.index) }: ${ m[1].trim() }`);
 
   assert.deepEqual(deletes.sort(), [
-    'adminStopUserTool: nsName', // an admin, with a reason
     'onToolDeleted: item.namespace', // the person deleting the hook
     'reapTools: ns.metadata.name', // skips every personal namespace (above)
     'reconcileTeardown: nsName', // a namespace labeled for a workspace that is gone (LABEL_WORKSPACE)
-    'stopPersonalTool: nsName', // the person's Stop
+    'personalToolRelease: namespace', // the person's Stop, and an admin's with a reason
     'stopTool: toolNs(workspace, kind)', // a workspace tool's `dev-<ws>-<kind>`
     'workspaceDelete: namespace', // a workspace's own `dev-<name>`, when it is deleted
     'wsTeardown: namespace', // the same, waited for
   ].sort());
-  // The disk goes in those three alone, and server.mjs deletes no volume and removes no folder of its own for it.
+  // The disk goes with those alone, and server.mjs deletes no volume and removes no folder of its own for it.
   const releases = [...server.matchAll(/(?<!function )userToolDataReleaseFor\(/g)].map((m) => enclosing(m.index));
 
-  assert.deepEqual(releases.sort(), ['adminStopUserTool', 'onToolDeleted', 'stopPersonalTool']);
+  assert.deepEqual(releases.sort(), ['onToolDeleted', 'personalToolRelease']);
+  assert.deepEqual([...server.matchAll(/(?<!function )personalToolRelease\(/g)].map((m) => enclosing(m.index)).sort(), ['adminStopUserTool', 'stopPersonalTool']);
   assert.equal([...server.matchAll(/function userToolDataReleaseFor\(/g)].length, 1);
   assert.equal([...server.matchAll(/userToolDataRelease\(\{/g)].length, 1, 'through userToolDataReleaseFor alone');
   assert.doesNotMatch(server, /persistentvolumes\/|tool-data|USER_TOOL_DATA_DIR|userToolDataClear|userToolDataFolder/);

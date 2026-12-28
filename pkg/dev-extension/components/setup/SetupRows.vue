@@ -1,9 +1,9 @@
 <script>
 // The rows of setup and of removal (P2's design 1.4 and 2.3): a state glyph, the label, the state and its times
-// ("Starting · 48 s, usually 90 s", "Ready · took 1 min 12 s"), what it is downloading and for how long, the object's
-// name as a link to its page in Rancher, and under a slow or failed row, or a download cut off, what happened, the
-// cluster's reason quoted and the fix (R13). No row ever shows a reason without a fix line (R19): a failure with no
-// fix is drawn as its reason and the stuck fix.
+// ("Starting · 48 s, usually 90 s", "Ready · took 1 min 12 s"), what it is downloading and for how long, and with a slow
+// or failed row, or a download cut off, the object's name as a link to its page in Rancher and, under the row, what
+// happened, the cluster's reason quoted and the fix (R13). No row ever shows a reason without a fix line (R19): a
+// failure with no fix is drawn as its reason and the stuck fix.
 import {
   Row, Stack, UiButton, UiIcon, UiLink, UiList, UiListRow, UiStatusLine, UiText,
 } from '../../ui';
@@ -45,11 +45,12 @@ export default {
         return this.under(row) ? 'warn' : 'running';
       }
 
-      return 'idle';
+      // One that waits for a person says so in words of its own.
+      return row.said ? 'warn' : 'idle';
     },
 
     words(row) {
-      // What the shared browser's Chromium says, once its pod runs (shared-browser-status.mjs).
+      // What the shared browser's Chromium says, once its pod runs (shared-browser-status.mjs), and what was kept (install-state.ts).
       if (row.said) {
         return row.said;
       }
@@ -142,7 +143,7 @@ export default {
         </UiText>
       </template>
       <template
-        v-if="row.href && row.resourceLabel"
+        v-if="row.href && row.resourceLabel && under(row)"
         #actions
       >
         <UiLink

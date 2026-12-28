@@ -189,7 +189,6 @@ export default {
             :key="field.key"
             :label="field.label"
             :tooltip="field.tooltip || ''"
-            :field-id="`inline-${ row.id }-${ field.key }`"
           >
             <UiSecretInput
               v-if="isSecret(field)"

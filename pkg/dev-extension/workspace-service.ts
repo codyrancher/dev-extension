@@ -293,7 +293,7 @@ export interface WorkspaceStartAnswer {
   step?: 'pod' | 'schedule' | 'images' | 'containers';
   since?: number | string;
   images?: { pulled: number; total: number; pulling: boolean } | null;
-  cause?: 'no-room' | 'image' | 'crash' | 'stuck-twice';
+  cause?: 'no-room' | 'unplaced' | 'image' | 'crash' | 'stuck-twice';
   quote?: string;
   restarted?: { at: number | string; step: string } | null;
   runningSince?: number | string;

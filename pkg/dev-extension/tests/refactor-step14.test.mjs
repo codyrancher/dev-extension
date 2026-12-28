@@ -739,7 +739,7 @@ test('server.mjs: the submit route, its instance (GitHub through external-servic
 
   assert.match(instance, /reviews: {2}\(repo, num, page\) => ghRest\('GET', `\/repos\/\$\{ repo \}\/pulls\/\$\{ num \}\/reviews\?per_page=100&page=\$\{ page \}`\),/);
   assert.match(instance, /post: {5}async\(repo, num, body\) => \(await ghWrite\(\{\n\s+method: 'POST', path: `\/repos\/\$\{ repo \}\/pulls\/\$\{ num \}\/reviews`, body, item: \{ repo, number: Number\(num\) \},/);
-  assert.match(instance, /upload: {3}async\(file, repo, num\) => \(await uploadToGithub\(file, `https:\/\/github\.com\/\$\{ repo \}\/pull\/\$\{ num \}`\)\)\.href,/);
+  assert.match(instance, /upload: {3}async\(file, repo, num\) => \(await uploadToGithub\(file, `https:\/\/github\.com\/\$\{ repo \}\/pull\/\$\{ num \}`, partsPerson\(\)\)\)\.href,/);
   assert.match(server, /const done = await reviewSubmit\.submit\(\{\n\s+repo, num, event: String\(body\?\.event \|\| 'COMMENT'\), note: body\?\.note, by: callerWriteName\(req\), key: body\?\.key,\n\s+\}\);\n\n\s+return \{ \.\.\.done, review: reviewDocs\.doc\(repo, num, decorate\) \};/);
   const openapi = read('dev-api/openapi.mjs');
 

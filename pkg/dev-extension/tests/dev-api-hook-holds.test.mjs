@@ -459,8 +459,7 @@ test('holding a tool deletes a workspace\'s and scales a personal one to zero: i
     USER_TOOL_OWNER_LABEL:       'o',
     LEASE_ANNOTATION:            'e',
     LEASE_MINUTES_ANNOTATION:    'm',
-    podTrouble:                  () => '',
-    personPodUnplaced:           () => null,
+    podTrouble:                  () => ({ detail: '' }),
     k8s:                         async(p) => (p.includes('/deployments/') ? { spec: { replicas } } : p.endsWith('/pods') ? { items: [] } : { metadata: { labels: {}, annotations: {} } }),
   })('', 'u-nb', true, 'dev-u-x-u-nb');
 

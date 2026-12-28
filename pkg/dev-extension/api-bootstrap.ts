@@ -6,7 +6,7 @@ import { CHANNEL } from './channel';
 import {
   setInstallStep, noteInstallStateProblem, markInstallStarted, markInstallCompleted, markDevApiReachable, registerInstallRetry, installState, resolveClusterChecked, markNoAccess,
   resolveServicesInstalled, setupRunning,
-  markInstallWriting, verifyInstallNow, markFinish, finishOfHealth,
+  markInstallWriting, verifyInstallNow, markFinish, finishOfHealth, markKept, keptRow,
 } from './install-state';
 import { resetUiAggReadRoad } from './ui-aggregator-write.mjs';
 import { WORKSPACE_API_FILES } from './workspace-api';
@@ -263,8 +263,8 @@ export async function installDevResources(store: Store): Promise<void> {
   // ── end onboarding ──
 }
 
-/** Whether this page asked for the missing record already: once a page, however often it probes. */
-let adoptAsked = false;
+/** Whether dev-api refused this page the missing record: not asked again before Retry setup, however often it probes. */
+let adoptRefused = false;
 
 /** Check whether dev-api answers /health through Rancher's service proxy. */
 export async function probeDevApiHealth(): Promise<boolean> {
@@ -290,18 +290,25 @@ export async function probeDevApiHealth(): Promise<boolean> {
   let me = await readMe(!!installState.finish);
   let form = meRecordFinishForm(me) || meNow.finish;
 
-  // Set up, with nothing in it and nobody's record: a setup that ended without its last step, which locks everybody out.
+  // Set up, and nobody's record: a setup that ended without its last step, which locks everybody out. `needed` is an
+  // older dev-api's, which refuses it: the one that comes with this version says `setup` instead.
   // Not while another administrator's setup is running, which this page may not know: the shared agent goes to whoever is
   // adopted first, and nothing puts that right afterwards.
-  if (form === 'setup' && installState.admin && installState.setUp && !installState.setupStartedAt && !adoptAsked) {
+  if (form === 'setup' && installState.admin && installState.setUp && !installState.setupStartedAt && (!adoptRefused || installState.retrying)) {
     const { adoptInstaller, setupEnded } = await import('./install-setup');
 
     if (await setupEnded()) {
-      adoptAsked = true;
+      if (keptRow()?.status !== 'failed' || installState.retrying) {
+        markKept('running');
+      }
       await adoptInstaller().catch(() => undefined);
+      adoptRefused = keptRow()?.status === 'failed';
       me = await readMe();
       form = meRecordFinishForm(me) || meNow.finish;
     }
+  } else if (me && !form && installState.finish === 'whose') {
+    // Another administrator answered while this page asked: who, for the last card.
+    await import('./install-setup').then(({ adoptInstaller }) => adoptInstaller()).catch(() => undefined);
   }
 
   // GET /me refused as well (403, known with no record) is someone with no road to Workbench until phase 5 binds one:

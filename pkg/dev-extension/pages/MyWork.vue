@@ -17,7 +17,7 @@ import HomeFrame from '../components/home/HomeFrame.vue';
 import ConversationAskChips from '../components/ConversationAskChips.vue';
 import TrustSheet from '../components/trust/TrustSheet.vue';
 import {
-  layoutOf, widgetForHash, layoutLines, layoutSourceOf, layoutEmptyDescription, layoutPreview,
+  layoutOf, widgetForHash, widgetStartsOpen, layoutLines, layoutSourceOf, layoutEmptyDescription, layoutPreview,
 } from '../home-layout.mjs';
 import { customizePrompts, FIRST_RUN_CUSTOMIZE } from '../first-run-copy.mjs';
 import { firstStepsShown, firstStepsRecordNow } from '../home/first-steps';
@@ -123,6 +123,11 @@ export default {
       });
     },
 
+    /** GitHub is connected and its token works, as far as is known: until then the page asks for that and offers nothing else. */
+    connected() {
+      return (this.facts || this.liveFacts).github;
+    },
+
     /** The layout is known (read, or kept from the last visit) and so is what decides its widgets: draw them. */
     drawable() {
       return !LAYOUT_PREVIEW?.unknown && layoutSource.known && !!this.facts;
@@ -150,9 +155,7 @@ export default {
         return [];
       }
       // Dependabot is not drawn before GitHub is connected (onboarding P3, the design's 2.2): it has nothing to say.
-      const connected = (this.facts || this.liveFacts).github;
-
-      return this.layout.widgets.filter((w) => !this.dismissed[w.id] && (connected || w.type !== 'dependabot'));
+      return this.layout.widgets.filter((w) => !this.dismissed[w.id] && (this.connected || w.type !== 'dependabot'));
     },
 
     /**
@@ -228,7 +231,7 @@ export default {
     refreshOptions() {
       const items = [
         { id: 'refresh', label: 'Refresh', icon: 'icon-refresh' },
-        { id: 'github', label: 'Read GitHub now (can take a minute)', icon: 'icon-git' },
+        ...(this.connected ? [{ id: 'github', label: 'Read GitHub now (can take a minute)', icon: 'icon-git' }] : []),
       ];
 
       if (this.layout.editOption !== false) {
@@ -322,14 +325,11 @@ export default {
 
   methods: {
     isOpen(widget) {
-      return this.opened[widget.id] ?? (!widget.collapsed || this.openForFirstReview(widget));
-    },
+      const steps = firstStepsRecordNow();
 
-    /** "PRs assigned to me" is drawn open until the person's first review is posted (onboarding P4, R25). */
-    openForFirstReview(widget) {
-      const record = firstStepsRecordNow();
-
-      return !!record && !record.review && widget.type === 'pr-list' && widget.config?.source === 'review';
+      return this.opened[widget.id] ?? widgetStartsOpen(widget, {
+        connected: this.connected, workspaces: WIDGETS.workspaces.count(widget), reviewed: !steps || !!steps.review,
+      });
     },
 
     setOpen(widget, open) {
@@ -558,6 +558,7 @@ export default {
             :ref="`frame-${ widget.id }`"
             :widget="widget"
             :open="isOpen(widget)"
+            :connected="connected"
             @update:open="setOpen(widget, $event)"
             @hide="dismissed = { ...dismissed, [widget.id]: true }"
           />
@@ -566,10 +567,10 @@ export default {
 
       <!--
         Customize (onboarding P4, R14): what can change, how, and that the layout is the person's own. Only for someone
-        with an agent of their own (design B3): it is the agent that changes it.
+        with an agent of their own (design B3), which changes it, and once there is something on the page to arrange.
       -->
       <Card
-        v-if="drawable && widgets.length && agentOwn === true"
+        v-if="drawable && connected && widgets.length && agentOwn === true"
         data-testid="my-work-customize-card"
       >
         <Row

@@ -8,7 +8,7 @@ import { reactive } from 'vue';
 
 import { nudge, watch } from './events';
 import { devApi } from './http';
-import { roomCanMake, roomLevel, roomMine, roomPauseQuestion, ROOM_START_ANYWAY } from './room-words.mjs';
+import { roomCanMake, roomCanPause, roomLevel, roomMine, roomPauseQuestion, roomStartQuestion } from './room-words.mjs';
 import { ROOM_PREVIEWS, roomPreviewCapacity, roomPreviewSheet, roomPreviewWorkspace } from './room-previews.mjs';
 import type { AskQuestion } from './components/ask';
 
@@ -67,8 +67,13 @@ export const room = reactive({
   state:    (ROOM_PREVIEW ? (ROOM_PREVIEW === 'unread' ? 'failed' : 'read') : 'unread') as 'unread' | 'read' | 'failed' | 'none',
   /** The ids this tab took out, which a page's own list has until its next frame. */
   out:      [] as string[],
-  /** The one sheet: what was just pressed, as it was answered, and the level it was answered at. */
-  sheet:    { open: false, pressed: [] as RoomLine[], level: 'busy', reason: '' },
+  /**
+   * The one sheet: what was just pressed, as it was answered, and the level it was answered at. `none` is one started
+   * thing that has no room, as a sentence calls it, which the sheet is then about; `found` once it has.
+   */
+  sheet:    {
+    open: false, pressed: [] as RoomLine[], level: 'busy', reason: '', none: '', found: false,
+  },
 });
 
 /** `busy` or `full`; `ok` with room, and whenever nobody can tell. */
@@ -79,6 +84,11 @@ export function levelNow(): 'ok' | 'busy' | 'full' {
 /** Whether Make room is offered now: this Rancher is busy or full, and something on it may be paused. */
 export function canMakeRoom(): boolean {
   return room.state === 'read' && roomCanMake(room.capacity);
+}
+
+/** Whether something here may be paused, whatever the level: that is what helps a start the cluster finds no room for. */
+export function canPauseHere(): boolean {
+  return room.state === 'read' && roomCanPause(room.capacity);
 }
 
 // ── The reading ──
@@ -202,12 +212,33 @@ const pressed = new Map<string, RoomLine>();
 
 function openWith(lines: RoomLine[], level: string, reason: string) {
   told(true);
-  room.sheet = { open: true, pressed: lines, level, reason };
+  room.sheet = {
+    open: true, pressed: lines, level, reason, none: '', found: false,
+  };
 }
 
 /** Make room, the sidebar's sign and the bell: the sheet with nothing just asked, so with no footer. */
 export function openRoom(): void {
   openWith([], levelNow() === 'full' ? 'full' : 'busy', room.capacity?.reason || '');
+}
+
+/** Make room for one thing that was started and has none: `named` is what a sentence calls it (roomNamed). */
+export function openRoomFor(named: string): void {
+  room.sheet = {
+    open: true, pressed: [], level: 'full', reason: '', none: named, found: false,
+  };
+}
+
+/** It no longer wants for room: a sheet that is open for it says that it is `starting`, and closes when it is not. */
+export function roomFound(named: string, starting: boolean): void {
+  if (room.sheet.none !== named) {
+    return;
+  }
+  if (starting) {
+    room.sheet.found = true;
+  } else {
+    closeRoom();
+  }
 }
 
 export function closeRoom(): void {
@@ -300,7 +331,7 @@ export function takeOut(ids: string[]): Promise<void> {
  * One of room-words.mjs's actions on a waiting thing, by its id: every place that draws them does them here. `ask` is
  * the asking component's askText (components/ask.ts). Answers whether the line changed, and throws why it did not.
  */
-export async function roomAct(id: string, line: { id: string }, ask: (q: AskQuestion) => Promise<string | null>): Promise<boolean> {
+export async function roomAct(id: string, line: { id: string; kind?: string; what?: string }, ask: (q: AskQuestion) => Promise<string | null>): Promise<boolean> {
   if (id === 'make-room') {
     openRoom();
 
@@ -311,7 +342,7 @@ export async function roomAct(id: string, line: { id: string }, ask: (q: AskQues
 
     return true;
   }
-  if (id === 'start-anyway' && await ask(ROOM_START_ANYWAY as AskQuestion) === null) {
+  if (id === 'start-anyway' && await ask(roomStartQuestion(line) as AskQuestion) === null) {
     return false;
   }
   await startNow(line.id);
@@ -320,7 +351,7 @@ export async function roomAct(id: string, line: { id: string }, ask: (q: AskQues
 }
 
 /** A largest user, or any workspace by its name: what a pause is about. */
-export interface RoomPauseTarget { workspace?: string; tool?: string; what?: string; owner?: string; needsReason?: boolean }
+export interface RoomPauseTarget { workspace?: string; tool?: string; what?: string; mine?: boolean; owner?: string; needsReason?: boolean }
 
 /**
  * What a pause would lose, asked of dev-api as it is pressed: what the row was drawn from can be a minute old, and

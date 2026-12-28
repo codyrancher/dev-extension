@@ -165,7 +165,8 @@ function finder(t, { owners, person, own = null, listed = true }) {
     personOwns:               (who, owner) => who.owner === owner,
     projectMembersCallerRole,
     projectMembersState:      { current: { byOwner: new Map([['local---u-c', { members: [{ userId: 'u-b', role: 'viewer' }] }]]) } },
-    agentPlacesAdopted:       (who) => who?.agentPod === 'dev-agents/agent',
+    // Who may reach the original agent's is original-agent-gate.test.mjs's.
+    agentGate:                { original: (who) => who?.agentPod === 'dev-agents/agent' },
     agentPodNamespaceOf:      (who) => (who && who.agentPod !== 'dev-agents/agent' ? `dev-u-${ who.userId }` : ''),
     personIdOf,
     AGENT_ROOT:               path.join(d.base, 'agent'),

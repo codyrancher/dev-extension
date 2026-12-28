@@ -175,11 +175,11 @@ test('one that is started and not up yet says so to a person: no room, that it i
   const said = (over) => toolState({ running: true, ready: false, ...over });
 
   assert.equal(said({ noRoom: true, detail: 'waiting for room on the node' }), words.ROOM_NONE);
-  // An older dev-api answers "Pending".
-  assert.deepEqual([...new Set(['', 'starting', 'starting up', 'no pod yet', 'Pending', 'ContainerCreating', 'PodInitializing'].map((detail) => said({ detail })))], ['Starting…']);
-  assert.equal(said({ detail: 'ImagePullBackOff: no such image' }), 'ImagePullBackOff: no such image');
+  // `detail` has the cluster's words, and an older dev-api sends nothing beside it.
+  assert.deepEqual([...new Set(['', 'no pod yet', 'Pending', 'ImagePullBackOff: no such image'].map((detail) => said({ detail })))], ['Starting…']);
+  assert.equal(said({ detail: 'CrashLoopBackOff: back-off', problem: 'It keeps stopping as it starts.' }), 'It keeps stopping as it starts.');
   assert.deepEqual([said({ ready: true }), said({ running: false })], ['Running', 'Not running']);
-  assert.match(read('pages/Tools.vue'), /v-else-if="row\.noRoom"\n\s+tone="attention"\n\s+>\n\s+\{\{ toolComing\(row\) \}\}/, 'and the Tools page says it as a sentence, not in a badge');
+  assert.match(read('pages/Tools.vue'), /v-else-if="row\.noRoom \|\| row\.problem"\n\s+tone="attention"\n\s+:title="row\.problem \? row\.detail : undefined"\n\s+>\n\s+\{\{ toolComing\(row\) \}\}/, 'and the Tools page says it as a sentence, not in a badge');
 });
 
 test('First steps and a pasted link: the step says its place with the line\'s button, and no modal opens', async() => {

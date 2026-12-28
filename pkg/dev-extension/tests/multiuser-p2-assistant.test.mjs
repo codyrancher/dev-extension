@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 
 import { agentsListingKey } from '../dev-api/agents-listing.mjs';
 import { personScopeFor, PERSON_SCOPE_AGENT_POD } from '../dev-api/person-scope.mjs';
+import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
 import { personIdOf } from '../person-id.mjs';
 import {
   assistantDoc, upsertMessage, resolveMessages, dropMessage, trimMessages, reviewRequestMessage, reviewRequestDone, runMessage, assistantCapVerdict, assistantAnswer, ASSISTANT_CAP,
@@ -86,6 +87,7 @@ function rig({ conversations = {}, runs = {}, line: waits = {} } = {}) {
     WORKSPACES_ROOT:    workspaces,
     callerRequest,
     people,
+    agentPlacesAdopted,
     personIdOf,
     conversationDoc:    async() => ({ items: conversations }),
     autoRuns:           (name) => runs[name] || [],
@@ -113,7 +115,7 @@ function rig({ conversations = {}, runs = {}, line: waits = {} } = {}) {
   }, [
     line('const reviewStore = '), slice('partsPerson'), slice('partsAt'), slice('partsRoot'), slice('personOwns'), slice('autoAdopted'), slice('autoTakes'),
     line('const assistantFile = '), slice('assistantChange'), slice('assistantFromEvents'), line('const assistantAsksFile = '), line('const partsOwner = '),
-    slice('listingPodOf'), slice('conversationRowFor'), slice('assistantCapToday'), slice('assistantAskMade'), line('const AUTO_SKIPPED = '), slice('assistantRunMoved'), slice('readStoreDoc'), slice('writeStoreDoc'),
+    slice('listingPodOf'), slice('conversationRowFor'), slice('assistantAsksToday'), slice('assistantCapToday'), slice('assistantAskMade'), line('const AUTO_SKIPPED = '), slice('assistantRunMoved'), slice('readStoreDoc'), slice('writeStoreDoc'),
     `const feed = ${ route("['GET', /^\\/assistant$/,") };`,
   ].join('\n'), ['assistantFromEvents', 'assistantCapToday', 'assistantAskMade', 'assistantRunMoved', 'feed']);
   const loop = (person, fn) => people.run(person, fn);
@@ -199,6 +201,13 @@ test('the cap on asks is each person\'s: C\'s day of asks stops C and leaves A f
   assert.equal((await r.as(recordA, () => r.assistantCapToday())).ok, true);
   await r.as(recordA, () => r.assistantAskMade('agent-99'));
   assert.equal((await r.as(recordA, () => r.assistantCapToday())).runs, 1);
+  // Yesterday's asks are not today's.
+  const file = path.join(r.workspaces, '.artifacts', '.assistant', 'asks.json');
+
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), day: '2026-11-01' }));
+  assert.equal((await r.as(recordA, () => r.assistantCapToday())).runs, 0);
+  await r.as(recordA, () => r.assistantAskMade('agent-1'));
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).asks.map((a) => a.id), ['agent-1']);
 });
 
 test('an ask costs what its conversation did, whichever pod it ran in: ten cheap ones are not the day\'s dollars', async() => {

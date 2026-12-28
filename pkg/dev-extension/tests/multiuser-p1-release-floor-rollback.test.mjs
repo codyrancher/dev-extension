@@ -44,7 +44,7 @@ test('the runner says so: R1 failing its checks is unverified with no pin, not p
     devApi:     [{ pod: 'dev-api-1', ready: true, release: R1 }],
     aggregator: { ready: true, release: R1, error: '' },
     seed:       {
-      ok: true, seed: '..2026_12_09_20_00_00.1', label: R1, error: '',
+      ok: true, seed: '..2026_12_09_20_00_00.1', sum: { loaded: 'a1', held: 'a1' }, label: R1, error: '',
     },
   };
   const next = releaseVerifyNext({

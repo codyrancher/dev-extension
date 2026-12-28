@@ -229,13 +229,13 @@ export function liveSlotFollow({
 }
 
 /**
- * What `/live` says while the keeper has nobody to act for (multi-user P2.4): before Finish with no legacy record, the
- * update's line, and on a fresh install, with nothing to adopt, the setup's, which has no "update" (design review R3-B1).
+ * What `/live` says while the keeper has nobody to act for (multi-user P2.4): before the setup, and once whoever it
+ * would act for has no access to Workbench any more.
  */
-export const LIVE_SLOT_WAIT_UPDATE = 'Live dev starts once Workbench\'s update is finished.';
+export const LIVE_SLOT_WAIT_PERSON = 'Live dev starts again once the person it runs for has access to Workbench.';
 export const LIVE_SLOT_WAIT_SETUP = 'Live dev starts once Workbench is set up.';
 
 /** The line for `/live`'s `waiting`: '' when someone is there to act for. */
 export function liveSlotWaiting(person, { setup = false } = {}) {
-  return person ? '' : setup ? LIVE_SLOT_WAIT_SETUP : LIVE_SLOT_WAIT_UPDATE;
+  return person ? '' : setup ? LIVE_SLOT_WAIT_SETUP : LIVE_SLOT_WAIT_PERSON;
 }

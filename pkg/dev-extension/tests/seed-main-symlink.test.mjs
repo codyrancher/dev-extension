@@ -13,18 +13,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { mountSeed, seedFiles } from './seed-mount-rig.mjs';
+
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-
-/** The seed's files by name, flat as /seed is: everything under seed/, and what gen-seed.mjs copies in beside it. */
-function seedFiles() {
-  const shared = /^const SHARED = (\[.*\]);$/m.exec(fs.readFileSync(path.join(PKG, '../../scripts/gen-seed.mjs'), 'utf8'))[1];
-  const own = fs.readdirSync(path.join(PKG, 'seed'), { recursive: true, withFileTypes: true }).filter((e) => e.isFile());
-
-  return Object.fromEntries([
-    ...own.map((e) => path.join(e.parentPath || e.path, e.name)),
-    ...JSON.parse(shared.replaceAll('\'', '"')).map((f) => path.join(PKG, f)),
-  ].map((f) => [path.basename(f), fs.readFileSync(f, 'utf8')]));
-}
 
 /** A command that prints `out`, with the shell's own printf: the PATH has nothing else on it. */
 const fake = (out = '') => `#!/bin/sh\nprintf '%s' '${ out }'\n`;
@@ -72,15 +63,9 @@ const RUNS = {
 function volume(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'seed-main-'));
   const seed = path.join(root, 'seed');
-  const stamp = '..2026_01_01_00_00_00.000000001';
 
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  fs.mkdirSync(path.join(seed, stamp), { recursive: true });
-  fs.symlinkSync(stamp, path.join(seed, '..data'));
-  for (const [name, contents] of Object.entries(seedFiles())) {
-    fs.writeFileSync(path.join(seed, stamp, name), contents, { mode: 0o755 });
-    fs.symlinkSync(path.join('..data', name), path.join(seed, name));
-  }
+  mountSeed(seed, seedFiles());
 
   return (name, importer = false) => {
     const { args, fakes = {}, before } = RUNS[name];

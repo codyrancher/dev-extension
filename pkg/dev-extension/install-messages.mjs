@@ -112,6 +112,10 @@ function installImageOf({ image = '', container = '' }) {
  * `version`, `service`, `pod`, `container`, `object`.
  */
 export const INSTALL_FAILURES = {
+  kept: () => ({
+    what: 'The notes and conversations from before are not back yet.',
+    fix:  'Nothing is lost. Press Retry setup. If it repeats, copy the details and report it.',
+  }),
   privileged: () => ({
     what: 'This cluster refused Workbench\'s agent pod. Nothing else has been created.',
     fix:  'Workbench\'s agent needs a privileged pod. A security policy on this cluster blocks it in the dev-agents namespace. Allow privileged pods there, then press Retry setup.',
@@ -171,6 +175,32 @@ export function installMessage(id, vars = {}, reason = '') {
   }
 
   return { id, ...make(vars), quote: installQuote(reason) };
+}
+
+/** The setup's row for the notes and conversations an earlier Workbench kept, by what is happening to them. */
+export const INSTALL_KEPT = {
+  label: 'Notes and conversations from before', running: 'Bringing them back', asks: 'Waiting for your answer', ready: 'Ready',
+};
+
+/** What an administrator is asked when nothing says whose those are, in place of the setup's heading and its line. */
+export const INSTALL_WHOSE = {
+  title: 'Whose notes and conversations are these?',
+  text:  'An earlier Workbench left them here, and nothing says whose they are. Say they\'re yours only if you used Workbench here before.',
+};
+
+/**
+ * What the setup's last card says became of them (install-state.ts `kept`): `back` the caller's, `theirs` kept for
+ * whoever set Workbench up before, `left` for the next administrator, `said` another administrator's by their own word.
+ */
+export function installKeptLine({ how = '', name = '' } = {}) {
+  const lines = {
+    back:   'Your notes and conversations from before are back.',
+    theirs: name ? `${ name }'s notes and conversations are kept, and are there when ${ name.split(' ')[0] } opens Workbench.` : 'Somebody else\'s notes and conversations are kept, and are there when they open Workbench.',
+    left:   'The notes and conversations from before are kept. The next administrator to open Workbench is asked if they are theirs.',
+    said:   `${ name || 'Another administrator' } said these are theirs. You start with your own.`,
+  };
+
+  return lines[how] || '';
 }
 
 /** An image pull's failure from its reason: rate, missing or unreachable; null when the reason is none of them. */

@@ -46,7 +46,8 @@ test('each start asks, and the loops run', () => {
   assert.match(body('async function conversationCreate('), /capacity\.agent\(id/);
   assert.match(body('async function conversationStart('), /capacity\.agent\(id/);
   assert.match(body('async function conversationUnwait('), /capacity\.leave\(/);
-  assert.equal((body('const WS_STEPS = {', '\n};\n').match(/wsStartPane\(/g) || []).length, (body('const WS_STEPS = {', '\n};\n').match(/capacity\.alone\(c\.id, \(\) => wsStartPane\(/g) || []).length, 'a setup starts a conversation in its turn');
+  assert.match(body('async function wsSetupPane('), /capacity\.alone\(c\.id, \(\) => wsStartPane\(/, 'a setup starts a conversation in its turn');
+  assert.doesNotMatch(body('const WS_STEPS = {', '\n};\n'), /wsStartPane\(/, 'and in no other way');
   assert.match(body('async function conversationsAnswer('), /capacity\.conversationLines\(/);
   assert.equal((server.match(/capacity\.runSaid/g) || []).length, 4, 'the runs\' three reads and the Assistant\'s');
   assert.match(body('async function startAutoRun('), /capacity\.admit\(\{\s+kind: 'run'/);

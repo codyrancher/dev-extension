@@ -5,12 +5,14 @@
 import { pageKeysScroller, pageKeysTop } from './page-keys.mjs';
 import { adoptNativeTitles } from '../native-titles';
 import { calmAppTooltips } from '../tips';
-import { isNarrow } from '../../design/narrow';
+import { NarrowMixin } from '../../design/narrow';
 import { openLayer } from '../../components/layers';
 import { modalStack } from '../../components/modal-stack';
 
 export default {
   name: 'AppShell',
+
+  mixins: [NarrowMixin],
 
   props: {
     /** Hide header and sidebar chrome (full-window mode). */
@@ -41,12 +43,18 @@ export default {
 
   watch: {
     drawerOpen(open) {
+      // Before the closed nav is inert, which would drop the focus of a row in it onto the page's body.
+      if (!open && this.$refs.nav?.contains(document.activeElement)) {
+        this.focusToggle();
+      }
       this.lift(open);
     },
 
     /** A dialog opened from a phone's nav takes its place (DevModal), or closing the dialog would land in the nav. */
     navOpen(open) {
       if (!open && this.closeLayer) {
+        // Before the dialog notes where the focus was, for when it closes: a list over the nav goes with the nav.
+        this.focusToggle();
         this.$emit('close-drawer');
       }
     },
@@ -87,6 +95,11 @@ export default {
   },
 
   methods: {
+    /** The focus on what opens a phone's nav, the nearest thing to it that stays in sight. */
+    focusToggle() {
+      this.$refs.toggle?.querySelector('button')?.focus({ preventScroll: true });
+    },
+
     /**
      * A phone's nav shows whatever else is open (the person, 2026-12-17): open, the shell (its top bar and the nav) is
      * drawn over every dialog up, which goes inert under it (DevModal's `covered`), and the nav goes on the layer pile,
@@ -95,7 +108,7 @@ export default {
      */
     lift(open) {
       clearTimeout(this.liftTimer);
-      if (open && isNarrow()) {
+      if (open && this.narrow) {
         if (!this.closeLayer) {
           this.closeLayer = openLayer({
             contains: (node) => !!(this.$refs.nav?.contains(node) || this.$refs.header?.contains(node)),
@@ -216,6 +229,7 @@ export default {
       >
         <div
           v-if="$slots['mobile-toggle']"
+          ref="toggle"
           class="ui-shell__mobile-toggle"
         >
           <slot name="mobile-toggle" />
@@ -223,11 +237,13 @@ export default {
         <slot name="header" />
       </header>
 
+      <!-- A phone's closed nav is only slid out of sight: inert, or Tab and the focus would still go to its rows. -->
       <aside
         v-if="!bare && $slots.nav"
         ref="nav"
         class="default-side-nav ui-shell__nav"
         :class="{ 'ui-shell__nav--open': drawerOpen }"
+        :inert="(narrow && !drawerOpen) || null"
       >
         <slot name="nav" />
       </aside>

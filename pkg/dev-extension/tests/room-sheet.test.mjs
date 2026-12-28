@@ -181,6 +181,233 @@ test('room again while it is open: it says so and asks nothing', async() => {
   mock.timers.reset();
 });
 
+test('for one thing with no room it is about that, on a Rancher that is hardly used too, until there is room for it', async() => {
+  const it = sheet();
+  const base = roomPreviewCapacity('busy', AT);
+  const [used, idle] = [base.users[0], base.users[6]];
+  const quiet = { ...base, level: 'ok', reason: '', line: [], users: [{ ...used, share: 3 }, { ...idle, share: 0 }] };
+
+  it.module.push(clone(quiet));
+  assert.deepEqual([it.module.canMakeRoom(), it.module.canPauseHere()], [false, true]);
+  it.module.openRoomFor('“Fix #101”');
+  await flush();
+  assert.equal(it.title(), 'There is no room for “Fix #101”');
+  assert.match(it.text(), /Pause something to make room\. “Fix #101” starts by itself as soon as there is enough\./);
+  assert.ok(it.row('lte-pr-41').querySelector('button'), 'one that uses nothing is what to pause');
+  assert.doesNotMatch(it.text(), /\d%/, 'and no share says that it would not help');
+  assert.equal(it.at('[data-stub="UiProgressBar"]'), null, 'nor a bar that is nearly empty');
+
+  it.module.roomFound('“Fix #102”', true);
+  await flush();
+  assert.equal(it.title(), 'There is no room for “Fix #101”', 'something else found room');
+  it.module.roomFound('“Fix #101”', true);
+  await flush();
+  assert.deepEqual([it.title(), /It is starting\./.test(it.text())], ['There is room for “Fix #101” now', true]);
+  assert.equal(it.at('[data-testid="dev-room-users"]'), null, 'and nothing to pause for it any more');
+
+  // The next one, opened from the sign, is about this Rancher again.
+  it.module.closeRoom();
+  it.module.push(clone(base));
+  it.module.openRoom();
+  await flush();
+  assert.equal(it.title(), 'This Rancher is busy');
+  it.page.unmount();
+});
+
+test('once something is paused for one thing, nobody is told to stop what is at work, until a minute has not made room', async() => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const it = sheet((path) => (path.endsWith('/pause') ? { ask: false, doing: [] } : {}));
+  const base = roomPreviewCapacity('busy', AT);
+  const quiet = { ...base, level: 'ok', reason: '', line: [], users: [{ ...base.users[0], share: 3 }, { ...base.users[6], share: 0 }] };
+  const says = () => [/Making room\. “Fix #101” starts/, /Pause something/, /Nothing here is idle/].map((words) => words.test(it.text()));
+  const lists = () => [...it.page.host.querySelectorAll('[data-stub="UiList"]')].map((el) => el.getAttribute('label'));
+
+  it.module.push(clone(quiet));
+  it.module.openRoomFor('“Fix #101”');
+  await flush();
+  assert.deepEqual([says(), lists().includes('Idle')], [[false, true, false], true]);
+  click(it.row('lte-pr-41').querySelector('button'));
+  await flush(8);
+  assert.match(it.row('lte-pr-41').textContent, /Paused/);
+  assert.deepEqual([says(), lists().includes('Idle'), lists().includes('In use')], [[true, false, false], false, true]);
+
+  mock.timers.tick(59_000);
+  await flush();
+  assert.deepEqual(says(), [true, false, false]);
+  mock.timers.tick(2_000);
+  await flush();
+  assert.deepEqual([says(), lists().includes('Idle')], [[false, true, true], false], 'a minute after, still without room');
+
+  // Closed and opened again it is still making room for that one, and for nothing else.
+  click(it.row('lte-render-test').querySelector('button'));
+  await flush(8);
+  for (const [named, making] of [['“Fix #101”', true], ['“Fix #102”', false]]) {
+    it.module.closeRoom();
+    await flush();
+    it.module.openRoomFor(named);
+    await flush();
+    assert.deepEqual([/Making room\./.test(it.text()), /Pause something/.test(it.text())], [making, !making], named);
+  }
+  it.page.unmount();
+  mock.timers.reset();
+});
+
+test('a pause that has just been pressed is making room, and one that was refused is not', async() => {
+  let refuse = null;
+  const it = sheet((path) => (path.endsWith('/pause') ? { ask: false, doing: [] } : new Promise((_, no) => {
+    refuse = () => no(new Error('Its agent still runs. Try again.'));
+  })));
+  const base = roomPreviewCapacity('busy', AT);
+
+  it.module.push({ ...clone(base), level: 'ok', reason: '' });
+  it.module.openRoomFor('“Fix #101”');
+  await flush();
+  click(it.row('lte-pr-41').querySelector('button'));
+  await flush(8);
+  assert.match(it.text(), /Making room\./);
+  refuse();
+  await flush(8);
+  assert.match(it.text(), /It was not paused\. Its agent still runs\. Try again\./);
+  assert.match(it.text(), /Pause something to make room\./);
+  it.page.unmount();
+});
+
+test('the one thing was paused elsewhere, or can\'t start for another reason: the sheet that is open for it closes', async() => {
+  const it = sheet();
+
+  it.module.push({ ...roomPreviewCapacity('busy', AT), level: 'ok', reason: '' });
+  it.module.openRoomFor('“Fix #101”');
+  await flush();
+  it.module.roomFound('“Fix #102”', false);
+  await flush();
+  assert.notEqual(it.title(), '', 'something else');
+  it.module.roomFound('“Fix #101”', false);
+  await flush();
+  assert.equal(it.title(), '');
+  it.page.unmount();
+});
+
+test('one that uses next to nothing keeps its place, with its button off, until it is well in the reading again', async() => {
+  let refuse = false;
+  const it = sheet((path) => {
+    if (refuse && !path.endsWith('/pause')) {
+      throw new Error('Its agent still runs. Try again.');
+    }
+
+    return path.endsWith('/pause') ? { ask: false, doing: [] } : {};
+  }, { narrow: true });
+  const base = roomPreviewCapacity('busy', AT);
+  const [used, idle] = [base.users.find((user) => user.ask), base.users.find((user) => !user.ask)];
+  const [a, b] = [{ ...idle, workspace: 'lte-a', share: 4 }, { ...used, workspace: 'lte-b', share: 40 }];
+  const push = async(users, over = {}) => {
+    it.module.push({ ...clone(base), level: 'full', reason: 'processor', ...over, users: clone(users) });
+    await flush();
+  };
+  const said = (name) => {
+    const button = it.row(name).querySelector('button');
+
+    return [/Uses next to nothing now\./.test(it.row(name).textContent), !button ? 'none' : button.disabled ? 'off' : 'on', /Nothing idle is using much/.test(it.text())];
+  };
+
+  await push([a, b]);
+  it.module.openRoom();
+  await flush();
+  assert.deepEqual(said('lte-a'), [false, 'on', false]);
+  await push([b]);
+  assert.deepEqual(said('lte-a'), [true, 'off', true]);
+  await push([b, { ...a, share: 1 }]);
+  assert.deepEqual(said('lte-a'), [true, 'off', true], 'back at 1%, which comes and goes');
+  await push([b, { ...a, share: 2 }]);
+  assert.deepEqual(said('lte-a'), [false, 'on', false]);
+  await push([b]);
+  await push([b, { ...a, share: 1, ask: true, doing: [{ kind: 'working' }] }]);
+  assert.deepEqual(said('lte-a').slice(0, 2), [false, 'on'], 'at work, however little it uses');
+  // What was at work and has left the reading no longer says that it is.
+  await push([a]);
+  assert.deepEqual(said('lte-b'), [true, 'off', false]);
+
+  // Short of pods, one that uses nothing helps as much as any.
+  await push([b], { reason: 'pods' });
+  assert.deepEqual(said('lte-a').slice(0, 2), [false, 'on']);
+
+  // With room again nothing has to be told apart by how little it uses.
+  await push([b]);
+  assert.deepEqual(said('lte-a').slice(0, 2), [true, 'off']);
+  await push([b, { ...a, share: 0 }], { level: 'ok', reason: '' });
+  assert.deepEqual(said('lte-a').slice(0, 2), [false, 'on']);
+
+  // Its own pause was refused: it says why, and can be asked again.
+  await push([a, b]);
+  refuse = true;
+  click(it.row('lte-a').querySelector('button'));
+  await flush(8);
+  await push([b]);
+  assert.match(it.row('lte-a').textContent, /It was not paused\. Its agent still runs\. Try again\./);
+  assert.equal(said('lte-a')[1], 'on');
+  refuse = false;
+  click(it.row('lte-a').querySelector('button'));
+  await flush(8);
+  assert.match(it.row('lte-a').textContent, /Paused/);
+  assert.equal(said('lte-a')[1], 'none');
+
+  // For one thing with no room, what uses nothing is the first to pause.
+  it.module.closeRoom();
+  await push([a, b]);
+  it.module.openRoomFor('“Fix #101”');
+  await flush();
+  await push([b]);
+  assert.deepEqual(said('lte-a').slice(0, 2), [false, 'on']);
+  it.page.unmount();
+});
+
+test('beside its words, one that uses next to nothing has no button: no row moves for that', async() => {
+  const it = sheet();
+  const base = roomPreviewCapacity('busy', AT);
+
+  it.module.push(clone(base));
+  it.module.openRoom();
+  await flush();
+  assert.ok(it.row('lte-pr-41').querySelector('button'));
+  it.module.push({ ...clone(base), users: clone(base).users.filter((user) => user.workspace !== 'lte-pr-41') });
+  await flush();
+  assert.match(it.row('lte-pr-41').textContent, /Uses next to nothing now\./);
+  assert.equal(it.row('lte-pr-41').querySelector('button'), null);
+  it.page.unmount();
+});
+
+test('it is no reason to stay quiet about a busy Rancher later', async() => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const it = sheet();
+
+  it.module.push({ ...roomPreviewCapacity('busy', AT), level: 'ok', reason: '' });
+  it.module.openRoomFor('“Fix #101”');
+  it.module.closeRoom();
+  it.module.push(clone(many));
+  it.module.startAnswered({ line: many.line[0] });
+  mock.timers.tick(1000);
+  await flush();
+  assert.equal(it.title(), 'This Rancher is busy');
+  it.page.unmount();
+  mock.timers.reset();
+});
+
+test('with room again, what uses nothing does not come into the list that is open', async() => {
+  const it = sheet();
+  const busy = roomPreviewCapacity('busy', AT);
+  const rows = () => [...it.page.host.querySelectorAll('[data-testid^="dev-room-user-w"]')].map((el) => el.dataset.testid);
+
+  it.module.push(clone(busy));
+  it.module.openRoom();
+  await flush();
+  const before = rows();
+
+  it.module.push({ ...clone(busy), level: 'ok', reason: '', users: [...clone(busy).users, { ...busy.users[6], workspace: 'lte-asleep', share: 0 }] });
+  await flush();
+  assert.equal(it.title(), 'This Rancher has room again');
+  assert.deepEqual(rows(), before);
+  it.page.unmount();
+});
+
 test('a row that turns from in use to idle keeps its place, and neither caption is drawn until the sheet is opened again', async() => {
   const it = sheet();
   const busy = roomPreviewCapacity('busy', AT);
@@ -223,7 +450,7 @@ test('what was paused here is neither idle nor in use: with nothing else idle th
   const a = { ...clone(idle), workspace: 'lte-a' };
   const [b, c] = ['lte-b', 'lte-c'].map((workspace) => ({ ...clone(used), workspace }));
   const note = () => /Nothing idle is using much/.test(it.text());
-  const captioned = () => [...it.page.host.querySelectorAll('[data-stub="UiList"]')].some((el) => el.getAttribute('label') === 'In use');
+  const captioned = (label = 'In use') => [...it.page.host.querySelectorAll('[data-stub="UiList"]')].some((el) => el.getAttribute('label') === label);
 
   it.module.push({ ...base, users: [a, b, c] });
   it.module.openRoom();
@@ -232,7 +459,7 @@ test('what was paused here is neither idle nor in use: with nothing else idle th
   click(it.row('lte-a').querySelector('button'));
   await flush(8);
   assert.match(it.row('lte-a').textContent, /Paused/);
-  assert.equal(note(), true);
+  assert.deepEqual([note(), captioned('Idle')], [true, true]);
 
   // Its last reading before it is down has nothing running in it: it did not go idle, it was paused.
   click(it.row('lte-b').querySelector('button'));
@@ -277,6 +504,19 @@ test('on a phone the line\'s rows are one press each, and every pause has a line
   assert.equal(it.page.host.querySelectorAll('[data-testid="dev-room-line-row"][aria-haspopup="dialog"] [name="icon-chevron-right"]').length, 13, 'each with the mark that it opens something');
   assert.equal(it.page.host.querySelectorAll('[data-action]').length, 0, 'no button per row');
   it.page.unmount();
+});
+
+test('Start now anyway asks about what it was pressed on', async() => {
+  const module = roomModule();
+  const asked = [];
+  const [line] = roomPreviewCapacity('full-admin', AT).line;
+
+  await module.roomAct('start-anyway', line, async(question) => {
+    asked.push(question.title);
+
+    return null;
+  });
+  assert.deepEqual([asked, module.asked], [['Start “Fix #103” on a full Rancher?'], []]);
 });
 
 test('a press on the line that is refused says what it was about, its title in quotes', async() => {

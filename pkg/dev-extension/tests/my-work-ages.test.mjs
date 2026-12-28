@@ -38,7 +38,7 @@ test('My Work\'s "updated" grows while nothing new is read', async() => {
 
 test('"GitHub as of" shows once the read is ten minutes old, not beside an "updated" that says the same', async() => {
   const frame = await options('components/home/HomeFrame.vue');
-  const age = (now, type = 'next-up') => frame.computed.githubAge.call({ widget: { type }, now });
+  const age = (now, type = 'next-up') => frame.computed.githubAge.call({ widget: { type }, now, connected: true });
 
   assert.equal(frame.setup().now, clock, 'on the shared clock');
   assert.equal(age(minutes(9)), '');

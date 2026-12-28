@@ -27,6 +27,7 @@ import {
   footerStatus, nextStuckAt, stuckSetups, tokenWaits, unseenProblems
 } from '../footer-status.mjs';
 import { whenAdminKnown } from '../install-gate';
+import { settingUpNow } from '../install-state';
 import { workspaceStatuses } from '../workspace-status';
 import { ensureCertControllers } from '../certs';
 import DevDestinations from './DevDestinations.vue';
@@ -196,6 +197,7 @@ export default {
         ranchers:      this.rancherRows,
         health:        this.health,
         admin:         this.admin,
+        settingUp:     settingUpNow(),
         stuck:         stuckSetups(this.waits, this.now),
         // The list always holds this Rancher's own cluster: without it, the list was never read.
         clustersKnown: this.clusters.some((cluster) => cluster.id === 'local'),
@@ -700,6 +702,7 @@ export default {
             <UiSpinner
               v-if="status.glyph === 'spinner'"
               size="sm"
+              :tone="status.tone"
             />
             <UiDot
               v-else
@@ -779,6 +782,7 @@ export default {
                     <UiSpinner
                       v-if="row.glyph === 'spinner'"
                       size="sm"
+                      :tone="row.tone"
                     />
                     <UiDot
                       v-else
@@ -919,6 +923,7 @@ export default {
                   <UiSpinner
                     v-if="row.glyph === 'spinner'"
                     size="sm"
+                    :tone="row.tone"
                   />
                   <UiDot
                     v-else

@@ -16,6 +16,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { fileURLToPath } from 'node:url';
 
 import { personScopeFor, PERSON_SCOPE_AGENT_POD } from '../dev-api/person-scope.mjs';
+import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
 import { personIdOf } from '../person-id.mjs';
 import { routeGuardFind, routeGuardParse, routeGuardRule } from '../dev-api/route-guard.mjs';
 import { objectOwnerFor } from '../dev-api/object-owner.mjs';
@@ -99,10 +100,10 @@ function rig({ records = [recordA, recordC], defs = [cm('dev-u-u-a', def('review
   const fns = built({
     ...pods.stubs,
     // Each person's own pod, running: the run is made there.
-    agentPodOf:          async(person) => {
-      said.own.push(person.owner);
+    agentPodIn:          async(namespace) => {
+      said.own.push(namespace);
 
-      return { metadata: { namespace: `dev-u-${ person.userId }`, name: 'agent-0' } };
+      return { metadata: { namespace, name: 'agent-0' } };
     },
     personPodApply:      async() => {
       throw new Error('the rig\'s pods are running already');
@@ -163,7 +164,7 @@ function rig({ records = [recordA, recordC], defs = [cm('dev-u-u-a', def('review
     readStoreDoc:        (file) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null),
     writeStoreDoc:       (file, doc) => fs.writeFileSync(file, JSON.stringify(doc)),
   }, [
-    pods.code, line('const AGENT_PREFIX = '), line('const AUTO_POD_WAIT_MS = '), slice('autoDirInPod'), slice('autoPodFor'),
+    pods.code, line('const AGENT_PREFIX = '), line('const AUTO_POD_WAIT_MS = '), slice('autoDirInPod'), slice('agentPodOf'), slice('autoPodFor'),
     slice('partsPerson'), line('const partsOwner = '), slice('partsAt'), slice('personOwns'),
     line('const AUTO_SHARED = '), line('const autoPeople = '), slice('autoOf'), statement('const auto = new Proxy('), slice('autoAdopted'), slice('autoTakes'),
     line('const AUTO_SKIPPED = '), line('const autoPath = '), slice('freshAutoState'), slice('autoReadJson'), slice('autoWriteJson'), slice('autoDiskMark'),
@@ -243,14 +244,14 @@ test('multi-user P3.4: a run of someone else\'s is made in their own pod, never 
   assert.equal(kept.id, run.id);
   // Phase 2 skipped it (multiuser-p2-agent-own has the skip, now for someone with no record): phase 3 runs it.
   assert.notEqual(kept.state, 'skipped');
-  assert.deepEqual(r.said.own, [C], 'in C\'s own pod');
+  assert.deepEqual(r.said.own, ['dev-u-u-c'], 'in C\'s own pod');
   assert.equal(r.said.pods, 0, 'nothing reaches the adopted pod');
   assert.deepEqual(r.said.credentials, ['u-c'], 'with C\'s credential');
   // A's runs, from the same route as A.
   await r.as(recordA, () => r.requestAutoRun('review-mine'));
   await r.settle();
   assert.equal(r.said.pods, 1);
-  assert.deepEqual(r.said.own, [C]);
+  assert.deepEqual(r.said.own, ['dev-u-u-c']);
 });
 
 test('an owner-named route: only that owner passes the guard, even past an administrator; it runs as them; no record is 409', async() => {
@@ -308,7 +309,7 @@ test('server.mjs: the skills repository mirrors the adopted person\'s definition
     },
     automationWrites:       {},
     people,
-    autoAdopted:            (person) => !person || !!person.legacy || person.adoptedBy === 'person-adopt',
+    autoAdopted:            (person) => !person || agentPlacesAdopted(person),
     hubPublish:             () => {},
     aiSkillsRepo:           () => 'o/skills',
     console,
@@ -341,7 +342,7 @@ test('server.mjs: the loops run for each person, workspace events go to whoever\
 });
 
 test('which person takes a workspace\'s events: its owner; one nobody owns, the adopted person; R2 has no legacy person', () => {
-  const { autoTakes, autoAdopted } = built({ partsPerson: () => null, personIdOf }, [slice('personOwns'), slice('autoAdopted'), slice('autoTakes')].join('\n'), ['autoTakes', 'autoAdopted']);
+  const { autoTakes, autoAdopted } = built({ partsPerson: () => null, personIdOf, agentPlacesAdopted }, [slice('personOwns'), slice('autoAdopted'), slice('autoTakes')].join('\n'), ['autoTakes', 'autoAdopted']);
   // A record marked as R1's legacy one is just another person's in R2 (P2.15): it takes only its own.
   const legacy = { owner: A, legacy: true };
 

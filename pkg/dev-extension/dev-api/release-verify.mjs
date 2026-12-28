@@ -5,10 +5,11 @@
 // The rules, all here so the tests run them without a cluster:
 //   - **The checks**, from the moment an admin tab records the release `installed` (release-install.mjs): the three
 //     source ConfigMaps' `dev.rancher.io/version` labels, every Ready dev-api pod's `GET /`, the aggregator's
-//     `/status.release`, and agents-api running the seed now mounted. All passing is `verified`. They fail only once a
-//     page of the release has finished its installers (`ranAt`), or RELEASE_VERIFY_RAN_MS after it loaded, and
-//     RELEASE_VERIFY_MS has gone by since: no tab reloads by itself (decision 6), so a release no page has loaded is
-//     waiting, not broken. A held restart of agents-api adds RELEASE_VERIFY_HELD_MS.
+//     `/status.release`, and agents-api running the seed its ConfigMap holds (a page writes that before the services'
+//     sources, main.ts). All passing is `verified`. They fail only once a page of the release has finished its
+//     installers (`ranAt`), or RELEASE_VERIFY_RAN_MS after it loaded, and RELEASE_VERIFY_MS has gone by since: no tab
+//     reloads by itself (decision 6), so a release no page has loaded is waiting, not broken. A held restart of
+//     agents-api adds RELEASE_VERIFY_HELD_MS.
 //   - **The rollback**, when they fail: the pin is written to the last good release (the newest the runner verified,
 //     else the release whose tab installed this one, which carries the hand-off and so honours the pin), with the
 //     reason; an admin tab upgrades the UIPlugin back to it as the person (dev-api gains no catalog rights); the
@@ -24,7 +25,7 @@
 // `RELEASE_VERIFY_`, and nothing is imported but local modules.
 import { RELEASE_COPY_SERVICES, RELEASE_COPY_VERSION, releaseCopyCompare } from './release-copies.mjs';
 import { releasePhase1Floor, releasePhase1Keep } from '../release-floor.mjs';
-import { releaseTrackHeldWords } from '../release-track.mjs';
+import { releaseTrackHeldWords, releaseTrackSeedTaken } from '../release-track.mjs';
 
 /** How long after a page of a release ran its installers its checks may take before the release is called failed. */
 export const RELEASE_VERIFY_MS = 10 * 60_000;
@@ -75,13 +76,28 @@ export function releaseVerifyTarget(release) {
     : { version: String(release?.version || ''), purpose: 'release' };
 }
 
+/** What the seed's check found, as its line in the release's record says it. */
+function releaseVerifySeedSaid(seed) {
+  if (!seed.ok) {
+    return `agents-api is not answering${ seed.error ? `: ${ seed.error }` : '' }`;
+  }
+  if (/^stale /.test(String(seed.seed || ''))) {
+    return `agents-api runs a seed the mount has moved on from (${ seed.seed })`;
+  }
+  if (!releaseTrackSeedTaken(seed)) {
+    return !seed.sum?.held ? 'the seed\'s ConfigMap could not be read' : `agents-api ${ seed.sum.loaded ? 'runs an earlier seed' : 'does not say which seed it runs' }: the node has not brought the new one into its pod yet`;
+  }
+
+  return `agents-api runs the seed mounted now, which ${ seed.label || 'an unlabelled release' } wrote`;
+}
+
 /**
  * The four checks of `version` from what was observed (`facts`): `{ checks: [{ name, ok, said }], ok, superseded }`.
  * `superseded` is a Ready dev-api of a later release: a later release went in on top, and this one is not judged.
  *   labels      the dev-api, external-services-api and ui-aggregator-api ConfigMaps' version labels are `version`;
  *   dev-api     every Ready dev-api pod's GET / names `version` (and there is one);
  *   aggregator  ui-aggregator-api's /status says ready and names `version`;
- *   seed        agents-api answers and runs the seed now mounted (its X-State-Seed is not `stale`), and the seed's
+ *   seed        agents-api answers and runs the seed its ConfigMap holds now (releaseTrackSeedTaken), and that
  *               ConfigMap names no release later than `version`. The page rewrites the seed only when its content
  *               changes, so its label is `version` only for a release that changed it; the release's own seed
  *               fingerprint is the page's to compute (agent.ts) and is not known to dev-api.
@@ -110,8 +126,8 @@ export function releaseVerifyChecks(version, facts) {
     },
     {
       name: 'seed',
-      ok:   !!seed.ok && !/^stale /.test(String(seed.seed || '')) && !RELEASE_VERIFY_LATER(seed.label, version),
-      said: !seed.ok ? `agents-api is not answering${ seed.error ? `: ${ seed.error }` : '' }` : /^stale /.test(String(seed.seed || '')) ? `agents-api runs a seed the mount has moved on from (${ seed.seed })` : `agents-api runs the seed mounted now, which ${ seed.label || 'an unlabelled release' } wrote`,
+      ok:   releaseTrackSeedTaken(seed) && !RELEASE_VERIFY_LATER(seed.label, version),
+      said: releaseVerifySeedSaid(seed),
     },
   ];
 

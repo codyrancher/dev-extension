@@ -108,12 +108,17 @@ export function workspacesToKeep(registrar, instances, now) {
  * tree can be missing from a registrar written seconds ago. A rename, a chown or a chmod all move
  * ctime, and nothing can set it back.
  *
- * @param {{name: string, isDirectory: boolean, isSymbolicLink: boolean, mtimeMs: number, ctimeMs: number}[]} entries
+ * Only a tree made since this Workbench was set up. An older one is what a person chose to keep when an earlier
+ * Workbench was removed, and it may hold the only copy of their work. When it was made is asked rather than when it was
+ * last changed, which a chown moves; one that cannot say stays, and a disk that does not know may answer the change's time.
+ *
+ * @param {{name: string, isDirectory: boolean, isSymbolicLink: boolean, mtimeMs: number, ctimeMs: number, birthtimeMs: number}[]} entries
  * @param {Set<string>|null} keep From workspacesToKeep.
  * @param {number} now The clock.
+ * @param {number} since When this Workbench was set up; NaN when that is not known, and then none goes.
  * @returns {string[]} The names.
  */
-export function treeCandidates(entries, keep, now) {
+export function treeCandidates(entries, keep, now, since) {
   if (!keep || !keep.size) {
     return [];
   }
@@ -125,6 +130,8 @@ export function treeCandidates(entries, keep, now) {
     !keep.has(e.name) &&
     Number.isFinite(e.mtimeMs) &&
     Number.isFinite(e.ctimeMs) &&
+    e.birthtimeMs > since &&
+    e.birthtimeMs !== e.ctimeMs &&
     now - Math.max(e.mtimeMs, e.ctimeMs) > TREE_AGE_FLOOR_MS
   )).map((e) => e.name);
 }
@@ -383,13 +390,14 @@ async function listDirectory(fs, path, dir) {
   return Promise.all(names.map(async(entry) => {
     let mtimeMs = NaN;
     let ctimeMs = NaN;
+    let birthtimeMs = NaN;
 
     try {
-      ({ mtimeMs, ctimeMs } = await fs.promises.lstat(path.join(dir, entry.name)));
+      ({ mtimeMs, ctimeMs, birthtimeMs } = await fs.promises.lstat(path.join(dir, entry.name)));
     } catch { /* gone, or unreadable: an unknown age, which nothing acts on */ }
 
     return {
-      name: entry.name, isDirectory: entry.isDirectory(), isSymbolicLink: entry.isSymbolicLink(), mtimeMs, ctimeMs
+      name: entry.name, isDirectory: entry.isDirectory(), isSymbolicLink: entry.isSymbolicLink(), mtimeMs, ctimeMs, birthtimeMs
     };
   }));
 }
@@ -564,6 +572,7 @@ export async function removeInside({ path, run }, parent, name) {
  * @param {(name: string) => Promise<object>} deps.readInstance Its Installation; throws with `.status`.
  * @param {(cmd: string, args: string[]) => Promise<number>} deps.run Runs a command, resolves its exit code.
  * @param {() => number} deps.now The clock.
+ * @param {() => Promise<number>} deps.setUpAt When this Workbench was set up; NaN, or a throw, while no tree may go.
  * @param {() => Promise<string[]|null>} [deps.listConversations] Every workspace conversation the agent pod holds, or null.
  * @param {(id: string) => Promise<boolean>} [deps.endConversation] End one, and say whether it worked.
  * @param {() => Promise<{stuck: number, idle: number}|null>} [deps.reapClients] Drop the dead tmux clients.
@@ -603,7 +612,9 @@ export async function sweepHousekeeping(deps) {
     report.skipped = 'registrar';
   }
 
-  for (const name of treeCandidates(entries, keep, now())) {
+  const since = await deps.setUpAt().catch(() => NaN);
+
+  for (const name of treeCandidates(entries, keep, now(), since)) {
     if (report.trees.length >= TREES_PER_SWEEP) {
       break;
     }

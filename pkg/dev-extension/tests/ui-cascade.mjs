@@ -90,15 +90,35 @@ export function primitive(file, name, deps = {}) {
   };
 }
 
-/** How specific a compiled selector is: ids, then classes, attributes and pseudo-classes (`:not` counts its own), then types. */
-export function specificity(selector) {
-  const flat = selector.replace(/:not\(([^()]*)\)/g, ' $1');
+/** The two specificities' sum, or which is the greater, as `Array.sort` asks. */
+const plus = (a, b) => a.map((n, i) => n + b[i]);
+const bySpecificity = (a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2];
 
-  return [
+/**
+ * How specific a compiled selector is: ids, then classes, attributes and pseudo-classes, then types. `:is(...)`,
+ * `:not(...)` and `:has(...)` count as the most specific of their own list, and `:where(...)` as nothing.
+ */
+export function specificity(selector) {
+  let inner = [0, 0, 0];
+  let flat = selector;
+
+  for (let m; (m = flat.match(/:(is|not|has|where)\(/));) {
+    let end = m.index + m[0].length;
+
+    for (let depth = 1; depth; end++) {
+      depth += flat[end] === '(' ? 1 : flat[end] === ')' ? -1 : 0;
+    }
+    if (m[1] !== 'where') {
+      inner = plus(inner, selectors(flat.slice(m.index + m[0].length, end - 1)).map(specificity).sort(bySpecificity)[0]);
+    }
+    flat = flat.slice(0, m.index) + flat.slice(end);
+  }
+
+  return plus(inner, [
     (flat.match(/#[\w-]+/g) || []).length,
     (flat.match(/\.[\w-]+|\[[^\]]*\]|:(?!:)[\w-]+/g) || []).length,
     (flat.replace(/\[[^\]]*\]|\([^)]*\)/g, '').match(/(?:^|[\s>+~])[a-z][\w-]*/gi) || []).length,
-  ];
+  ]);
 }
 
 /** Whether a media query holds for `env` (`width`, `reducedMotion`, `hover`); one it does not know is a failure. */
@@ -169,7 +189,7 @@ export function computed(el, sheet, env) {
       if (!rule.selectorText || !rule.style) {
         continue;
       }
-      const specific = selectors(rule.selectorText).filter((sel) => el.matches(sel.replace(/:(hover|focus-visible)(?![\w-])/g, '[data-pseudo~="$1"]'))).map(specificity).sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2])[0];
+      const specific = selectors(rule.selectorText).filter((sel) => el.matches(sel.replace(/:(hover|focus-visible)(?![\w-])/g, '[data-pseudo~="$1"]'))).map(specificity).sort(bySpecificity)[0];
 
       order++;
       if (!specific) {

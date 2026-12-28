@@ -175,7 +175,7 @@ export const WIDGET_TYPES = {
     // No note: its order is one table the person chose (next-up.mjs NEXT_UP_ORDER), and the designer
     // took the heading's info icon away (2026-11-27).
     note:         '',
-    needs:        [],
+    needs:        ['github'],
     sizes:        ['full', 'half'],
     defaults:     {
       title:  'Workbench',
@@ -295,6 +295,25 @@ export const WIDGET_TYPES = {
     ],
   },
 };
+
+/** Whether a widget shows GitHub's work, so it has nothing to show, count or suggest until GitHub is connected. */
+export function widgetNeedsGithub(widget) {
+  return !!WIDGET_TYPES[widget.type]?.needs.includes('github');
+}
+
+/**
+ * Whether a widget starts open. Until GitHub is connected My Work is its first card and closed headings (the designer's
+ * R12): one that has nothing to show yet starts closed whatever the layout says, and opens by itself once it can.
+ * `connected` is whether GitHub is, `workspaces` how many the widget would list, `reviewed` whether the person's first
+ * review is posted: "PRs assigned to me" is open until then (onboarding P4, R25).
+ */
+export function widgetStartsOpen(widget, { connected = true, workspaces = 0, reviewed = true } = {}) {
+  if (!connected && (widgetNeedsGithub(widget) || (widget.type === 'workspaces' && !workspaces))) {
+    return false;
+  }
+
+  return !widget.collapsed || (!reviewed && widget.type === 'pr-list' && widget.config?.source === 'review');
+}
 
 /**
  * The shipped layout, as the ConfigMap would hold it: Next up leads (the person's choice), then the pull

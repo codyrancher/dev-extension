@@ -29,31 +29,45 @@ export function skillsRowSource(source) {
 }
 
 /**
- * Why the skills cannot be used, in one sentence (design 7.3, S1 to S5 without "Nothing was started."), from the
- * status and message dev-api answered. `repo` is the one in use when known.
+ * What keeps the skills from being read, from the status and message dev-api answered: `none` is set, or the one in use
+ * has no `layout`, is `empty` or `missing`; no `token` yet; '' for a read that failed.
  */
-export function skillsRowReason({ status = 0, message = '' } = {}, repo = '') {
+function skillsFault({ status = 0, message = '' } = {}) {
   const text = String(message || '');
-  const named = repo || (/([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)(?:@| has| could| would|:)/.exec(text) || [])[1] || 'The skills repository';
 
   if (Number(status) === 409 || /No skills repository is set/.test(text)) {
-    return SKILLS_ROW_COPY.none;
+    return 'none';
   }
   if (/layout\.mjs/.test(text)) {
-    return `${ named } has no workspace layout (seed/layout.mjs), so Workbench cannot set up a workspace from it.`;
+    return 'layout';
   }
   if (/has no skills/.test(text)) {
-    return `${ named } has no skills, so your agent would have nothing to follow.`;
+    return 'empty';
   }
   // external-services-api reads the repository with the person's GitHub token: before GitHub is connected there is none.
   if (/No GitHub token is set/i.test(text)) {
-    return `Connect GitHub first: Workbench reads the skills in ${ named === 'The skills repository' ? 'the skills repository' : named } with your GitHub token.`;
-  }
-  if (/could not resolve|would not send|Not Found|\b404\b|\b403\b/i.test(text)) {
-    return `${ named } does not exist on GitHub, or your GitHub token cannot read it.`;
+    return 'token';
   }
 
-  return `Could not reach github.com from this Rancher to read the skills in ${ named }.`;
+  return /could not resolve|would not send|Not Found|\b404\b|\b403\b/i.test(text) ? 'missing' : '';
+}
+
+/**
+ * Why the skills cannot be used, in one sentence (design 7.3, S1 to S5 without "Nothing was started."). `repo` is the
+ * one in use when known.
+ */
+export function skillsRowReason(failure, repo = '') {
+  const known = repo || (/([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)(?:@| has| could| would|:)/.exec(String(failure?.message || '')) || [])[1] || '';
+  const named = known || 'The skills repository';
+  const within = known || 'the skills repository';
+
+  return {
+    none:    SKILLS_ROW_COPY.none,
+    layout:  `${ named } has no workspace layout (seed/layout.mjs), so Workbench cannot set up a workspace from it.`,
+    empty:   `${ named } has no skills, so your agent would have nothing to follow.`,
+    token:   `Connect GitHub first: Workbench reads the skills in ${ within } with your GitHub token.`,
+    missing: `${ named } does not exist on GitHub, or your GitHub token cannot read it.`,
+  }[skillsFault(failure)] || `Could not reach github.com from this Rancher to read the skills in ${ within }.`;
 }
 
 /**
@@ -168,7 +182,7 @@ export const SKILLS_NOTICE_WAIT_MS = 3 * 60_000;
  * once GitHub is connected, so there this is the moment after Connect GitHub (2026-12-01b, N1), not a problem to show.
  */
 export function skillsRowAwaitingToken(failure) {
-  return !!failure && /No GitHub token is set/i.test(String(failure.message || ''));
+  return !!failure && skillsFault(failure) === 'token';
 }
 
 /**
@@ -182,6 +196,35 @@ export function skillsNoticeAfter(state, { kept = false, since = 0, now = Date.n
   }
 
   return { shown: kept || skillsRowOnMyWork(skillsRowOf(state || {})), retry: false };
+}
+
+/**
+ * The Skills page in place of its list while there is none to draw: `{ state, title, description, actions }`, as
+ * UiEmptyState has them, the likeliest action first (the designer's R17 and Q12). `reading` while it is read again after
+ * a press. Before GitHub is connected, or with no repository set, it is nobody's error. Reading a repository that is
+ * missing or empty again answers the same, so somebody who may choose another (`canEdit`) is offered that.
+ */
+export function skillsPageUnread(failure, { reading = false, canEdit = false } = {}) {
+  const what = 'Skills are what your agents know how to do.';
+  const choose = canEdit ? [{ id: 'choose', label: 'Choose a skills repository' }] : [];
+  const fault = skillsFault(failure || {});
+
+  if (reading) {
+    return { state: 'running', title: 'Reading your skills…', description: '', actions: [] };
+  }
+  if (fault === 'token') {
+    return { state: '', title: 'Connect GitHub to see your skills', description: what, actions: [{ id: 'connect', label: 'Connect GitHub' }] };
+  }
+  if (fault === 'none') {
+    return { state: '', title: 'This Rancher has no skills yet', description: what, actions: choose };
+  }
+
+  return {
+    state:       'error',
+    title:       'Your skills could not be read.',
+    description: `${ skillsRowReason(failure) }${ fault && !canEdit ? ' An administrator can choose another one.' : '' }`,
+    actions:     [...(fault ? choose : []), { id: 'again', label: 'Try again' }],
+  };
 }
 
 /**

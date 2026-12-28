@@ -593,13 +593,45 @@ body.theme-light .mc-agent {
 }
 
 /*
- * An outlined button that cannot be pressed yet keeps a control's edge: Rancher draws a disabled secondary
- * button with its disabled grey for both fill and edge, which is the divider's color (1.2:1 on a light card).
+ * A button that is off is its own color at half strength, with nothing added (the designer's Q25), as Rancher draws its
+ * filled one: its disabled gray on every other kind made what does nothing the heaviest thing in a list. One that is busy
+ * or done is not off, and has its full color. The first two rules outweigh UiButton's own looks (danger, success, a state).
  */
-.dev-root .rc-button.btn.variant-secondary:disabled,
-.dev-modal .rc-button.btn.variant-secondary:disabled,
-.dev-popover .rc-button.btn.variant-secondary:disabled {
-  border-color: var(--dev-control-border);
+:is(.dev-root, .dev-modal, .dev-popover) .btn:is(.variant-secondary, .role-secondary, .variant-tertiary, .variant-link):disabled:not([aria-busy="true"], .ui-button--done) {
+  background: transparent;
+  opacity:    .5;
+}
+
+:is(.dev-root, .dev-modal, .dev-popover) .btn:is(.variant-secondary, .role-secondary):disabled:not([aria-busy="true"], .ui-button--done) {
+  border-color: currentColor;
+}
+
+:is(.dev-root, .dev-modal, .dev-popover) .btn:disabled:is([aria-busy="true"], .ui-button--done) { opacity: 1; }
+
+/* Its own fill, edge and words, over Rancher's gray and over the color Rancher gives it under a pointer, off or busy. */
+:is(.dev-root, .dev-modal, .dev-popover) .btn.role-secondary:disabled { color: var(--on-secondary, var(--primary)); }
+
+:is(.dev-root, .dev-modal, .dev-popover) .btn.variant-tertiary:disabled {
+  border-color: transparent;
+  background:   transparent;
+  color:        var(--on-tertiary, var(--primary));
+}
+
+:is(.dev-root, .dev-modal, .dev-popover) .btn.variant-link:disabled { background: transparent; }
+:is(.dev-root, .dev-modal, .dev-popover) .btn.variant-link:disabled:not(.ui-button--muted) { color: var(--link); }
+
+/* A pager's arrow, the one outlined button with a fill of its own. */
+:is(.dev-root, .dev-modal, .dev-popover) .btn.role-multi-action:disabled {
+  border-color: var(--primary);
+  background:   var(--accent-btn);
+  color:        var(--primary);
+  opacity:      .5;
+}
+
+/* Busy or done, an outlined one keeps its fill and edge. This weighs less than UiButton's own looks, which keep theirs. */
+body :where(.dev-root, .dev-modal, .dev-popover) button.btn.variant-secondary:disabled:where([aria-busy="true"], .ui-button--done) {
+  border-color: var(--secondary-border, var(--primary));
+  background:   var(--secondary, transparent);
 }
 
 /*

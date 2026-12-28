@@ -7,6 +7,9 @@
 // (agent-defs.ts): an agent or a script, what sets it off, and its runs. A run is opened here, from either tab or by
 // the address (`?run=<id>`, what a workspace's rail links to).
 //
+// Automations start agents for the team's work, so until there is a team the page's one button sets it (the designer's
+// R21): a new automation would have nobody to work for.
+//
 // Someone without an agent of their own (multi-user P2.13 part 2, design review R2-S9) reads design B3's line once above
 // the tabs, so nobody sets up automations without knowing each run will be skipped.
 import {
@@ -14,12 +17,14 @@ import {
 } from '../ui';
 import { meNow, readMe } from '../api';
 import { meRecordPanel, meRecordPanelCopy } from '../me-record.mjs';
+import { watch } from '../events';
+import { STATUS_PATH } from '../automations';
 import EventsTab from '../components/automations/EventsTab.vue';
 import AutomationsTab from '../components/automations/AutomationsTab.vue';
 import RunLog from '../components/automations/RunLog.vue';
 import SourcesTab from '../components/automations/SourcesTab.vue';
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, AGENT_EDIT_ROUTE
+  DEV_PRODUCT, BLANK_CLUSTER, AGENT_EDIT_ROUTE, SETTINGS_ROUTE
 } from '../config/constants';
 
 const TABS = ['automations', 'events', 'sources'];
@@ -40,6 +45,8 @@ export default {
       meNow,
       /** The run whose log is open, '' for none. */
       runId: '',
+      /** The team's logins, or null until dev-api has said who is on it. */
+      team:  null,
     };
   },
 
@@ -51,8 +58,16 @@ export default {
       return whose.state === 'other' ? meRecordPanelCopy(whose) : null;
     },
 
-    newTo() {
-      return { name: AGENT_EDIT_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
+    /** No team set, once dev-api has said so: not while the answer is still on its way. */
+    teamUnset() {
+      return !!this.team && !this.team.length;
+    },
+
+    /** The page's one button and where it goes: a new automation, or the team that has to be there first. */
+    first() {
+      const params = { product: DEV_PRODUCT, cluster: BLANK_CLUSTER };
+
+      return this.teamUnset ? { label: 'Set your team in Settings', testid: 'automation-team-edit', to: { name: SETTINGS_ROUTE, params, hash: '#team' } } : { label: 'New automation', testid: 'agents-new', to: { name: AGENT_EDIT_ROUTE, params } };
     },
   },
 
@@ -73,6 +88,13 @@ export default {
 
   mounted() {
     readMe().catch(() => undefined);
+    this.unwatch = watch(STATUS_PATH, (value) => {
+      this.team = Array.isArray(value?.team) ? value.team : null;
+    }, { every: 5000 });
+  },
+
+  beforeUnmount() {
+    this.unwatch?.();
   },
 
   methods: {
@@ -91,15 +113,16 @@ export default {
     title="Automations"
     lede="Work Workbench does for you when something happens, or on a schedule."
     fill
+    phone-actions="foot"
   >
     <template #actions>
       <UiButton
         variant="primary"
         size="small"
-        data-testid="agents-new"
-        @click="$router.push(newTo)"
+        :data-testid="first.testid"
+        @click="$router.push(first.to)"
       >
-        New automation
+        {{ first.label }}
       </UiButton>
     </template>
 
@@ -130,7 +153,10 @@ export default {
         label="Automations"
         :weight="3"
       >
-        <AutomationsTab @run="runId = $event" />
+        <AutomationsTab
+          :team-unset="teamUnset"
+          @run="runId = $event"
+        />
       </UiTab>
       <UiTab
         name="events"

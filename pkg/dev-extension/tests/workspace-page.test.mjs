@@ -94,21 +94,21 @@ test('the Workspaces page is an inventory of its own: grouped by what needs you,
 test('a row\'s actions are one split button, Open on its face, the old table\'s and the rail\'s in its caret, asked as there', () => {
   const page = source('pages/WorkspacesPage.vue');
 
-  assert.match(page, /<UiSplitButton\n\s+v-else\n\s+variant="secondary"\n\s+small\n\s+:options="\[\{ id: 'open', label: 'Open' \}\]"/);
-  assert.match(page, /:menu="row\.actions"/);
+  assert.match(page, /<UiSplitButton\n\s+v-else-if="row\.button"\n\s+:variant="row\.button\.variant"\n\s+small\n\s+:options="row\.button\.options"/);
+  assert.match(page, /:menu="row\.button\.menu"/);
+  assert.match(page, /const \[face, \.\.\.rest\] = opens \? \[\{ id: 'open', face: 'Open' \}, \.\.\.actions\] : actions;/);
   // By the row's key, which is its name for a pod workspace and `machine:<name>` for a machine one (designs/machines).
   // On a phone the same button is as wide as the row, and its caret is a sheet by itself (SMenu).
-  assert.match(page, /\{\{ metaOf\(row\) \}\}\n\s+<\/UiText>\n\s+<RoomAction\n[^>]+\/>\n\s+<UiSplitButton\n\s+v-else\n\s+variant="secondary"\n\s+block\n\s+:options="\[\{ id: 'open', label: 'Open' \}\]"/);
+  assert.match(page, /\{\{ metaOf\(row\) \}\}\n\s+<\/UiText>\n\s+<RoomAction\n[^>]+\/>\n\s+<UiSplitButton\n\s+v-else-if="row\.button"\n\s+:variant="row\.button\.variant"\n\s+block\n\s+:options="row\.button\.options"/);
   assert.match(page, /key: {10}name,\n\s+name,/, 'a pod row\'s key is its name');
   assert.match(page, /if \(id === ROOM_PAUSE\.id\) \{\n\s+return this\.pauseRow\(row\);/, 'nothing at work is paused without being asked about (room.ts pause)');
-  assert.match(page, /await this\.askQuestion\(\{ \.\.\.deleteQuestion\(row\.name\), work: \(\) => deleteWorkspace\(this\.\$store, row\.name\) \}\)/);
+  assert.match(page, /await this\.askQuestion\(\{ \.\.\.deleteQuestion\(row\.title\), work: \(\) => deleteWorkspace\(this\.\$store, row\.name\) \}\)/);
   assert.match(page, /const question = working \? stopQuestion\(working, \{ agent: 'working' \}\) : null;/, 'stopping an agent mid-turn asks first, as its tab does');
   assert.match(page, /await restConversation\(id\);/);
   // The rail asks the delete the same question.
   const rail = source('components/WorkspaceRail.vue');
 
-  assert.match(rail, /title: {8}`Delete the workspace \$\{ this\.workspace\.name \}\?`/);
-  assert.match(rail, /message: {6}"The PR and the conversations' transcripts stay\.",/);
+  assert.match(rail, /await this\.askQuestion\(deleteQuestion\(this\.title\)\)/);
 });
 
 test('every row starts at the same edge: a one-column table\'s cell is first before it is last, so nothing is pushed in', () => {

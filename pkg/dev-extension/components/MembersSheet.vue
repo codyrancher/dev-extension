@@ -223,6 +223,25 @@ export default {
       }
     },
 
+    async loadAgain() {
+      await this.load();
+      this.focusFirst(['unread', 'button'], ['search', 'input']);
+    },
+
+    /**
+     * Focus the first of these that is drawn, each a ref and what to look for in it: a press here takes its own button
+     * away, or has it off while Rancher is asked, and either loses the focus.
+     */
+    async focusFirst(...places) {
+      await this.$nextTick();
+      places.map(([ref, what]) => this.$refs[ref]?.$el?.querySelector?.(what)).find(Boolean)?.focus();
+    },
+
+    /** That person's button in the list, for focusFirst. */
+    buttonOf(member) {
+      return ['list', `[data-testid="member-row-action-${ member.userId }"]`];
+    },
+
     async runSearch(q) {
       const seq = ++this.searchSeq;
       const trimmed = String(q || '').trim();
@@ -487,6 +506,7 @@ export default {
       } finally {
         this.confirmBusy = false;
       }
+      this.focusFirst(this.buttonOf(dlg.member), ['removed', 'button']);
     },
 
     async changeMemberRole(member, roleTemplateName) {
@@ -551,12 +571,14 @@ export default {
         const count = Number(member.activeConversations || 0);
         const roleTemplateName = member.role === 'collaborator' ? 'workbench-collaborator' : 'workbench-viewer';
 
+        const ended = count === 1 ? 'Their conversation in your workspaces ended.' : `Their ${ count } conversations in your workspaces ended.`;
+
         this.removedNotice = {
           member,
           roleTemplateName,
-          message: count > 0
-            ? `${ name } was removed. Their ${ count } conversations in your workspaces ended.`
-            : `${ name } was removed.`,
+          message: count > 0 ? `${ name } was removed. ${ ended }` : `${ name } was removed.`,
+          // One of Rancher's own roles gave no access to Workbench, so this gives more than they had.
+          action:  ['collaborator', 'viewer'].includes(member.role) ? 'Add back' : 'Add back as viewer',
         };
         await this.load();
         this.$emit('changed');
@@ -574,6 +596,7 @@ export default {
       const { member, roleTemplateName } = this.removedNotice;
 
       await this.addMember(member, roleTemplateName);
+      this.focusFirst(this.buttonOf(member), ['removed', 'button'], ['unread', 'button']);
     },
   },
 };
@@ -601,12 +624,12 @@ export default {
 
       <UiField label="Add someone">
         <UiCombobox
+          ref="search"
           v-model="query"
           :options="options"
           server-search
           :debounce-ms="250"
           :loading="searching"
-          loading-text="Searching…"
           :empty="emptySearchText"
           placeholder="Find a Rancher user"
           aria-label="Find a Rancher user"
@@ -643,24 +666,29 @@ export default {
 
       <UiNoticeRow
         v-if="removedNotice"
+        ref="removed"
         as="div"
+        icon="icon-info"
         tone="muted"
         wrap
         :message="removedNotice.message"
-        action-label="Add back"
+        :action="removedNotice.action"
+        :busy="saving"
         data-testid="members-removed-notice"
         @action="addBackRemoved"
       />
 
       <UiNoticeRow
         v-if="readError"
+        ref="unread"
         as="div"
+        icon="icon-warning"
         tone="error"
         wrap
         :message="readError"
-        action-label="Try again"
+        action="Try again"
         data-testid="members-read-error"
-        @action="load"
+        @action="loadAgain"
       />
 
       <Stack
@@ -668,9 +696,9 @@ export default {
         gap="2"
         data-testid="members-loading"
       >
-        <UiSkeleton height="2.5rem" />
-        <UiSkeleton height="2.5rem" />
-        <UiSkeleton height="2.5rem" />
+        <UiSkeleton size="control" />
+        <UiSkeleton size="control" />
+        <UiSkeleton size="control" />
       </Stack>
 
       <Stack
@@ -697,6 +725,7 @@ export default {
 
         <UiList
           v-else
+          ref="list"
           data-testid="members-list"
         >
           <UiListRow

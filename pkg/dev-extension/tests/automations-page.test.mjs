@@ -452,6 +452,8 @@ test('a link to a run opens it and leaves the address; its event opens in the Ev
     readMe:            async() => ({}),
     meRecordPanel:     () => ({ state: '' }),
     meRecordPanelCopy: () => ({}),
+    STATUS_PATH:       'status',
+    watch:             () => () => {},
     AutomationsTab:    tab('AutomationsTab'),
     EventsTab:         tab('EventsTab'),
     SourcesTab:        tab('SourcesTab'),
@@ -480,4 +482,56 @@ test('a link to a run opens it and leaves the address; its event opens in the Ev
   await flush();
   assert.equal(page.host.querySelector('[data-run]').dataset.run, 'r8', 'asked for again');
   page.unmount();
+});
+
+test('until there is a team, the page\'s button sets one, whatever tab is open; then it is New automation', async() => {
+  const pushed = [];
+  const heard = {};
+  const Tab = { props: ['teamUnset'], render() { return Vue.h('i', { 'data-unset': String(this.teamUnset) }); } };
+  const Page = compile('pages/Automations.vue', {
+    ...ui, ...constants, Page: stub('Page', { slots: ['actions'] }), RunLog: stub('RunLog'), UiTabs: stub('UiTabs'),
+    meNow:             { record: null, known: false },
+    readMe:            async() => ({}),
+    meRecordPanel:     () => ({ state: '' }),
+    meRecordPanelCopy: () => ({}),
+    STATUS_PATH:       'status',
+    watch:             (path, cb) => {
+      heard[path] = cb;
+
+      return () => {
+        delete heard[path];
+      };
+    },
+    AutomationsTab:    Tab,
+    EventsTab:         stub('EventsTab'),
+    SourcesTab:        stub('SourcesTab'),
+  });
+  const page = mount(() => Vue.h({
+    ...Page,
+    beforeCreate() {
+      this.$route = { path: '/a', query: {}, hash: '#events' };
+      this.$router = { push: (to) => pushed.push([to.name, to.hash || '']) };
+    },
+  }));
+
+  assert.equal(page.host.querySelector('[data-stub="Page"]').getAttribute('phone-actions'), 'foot', 'on a phone it squeezed the line beside it into three');
+  const button = () => page.host.querySelector('button');
+  const said = async(status) => {
+    heard.status(status);
+    await flush();
+    click(button());
+
+    return [button().textContent.trim(), page.host.querySelector('[data-unset]').dataset.unset];
+  };
+
+  await flush();
+  assert.equal(button().textContent.trim(), 'New automation', 'nothing is said before dev-api has answered');
+  assert.deepEqual(await said({ team: [] }), ['Set your team in Settings', 'true']);
+  assert.deepEqual(await said({ team: ['octo'] }), ['New automation', 'false']);
+  assert.deepEqual(await said({ runs: {} }), ['New automation', 'false'], 'an answer with no team in it');
+  assert.deepEqual(await said(null), ['New automation', 'false'], 'nor one that failed');
+  assert.deepEqual(pushed, [['settings', '#team'], ['edit', ''], ['edit', ''], ['edit', '']]);
+  assert.equal(page.host.querySelectorAll('button').length, 1);
+  page.unmount();
+  assert.deepEqual(Object.keys(heard), []);
 });

@@ -78,8 +78,11 @@ export function rancherStatus(rancher, { clustersKnown = true, steps = 4 } = {})
   };
 }
 
-/** The shared browser's row, from GET /system/health (an administrator's read), or null while nothing is known of it. */
-export function browserStatus(health) {
+/**
+ * The shared browser's row, from GET /system/health (an administrator's read), or null while nothing is known of it. While
+ * Workbench is being set up (`settingUp`), one that does not answer is still being made.
+ */
+export function browserStatus(health, { settingUp = false } = {}) {
   const service = sharedBrowserOf(health);
 
   if (!service) {
@@ -89,7 +92,7 @@ export function browserStatus(health) {
     kind: 'browser', id: 'browser', name: 'Shared browser', glyph: 'dot', tone: 'done', word: '', detail: '', level: 'up', says: '', code: '',
   };
 
-  if (service.state === 'starting') {
+  if (service.state === 'starting' || (settingUp && service.state === 'down')) {
     return {
       ...row, tone: 'waiting', word: 'Starting', level: 'working', says: 'Shared browser starting',
     };
@@ -166,12 +169,13 @@ function labeled(row) {
  *
  * `admin`: the shared browser is the cluster's, and only an administrator's page reads it; everyone else's list is
  * their Ranchers and machines, and the item's name says so. `machines` are the person's own, in the order they were
- * added, after the Ranchers; the list ends with Add a machine, which is DevSidebar's and no row here.
+ * added, after the Ranchers; the list ends with Add a machine, which is DevSidebar's and no row here. `settingUp`: Workbench
+ * itself is being set up on this Rancher, which its page counts step by step, so nothing here says that all is up.
  */
 export function footerStatus({
-  ranchers = [], health = null, admin = false, stuck = [], clustersKnown = true, steps = 4, machines = [],
+  ranchers = [], health = null, admin = false, stuck = [], clustersKnown = true, steps = 4, machines = [], settingUp = false,
 } = {}) {
-  const browser = admin ? browserStatus(health) : null;
+  const browser = admin ? browserStatus(health, { settingUp }) : null;
   const rows = [
     ...(browser ? [browser] : []),
     ...ranchers.map((rancher) => rancherStatus(rancher, { clustersKnown, steps })),
@@ -191,6 +195,10 @@ export function footerStatus({
   if (problems.length) {
     said = {
       state: 'problem', glyph: 'dot', tone: 'error', words: one(problems, 'problems'),
+    };
+  } else if (settingUp) {
+    said = {
+      state: 'working', glyph: 'spinner', tone: 'waiting', words: 'Setting up',
     };
   } else if (at('low').length) {
     // A machine not set up or not answering is no shortage of room: the plural says so once one is among them.

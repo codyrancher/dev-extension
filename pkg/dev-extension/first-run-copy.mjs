@@ -3,6 +3,7 @@
 // once it has content (R11). One module, so a node test can hold every sentence to the rules: muted, no "Settings",
 // no failure words. Next up's is the one three-sentence exception the PM approved, with "Nothing is waiting on you
 // right now." last.
+import { identityTitle } from './workspace-identity.mjs';
 
 export const FIRST_RUN_EMPTY = {
   'next-up':    'Next up ranks what needs you: reviews asked of you, your pull requests with failing checks or new comments, issues assigned to you, and agents waiting on your answer. A card\'s button takes you to what needs you, or starts your agent on it. Nothing is waiting on you right now.',
@@ -46,7 +47,8 @@ export function emptyAction(widget) {
 
 /**
  * A workspace as a person names it (R24): by its item, "Fix #12 · <issue title>" or "Review #14 · <pull request
- * title>", never by its object name, which stays secondary text on its own page. Other workspaces keep their title.
+ * title>", never by its object name, which stays secondary text on its own page. Other workspaces are called what every
+ * page calls them.
  */
 export function workspaceItemName(workspace) {
   const w = workspace || {};
@@ -58,7 +60,7 @@ export function workspaceItemName(workspace) {
     return `${ kind === 'fix' ? 'Fix' : 'Review' } #${ n }${ title ? ` · ${ title }` : '' }`;
   }
 
-  return title || String(w.name || '');
+  return identityTitle({ name: String(w.name || ''), title });
 }
 
 /**

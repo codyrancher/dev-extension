@@ -147,17 +147,17 @@ function lists() {
     kubeList:        () => ({ items: Object.values(instances) }),
     k8s:             async() => ({ items: [] }),
     INSTANCES:       '',
-    people:          { agent: async() => ({ owner: AGENT }), people: async() => [] },
+    people:          { agentOwner: async() => AGENT, people: async() => [] },
     freshness:       () => ({}),
     projectMembersState:                 { current: null },
     PERSON_RECORD_MOUNTS:                { users: '' },
     membersReadEnded:                    () => ({}),
-    meUsers:                             { get: async() => ({ items: [] }) },
+    meUsers:                             { get: async() => [] },
     accessPeopleOwnerDisplayNames:       () => new Map(),
     accessPeopleResolveOwnerDisplayName: (o) => o,
     isDrawerConversationId:              (id) => /^agent/.test(String(id || '')),
     projectMembersCallerRole:            () => 'none',
-  }, [pods.code, slice('conversationOwnersOf'), slice('conversationsAnswer')].join('\n'), ['conversationsAnswer', 'conversationOwnersOf']);
+  }, [pods.code, slice('conversationOwnersOf'), slice('conversationBefore'), slice('conversationsAnswer')].join('\n'), ['conversationsAnswer', 'conversationOwnersOf']);
 }
 
 test('the list shows each person their rows: stamped, their workspace\'s, and the drawer\'s for the agent pod\'s person', async() => {

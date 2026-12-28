@@ -31,11 +31,15 @@ export const INSTALL_TYPICAL_MS = {
   agent:   35_000,
   apps:    60_000,
   browser: 90_000,
+  kept:    15_000,
 };
 
-/** Every row that holds the gate is ready: the shared browser's does not (P2's R10, R14). */
+/**
+ * Every row that holds the gate is ready: the shared browser's does not (P2's R10, R14), and what an earlier Workbench
+ * kept is asked for only after these.
+ */
 export function installSetupReady(steps) {
-  const held = (steps || []).filter((s) => !s.optional);
+  const held = (steps || []).filter((s) => !s.optional && s.id !== 'kept');
 
   return held.length > 0 && held.every((s) => s.status === 'ready');
 }
@@ -82,10 +86,10 @@ export function installHealthFinish(health) {
 
 /**
  * The next phase, and since when the install has been failing (0 when it is not), from `state`:
- * `{ phase, reachable, checked, steps, problems, writing, failingSince, setUp, finish }` at time `now`.
+ * `{ phase, reachable, checked, steps, problems, writing, failingSince, setUp, finish, admin }` at time `now`.
  *
- * `finish` (multi-user P2.13 part 3) is GET /me's: the person waits on Finish, so a dev-api that answers them is the
- * gate's `finish` view, `needs-finish`, until it is done. A dev-api that does not answer keeps today's phases.
+ * `finish` is GET /me's: the setup isn't finished, so a dev-api that answers is `needs-finish` until it is. A question
+ * for an administrator (`whose`) is `needs-admin` for anyone else. A dev-api that does not answer keeps today's phases.
  */
 export function installPhaseNext(state, now) {
   const s = state || {};
@@ -111,8 +115,8 @@ export function installPhaseNext(state, now) {
 
     return { phase: bootstrapping ? 'bootstrapping' : s.phase, failingSince: 0 };
   }
-  if (s.finish === 'needed' || s.finish === 'setup') {
-    return { phase: 'needs-finish', failingSince: 0 };
+  if (s.finish) {
+    return { phase: s.finish === 'whose' && s.admin === false ? 'needs-admin' : 'needs-finish', failingSince: 0 };
   }
   if (s.writing) {
     return { phase: 'upgrading', failingSince: 0 };

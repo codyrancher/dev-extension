@@ -9,29 +9,12 @@ import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 import * as marker from '../install-situation.mjs';
+import { moduleOf } from './module-of.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 const refused = (status, message = `HTTP ${ status }`) => Object.assign(new Error(message), { status });
 const tick = () => new Promise((resolve) => setImmediate(resolve));
-
-/** One module's own code over stand-ins for its imports; a name with no stand-in throws where it is used. */
-function moduleOf(file, deps, exported) {
-  const names = new Set();
-  const source = stripTypeScriptTypes(read(file)).replace(/^import\s*(?:([\s\S]*?)\s*from\s*)?'[^']+';$/gm, (all, what) => {
-    for (const name of (what || '').replace(/[{}]/g, '').split(',')) {
-      names.add(name.trim().split(/\s+as\s+/).pop());
-    }
-
-    return '';
-  }).replace(/^export /gm, '').replace(/await import\('([^']+)'\)/g, 'await load(\'$1\')');
-
-  names.delete('');
-  const given = { load: async() => ({}), ...deps };
-  const all = [...new Set([...names, ...Object.keys(given)])];
-
-  return new Function(...all, `${ source }\nreturn { ${ exported.join(', ') } };`)(...all.map((n) => given[n]));
-}
 
 /** install-setup.ts over a dev-api whose POST /system/adopt answers each of `answers` in turn. */
 function setupOver(answers, calls = []) {
@@ -45,6 +28,11 @@ function setupOver(answers, calls = []) {
     markerOf:             () => ({ startedAt: 1 }),
     SETUP_MARKER:         'marker',
     installState:         {},
+    keptRow:              () => null,
+    markKept:             (status) => calls.push(`kept ${ status }`),
+    markFinish:           () => {},
+    setupRunning:         () => true,
+    currentOwner:         async() => 'local---u-a',
     readMe:               async(force) => calls.push(`readMe ${ force }`),
     RELEASE_TRACK_GOOD:   'good',
     writeReleaseRecord:   async(was, data) => calls.push(`record ${ JSON.stringify([was, data]) }`),
@@ -87,14 +75,19 @@ test('setup is not stamped done while dev-api cannot make the installing person\
   assert.equal(calls[5], 'record [null,{"good":"1.0.0"}]', 'the version to go back to, created and never written over');
 });
 
-test('an answer that will not change ends setup as before: older data or records, or a dev-api with no such route', { timeout: 15_000 }, async() => {
-  for (const status of [409, 400, 404, 405]) {
+test('an answer that will not change ends setup as before: no Rancher user, or a dev-api with no such route', { timeout: 15_000 }, async() => {
+  for (const status of [400, 404, 405]) {
     const calls = [];
 
     await setupOver([status], calls).markSetupDone();
     assert.deepEqual(calls.filter((c) => c === 'adopt').length, 1);
     assert.ok(calls.includes('marker done'), String(status));
   }
+  // V64: one that made no record is not such an answer. Everybody was shut out of a setup that said it was done.
+  const calls = [];
+
+  await assert.rejects(setupOver([409], calls).markSetupDone(), (e) => e.status === 409);
+  assert.deepEqual(calls, ['adopt', 'kept failed'], 'asked once, said on its row, and no doneAt written');
 });
 
 test('while the record is not made the rows say so, nothing opens, and the next pass tries again', { timeout: 15_000 }, async() => {
@@ -126,6 +119,8 @@ test('while the record is not made the rows say so, nothing opens, and the next 
     releaseSetupHold:       () => released++,
     probeDevApiHealth:      async() => true,
     installSetupReady:      (rows) => rows.every((r) => r.status === 'ready'),
+    meNow:                  { finish: '' },
+    keptRow:                () => null,
     setInstallStep:         (id, status, detail = '', reason = '') => {
       Object.assign(steps.find((s) => s.id === id) || {}, { status, detail, reason });
       if (status === 'failed') {
@@ -157,7 +152,7 @@ test('while the record is not made the rows say so, nothing opens, and the next 
   // A second tab following that setup: every row is ready a few seconds before the record is made.
   Object.assign(state, { setupDoneAt: 0, readyCard: false, following: true });
   assert.equal(await readInstallReadiness(), true, 'read again');
-  assert.deepEqual([state.readyCard, asked], [false, []], 'not installed until the tab running it says so');
+  assert.deepEqual([state.readyCard, asked.splice(0)], [false, [true]], 'not installed until the tab running it says so');
   doneAt = 5;
   await readInstallReadiness();
   assert.deepEqual([state.readyCard, asked], [true, [true, 'store']], 'and it asks for the record there was none of before');
@@ -178,6 +173,10 @@ function tabOver(cluster, kept = new Map()) {
     clusterBase:          () => '',
     removalFoldersOf:     () => null,
     installState:         state,
+    keptRow:              () => null,
+    markFinish:           () => {},
+    setupRunning:         () => true,
+    currentOwner:         async() => 'local---u-a',
     readMe:               async() => null,
     forgetSecretStore:    () => {},
     RELEASE_TRACK_GOOD:   'good',
@@ -294,6 +293,9 @@ function gateOver(looks, { names = false, deployment = 200 } = {}) {
     DEV_SYSTEM_NAMESPACE: 'dev-system',
     markNeedsConsent:     () => log.push('consent'),
     markSetupPending:     () => log.push('hold'),
+    markKept:             (status) => log.push(`kept ${ status }`),
+    setInstallStep:       (id) => log.push(`reads ${ id }`),
+    verifyInstallNow:     async() => log.push('verify'),
     releaseSetupHold:     () => log.push('release'),
     // Ten looks and no more: a gate that never settles fails its test rather than running on.
     setTimeout:           (fn) => (waits++ < 10 ? setImmediate(fn) : 0),
@@ -339,6 +341,28 @@ test('a cluster that did not answer is asked again: a set-up one goes on, a new 
   assert.equal(installed, false, 'nothing is made before they say so');
 });
 
+test('what an earlier Workbench kept has its row from the start of a setup, and none once one is done (V64)', { timeout: 15_000 }, async() => {
+  const keptFolders = { conversations: 3 };
+
+  for (const [kind, seen] of [['set-up', ['read', 'release']], ['resume', ['read', 'kept pending', 'hold']], ['fresh', ['read', 'kept pending', 'consent']]]) {
+    const { api, log } = gateOver([{ kind, keptFolders }], { names: true });
+
+    api.whenInstallAllowed(() => undefined);
+    for (let n = 0; n < 12; n++) {
+      await tick();
+    }
+    assert.deepEqual(log, seen, kind);
+  }
+  const follows = gateOver([{ kind: 'following', keptFolders }], { names: true });
+
+  follows.state.steps = [{ id: 'devApi' }, { id: 'kept' }];
+  follows.api.whenInstallAllowed(() => undefined);
+  for (let n = 0; n < 12; n++) {
+    await tick();
+  }
+  assert.deepEqual(follows.log.slice(0, 5), ['read', 'kept pending', 'hold', 'reads devApi', 'verify'], 'it waits for the others in a tab that follows too');
+});
+
 test('two reads that fail do not make a new Rancher a set-up one: nothing is installed without the card', { timeout: 15_000 }, async() => {
   for (const deployment of [502, 0, 403]) {
     const { api, log, state } = gateOver([null, { kind: 'fresh' }], { names: true, deployment });
@@ -365,13 +389,16 @@ test('with the names known and dev-api there, a failed look still brings the clu
 /** probeDevApiHealth over a dev-api that answers GET /me 409 `setup` until somebody is adopted. */
 function probeOver(state, adoptWorks = true, ended = async() => true) {
   const src = read('api-bootstrap.ts');
-  const at = src.indexOf('let adoptAsked');
+  const at = src.indexOf('let adoptRefused');
   const code = stripTypeScriptTypes(src.slice(at, src.indexOf('\n}\n', src.indexOf('export async function probeDevApiHealth')) + 3))
     .replace(/^export /gm, '').replace(/await import\(/g, 'await load(');
   const seen = { adopts: 0, finish: null, reachable: null };
   const meNow = { finish: 'setup', known: false };
   let adopted = false;
+  let row = null;
   const deps = {
+    keptRow:              () => row,
+    markKept:             (status) => (row = { status }),
     installState:         { finish: '', ...state },
     meNow,
     DEV_API:              '',
@@ -392,6 +419,7 @@ function probeOver(state, adoptWorks = true, ended = async() => true) {
       adoptInstaller: async() => {
         seen.adopts++;
         if (!adoptWorks) {
+          row = { status: adoptWorks === false ? 'failed' : 'running' };
           throw refused(503);
         }
         adopted = true;
@@ -412,7 +440,12 @@ test('a cluster an earlier setup left without anybody\'s record opens at an admi
 
   await failing.probe();
   await failing.probe();
-  assert.deepEqual(failing.seen, { adopts: 1, finish: 'setup', reachable: true }, 'asked once a page, not at every probe');
+  assert.deepEqual(failing.seen, { adopts: 1, finish: 'setup', reachable: true }, 'one that was refused waits for Retry setup, and is not asked again at every probe');
+  const away = probeOver({ admin: true, setUp: true }, 0);
+
+  await away.probe();
+  await away.probe();
+  assert.equal(away.seen.adopts, 2, 'a dev-api that was not there for a moment is asked again');
   for (const state of [{ admin: null, setUp: true }, { admin: true, setUp: false }, { admin: true, setUp: true, setupStartedAt: 5 }]) {
     const other = probeOver(state);
 

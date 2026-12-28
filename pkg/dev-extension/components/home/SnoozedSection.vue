@@ -257,6 +257,7 @@ export default {
               value="unsnooze"
               :label="`Unsnooze ${ titleOf(entry.item) }`"
               :menu="rowMenu(entry.item, group)"
+              :menu-title="titleOf(entry.item)"
               :more-label="`More for ${ titleOf(entry.item) }`"
               testid="workbench-snoozed-unsnooze"
               @pick="pick(entry.item, $event)"

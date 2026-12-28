@@ -73,7 +73,7 @@ test('My Work draws nothing that will be replaced: a neutral loader until the la
   assert.match(page, /return factsToDraw\(\{\n\s+live: this\.liveFacts, liveKnown: this\.factsKnown, kept: this\.keptFacts, waited: this\.factsWaited,/);
   assert.match(page, /return !!home\.setup\?\.checked && home\.prefs !== null;/);
   assert.match(page, /setupReady: facts\.setupReady, setupJustDone: this\.setupWasOpen && this\.setupReady, jiraConnected: facts\.jiraConnected,/);
-  assert.match(page, /const connected = \(this\.facts \|\| this\.liveFacts\)\.github;/, 'Dependabot by the same facts');
+  assert.match(page, /connected\(\) \{\n\s+return \(this\.facts \|\| this\.liveFacts\)\.github;/, 'Dependabot by the same facts');
   assert.match(page, /this\.factsWaited = true;\n\s+\}, FACTS_WAIT_MS\);/);
 });
 
@@ -143,7 +143,7 @@ test('a first visit\'s skeletons are the size of what they stand for: the layout
   // Its parts are where Next up's own are: the filter bar's lines where the filter bar goes, the list where the list goes.
   const widget = read('components/home/widgets/NextUpWidget.vue');
 
-  assert.match(widget, /<\/NextUpFilterBar>\n(\s+<!--[^\n]*-->\n)?\s+<NextUpSkeleton\n\s+v-else-if="loading && !syncing"\n\s+part="filters"\n\s+\/>/);
+  assert.match(widget, /<\/NextUpFilterBar>\n(\s+<!--[\s\S]{0,240}?-->\n)?\s+<NextUpSkeleton\n\s+v-else-if="loading && !syncing && !githubLine"\n\s+part="filters"\n\s+\/>/);
   assert.match(widget, /<NextUpSkeleton\n\s+v-if="loading \|\| \(syncing && !flat\.length\)"\n\s+part="list"\n\s+:rows="config\.rows"\n\s+\/>/);
   // A control's bar is a control's height: 44 on a phone, as a phone's buttons are.
   assert.match(read('ui/base/UiSkeleton.vue'), /@media \(max-width: 760px\) \{\n\s+\.ui-skeleton--control \{ height: 44px; \}/);
@@ -159,7 +159,7 @@ test('a widget is never an empty frame: its chunk loads under the widget\'s own 
   const registry = read('home/widgets.ts');
   const skeleton = read('components/home/WidgetSkeleton.vue');
 
-  assert.match(registry, /defineAsyncComponent\(\{ loader: load, loadingComponent: WidgetSkeleton, delay: 0 \}\)/);
+  assert.match(registry, /defineAsyncComponent\(\{\n\s+loader: load, loadingComponent: WidgetSkeleton, errorComponent: WidgetUnread, delay: 0,\n\}\)/);
   assert.match(skeleton, /<NextUpSkeleton\n\s+v-if="widget && widget\.type === 'next-up'"\n\s+:rows="widget\.config && widget\.config\.rows"\n\s+\/>/);
   assert.match(skeleton, /<WorkList\n\s+v-else\n\s+:rows="\[\]"\n\s+loading/);
   assert.match(read('components/home/widgets/NextUpWidget.vue'), /<NextUpSkeleton\n\s+v-if="loading \|\| \(syncing && !flat\.length\)"/);

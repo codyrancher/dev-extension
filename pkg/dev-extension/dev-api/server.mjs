@@ -126,7 +126,7 @@ import {
 import { FIND_FORMAT, parseListing } from '../fs-listing.mjs';
 import {
   LIVE_SLOT_KIND, LIVE_SLOT_IDLE_MS, liveSlotRepos, LIVE_SLOT_WORKSPACE, LIVE_SLOT_TITLE, LIVE_SLOT_ALWAYS_EVERY_MS, LIVE_SLOT_ALWAYS_ON,
-  liveSlotBinding, liveSlotUrl, liveSlotRecord, liveSlotAlwaysStep, liveSlotWaiting, liveSlotHoldRefusal, liveSlotRetry, liveSlotFollow,
+  liveSlotBinding, liveSlotBuild, liveSlotUrl, liveSlotRecord, liveSlotAlwaysStep, liveSlotWaiting, liveSlotHoldRefusal, liveSlotRetry, liveSlotFollow,
 } from './live-slot.mjs';
 import {
   LIVE_PLUGIN_NAME, LIVE_PLUGIN_NAMESPACE, livePluginState, livePluginAction,
@@ -174,16 +174,17 @@ import {
 import { layoutStoreFor, layoutStoreCheck, LAYOUT_STORE_CLUSTER, LAYOUT_STORE_KEY } from './layout-store.mjs';
 import {
   PERSON_RECORD_SELECTOR, PERSON_RECORD_KINDS, PERSON_RECORD_MOUNTS, PERSON_RECORD_AGENT_POD,
-  personRecordMounts, personRecordLegacyPlaces, personEnsure,
+  PERSON_RECORD_OWNER_FILE, personRecordMounts, personRecordLegacyPlaces, personRecordEarlier, personEnsure,
 } from './person-record.mjs';
 import { agentPlaces, agentPlacesAdopted } from './agent-places.mjs';
+import { agentGateFor, AGENT_GATE_SAID } from './agent-gate.mjs';
 import {
   tokenEndsFor, tokenEndsClaude, tokenEndsCopiesFollow, tokenEndsCopiesOf, TOKEN_ENDS_MAP, TOKEN_ENDS_KEY, TOKEN_ENDS_TICK_MS,
 } from './token-ends.mjs';
 import {
   personPodObjects, personPodActions, personPodState, personPodUnplaced, personPodUp, personPodBusy, personPodIdle, personPodRestart, personPodNamespace,
   personPodWaitingParse, personPodWaitingBody, personPodWaitingAdd, personPodWaitingDrop, personPodWaitingDue, personPodWaits,
-  PERSON_POD_NAME, PERSON_POD_ANNOTATIONS, PERSON_POD_WAITING, PERSON_POD_KIND,
+  PERSON_POD_NAME, PERSON_POD_ANNOTATIONS, PERSON_POD_REASONS, PERSON_POD_WAITING, PERSON_POD_KIND,
 } from './person-pod.mjs';
 import {
   personBrowserAdopted, personBrowserNamespace, personBrowserPlace, personBrowserPlaces, personBrowserObjects, personBrowserState, personBrowserActions,
@@ -886,7 +887,7 @@ async function workspaceGithubToken() {
 /*
  * The acting person (multi-user phase 2, P2.4; person-scope.mjs): whom each call is made for. A request's is its
  * caller's, by the guard's class of it (2.2); a loop's is the person `people.run` names. The people are their records,
- * `dev-u-<id>/person` (informer `personRecords`); before person-adopt is applied there is nobody (P2.15).
+ * `dev-u-<id>/person` (informer `personRecords`); until somebody has set Workbench up there is nobody (P2.15).
  */
 const people = personScopeFor({
   storage: new AsyncLocalStorage(),
@@ -920,18 +921,17 @@ async function personOf(req) {
  * route like any other and answers 409 (P2.15; the page reads /system/health's `update.finish` instead), and nobody's
  * record is made by a read (decision 15). `agentFor` names whose the agent pod is, for a caller whose record names none.
  */
-const meUsers = heldFor(60_000, () => k8s('/apis/management.cattle.io/v3/users'));
+const meUsers = heldFor(60_000, async() => (await k8s('/apis/management.cattle.io/v3/users'))?.items || []);
 
 /** The name a person goes by (0.3 item 8): their Rancher user's display name, else username, else id. */
 async function meNameOf(userId) {
-  const user = ((await meUsers.get().catch(() => null))?.items || []).find((u) => u.metadata?.name === userId);
+  const user = (await meUsers.get().catch(() => [])).find((u) => u.metadata?.name === userId);
 
   return String(user?.displayName || user?.username || userId || '');
 }
 
 /**
- * Whether there is nothing to adopt (design review R3-B1's setup form): no secret store, no conversation row and no
- * note. Held for a minute, and forgotten on any write: GET /me runs on every page load. Rejects when a kind cannot be
+ * Whether nothing here is anybody's: no secret store, no conversation row and no note. Held for a minute, and forgotten on any write: GET /me runs on every page load. Rejects when a kind cannot be
  * read: said to be something, it told a fresh install for good that it holds data, and nobody could be let in.
  */
 const meNothingHeld = heldFor(60_000, async() => {
@@ -966,6 +966,9 @@ async function meAnswer(req) {
     throw failure(403, 'GET /me answers a person, and this caller is nobody\'s.');
   }
   await personFinished();
+  if (person.record === false && caller?.admin === true && await adoptAsked(person.userId)) {
+    throw await personUnsaved('whose');
+  }
   const userId = String(person.userId || personIdOf(person.owner) || '');
   // Since phase 3 (P3.3) everyone with a record has a pod of their own: the adopted person's is the one their record
   // names, anyone else's is `dev-u-<id>/agent`, made at its first start. `adopted` says which (decision 12).
@@ -991,9 +994,42 @@ async function meAnswer(req) {
   return out;
 }
 
+/** The text of a file on the node, '' for none. */
+function adoptText(file) {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
 /**
- * Whether person adoption is still open. Returns '' once an active adopted person record exists (or when records cannot
- * be read, which personFinished answers 503).
+ * What a setup finds of an earlier Workbench (V64): `earlier`, the user id of whoever set that up, '' for nobody known;
+ * and `ask`, whether there are notes, chats or tokens here and nothing says whose. `records` are the person records.
+ */
+async function adoptFound(records) {
+  const earlier = personRecordEarlier({
+    records,
+    owner:  adoptText(path.join(WORKSPACES_ROOT, PERSON_RECORD_OWNER_FILE)),
+    places: adoptText(path.join(AGENT_ROOT, '.agent-places')),
+    users:  (await meUsers.get()).map((u) => String(u.metadata?.name || '')),
+  });
+
+  return { earlier, ask: !earlier && !(await meNothingHeld.get()) };
+}
+
+/** User `userId`, whose the first places are, kept beside those for a setup after a removal, which takes the records. */
+function adoptOwnerKeep(userId) {
+  const file = path.join(WORKSPACES_ROOT, PERSON_RECORD_OWNER_FILE);
+
+  if (userId && personRecordEarlier({ owner: adoptText(file), users: [userId] }) !== userId) {
+    autoWriteJson(file, { userId, version: releaseCopyState.release, at: new Date().toISOString() });
+  }
+}
+
+/**
+ * What is unfinished: '' once Workbench is set up, or while the records cannot be read (which personFinished answers
+ * 503); else 'setup', or 'whose' when an administrator has to say first whose the data here is (adoptFound).
  */
 async function personFinish() {
   const adopted = await people.adopted();
@@ -1002,22 +1038,35 @@ async function personFinish() {
     return '';
   }
 
-  return await meNothingHeld.get().catch(() => false) ? 'setup' : 'needed';
+  return await adoptFound(await peopleRecordsNow() || []).then(({ ask }) => ask, () => false) ? 'whose' : 'setup';
 }
 
 /**
- * The 409 a person's route answers before Finish (design B2, design review R3-B1), as the guard words it: for a route
- * reached in the guard's report mode, a script, or a tab opened before R2; the page shows the gate's card instead.
+ * The 409 a person's route answers before the setup is finished, as the guard words it: for a route reached in the
+ * guard's report mode, a script, or a tab opened before; the page shows the gate's card instead.
  */
-async function personUnsaved() {
-  const said = await personFinish();
-  const finish = ROUTE_GUARD_UNFINISHED[said] ? said : 'needed';
+async function personUnsaved(said = '') {
+  const finish = said || await personFinish() || 'setup';
 
   // `finish` goes in the body as the guard's does (the route table's catch), so the page reads the form either way.
   return Object.assign(failure(409, ROUTE_GUARD_UNFINISHED[finish]), { finish });
 }
 
-/** Refused with personUnsaved() until an active adopted person record exists; a 503 when the records cannot be read. */
+/**
+ * Whether `userId`, an administrator with no record yet, is asked whose the data kept here is, though Workbench is set
+ * up: whoever set it up said it was not theirs, so it is still nobody's, and may be this one's.
+ */
+async function adoptAsked(userId, records) {
+  const all = records || await peopleRecordsNow();
+
+  if (all === null) {
+    throw failure(503, 'dev-api could not read the person records; ask again.');
+  }
+
+  return !all.some((r) => r.userId === userId || (r.agentPod === PERSON_RECORD_AGENT_POD && r.state !== 'restored')) && (await adoptFound(all)).ask;
+}
+
+/** Refused with personUnsaved() until Workbench is set up; a 503 when the records cannot be read. */
 async function personFinished() {
   const adopted = await people.adopted();
 
@@ -1030,50 +1079,64 @@ async function personFinished() {
 }
 
 /**
- * Fresh-install adoption (`POST /system/adopt`): creates the installing administrator's adopted person record
- * (`dev-u-<id>/person` with `adoptedBy: 'person-adopt'`, `agentPod: 'dev-agents/agent'`, and all kinds already
- * `moved`) when a brand-new cluster has no person records and no legacy data to migrate. Idempotent if an active
- * adopted record already exists; refuses upgraded clusters with legacy data or restored records from an Undo.
+ * `POST /system/adopt`: Workbench set up, by the record of whoever the places that were there first are for: whoever had
+ * them before, though somebody else is setting it up now, else the caller. That administrator's own record is then made
+ * on their first route, as anyone's is. A record gives nobody access: the guard asks Rancher of each caller. When
+ * nothing says whose the notes and chats here are it is a 409 with `finish: 'whose'`, until the caller answers `mine`:
+ * true for theirs, false for places of their own, with what is here left as it is and shown to nobody (V64).
  */
-async function systemAdoptFresh(req) {
+async function systemAdopt(req, body = {}) {
   const all = await peopleRecordsNow();
 
   if (all === null) {
     throw failure(503, 'dev-api could not read the person records; ask again.');
   }
-  if (personScopeAdopted(all)) {
-    const existing = all.find((r) => personScopeActive(r) && r.adoptedBy === 'person-adopt');
+  const standing = all.find((r) => personScopeAdopted([r]));
+  const caller = String((await routeGuard.caller(req))?.username || '');
 
-    return { adopted: true, owner: existing.owner, userId: existing.userId, wrote: [] };
+  if (standing && !(personIdValid(caller) && await adoptAsked(caller, all))) {
+    return {
+      adopted: true, owner: standing.owner, userId: standing.userId, name: standing.displayName, wrote: [],
+    };
   }
-  if (all.length > 0) {
-    throw failure(409, 'Person records already exist on this cluster; fresh-install adoption only runs when there are none.');
-  }
-  if (!(await meNothingHeld.get())) {
-    throw failure(409, 'Existing Workbench data was found on this cluster; fresh-install adoption only runs on a fresh install.');
-  }
-  const caller = await routeGuard.caller(req);
-  const userId = String(caller?.username || '');
 
-  if (!personIdValid(userId)) {
-    throw failure(400, 'Fresh-install adoption must be called by a Rancher user.');
+  if (!personIdValid(caller)) {
+    throw failure(400, 'Workbench is set up by a Rancher user.');
   }
+  const { earlier, ask } = await adoptFound(all);
+
+  if (ask && typeof body?.mine !== 'boolean') {
+    throw await personUnsaved('whose');
+  }
+  const userId = earlier || caller;
+  // Somebody with a home of their own keeps it: the first places would hide what is in it.
+  const own = (ask && !body.mine) || all.some((r) => r.userId === userId && r.agentPod !== PERSON_RECORD_AGENT_POD);
   const mounts = personRecordMounts(await k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments/dev-api`), 'api');
-  const displayName = await meNameOf(userId);
   const { record, wrote } = await personEnsure({
     k8s,
     fs,
     userId,
-    displayName,
-    adopt: {
-      ...personRecordLegacyPlaces(mounts),
-      agentPod:   PERSON_RECORD_AGENT_POD,
-      moved:      [...PERSON_RECORD_KINDS],
-      finishedBy: '',
-    },
+    displayName: await meNameOf(userId),
+    ...(own ? { setUp: !standing } : {
+      adopt: {
+        ...personRecordLegacyPlaces(mounts),
+        agentPod:   PERSON_RECORD_AGENT_POD,
+        moved:      [...PERSON_RECORD_KINDS],
+        finishedBy: '',
+      },
+    }),
     reader: WS_PERSON_READER,
     mounts,
   });
+
+  if (!own) {
+    adoptOwnerKeep(userId);
+  }
+  if (ask) {
+    console.log(`[dev-api] admin-audit ${ JSON.stringify(routeGuardAdminAudit({
+      actor: caller, targetOwner: record.owner, action: 'POST /system/adopt', resource: `kept data ${ body.mine ? 'theirs' : 'not theirs' }`,
+    })) }`);
+  }
 
   // Seed empty secrets Secret and prefs ConfigMap in the new person namespace so fresh-install reads answer 200
   // instead of spamming 404s before the user saves their first token or preference.
@@ -1103,38 +1166,45 @@ async function systemAdoptFresh(req) {
   meNothingHeld.forget();
   const deadline = Date.now() + 3_000;
 
-  while (Date.now() < deadline && !(await people.adopted().catch(() => false))) {
+  while (Date.now() < deadline && !(await people.people().catch(() => null))?.some((p) => p.owner === record.owner)) {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 
-  return { adopted: true, owner: record.owner, userId: record.userId, wrote };
+  return {
+    adopted: true, owner: record.owner, userId: record.userId, name: record.displayName, wrote,
+  };
 }
 
 /** Records being made, one call per user at a time (person-record.mjs's personEnsure asks for that). */
 const personMaking = new Map();
 
 /**
- * A record for someone who has none, once person-adopt is applied: made on an administrator's first person route
+ * A record for someone who has none, once Workbench is set up: made on an administrator's first person route
  * (2.1), with its namespace, Roles and home under `/dev-users`. personEnsure never rewrites a record, and answers none
- * for one that is restored or removed: that person is refused rather than given a second home.
+ * for one whose access was removed: that is put back for an administrator, who always has access, and is an
+ * administrator's to give back to anyone else.
  */
 function personMade(person) {
   const userId = String(person.userId || '');
 
   if (!personMaking.has(userId)) {
     personMaking.set(userId, (async() => {
-      const user = ((await meUsers.get().catch(() => null))?.items || []).find((u) => u.metadata?.name === userId);
-      const { record } = await personEnsure({
+      const user = (await meUsers.get().catch(() => [])).find((u) => u.metadata?.name === userId);
+      const make = {
         k8s,
         fs,
         userId,
         displayName: String(user?.displayName || user?.username || ''),
         reader:      WS_PERSON_READER,
         mounts:      personRecordMounts(await k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments/dev-api`), 'api'),
-      });
+      };
+      let { record } = await personEnsure(make);
 
+      if (!record && await userIsAdmin(userId) === true) {
+        ({ record } = await personEnsure({ ...make, back: true }));
+      }
       if (!record) {
-        throw failure(409, 'Your Workbench record was put back by an Undo, so nothing is saved for you until Workbench\'s update is finished again.');
+        throw failure(409, 'Your access to Workbench was removed. An administrator can give you access again.');
       }
 
       return record;
@@ -1146,7 +1216,7 @@ function personMade(person) {
 
 /**
  * Whose own data a request reaches (2.1, 2.2): the caller's record, which for the agent pod is its person's. Until
- * every migration R2 needs is applied nobody's, read or write: a 409 that says what is unfinished (P2.15, N=21).
+ * Workbench is set up nobody's, read or write: a 409 that says what is unfinished (P2.15).
  * After it, someone with no record has one made when they may use Workbench in phase 3: an administrator, or anyone
  * the apiserver lets use Workbench's API (`user`: Workbench's user ClusterRoles, decision 16, N=42). A caller who is
  * nobody's, or neither, is refused.
@@ -1154,7 +1224,6 @@ function personMade(person) {
 async function personHere(req) {
   const person = await personOf(req);
 
-  // First, for a record too: a Finish stopped after person-adopt has records, but not yet the places R2 reads (N=21).
   await personFinished();
   if (person?.owner && person.record !== false) {
     return person;
@@ -1166,6 +1235,9 @@ async function personHere(req) {
 
   if (caller?.admin !== true && caller?.user !== true) {
     throw failure(403, 'Only an administrator can use this yet.');
+  }
+  if (caller.admin === true && await adoptAsked(person.userId)) {
+    throw await personUnsaved('whose');
   }
 
   return personMade(person);
@@ -1256,6 +1328,23 @@ const personPodTools = heldFor(10 * 60_000, async() => {
   return out.trim();
 });
 
+/** Send what a person's pod needs (personPodActions, personBrowserActions), and say it as `what`. */
+async function personPodSend(actions, what) {
+  for (const action of actions) {
+    await k8s(action.path, { method: action.method, body: JSON.stringify(action.body) }).catch((e) => {
+      // Made meanwhile by another call: what it made is what was wanted.
+      if (!(action.method === 'POST' && e?.status === 409)) {
+        throw e;
+      }
+    });
+  }
+  if (actions.length) {
+    console.log(`[dev-api] ${ what }: ${ actions.map((a) => a.why).join('; ') }.`);
+  }
+
+  return actions;
+}
+
 /**
  * Bring `person`'s pod to what it should be, as personPodActions says, and say what was sent. `tend` is the minute's
  * loop: it reads only the seed's copy and the Deployment, the rest having been made by the start.
@@ -1291,17 +1380,7 @@ async function personPodApply(person, {
     person, want, have, start, restart, idle, state, busy: busy || (have.deployment ? await personPodBusyOf(person) : null), version: releaseCopyState.release,
   });
 
-  for (const action of actions) {
-    await k8s(action.path, { method: action.method, body: JSON.stringify(action.body) }).catch((e) => {
-      // Made meanwhile by another call: what it made is what was wanted.
-      if (!(action.method === 'POST' && e?.status === 409)) {
-        throw e;
-      }
-    });
-  }
-  if (actions.length) {
-    console.log(`[dev-api] agent pod of ${ person.owner }: ${ actions.map((a) => a.why).join('; ') }.`);
-  }
+  await personPodSend(actions, `agent pod of ${ person.owner }`);
   if (have.deployment) {
     personPodReadWhole.add(want.namespace);
   }
@@ -1329,11 +1408,17 @@ async function personPodLook(namespace) {
 
 /**
  * GET /me/agent (2.3, design review 7.2): `{ pod, adopted, state, reason, message, since, restart, places }`, the
- * caller's own pod whether the page or the pod asks.
+ * caller's own pod whether the page or the pod asks. `state` is 'refused' for the original agent's person while they are
+ * no administrator (agent-gate.mjs); the pod asks too, and is still told its places.
  */
 async function personAgentAnswer(req) {
   const person = await personHere(req);
   const adopted = agentPlacesAdopted(person);
+  const refused = await agentGate.ask(person) === false ? { state: 'refused', reason: '', message: AGENT_GATE_SAID.no } : {};
+
+  if (!refused.state) {
+    agentGate.check(person);
+  }
   const namespace = adopted ? AGENT_NAMESPACE : personPodNamespace(person);
   const { deployment, state, up } = await personPodLook(namespace);
   let restart = { pending: false, workspaces: [], busy: [] };
@@ -1352,7 +1437,7 @@ async function personAgentAnswer(req) {
   }
 
   return {
-    pod: `${ namespace }/${ PERSON_POD_NAME }`, podName: up?.metadata?.name || '', adopted, ...state, restart, places: agentPlaces(person),
+    pod: `${ namespace }/${ PERSON_POD_NAME }`, podName: up?.metadata?.name || '', adopted, ...state, ...refused, restart, places: agentPlaces(person),
   };
 }
 
@@ -1405,27 +1490,17 @@ async function personBrowserApply(person, { start = false, idle = false } = {}) 
   const read = await Promise.all(want.objects.map((o) => (idle && o.key !== 'deployment' ? true : personPodRead(`${ o.collection }/${ o.name }`))));
   const at = (key) => read[want.objects.findIndex((o) => o.key === key)];
   const have = { exists: want.objects.filter((o, i) => read[i]).map((o) => o.key), deployment: at('deployment'), services: at('services') };
-  const actions = personBrowserActions({
+
+  return personPodSend(personBrowserActions({
     person, want, have, start, idle, version: releaseCopyState.release,
-  });
-
-  for (const action of actions) {
-    await k8s(action.path, { method: action.method, body: JSON.stringify(action.body) }).catch((e) => {
-      if (!(action.method === 'POST' && e?.status === 409)) {
-        throw e;
-      }
-    });
-  }
-  if (actions.length) {
-    console.log(`[dev-api] browser pod of ${ person.owner }: ${ actions.map((a) => a.why).join('; ') }.`);
-  }
-
-  return actions;
+  }), `browser pod of ${ person.owner }`);
 }
 
 /** GET /me/browser (P4.1): where the caller's own GitHub browser is served and its pod state. */
 async function personBrowserAnswer(req) {
   const person = await personHere(req);
+
+  await agentGate.enter(person);
   const place = personBrowserPlace(person);
   const { state } = await personBrowserLook(place.namespace, place.service);
 
@@ -1770,13 +1845,10 @@ async function personAs(owner, fn) {
 
 /**
  * A loop that is not yet each person's own (P2.8 to P2.12 move them onto people.each) runs as the person the agent
- * pod acts for, the adopted person, so it acts for nobody new. Before Finish there is no such person, and it does not
- * run.
+ * pod acts for, or as nobody while they have no access: its work is everybody's. Before the setup it does not run.
  */
 async function personAgentLoop(fn) {
-  const person = await people.agent();
-
-  return person ? people.run(person, fn) : undefined;
+  return await people.adopted() ? people.run(await people.agent(), fn) : undefined;
 }
 
 // ── Jira and Confluence, through external-services-api ───────────────────────────────────────
@@ -2519,6 +2591,17 @@ function pendingJiraRecommendation(key) {
   return rec && !rec.appliedAt && !rec.dismissedAt ? rec : null;
 }
 
+/** The same, for a route that is about it: refused when there is none. */
+function pendingJiraAsked(key) {
+  const rec = pendingJiraRecommendation(key);
+
+  if (!rec) {
+    throw failure(404, `There is no pending recommendation for ${ key }.`);
+  }
+
+  return rec;
+}
+
 /**
  * GitHub prefills a new issue from query parameters, so a person lands on the form already
  * filled in and presses Submit. No token is needed, and the review-before-publish step the
@@ -3032,7 +3115,8 @@ const reviewStore = () => `${ WORKSPACES_ROOT }/.artifacts`;
  */
 async function partsPersonOf(req) {
   if (req && !(Date.now() - (req.devPersonAt || 0) < 5_000)) {
-    const person = await personOf(req).catch(() => null);
+    // Nobody is what a call of Workbench's own is made as, and that reaches the original agent: never who could not be told.
+    const person = await personOf(req).catch(() => ({ record: null, refused: failure(503, 'dev-api could not tell whose request this is. Try again in a moment.') }));
 
     req.devPerson = person?.record === false && await people.adopted().catch(() => false) ? await personHere(req).catch((refused) => ({ ...person, refused })) : person;
     req.devPersonAt = Date.now();
@@ -3186,24 +3270,27 @@ const assistantAsksFile = () => `${ partsRoot() }/.assistant/asks.json`;
 /** Whose a message the Assistant says is (P2.9): the acting person's. */
 const partsOwner = () => String(partsPerson()?.owner || '');
 
+/** Today, and the asks made on it. */
+function assistantAsksToday() {
+  const day = new Date().toISOString().slice(0, 10);
+  const ledger = readStoreDoc(assistantAsksFile());
+
+  return { day, asks: ledger?.day === day && Array.isArray(ledger.asks) ? ledger.asks : [] };
+}
+
 /**
  * Whether one more ask may start (assistant-messages.mjs assistantCapVerdict): today's asks, each with its cost as the
  * conversations document says it (unknown while it is not), against the daily limit.
  */
 async function assistantCapToday() {
-  const day = new Date().toISOString().slice(0, 10);
-  const ledger = readStoreDoc(assistantAsksFile());
-  const asks = ledger?.day === day && Array.isArray(ledger.asks) ? ledger.asks : [];
-  const rows = await Promise.all(asks.map((a) => conversationRowFor(partsPerson(), a.id).catch(() => null)));
+  const rows = await Promise.all(assistantAsksToday().asks.map((a) => conversationRowFor(partsPerson(), a.id).catch(() => null)));
 
   return assistantCapVerdict(rows.map((row) => ({ cost: row?.cost ?? null })));
 }
 
 /** An ask made: counted for today. */
 function assistantAskMade(id) {
-  const day = new Date().toISOString().slice(0, 10);
-  const ledger = readStoreDoc(assistantAsksFile());
-  const asks = ledger?.day === day && Array.isArray(ledger.asks) ? ledger.asks : [];
+  const { day, asks } = assistantAsksToday();
 
   writeStoreDoc(assistantAsksFile(), { day, asks: [...asks, { id, at: new Date().toISOString() }] });
 }
@@ -4039,7 +4126,7 @@ function workspacesReadable(person = partsPerson()) {
     const workspace = byName.get(name);
     const owner = String(workspace?.metadata?.labels?.['dev.rancher.io/owner'] || '');
 
-    return owner ? personOwns(person, owner) || projectMembersCallerRole({ caller: person, workspace, memberships: projectMembersState.current }) !== 'none' : agentPlacesAdopted(person);
+    return owner ? personOwns(person, owner) || projectMembersCallerRole({ caller: person, workspace, memberships: projectMembersState.current }) !== 'none' : agentGate.original(person);
   });
 }
 
@@ -4053,7 +4140,7 @@ function artifactFile(given, num = null, person = partsPerson()) {
 
   return artifactTrees.evidence(given, {
     names: workspacesReadable(person).sort((a, b) => Number(b === own) - Number(a === own)),
-    home:  pod || agentPlacesAdopted(person) ? agentRootOf(pod) : '',
+    home:  pod || agentGate.original(person) ? agentRootOf(pod) : '',
   });
 }
 
@@ -4085,9 +4172,11 @@ const UPLOAD_TYPES = {
 
 /**
  * Chromium's CDP refuses a Host header that is not localhost or an IP: its anti DNS-rebinding
- * guard. Each person's browser is reached by service name across the cluster, so resolve it first.
+ * guard. Each person's browser is reached by service name across the cluster, so resolve it first. The original
+ * agent's opens only through the gate (agent-gate.mjs); with no `person` it is Workbench's own look at that one.
  */
 async function cdpBase(person = null) {
+  await agentGate.enter(person);
   const raw = (person ? personBrowserPlace(person)?.cdpUrl : '') || GITHUB_BROWSER_CDP;
   const parsed = new URL(raw);
 
@@ -4156,13 +4245,7 @@ async function githubBrowserSession(person = null) {
  * Sign `person`'s GitHub browser out of github.com (never touches another person's browser).
  */
 async function githubBrowserSignOut(person = null) {
-  const base = await cdpBase(person);
-  const info = await fetch(`${ base }/json/version`, { signal: AbortSignal.timeout(5000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-
-  if (!info?.webSocketDebuggerUrl) {
-    throw failure(503, 'Your agents\' browser is not answering.');
-  }
-  const session = cdpSession(info.webSocketDebuggerUrl);
+  const session = await browserSession(person);
 
   try {
     const { cookies } = await session.send('Storage.getCookies', {});
@@ -4371,6 +4454,20 @@ function browserContextsChange(person, change) {
   });
 }
 
+/**
+ * Whose browser a caller of `/browser/cdp` drives (P6.3, F21.1): the person its proof names, so a collaborator in
+ * another's workspace reaches their own; null for nobody's. Throws for one the gate refuses.
+ */
+async function browserRelayPerson(req, caller) {
+  const actor = browserRelayActorOf(caller);
+  const all = actor ? await people.people().catch(() => []) : [];
+  const person = (all || []).find((p) => p?.owner === actor || p?.userId === actor) || await personHere(req).catch(() => null);
+
+  await agentGate.enter(person);
+
+  return person;
+}
+
 /** A CDP session on `person`'s browser pod itself (not a tab), or a 503 saying it is not answering. */
 async function browserSession(person = null) {
   const base = await cdpBase(person);
@@ -4474,17 +4571,22 @@ async function browserContextEnsure(workspace, startFrom = '', person = null) {
   }
 }
 
+/** The browser's contexts and its tabs, read together. */
+async function browserTargets(session) {
+  const [{ browserContextIds: contextIds = [] }, { targetInfos: targets = [] }] = await Promise.all([
+    session.send('Target.getBrowserContexts'),
+    session.send('Target.getTargets'),
+  ]);
+
+  return { contextIds, targets };
+}
+
 /**
  * A home tab in the default context, opened first when closing `closing` (or disposing a context) would
  * leave the browser no window: Chromium quits then, and nothing here could start it again (2026-11-20).
  */
 async function browserKeepWindow(session, closing = []) {
-  const [{ browserContextIds = [] }, { targetInfos = [] }] = await Promise.all([
-    session.send('Target.getBrowserContexts'),
-    session.send('Target.getTargets'),
-  ]);
-
-  if (browserHomeNeeded({ contextIds: browserContextIds, targets: targetInfos, closing })) {
+  if (browserHomeNeeded({ ...await browserTargets(session), closing })) {
     await session.send('Target.createTarget', { url: BROWSER_HOME_URL });
   }
 }
@@ -4496,14 +4598,8 @@ async function browserContextsList(person = null) {
 
   try {
     session = await browserSession(person);
-    const [{ browserContextIds = [] }, { targetInfos = [] }] = await Promise.all([
-      session.send('Target.getBrowserContexts'),
-      session.send('Target.getTargets'),
-    ]);
 
-    return {
-      reachable: true, idleMs: BROWSER_CONTEXT_IDLE_MS, ...browserContextsView({ records, contextIds: browserContextIds, targets: targetInfos }),
-    };
+    return { reachable: true, idleMs: BROWSER_CONTEXT_IDLE_MS, ...browserContextsView({ records, ...await browserTargets(session) }) };
   } catch (e) {
     return {
       ...(browserNoneYet(e, person) ? BROWSER_NONE : { reachable: false, detail: e.message || String(e) }), idleMs: BROWSER_CONTEXT_IDLE_MS, ...browserContextsView({ records }),
@@ -4665,13 +4761,7 @@ async function browserContextsSweep() {
   }
 
   try {
-    const [{ browserContextIds = [] }, { targetInfos = [] }] = await Promise.all([
-      session.send('Target.getBrowserContexts'),
-      session.send('Target.getTargets'),
-    ]);
-    const plan = browserContextsSweepPlan({
-      records, contextIds: browserContextIds, targets: targetInfos, firstSeen: browserTabsFirstSeen,
-    });
+    const plan = browserContextsSweepPlan({ records, ...await browserTargets(session), firstSeen: browserTabsFirstSeen });
 
     browserTabsFirstSeen = plan.firstSeen;
     // Every sweep, not only one that closes something: a home window closed by hand leaves the browser
@@ -4698,7 +4788,8 @@ async function browserContextsSweep() {
 }
 
 const { fetchGithubAsset, uploadToGithub } = browserUploadFor({
-  cdpBase, githubSigninAsk, githubSigninWho, uploadTypes: UPLOAD_TYPES, extOf: artifactExt, read: artifactRead, failure,
+  cdpBase: (person) => cdpBase(person).catch((e) => Promise.reject(browserNoneYet(e, person) ? failure(503, BROWSER_NONE.detail) : e)),
+  githubSigninAsk, githubSigninWho, uploadTypes: UPLOAD_TYPES, extOf: artifactExt, read: artifactRead, failure,
 });
 
 function decorate(c) {
@@ -5069,13 +5160,19 @@ function kickStatusTick() {
   }, 300);
 }
 
-async function prDetail(repo, num) {
-  // From the store, which external-services-api holds and reads through when it holds nothing.
+/** A pull request from the store, which external-services-api holds and reads through when it holds nothing. */
+async function prItem(repo, num) {
   const item = await githubCall(`/github/items/${ repo }/${ num }?kind=pr`);
 
   if (item.kind !== 'pr' || !item.detail) {
     throw failure(404, `${ repo }#${ num } is not a pull request.`);
   }
+
+  return item;
+}
+
+async function prDetail(repo, num) {
+  const item = await prItem(repo, num);
 
   return {
     ...item.detail,
@@ -5102,11 +5199,7 @@ async function prContext(repo, num, params) {
   if (unknown.length) {
     throw failure(400, `No such field: ${ unknown.join(', ') }. The fields are ${ PR_CONTEXT_FIELDS.join(', ') }.`);
   }
-  const item = await githubCall(`/github/items/${ repo }/${ num }?kind=pr`);
-
-  if (item.kind !== 'pr' || !item.detail) {
-    throw failure(404, `${ repo }#${ num } is not a pull request.`);
-  }
+  const item = await prItem(repo, num);
   const rev = `${ item.rev || 0 }.${ reviewDocs.doc(repo, num).rev }`;
 
   if (params?.get('since') === rev) {
@@ -5162,7 +5255,7 @@ const reviewSubmit = reviewSubmitFor({
   }))?.answer,
   evidence: (a, num) => ({ name: String(a.path).split('/').pop(), kind: artifactKind(a.path), file: artifactFile(a.path, num) }),
   readText: (file, max) => artifactRead(file, max).toString('utf8'),
-  upload:   async(file, repo, num) => (await uploadToGithub(file, `https://github.com/${ repo }/pull/${ num }`)).href,
+  upload:   async(file, repo, num) => (await uploadToGithub(file, `https://github.com/${ repo }/pull/${ num }`, partsPerson())).href,
 });
 
 const RUN_STATES = ['starting', 'waiting-for-sidecars', 'running', 'idle', 'complete', 'failed', 'cancelled'];
@@ -5516,7 +5609,8 @@ async function podTool(workspace, kind, fresh = false, nsOverride = '') {
     kind === 'rancher' ? k8s(`/api/v1/namespaces/${ namespace }/secrets/${ TOOL_PASSWORD_SECRET }`).catch(() => null) : null,
   ]);
 
-  const pod = (pods.items || [])[0] || null;
+  // A pod the node turned out is kept beside the one that replaces it.
+  const pod = (pods.items || []).find((p) => p.status?.phase !== 'Failed') || null;
   const isUserTool = userToolIsKind(kind) || ns.metadata?.labels?.[USER_TOOL_LABEL] === 'true';
   const isPersonal = userToolIsPersonalNamespace(ns);
 
@@ -5538,8 +5632,8 @@ async function podTool(workspace, kind, fresh = false, nsOverride = '') {
     since:    ns.metadata?.creationTimestamp || '',
     removing: !!ns.metadata?.deletionTimestamp,
     namespace,
-    detail:   podTrouble(pod, deployment, ready),
-    ...(!ready && personPodUnplaced(pod)?.room ? { noRoom: true } : {}),
+    detail:   '',
+    ...(ready ? {} : podTrouble(pod, deployment)),
   };
 
   if (TOOL_EXEC_CONTAINERS[kind]) {
@@ -5580,33 +5674,31 @@ async function podTool(workspace, kind, fresh = false, nsOverride = '') {
   };
 }
 
-/** Why a tool is not answering yet, in a few words, or ''. */
-function podTrouble(pod, deployment, ready) {
-  if (ready) {
-    return '';
-  }
+/** What a person reads of a tool that will not start by waiting longer, by PERSON_POD_REASONS' code. */
+const TOOL_PROBLEMS = { image: 'Something it needs can\'t be downloaded.', crashed: 'It keeps stopping as it starts.', missing: 'Something it needs is missing.' };
+
+/**
+ * Why a tool is not answering yet: `detail`, with the cluster's own words for an agent, `noRoom` while no node has room
+ * for it, and `problem`, a sentence for a person, when it will not start by waiting longer.
+ */
+function podTrouble(pod, deployment) {
   if (!pod) {
-    return deployment ? 'no pod yet' : 'starting';
+    const refused = replicaFailure(deployment);
+
+    return refused ? { detail: refused, problem: 'It can\'t start.' } : { detail: deployment ? 'no pod yet' : 'starting' };
   }
   const unplaced = personPodUnplaced(pod);
 
   if (unplaced) {
-    return unplaced.room ? 'waiting for room on the node' : `cannot be placed: ${ unplaced.message }`;
+    return unplaced.room ? { detail: 'waiting for room on the node', noRoom: true } : { detail: `cannot be placed: ${ unplaced.message }`, problem: 'This Rancher refused to run it.' };
   }
-  for (const status of pod.status?.containerStatuses || []) {
-    const waiting = status.state?.waiting;
+  const waiting = (pod.status?.containerStatuses || []).map((c) => c.state?.waiting).find((w) => PERSON_POD_REASONS[w?.reason]);
 
-    if (waiting?.reason && FAILED_REASONS.includes(waiting.reason)) {
-      return `${ waiting.reason }: ${ waiting.message || 'the container will not start' }`;
-    }
-    if (waiting?.reason) {
-      return waiting.reason;
-    }
+  if (waiting) {
+    return { detail: `${ waiting.reason }: ${ waiting.message || 'the container will not start' }`, problem: TOOL_PROBLEMS[PERSON_POD_REASONS[waiting.reason]] };
   }
 
-  const phase = pod.status?.phase || 'Pending';
-
-  return { Running: 'starting up', Pending: 'starting' }[phase] || phase;
+  return { detail: pod.status?.phase === 'Running' ? 'starting up' : 'starting' };
 }
 
 /**
@@ -6092,18 +6184,19 @@ async function personalToolState(kind, req) {
   };
 }
 
+/** Take a personal tool away: its namespace, then its data's volume let go. */
+async function personalToolRelease(namespace, userId, kind) {
+  await inToolTurn('user-tools', async() => {
+    await k8s(`/api/v1/namespaces/${ namespace }`, { method: 'DELETE' }).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+    await userToolDataReleaseFor(userId, kind);
+  });
+  toolsMoved('me');
+}
+
 async function stopPersonalTool(kind, req) {
   const { caller, nsName } = await personalToolOf(kind, req);
 
-  await inToolTurn('user-tools', async() => {
-    await k8s(`/api/v1/namespaces/${ nsName }`, { method: 'DELETE' }).catch((e) => {
-      if (e.status !== 404) {
-        throw e;
-      }
-    });
-    await userToolDataReleaseFor(caller.userId, kind);
-  });
-  toolsMoved('me');
+  await personalToolRelease(nsName, caller.userId, kind);
   console.log(`[dev-api] stopped personal user tool ${ kind } (owner=${ caller.owner } uid=${ caller.userId })`);
 
   return {
@@ -6142,15 +6235,7 @@ async function adminStopUserTool(workspace, kind, req, body = {}) {
     ownerUid = String(rec?.userId || personIdOf(wsOwner) || '');
   }
   if (isPersonalTarget) {
-    await inToolTurn('user-tools', async() => {
-      await k8s(`/api/v1/namespaces/${ nsName }`, { method: 'DELETE' }).catch((e) => {
-        if (e.status !== 404) {
-          throw e;
-        }
-      });
-      await userToolDataReleaseFor(ownerUid, kind);
-    });
-    toolsMoved('me');
+    await personalToolRelease(nsName, ownerUid, kind);
   } else {
     await stopTool(workspace, kind);
   }
@@ -6778,13 +6863,13 @@ function liveAlwaysSay(line) {
 
 /**
  * Whom the live build acts for (multi-user P2.4, section 9 item 18): `lte-live`'s owner when that is a person with a
- * record, else the person the agent pod acts for; null with neither, and it waits.
+ * record, else whoever set Workbench up; null with neither, and it waits.
  */
 async function liveAlwaysPerson(instance) {
   const owner = String(instance?.metadata?.labels?.['dev.rancher.io/owner'] || '');
   const labeled = owner ? await people.byOwner(owner) : null;
 
-  return labeled && labeled.record !== false ? labeled : people.agent();
+  return labeled && labeled.record !== false ? labeled : ((await people.people()) || []).find((p) => personScopeAdopted([p])) || null;
 }
 
 /** `/live`'s `waiting`: '' while there is someone to act for, or nobody can tell; else what it waits on. */
@@ -6793,7 +6878,7 @@ async function liveAlwaysWaiting(instance) {
     return '';
   }
 
-  return await people.people() ? liveSlotWaiting(null, { setup: await personFinish() === 'setup' }) : '';
+  return await people.people() ? liveSlotWaiting(null, { setup: !!await personFinish() }) : '';
 }
 
 /** One look: the next step towards the build running on lte-live, on the Lease holder only. */
@@ -6956,6 +7041,17 @@ function releaseVerifyPodReady(pod) {
   return !pod?.metadata?.deletionTimestamp && (pod?.status?.conditions || []).some((c) => c.type === 'Ready' && c.status === 'True');
 }
 
+/** The seed's ConfigMap summed as agents-api sums the files it started from (state-api.mjs SEED_SUM). */
+function releaseVerifySeedSum(data) {
+  const hash = crypto.createHash('sha256');
+
+  for (const name of Object.keys(data).sort()) {
+    hash.update(`${ name }\0`).update(String(data[name])).update('\0');
+  }
+
+  return hash.digest('hex').slice(0, 16);
+}
+
 /** What the four checks look at, read now: labels, each dev-api pod's GET /, the aggregator's /status, agents-api's seed. */
 async function releaseVerifyFacts() {
   const labelOf = (path) => k8s(path, RELEASE_VERIFY_META).then((m) => String(m?.metadata?.labels?.[RELEASE_COPY_LABEL] || ''), () => '');
@@ -6980,13 +7076,17 @@ async function releaseVerifyFacts() {
     (e) => ({ ready: false, release: '', error: String(e?.message || e).slice(0, 160) }),
   );
   const agents = await agentsApiStatus().catch(() => null);
+  const [loaded, held] = await Promise.all([
+    agentsApiClient.call('/seed').then((said) => String(said?.sum || ''), () => ''),
+    k8s(`/api/v1/namespaces/${ AGENT_NAMESPACE }/configmaps/${ AGENT_SEED_MAP }`).then((map) => releaseVerifySeedSum(map?.data || {}), () => ''),
+  ]);
 
   return {
     labels,
     devApi,
     aggregator,
     seed: {
-      ok: !!agents?.ok, seed: String(agents?.seed || ''), held: agents?.restartHeld || null, error: String(agents?.lastError || '').slice(0, 160), label: await labelOf(`/api/v1/namespaces/${ AGENT_NAMESPACE }/configmaps/agent`),
+      ok: !!agents?.ok, seed: String(agents?.seed || ''), sum: { loaded, held }, held: agents?.restartHeld || null, error: String(agents?.lastError || '').slice(0, 160), label: await labelOf(`/api/v1/namespaces/${ AGENT_NAMESPACE }/configmaps/agent`),
     },
   };
 }
@@ -7450,8 +7550,7 @@ async function releaseRunnerStart(state, entry) {
     }
     await releaseRunnerMakeJob(state, lock, '');
   } catch (e) {
-    fs.rmSync(RELEASE_RUNNER_LOCK_FILE, { force: true });
-    Object.assign(state.release, { state: 'failed', why: `The Job could not be made: ${ String(e?.message || e).slice(0, 300) }. Nothing was published.`, finishedAt: new Date().toISOString() });
+    releaseRunnerFailed(state, `The Job could not be made: ${ String(e?.message || e).slice(0, 300) }. Nothing was published.`);
   }
 }
 
@@ -7472,6 +7571,20 @@ async function releaseRunnerProof(lock) {
     }).proof;
   } catch {
     return '';
+  }
+}
+
+/** A release with no Job to follow: the lock let go, and why. */
+function releaseRunnerFailed(state, why) {
+  fs.rmSync(RELEASE_RUNNER_LOCK_FILE, { force: true });
+  Object.assign(state.release, { state: 'failed', why, finishedAt: new Date().toISOString() });
+}
+
+/** Delete a Job and wait until its name is free, half a minute at most. */
+async function jobDeleted(path) {
+  await k8s(`${ path }?propagationPolicy=Background`, { method: 'DELETE' }).catch(() => {});
+  for (let i = 0; i < 30 && await k8s(path).then(() => true, () => false); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
   }
 }
 
@@ -7501,10 +7614,7 @@ async function releaseRunnerMakeJob(state, lock, image) {
     if (old?.status?.active) {
       throw failure(409, `${ lock.job } is still running in ${ lock.namespace }, and no lock says whose`);
     }
-    await k8s(`${ at }/${ lock.job }?propagationPolicy=Background`, { method: 'DELETE' }).catch(() => {});
-    for (let i = 0; i < 30 && await k8s(`${ at }/${ lock.job }`).then(() => true, () => false); i++) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
+    await jobDeleted(`${ at }/${ lock.job }`);
 
     return k8s(at, { method: 'POST', body: JSON.stringify(job) });
   });
@@ -7541,8 +7651,7 @@ async function releaseRunnerFollow(state, lock) {
 
       return;
     }
-    fs.rmSync(RELEASE_RUNNER_LOCK_FILE, { force: true });
-    Object.assign(state.release, { state: 'failed', why: `Job ${ lock.job } is gone from ${ lock.namespace } (the workspace deleted, or the Job by hand): nothing was published.`, finishedAt: new Date().toISOString() });
+    releaseRunnerFailed(state, `Job ${ lock.job } is gone from ${ lock.namespace } (the workspace deleted, or the Job by hand): nothing was published.`);
 
     return;
   }
@@ -7584,7 +7693,9 @@ async function releaseRunnerFollow(state, lock) {
 
 /** GET /live's `release`, in every process: the holder's record off the disk, the lock, and the index as last read. */
 async function releaseRunnerAnswer() {
-  return releaseRunnerView({ state: releaseRunnerLoad(), lock: releaseRunnerRead(RELEASE_RUNNER_LOCK_FILE), index: await releaseRunnerIndex() });
+  return releaseRunnerView({
+    state: releaseRunnerLoad(), lock: releaseRunnerRead(RELEASE_RUNNER_LOCK_FILE), index: await releaseRunnerIndex(), build: liveSlotBuild(liveSlotHeld.status),
+  });
 }
 
 /**
@@ -7691,10 +7802,7 @@ async function releaseRunnerImageStart(lock) {
     throw failure(409, `${ name } is still running in ${ RELEASE_RUNNER_IMAGE_NAMESPACE }, and no lock says whose`);
   }
   if (old) {
-    await k8s(`${ jobs }/${ name }?propagationPolicy=Background`, { method: 'DELETE' }).catch(() => {});
-    for (let i = 0; i < 30 && await k8s(`${ jobs }/${ name }`).then(() => true, () => false); i++) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
+    await jobDeleted(`${ jobs }/${ name }`);
   }
   await k8s(`${ maps }/${ name }`, { method: 'DELETE' }).catch(() => {});
   const made = await k8s(jobs, { method: 'POST', body: JSON.stringify(job) });
@@ -7747,8 +7855,7 @@ async function releaseRunnerImageFollow(state, lock) {
   if (!image) {
     const why = (String(log || '').match(/^\[release\] FAILED: (.*)$/m) || [])[1] || (job ? 'its Job ended without naming an image' : 'its Job is gone');
 
-    fs.rmSync(RELEASE_RUNNER_LOCK_FILE, { force: true });
-    Object.assign(state.release, { state: 'failed', why: `The workspace image could not be published: ${ why.slice(0, 300) }`, finishedAt: new Date().toISOString() });
+    releaseRunnerFailed(state, `The workspace image could not be published: ${ why.slice(0, 300) }`);
     console.log(`[dev-api] release runner: ${ lock.version } failed: the workspace image: ${ why }`);
 
     return;
@@ -7760,8 +7867,7 @@ async function releaseRunnerImageFollow(state, lock) {
   try {
     await releaseRunnerMakeJob(state, next, image.ref);
   } catch (e) {
-    fs.rmSync(RELEASE_RUNNER_LOCK_FILE, { force: true });
-    Object.assign(state.release, { state: 'failed', why: `The Job could not be made: ${ String(e?.message || e).slice(0, 300) }. Nothing was published.`, finishedAt: new Date().toISOString() });
+    releaseRunnerFailed(state, `The Job could not be made: ${ String(e?.message || e).slice(0, 300) }. Nothing was published.`);
 
     return;
   }
@@ -8117,15 +8223,24 @@ async function conversationOwnersSet(owners, was = {}) {
 
 /**
  * Whose each conversation row is (2.6, pm S12): its stamped `owner`; else a workspace's row is its workspace's owner,
- * and a drawer row the agent pod's person's (nobody's before Finish). The list and the guard's `conv` kind
- * both read it. Answers a function of a row, with the Installations and the agent pod's person read once.
+ * and any other the agent pod's person's (people.agentOwner), one of a workspace that is gone included. The list and the
+ * guard's `conv` kind both read it. Answers a function of a row, with the Installations and that person read once.
  */
 async function conversationOwnersOf() {
   const instances = (kubeList('instances') || await k8s(INSTANCES).catch(() => null))?.items || [];
-  const byName = new Map(instances.map((i) => [String(i.metadata?.name || ''), String(i.metadata?.labels?.['dev.rancher.io/owner'] || '')]));
-  const agentOwner = String((await people.agent().catch(() => null))?.owner || '');
+  const byName = new Map(instances.map((i) => [String(i.metadata?.name || ''), i]));
+  const agentOwner = await people.agentOwner();
 
-  return (row) => String(row?.owner || (row?.workspace ? byName.get(row.workspace) || '' : agentOwner));
+  return (row) => {
+    const instance = row?.workspace ? byName.get(row.workspace) : null;
+
+    return String(row?.owner || (instance && !conversationBefore(row, instance) ? instance.metadata?.labels?.['dev.rancher.io/owner'] || '' : agentOwner));
+  };
+}
+
+/** Whether a conversation is older than `instance`, the workspace that has its workspace's name now: it was of another, kept by a removal. */
+function conversationBefore(row, instance) {
+  return Date.parse(row?.born || '') < Date.parse(instance?.metadata?.creationTimestamp || '');
 }
 
 /** The running agent pod, or null. `Running` rather than `Ready`: this pod has no probes. */
@@ -8190,13 +8305,44 @@ async function agentPodIn(namespace) {
 }
 
 /**
- * The running pod `person` works in (P3.4 / R2 P3.13, plan 2.5), or null: their own `dev-u-<id>/agent`, or the adopted
- * pod only for the person adopted from before (and for a system call with no person).
+ * The running pod `person` works in (P3.4 / R2 P3.13, plan 2.5), or null: their own `dev-u-<id>/agent`, or the original
+ * one only for its person, through the gate (and for a system call with no person).
  */
 async function agentPodOf(person) {
   const namespace = agentPodNamespaceOf(person);
 
-  return namespace ? agentPodIn(namespace) : !person || agentPlacesAdopted(person) ? agentPod() : null;
+  if (namespace || (person && !agentPlacesAdopted(person))) {
+    return namespace ? agentPodIn(namespace) : null;
+  }
+  await agentGate.enter(person);
+
+  return agentPod();
+}
+
+/** Who may reach the original agent (agent-gate.mjs, V65), as Rancher says it of each now. */
+const agentGate = agentGateFor({ isAdmin: (userId) => userIsAdmin(userId) });
+/** What is open to the original agent, a socket or an answer that streams, and for whom. */
+const agentGateStreams = new Map();
+
+/** `stream`, opened for `person`, closed by agentGateSweep once they may not reach the agent it is open to. */
+function agentGateHold(stream, person) {
+  if (agentPlacesAdopted(person)) {
+    agentGateStreams.set(stream, person);
+    stream.on('close', () => agentGateStreams.delete(stream));
+  }
+}
+
+/**
+ * Every minute, in each process, since each has streams of its own: the original agent's person asked about again, which
+ * also keeps an answer for the loops that run as them, and what is open to it closed on a certain no.
+ */
+async function agentGateSweep() {
+  await agentGate.ask(await people.agent());
+  for (const [stream, person] of agentGateStreams) {
+    if (await agentGate.ask(person) === false) {
+      stream.destroy();
+    }
+  }
 }
 
 /**
@@ -8227,10 +8373,14 @@ function personPodRunningNow(namespace) {
   return personPodRunning.get(namespace).running;
 }
 
-/** `person`'s pod looked at, if this process has not yet, before a request of theirs reads it (N=45): one look at a time. */
+/**
+ * Before a request of `person`'s, which reads both without waiting: whether they may reach the original agent asked
+ * (agentsApiFor), and their pod looked at, if this process has not yet (N=45), one look at a time.
+ */
 const personPodLooking = new Map();
 
 async function personPodKnown(person) {
+  await agentGate.ask(person);
   const namespace = agentPodNamespaceOf(person);
   const seen = namespace && personPodRunning.get(namespace);
 
@@ -8292,9 +8442,9 @@ function agentsApiRestartHeld() {
 }
 
 /**
- * The agents-api `person`'s conversations are in: their own pod's, or the adopted pod's (agentsApiClient) only for the
- * person adopted from before (and for a system call with no person). A route resolves a conversation id here alone
- * (plan 2.5): two pods may each hold an `agent-1`.
+ * The agents-api `person`'s conversations are in: their own pod's, or the original one's (agentsApiClient) only for its
+ * person, through the gate as they were last asked about (and for a system call with no person). A route resolves a
+ * conversation id here alone (plan 2.5): two pods may each hold an `agent-1`.
  */
 function agentsApiFor(person) {
   // A person refused a record (partsPersonOf) is nobody's here, and never lent the adopted pod for want of one (N=44).
@@ -8309,6 +8459,7 @@ function agentsApiFor(person) {
   if (person && !agentPlacesAdopted(person)) {
     throw failure(409, 'Your agent has no pod of its own yet.');
   }
+  agentGate.check(person);
 
   return agentsApiClient;
 }
@@ -8334,6 +8485,13 @@ async function agentsApiOf(req) {
   }
 
   return agentsApiFor(person);
+}
+
+/** agentsApiOf's answer to a socket's ask, or its refusal as one, for passSocket to say. */
+async function agentsApiUpgrade(req, path, options) {
+  const own = await agentsApiOf(req).catch((e) => e);
+
+  return own instanceof Error ? { status: own.status || 500, error: own.message } : own.upgrade(path, options);
 }
 
 /**
@@ -8426,6 +8584,7 @@ async function serveAgentsApi(res, url, req) {
   if (own instanceof Error) {
     return send(res, own.status || 500, { error: own.message });
   }
+  agentGateHold(res, req.devPerson);
   const answer = await own.relay(`${ pass.route }${ url.search || '' }`, { stream: pass.stream, signal: gone.signal });
 
   if (!answer.status) {
@@ -8503,13 +8662,10 @@ async function serveTerminal(req, socket, head, id, url, segment = '') {
     id, mode: ask.mode, cols: String(ask.cols), rows: String(ask.rows),
   });
   // In the caller's own pod (P3.4), and counted while open, so their pod is not stopped under it.
-  const person = await personOf(req).catch(() => null);
-
-  await personPodKnown(person);
-  const up = await agentsApiFor(person).upgrade(`/conversations/terminal?${ query }`, { protocols });
+  const up = await agentsApiUpgrade(req, `/conversations/terminal?${ query }`, { protocols });
 
   passSocket({
-    socket, head, key, up, person, id: id, open: terminalsOpen, tally: terminalTally, refuse: (answer) => refuseTerminal(socket, key, protocols[0], answer),
+    socket, head, key, up, person: req.devPerson, id, open: terminalsOpen, tally: terminalTally, refuse: (answer) => refuseTerminal(socket, key, protocols[0], answer),
   });
 }
 
@@ -8539,22 +8695,21 @@ async function serveMachineTerminal(req, socket, head, [, name, tab, segment], u
   let to;
 
   try {
+    await partsPersonOf(req);
     to = await machinesRun(req, 'terminal', name, tab, true);
   } catch (e) {
     refuseTerminal(socket, key, protocols[0], { status: Number(e?.status) || 500, error: String(e?.message || e) });
 
     return;
   }
-  const person = await personHere(req);
   const query = new URLSearchParams({
     machine: to.machine, session: to.session, folder: to.folder, cols: String(ask.cols), rows: String(ask.rows),
   });
 
-  await personPodKnown(person);
-  const up = await agentsApiFor(person).upgrade(`/machines/terminal?${ query }`, { protocols });
+  const up = await agentsApiUpgrade(req, `/machines/terminal?${ query }`, { protocols });
 
   passSocket({
-    socket, head, key, up, person, id: to.session, open: terminalsOpen, tally: terminalTally, refuse: (answer) => refuseTerminal(socket, key, protocols[0], answer),
+    socket, head, key, up, person: req.devPerson, id: to.session, open: terminalsOpen, tally: terminalTally, refuse: (answer) => refuseTerminal(socket, key, protocols[0], answer),
   });
 }
 
@@ -8626,6 +8781,7 @@ function passSocket({ socket, head, key, up, person, id, open, tally, refuse }) 
     upstream.write(head);
   }
   socket.on('close', personPodStream(person));
+  agentGateHold(socket, person);
   open.add(pair);
   tally.opened++;
   upstream.setNoDelay(true);
@@ -8667,13 +8823,10 @@ async function serveChat(req, socket, head, id, url, segment = '') {
 
     return;
   }
-  const person = await personOf(req).catch(() => null);
-
-  await personPodKnown(person);
-  const up = await agentsApiFor(person).upgrade(`/conversations/chat?id=${ encodeURIComponent(id) }&${ chatSocketQuery(ask) }`, { kind: 'chat' });
+  const up = await agentsApiUpgrade(req, `/conversations/chat?id=${ encodeURIComponent(id) }&${ chatSocketQuery(ask) }`, { kind: 'chat' });
 
   passSocket({
-    socket, head, key, up, person, id, open: chatsOpen, tally: chatTally, refuse: (answer) => refuseChat(socket, key, answer),
+    socket, head, key, up, person: req.devPerson, id, open: chatsOpen, tally: chatTally, refuse: (answer) => refuseChat(socket, key, answer),
   });
 }
 
@@ -8775,6 +8928,14 @@ async function conversationGuardMayHold(id, caller) {
 /** Where a pod's /workspace is, as this pod sees it: the adopted pod's (AGENT_ROOT), or a person's home (P3.4). */
 function agentRootOf(pod = '') {
   return pod ? `${ PERSON_RECORD_MOUNTS.users }/${ personIdOf(pod) }` : AGENT_ROOT;
+}
+
+/** The same for `person`'s own, which for the original agent opens only through the gate. */
+function agentRootFor(person) {
+  // The same refusals as a call to it.
+  agentsApiFor(person);
+
+  return agentRootOf(listingPodOf(person));
 }
 
 // -- Private workspaces (multi-user phase 3, P3.10; private-workspaces.mjs) ----------------------------------------
@@ -9711,11 +9872,10 @@ async function conversationsAnswer(url, req) {
   }) : {};
   const wsInstances = memberships ? (kube.list('instances') || []) : [];
   const wsByName = new Map(wsInstances.map((i) => [String(i.metadata?.labels?.[LABEL_WORKSPACE] || i.metadata?.name || ''), i]));
-  const [usersRes, records] = req ? await Promise.all([
-    meUsers.get().catch(() => null),
+  const [users, records] = req ? await Promise.all([
+    meUsers.get().catch(() => []),
     people.people().catch(() => []),
-  ]) : [null, []];
-  const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
+  ]) : [[], []];
   const ownerNames = req ? accessPeopleOwnerDisplayNames({ users, records: records || [] }) : new Map();
   const seenIds = new Set();
   const conversations = Object.entries(doc.items || {})
@@ -9744,7 +9904,7 @@ async function conversationsAnswer(url, req) {
         return false;
       }
       const inst = wsByName.get(c.workspace);
-      const role = inst ? projectMembersCallerRole({ caller, workspace: inst, memberships }) : 'none';
+      const role = inst && !conversationBefore(c, inst) ? projectMembersCallerRole({ caller, workspace: inst, memberships }) : 'none';
 
       return role === 'owner' || role === 'collaborator' || role === 'viewer';
     })
@@ -10394,7 +10554,7 @@ const routeGuard = routeGuardFor({
   // A conversation by conversationOwner (2.6): its row's stamp, else its workspace's, else the agent pod's person's.
   // Since P3.4 an id names a conversation in the caller's own pod, if they have one, which is theirs (plan 2.5).
   objectOf:  objectOwnerFor({
-    instance: installationNamed, row: async(id, caller) => conversationGuardRow(caller ? await people.forCaller(caller).catch(() => null) : null, id, caller), agent: async() => (await people.agent())?.owner || '',
+    instance: installationNamed, row: async(id, caller) => conversationGuardRow(caller ? await people.forCaller(caller).catch(() => null) : null, id, caller), agent: people.agentOwner,
   }),
   shareRoleOf: async(caller, object) => {
     if (!object?.workspace || !projectMembersState.current) {
@@ -10450,7 +10610,7 @@ async function treeLinksOwner(workspace) {
 
 /** Whose `.shared` itself is: the agent pod's person's, by the record naming it (P2.7), adopted where it always was. */
 async function treeLinksStanding() {
-  return String((await people.agent())?.owner || '');
+  return people.agentOwner();
 }
 
 const treeLinks = treeLinksFor({
@@ -11289,7 +11449,7 @@ const routes = [
     return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport(), identity: identityBackfillReport(), guard: routeGuard.report(), borrowed: people.report() };
   }, 'a'],
   // Fresh-install adoption: creates the installing admin's adopted person record on an empty cluster.
-  ['POST', /^\/system\/adopt$/, async(m, url, body, req) => systemAdoptFresh(req), 'a'],
+  ['POST', /^\/system\/adopt$/, async(m, url, body, req) => wsLocked('/system/adopt', () => systemAdopt(req, body)), 'a'],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus(), 'a'],
   // People & access API (multi-user phase 5, P5.3).
@@ -11556,13 +11716,12 @@ const routes = [
   // immediate sync/notify audit & bell items, and unread share bell reader.
   ['GET', /^\/members$/, async(m, url, body, req) => {
     const person = await personHere(req);
-    const [memberships, usersRes, records, convDoc] = await Promise.all([
+    const [memberships, users, records, convDoc] = await Promise.all([
       projectMembersNow(),
-      meUsers.get().catch(() => null),
+      meUsers.get().catch(() => []),
       people.people().catch(() => []),
       conversationDoc().catch(() => ({ items: {} })),
     ]);
-    const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
     const ownWs = new Set(
       (kube.list('instances') || [])
         .filter((i) => String(i.metadata?.labels?.['dev.rancher.io/owner'] || '') === person.owner && i.spec?.app !== PREVIEW_APP)
@@ -11587,11 +11746,10 @@ const routes = [
   }, 'p:me'],
   ['GET', /^\/members\/search$/, async(m, url, body, req) => {
     const person = await personHere(req);
-    const [usersRes, records] = await Promise.all([
-      meUsers.get().catch(() => null),
+    const [users, records] = await Promise.all([
+      meUsers.get().catch(() => []),
       people.people().catch(() => []),
     ]);
-    const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
 
     return membersSearchUsers({
       users, records: records || [], callerUserId: person.userId, query: url.searchParams.get('q') || '', limit: Number(url.searchParams.get('limit')) || 25,
@@ -11791,7 +11949,7 @@ const routes = [
     const person = partsPerson();
     const held = agentsHeldFor(person).conversations.get(m[1]);
 
-    return { id: m[1], ...hookEvents(m[1], Number(url.searchParams.get('limit') || 50), held?.stamped ? held.born : '', `${ agentRootOf(listingPodOf(person)) }/sessions`) };
+    return { id: m[1], ...hookEvents(m[1], Number(url.searchParams.get('limit') || 50), held?.stamped ? held.born : '', `${ agentRootFor(person) }/sessions`) };
   }, 'p:conv1'],
   // Look now: a list agents-api reads after this ask, not one it made a moment before. Two callers:
   // the hook's doorbell, rung right after it wrote the state file of a turn that started or stopped, and a
@@ -12018,7 +12176,7 @@ const routes = [
     }
 
     const repo = REPO_NAME.test(String(body?.repo || '')) ? body.repo : await prRepoOf(url, num);
-    const { href, cached } = await uploadToGithub(file, `https://github.com/${ repo }/pull/${ num }`);
+    const { href, cached } = await uploadToGithub(file, `https://github.com/${ repo }/pull/${ num }`, partsPerson());
 
     return {
       href, cached, name: path.basename(file), kind: artifactKind(file),
@@ -12200,11 +12358,10 @@ const routes = [
     // The informer's Installations that carry the label, as the LIST with that selector answered.
     const held = kube.list('instances')?.filter((i) => i.metadata?.labels?.[LABEL_WORKSPACE]);
     const list = held ? { items: held } : await k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`);
-    const [usersRes, records] = await Promise.all([
-      meUsers.get().catch(() => null),
+    const [users, records] = await Promise.all([
+      meUsers.get().catch(() => []),
       people.people().catch(() => []),
     ]);
-    const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
     const ownerNames = accessPeopleOwnerDisplayNames({ users, records: records || [] });
     const memberships = scopeShared ? await projectMembersNow() : projectMembersState.current;
     const homeDir = person?.userId ? `${ PERSON_RECORD_MOUNTS.users }/${ person.userId }` : '';
@@ -12292,21 +12449,12 @@ const routes = [
       personOf(req).catch(() => null),
     ]);
     const scopeAll = url.searchParams.get('scope') === 'all' && caller?.admin === true;
-    const mine = new Set([person?.owner, ...(caller?.names || [])].filter(Boolean));
-    const held = kube.list('instances') || [];
-    const ownerByWs = new Map(held.map((i) => [String(i.metadata?.labels?.[LABEL_WORKSPACE] || i.metadata?.name || ''), String(i.metadata?.labels?.['dev.rancher.io/owner'] || '')]));
+    const listed = workspacesListed(caller, person);
     const room = await capacity.who(req);
 
     return {
       setups: [...wsSetup.records.values()]
-        .filter((r) => {
-          if (scopeAll) {
-            return true;
-          }
-          const wsOwner = ownerByWs.get(String(r?.name || '')) || '';
-
-          return wsOwner ? mine.has(wsOwner) : caller?.admin === true;
-        })
+        .filter((r) => scopeAll || listed(String(r?.name || '')))
         .map((r) => capacity.setupAnswer(r, room))
         .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))),
     };
@@ -12814,7 +12962,7 @@ const routes = [
     return githubCall('/github/refresh', { method: 'POST', body: { items: refs } });
   }, 'p'],
   // Whether evidence can be uploaded at all, before a review is submitted rather than after.
-  ['GET', /^\/github\/session$/, () => githubBrowserSession(), 'p'],
+  ['GET', /^\/github\/session$/, () => githubBrowserSession(partsPerson()), 'p'],
   // Integrations something found unset, for the person's page to prompt (credential-asks.mjs). An agent asks for one
   // itself with { service, reason }; the person is its workspace's owner, as the store a call is answered from is.
   // The caller's own asks (2.5): by every name their record knows, so an ask made under an older name is still theirs.
@@ -13328,11 +13476,8 @@ const routes = [
     if (typeof body?.title !== 'string' && typeof body?.existing !== 'string') {
       throw failure(400, 'Send {title, body, labels} for a draft, or {existing} for an issue that already covers it.');
     }
-    const rec = pendingJiraRecommendation(key);
+    const rec = pendingJiraAsked(key);
 
-    if (!rec) {
-      throw failure(404, `There is no pending recommendation for ${ key }.`);
-    }
     rec.github = {
       title:       body.title ? String(body.title).slice(0, 250) : '',
       body:        body.body ? String(body.body).slice(0, 20000) : '',
@@ -13358,11 +13503,8 @@ const routes = [
    */
   ['PUT', /^\/my-work\/jira\/([A-Za-z]+-\d+)\/recommendation$/, async(m, url, body) => {
     const key = jiraKey(m[1]);
-    const rec = pendingJiraRecommendation(key);
+    const rec = pendingJiraAsked(key);
 
-    if (!rec) {
-      throw failure(404, `There is no pending recommendation for ${ key }.`);
-    }
     if (typeof body?.reason !== 'string' && typeof body?.comment !== 'string') {
       throw failure(400, 'Send `reason`, `comment`, or both.');
     }
@@ -13379,11 +13521,8 @@ const routes = [
   }, 'p'],
   ['POST', /^\/my-work\/jira\/([A-Za-z]+-\d+)\/recommendation\/dismiss$/, async(m) => {
     const key = jiraKey(m[1]);
-    const rec = pendingJiraRecommendation(key);
+    const rec = pendingJiraAsked(key);
 
-    if (!rec) {
-      throw failure(404, `There is no pending recommendation for ${ key }.`);
-    }
     rec.dismissedAt = new Date().toISOString();
     writeStoreDoc(jiraFile(key, 'recommendation.json'), rec);
 
@@ -14232,7 +14371,10 @@ async function reconcileRegistrar(instances) {
       ws = workspaceFromLocal(nsBy.get(name), depBy.get(name), podBy.get(name));
     } else {
       ws = workspaceFromInstance(inst);
-      if (cluster !== 'local') {
+      if (cluster === 'local') {
+        // Its title is kept on its namespace, and there is none before it is made: until then, what was asked for.
+        ws.title = wsSetup.records.get(name)?.title || '';
+      } else {
         const ds = downstream[name];
 
         if (ds?.state) {
@@ -14869,11 +15011,10 @@ async function registrarAnswerFor(req) {
   if (caller?.admin === true) {
     return doc;
   }
-  const [usersRes, records] = await Promise.all([
-    meUsers.get().catch(() => null),
+  const [users, records] = await Promise.all([
+    meUsers.get().catch(() => []),
     people.people().catch(() => []),
   ]);
-  const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
   const memberships = await projectMembersNow();
   const ownerNames = accessPeopleOwnerDisplayNames({ users, records: records || [] });
 
@@ -15365,9 +15506,9 @@ const auto = new Proxy({
   },
 });
 
-/** Whether `person`'s automations are phase 1's: the adopted person's, or nobody's. */
+/** Whether `person`'s automations are the first ones': the agent pod's person's, or nobody's. */
 function autoAdopted(person) {
-  return !person || person.adoptedBy === 'person-adopt';
+  return !person || agentPlacesAdopted(person);
 }
 
 /** Whether a workspace's events and items are `person`'s (P2.9): their own; one nobody owns, the adopted person's. */
@@ -15375,34 +15516,32 @@ function autoTakes(owner, person = partsPerson()) {
   return !person || personOwns(person, owner) || (!owner && autoAdopted(person));
 }
 
-/**
- * Workspace events (a stage moved, a cost) told to each person whose workspace it is (autoTakes), each a copy in their
- * own log; nobody's, as phase 1 did, when the people cannot be read or there are none.
- */
+/** `fn` as each person in turn; as nobody, as phase 1 did, when the people cannot be read or Workbench is not set up. */
+async function autoEach(fn) {
+  const ran = await people.each(fn);
+
+  return ran?.length || await people.adopted() ? ran : people.run(null, fn);
+}
+
+/** Workspace events (a stage moved, a cost) told to each person whose workspace it is (autoTakes), each a copy in their own log. */
 async function autoRecordEach(events) {
   if (!events.length) {
     return;
   }
-  const each = async() => {
+  await autoEach(async() => {
     autoFresh();
     await recordAutoEvents(events.filter((e) => autoTakes(workspaceOwnerOf(e.workspace))).map((e) => ({ ...e })));
-  };
-
-  (await people.each(each))?.length || await people.run(null, each);
+  });
 }
 
 /**
  * The automations tick for each person in turn: their poll, schedules, resource triggers and runs (P2.9). One round at
  * a time, so a person's tick never waits on another's.
  */
-const autoRound = singleFlight(async() => {
-  const tick = async() => {
-    autoFresh();
-    await automationTick();
-  };
-
-  (await people.each(tick))?.length || await people.run(null, tick);
-});
+const autoRound = singleFlight(() => autoEach(async() => {
+  autoFresh();
+  await automationTick();
+}));
 
 /**
  * A run that did not run (design review W4): kept with this state, which the page says as "didn't run" in the idle tone,
@@ -15954,17 +16093,15 @@ const AUTO_POD_WAIT_MS = 5 * 60_000;
 
 /**
  * The running pod a run of `person`'s goes to (P3.4, plan 2.5): their own, started first when it is stopped and waited
- * for, else the adopted pod. Null when it did not come up.
+ * for, else the original one, through the gate. Null when it did not come up.
  */
 async function autoPodFor(person) {
-  if (!agentPodNamespaceOf(person)) {
-    return agentPod();
-  }
   let pod = await agentPodOf(person);
 
-  if (!pod) {
-    await personPodApply(person, { start: true });
+  if (pod || !agentPodNamespaceOf(person)) {
+    return pod;
   }
+  await personPodApply(person, { start: true });
   for (const until = Date.now() + AUTO_POD_WAIT_MS; !pod && Date.now() < until;) {
     await new Promise((resolve) => setTimeout(resolve, 5_000));
     pod = await agentPodOf(person);
@@ -19835,6 +19972,14 @@ function workspacesWith(want) {
     .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')) || a.name.localeCompare(b.name));
 }
 
+/** Whether a list of workspaces answers a caller one, by its name: their own, and to an administrator those nobody owns. */
+function workspacesListed(caller, person) {
+  const mine = new Set([person?.owner, ...(caller?.names || [])].filter(Boolean));
+  const owners = new Map((kube.list('instances') || []).map((i) => [String(i.metadata?.labels?.[LABEL_WORKSPACE] || i.metadata?.name || ''), String(i.metadata?.labels?.['dev.rancher.io/owner'] || '')]));
+
+  return (name) => (owners.get(name) ? mine.has(owners.get(name)) : caller?.admin === true);
+}
+
 /**
  * `GET /workspaces/for?repo=&pr=` (or `&issue=`, or `&bug=`): the workspaces that are that work, by their
  * labels, newest first - the question every page and skill used to answer by guessing a name, which
@@ -19859,9 +20004,7 @@ async function workspacesForAnswer(url, req = null) {
   const caller = req ? await routeGuard.caller(req).catch(() => null) : null;
   const person = req ? await personOf(req).catch(() => null) : null;
   const scopeAll = q.get('scope') === 'all' && caller?.admin === true;
-  const mine = new Set([person?.owner, ...(caller?.names || [])].filter(Boolean));
-  const held = kube.list('instances') || [];
-  const ownerByWs = new Map(held.map((i) => [String(i.metadata?.labels?.[LABEL_WORKSPACE] || i.metadata?.name || ''), String(i.metadata?.labels?.['dev.rancher.io/owner'] || '')]));
+  const listed = workspacesListed(caller, person);
 
   return {
     repo:       repo || (bug ? '' : DEFAULT_REPO),
@@ -19869,14 +20012,7 @@ async function workspacesForAnswer(url, req = null) {
     issue,
     bug,
     workspaces: workspacesWith(want)
-      .filter((w) => {
-        if (!req || scopeAll) {
-          return true;
-        }
-        const wsOwner = ownerByWs.get(w.name) || '';
-
-        return wsOwner ? mine.has(wsOwner) : caller?.admin === true;
-      })
+      .filter((w) => !req || scopeAll || listed(w.name))
       .map((w) => ({
         name: w.name, repo: w.repo || '', createdAt: w.createdAt, ...identityRow(w.identity),
       })),
@@ -20874,16 +21010,25 @@ function wsFirstMissed(c) {
 }
 
 /**
- * A setup's start of one of its conversations that agents-api refused. One that did not attach and left its first
- * message queued (A2's 500, `first: 'failed'`) is said as that; what it runs is kept on its entry for the words a later
- * failure is said in.
+ * A setup's start of one of its conversations: what it runs is kept on its entry, for the words a failure is said in. One
+ * that did not attach and left its first message queued (A2's 500, `first: 'failed'`) is said as that.
  */
-function wsStartRefused(c, e) {
-  if (e?.answer?.adapter) {
-    c.adapter = e.answer.adapter;
-  }
+async function wsSetupPane(record, c, onHold) {
+  try {
+    // Nobody is watching a setup: a rollout's window or a held restart is waited out rather than failed (paneWrite).
+    const started = await capacity.alone(c.id, () => wsStartPane(record.name, c.id, c.cli, { patient: onHold || true }));
 
-  return e?.answer?.first === 'failed' ? saidError(wsFirstMissed(c)) : e;
+    if (started?.adapter) {
+      c.adapter = started.adapter;
+    }
+
+    return started;
+  } catch (e) {
+    if (e?.answer?.adapter) {
+      c.adapter = e.answer.adapter;
+    }
+    throw e?.answer?.first === 'failed' ? saidError(wsFirstMissed(c)) : e;
+  }
 }
 
 const WS_STEPS = {
@@ -20912,13 +21057,8 @@ const WS_STEPS = {
     }
     for (let c = setupToStart(record)[0]; c; c = setupToStart(record)[0]) {
       say(`starting ${ c.title || c.id }`);
-      // Nobody is watching a setup: a rollout's window or a held restart is waited out rather than failed (paneWrite).
-      const started = await capacity.alone(c.id, () => wsStartPane(record.name, c.id, c.cli, { patient: onHold || true })).catch((e) => Promise.reject(wsStartRefused(c, e)));
+      const started = await wsSetupPane(record, c, onHold);
 
-      // What it runs, for the words a failure is said in.
-      if (started?.adapter) {
-        c.adapter = started.adapter;
-      }
       c.startedAt = new Date().toISOString();
       // Started, but its agent did not get the message it opens with (A2): still queued, for `delivered` to see to.
       if (started?.first === 'failed') {
@@ -20960,11 +21100,7 @@ const WS_STEPS = {
               ? `${ name } will not stay running, so its first message is still waiting.`
               : `${ name }'s pane will not stay up, so its first message is still waiting.`);
           }
-          const started = await capacity.alone(c.id, () => wsStartPane(record.name, c.id, c.cli, { patient: onHold || true })).catch((e) => Promise.reject(wsStartRefused(c, e)));
-
-          if (started?.adapter) {
-            c.adapter = started.adapter;
-          }
+          await wsSetupPane(record, c, onHold);
         } else if (Date.now() >= until) {
           say(`${ name } started without reading its first message; typing it in`);
           // agents-api's 500 is an agent that did not get it (A2), so the message is still queued.
@@ -21105,7 +21241,10 @@ function wsSetupWakeAgents() {
   }
 }
 
-/** Start carrying a setup now, here, if this process is the one that carries them. */
+/**
+ * Start carrying a setup now, here, if this process is the one that carries them: as whoever asked for it last, else its
+ * workspace's owner, whichever request or clock wakes it, so what it starts is in their own agent.
+ */
 function wsSetupKick(name) {
   if (!auto.holder) {
     return;
@@ -21115,7 +21254,7 @@ function wsSetupKick(name) {
 
     return;
   }
-  const run = wsSetupRun(name)
+  const run = personAs(String(wsSetup.records.get(name)?.person || workspaceOwnerOf(name)), () => wsSetupRun(name))
     .catch((e) => console.error(`[dev-api] workspace ${ name }: setup run failed:`, e.message || e))
     .finally(() => {
       wsSetup.running.delete(name);
@@ -21430,6 +21569,7 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
     if (by) {
       record.by = by;
     }
+    record.person = String(partsPerson()?.owner || record.person || '');
 
     if (!live && before) {
       for (const c of setupToConfirm(before)) {
@@ -21996,12 +22136,11 @@ async function accessPeopleInstances() {
 
 /** Shared handlers for `/people*` and `/access*` routes (P5.3). */
 async function accessPeopleListNow() {
-  const [usersRes, instances, records] = await Promise.all([
-    meUsers.get().catch(() => null),
+  const [users, instances, records] = await Promise.all([
+    meUsers.get().catch(() => []),
     accessPeopleInstances().catch(() => []),
     peopleRecordsNow(),
   ]);
-  const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
 
   if (!records) {
     throw failure(503, 'The people could not be read just now. Try again in a moment.');
@@ -22026,11 +22165,10 @@ async function accessPeopleAgentState(record) {
 }
 
 async function accessPeopleGrantUserNow(userId, displayName, req, fn = accessPeopleGrantUser) {
-  const [caller, usersRes] = await Promise.all([
+  const [caller, users] = await Promise.all([
     req ? routeGuard.caller(req).catch(() => null) : null,
-    !String(displayName || '').trim() ? meUsers.get().catch(() => null) : null,
+    !String(displayName || '').trim() ? meUsers.get().catch(() => []) : [],
   ]);
-  const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
 
   return fn({
     k8s,
@@ -22044,8 +22182,7 @@ async function accessPeopleGrantUserNow(userId, displayName, req, fn = accessPeo
 
 async function accessPeopleRevokeUserNow(userId, body, req) {
   const caller = await routeGuard.caller(req).catch(() => null);
-  const usersRes = await meUsers.get().catch(() => null);
-  const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
+  const users = await meUsers.get().catch(() => []);
   const isAdmin = async(uid) => (await userIsAdmin(uid)) === true;
 
   if ((await userIsAdmin(userId)) === null) {
@@ -22074,10 +22211,8 @@ async function accessPeopleRevokeUserNow(userId, body, req) {
 }
 
 async function accessPeopleSearchUsersNow(url) {
-  const usersRes = await meUsers.get().catch(() => null);
-
   return accessPeopleSearchRancherUsers({
-    users: Array.isArray(usersRes) ? usersRes : (usersRes?.items || []),
+    users: await meUsers.get().catch(() => []),
     query: url.searchParams.get('q') || '',
     limit: Number(url.searchParams.get('limit')) || 25,
   });
@@ -22146,12 +22281,11 @@ async function projectMembersNow() {
 }
 
 const projectMembersSyncRun = singleFlight(async() => {
-  const [records, instances, usersRes] = await Promise.all([
+  const [records, instances, users] = await Promise.all([
     people.people().catch(() => null),
     k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`).then((l) => l?.items || []).catch(() => null),
-    meUsers.get().catch(() => null),
+    meUsers.get().catch(() => []),
   ]);
-  const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
   const displayNames = accessPeopleOwnerDisplayNames({ users, records: records || [] });
   const memberships = await projectMembersLoadAll({ k8s, records, previous: projectMembersState.current });
   const prevMemberships = projectMembersState.synced;
@@ -23031,16 +23165,16 @@ async function serveRequest(req, res) {
     if (!check.ok) {
       return send(res, check.status, { error: check.error });
     }
+    const person = await browserRelayPerson(req, caller).catch((e) => e);
+
+    if (person instanceof Error) {
+      return send(res, person.status || 500, { error: person.message });
+    }
     const upstreamPath = browserRelayPath(url.pathname, url.search);
 
     if (!upstreamPath) {
       return send(res, 400, { error: 'Unsupported CDP path.' });
     }
-    // P6.3 (F21.1): resolve the proof's actor browser pod so a collaborator in A's workspace hits B's browser.
-    const actor = browserRelayActorOf(caller);
-    const allPeople = actor ? await people.people().catch(() => []) : [];
-    const actorRec = actor ? (allPeople || []).find((p) => p?.owner === actor || p?.userId === actor) : null;
-    const person = actorRec || await personHere(req).catch(() => null);
     const target = browserRelayTarget(person);
 
     if (!target) {
@@ -23204,7 +23338,8 @@ async function serveRequest(req, res) {
       return send(res, 400, { error: 'Not a GitHub asset URL.' });
     }
     try {
-      const got = await fetchGithubAsset(asset);
+      await partsPersonOf(req);
+      const got = await fetchGithubAsset(asset, req.devPerson);
 
       if (url.searchParams.get('meta')) {
         return send(res, 200, { type: got.type, size: got.size, tooBig: !!got.tooBig });
@@ -23379,20 +23514,17 @@ async function serveUpgrade(req, socket, head) {
   } else if (wantsCdpWs) {
     const caller = await routeGuard.caller(req).catch(() => null);
     const check = browserRelayCheckCaller(caller);
+    const person = check.ok ? await browserRelayPerson(req, caller).catch((e) => e) : null;
+    const refused = person instanceof Error ? { status: person.status || 500, error: person.message } : check;
 
-    if (!check.ok) {
-      const text = JSON.stringify({ error: check.error });
+    if (refused.error) {
+      const text = JSON.stringify({ error: refused.error });
 
-      socket.end(`HTTP/1.1 ${ check.status } Refused\r\ncontent-type: application/json\r\ncontent-length: ${ Buffer.byteLength(text) }\r\nconnection: close\r\n\r\n${ text }`);
+      socket.end(`HTTP/1.1 ${ refused.status } Refused\r\ncontent-type: application/json\r\ncontent-length: ${ Buffer.byteLength(text) }\r\nconnection: close\r\n\r\n${ text }`);
 
       return;
     }
     const upstreamPath = browserRelayPath(url.pathname, url.search);
-    // P6.3 (F21.1): resolve the proof's actor browser pod so a collaborator in A's workspace hits B's browser.
-    const actor = browserRelayActorOf(caller);
-    const allPeople = actor ? await people.people().catch(() => []) : [];
-    const actorRec = actor ? (allPeople || []).find((p) => p?.owner === actor || p?.userId === actor) : null;
-    const person = actorRec || await personHere(req).catch(() => null);
     const target = browserRelayTarget(person);
 
     if (!upstreamPath || !target) {
@@ -23400,6 +23532,7 @@ async function serveUpgrade(req, socket, head) {
 
       return;
     }
+    agentGateHold(socket, person);
     const { lookup } = await import('node:dns/promises');
 
     browserRelayUpgrade({
@@ -23793,9 +23926,8 @@ async function claudeConnHealth() {
   } : { via: 'login' };
 }
 
-/** How many conversations the agent pod holds on each connection (claudeConnectionCounts), or null when it cannot say. */
-async function claudeConnCounts() {
-  const ids = await heldConversations().catch(() => null);
+/** How many conversations the agent pod lists on each connection, the Assistant's too, or null before it was first heard. */
+function claudeConnCounts() {
   const read = (name) => {
     try {
       return fs.readFileSync(path.join(AGENT_ROOT, 'sessions', name), 'utf8').slice(0, 200);
@@ -23804,14 +23936,14 @@ async function claudeConnCounts() {
     }
   };
 
-  return ids ? claudeConnectionCounts(ids, (id) => read(`${ id }${ CLAUDE_CONNECTION_RECORD }`), (id) => read(`${ id }.launch`).split('\n')[0]) : null;
+  return agentsHeld.rev ? claudeConnectionCounts([...agentsHeld.conversations.keys()], (id) => read(`${ id }${ CLAUDE_CONNECTION_RECORD }`), (id) => read(`${ id }.launch`).split('\n')[0]) : null;
 }
 
 /** GET /claude/connection: the choice, the saved AWS values and their state, whether a key is saved, the counts. Never the key. */
 async function claudeConnView() {
   await claudeConnAdopt();
   const c = (await claudeConnRead()) || { via: 'login', workspace: '', region: '' };
-  const [key, counts] = await Promise.all([claudeConnKey(), claudeConnCounts()]);
+  const key = await claudeConnKey();
   const state = key === '' ? '' : await claudeConnState(c, true);
 
   return {
@@ -23822,7 +23954,7 @@ async function claudeConnView() {
     keySaved:  key !== '',
     state,
     checkedAt: state && claudeConn.check ? new Date(claudeConn.check.at).toISOString() : '',
-    counts,
+    counts:    claudeConnCounts(),
   };
 }
 
@@ -24084,6 +24216,12 @@ const sweepOnce = singleFlight(async() => {
     readRegistrar: async() => (registrarDoc ? { at: registrarDoc.checkedAt, workspaces: registrarDoc.workspaces } : readDoc(REGISTRAR, 'workspaces.json')),
     readNamespace: (name) => k8s(`/api/v1/namespaces/dev-${ name }`),
     readInstance:  (name) => k8s(`${ INSTANCES }/${ name }`),
+    // Not while Workbench is being removed: its workspaces go one by one, and the person may have chosen to keep their trees.
+    setUpAt:       async() => {
+      const [own, home] = await Promise.all([k8s('/apis/catalog.cattle.io/v1/namespaces/cattle-ui-plugin-system/uiplugins/dev-extension'), k8s(`/api/v1/namespaces/${ NAMESPACE }`)]);
+
+      return own.metadata?.annotations?.['dev.rancher.io/removal'] ? NaN : Date.parse(home.metadata.creationTimestamp);
+    },
     projectOf:     conversationProject,
     listConversations: heldConversations,
     endConversation:   endHeldConversation,
@@ -24189,6 +24327,17 @@ server.listen(PORT, () => {
   setInterval(() => personPodTick().catch((e) => console.error('[dev-api] agent pods:', e?.message || e)), PERSON_POD_EVERY_MS);
   // VPN admin-only pod IP allowlist, pushed by the lease holder (P4.3).
   setInterval(() => vpnAllowLoop.tick().catch((e) => console.error('[dev-api] vpn allow:', e?.message || e)), VPN_ALLOW_EVERY_MS);
+  // The original agent's gate (V65), asked first thing for the loops that run as its person.
+  const gate = () => agentGateSweep().catch((e) => console.error('[dev-api] the original agent\'s gate:', e?.message || e));
+
+  gate();
+  setInterval(gate, ACCESS_PEOPLE_REVOKE_EVERY_MS);
+  // Whose the first places are, kept on the node beside them (V64).
+  setInterval(() => {
+    if (auto.holder) {
+      people.agentOwner().then((owner) => adoptOwnerKeep(personIdOf(owner))).catch((e) => console.error('[dev-api] whose the first places are could not be kept:', e?.message || e));
+    }
+  }, 60_000);
   // S18 access revocation loop (60 s interval, lease holder only, P5.3).
   setInterval(() => {
     if (auto.holder) {

@@ -334,6 +334,11 @@ export default {
       });
     },
 
+    /** The Assistant, or a phone's conversations, open beside a removal, whose first rows delete the agents it would ask. */
+    assistantOverRemoval() {
+      return this.removal.active && (this.drawerLive.open || this.conversations);
+    },
+
     /** The gate holds the page exactly when it has something to draw, so it is never blank (N=21). */
     blockingSetup() {
       return this.gate !== '';
@@ -422,6 +427,20 @@ export default {
     drawer(open) {
       this.drawerMoved(open);
       this.menuShown(open);
+    },
+
+    /** Closed as the removal starts, and again if its keys open it after (R19). */
+    assistantOverRemoval: {
+      immediate: true,
+      handler(over) {
+        if (!over) {
+          return;
+        }
+        this.conversations = false;
+        if (this.drawerLive.open) {
+          toggleAgentPanel();
+        }
+      },
     },
 
     /** The cluster's settings read again with a change, which may be the SUSE lab switch. */

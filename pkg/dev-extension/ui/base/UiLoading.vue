@@ -15,6 +15,7 @@ export default {
   components: { Loading, UiSpinner },
 
   props: {
+    /** `inline` only: the words beside the spinner. Rancher's Loading has its own and takes no others. */
     label: {
       type:    String,
       default: '',
@@ -63,10 +64,7 @@ export default {
       :label="label || 'Loading…'"
     />
   </div>
-  <Loading
-    v-else
-    :label="label || undefined"
-  />
+  <Loading v-else />
 </template>
 
 <style lang="scss" scoped>

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { actionButton, railActionId, railContextId } from '../action-registry.mjs';
 import { stageFacts } from '../stage-facts.mjs';
+import { identityQuoted } from '../workspace-identity.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rail = fs.readFileSync(path.join(here, '..', 'components/WorkspaceRail.vue'), 'utf8');
@@ -71,7 +72,11 @@ test('until what it is judged by is read the button holds its place, and a read 
 });
 
 test('with nothing to put forward the button is the quiet one', () => {
-  const given = (b) => member('railGiven()').call({ railButton: b, railVars: {}, busy: '', railDone: false, doneLabel: () => 'Done', workspace: { name: 'w' } }).variant;
+  const of = (b) => member('railGiven()', { identityQuoted }).call({
+    railButton: b, railVars: {}, busy: '', railDone: false, doneLabel: () => 'Done', title: 'Menu stays open', workspace: { name: 'w' },
+  });
+  const given = (b) => of(b).variant;
 
   assert.deepEqual([given(button()), given(button({ pr: 0 }))], ['primary', 'secondary']);
+  assert.equal(of(button()).moreLabel, 'More actions for “Menu stays open”', 'its caret says the title, not the workspace\'s name');
 });

@@ -206,6 +206,7 @@ test('U2: B+\'s pass-through reaches B+\'s own pod, or nothing, never the adopte
       req.devPerson = req.person;
     },
     agentPlacesAdopted:  (person) => person?.agentPod === 'adopted',
+    agentGate:           { check: () => {} },
     personPodNamespace:  (person) => (!person || person.agentPod === 'adopted' ? '' : `dev-u-${ person.userId }`),
     agentsApiOwn:        { of: (owner, namespace) => `own ${ namespace }` },
     agentsApiClient:     'dev-agents/agent',

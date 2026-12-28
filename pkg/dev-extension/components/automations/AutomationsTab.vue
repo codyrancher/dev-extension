@@ -47,7 +47,7 @@ import { RUN_LIVE_STATES } from '../../automation-run-state.mjs';
 import { room, takeOut, watchRoom } from '../../room';
 import { ROOM_RUN } from '../../room-words.mjs';
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, AGENT_EDIT_ROUTE, DEV_API_IN_CLUSTER, SETTINGS_ROUTE
+  DEV_PRODUCT, BLANK_CLUSTER, AGENT_EDIT_ROUTE, DEV_API_IN_CLUSTER
 } from '../../config/constants';
 
 const HEADERS = [
@@ -122,6 +122,14 @@ export default {
 
   mixins: [NarrowMixin],
 
+  props: {
+    /** There is no team yet (the page asks for one): the automations have nobody to work for, so they are not listed. */
+    teamUnset: {
+      type:    Boolean,
+      default: false,
+    },
+  },
+
   emits: ['run'],
 
   data() {
@@ -161,11 +169,6 @@ export default {
   },
 
   computed: {
-    /** No team set, once dev-api has said so: not while the status is still on its way. */
-    teamUnset() {
-      return Array.isArray(this.status?.team) && !this.status.team.length;
-    },
-
     /** The open automation as it is now; none once it is deleted, here or anywhere else. */
     openRow() {
       return this.open ? this.rows.find((row) => row.name === this.open.name) || null : null;
@@ -330,11 +333,6 @@ export default {
       }
     },
 
-    /** The team is edited on Settings, with the rest of what you set up once. */
-    teamTo() {
-      return { name: SETTINGS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER }, hash: '#team' };
-    },
-
     onPick(row, id) {
       if (id === 'run') {
         this.run(row);
@@ -447,7 +445,7 @@ export default {
   >
     <!--
       Automations start agents for your team's work ($TEAM to a script), so until there is a team
-      there is nothing here to run: a line says what to do, in place, rather than an info banner.
+      there is nothing here to run: a line says why the page's button asks for one, rather than an info banner.
     -->
     <UiText
       v-if="teamUnset"
@@ -455,12 +453,6 @@ export default {
       data-testid="automation-team"
     >
       Set your team before using automations: they start an agent for the work of the people on it.
-      <UiLink
-        :to="teamTo()"
-        data-testid="automation-team-edit"
-      >
-        Set your team in Settings
-      </UiLink>
     </UiText>
 
     <UiEmptyState

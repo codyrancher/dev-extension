@@ -20,18 +20,16 @@ export function meRecordPlace(me, owner, kind) {
   return meRecordNamespace(me.userId);
 }
 
-/**
- * Which form of Finish the person waits on, from GET /me: `needed` or `setup`, '' when they do not wait (design review
- * R2-B1, R3-B1). Since R2 everyone waits on it alike: R1's legacy record is gone with the standing owner
- * (person-scope.mjs), and a page this new installs only once R1's migrations are applied (package.json's
- * `dev.rancher.io/needs-migration`).
- */
+/** What GET /me's 409 says is unfinished: `setup`, or `whose` when an administrator is asked first whose the data here is; `needed` is an older dev-api's. */
+const ME_RECORD_FINISH = ['setup', 'whose', 'needed'];
+
+/** Which form of an unfinished setup the person waits on, from GET /me, '' when they do not wait. */
 export function meRecordFinishForm(me) {
   if (!me || typeof me !== 'object') {
     return '';
   }
 
-  return me.finish === 'needed' || me.finish === 'setup' ? me.finish : '';
+  return ME_RECORD_FINISH.includes(me.finish) ? me.finish : '';
 }
 
 /** Whether the person's record is finished: GET /me answered a record without `finish` (P2.13 part 2's rule). */
@@ -83,7 +81,7 @@ export function meRecordKeeps(me, rowOwner, allowUnowned = true) {
 }
 
 /** `?drawer-preview=` values that draw the panel's waiting state (design review R2-B2 and R3-B1), reading nothing. */
-export const ME_RECORD_PANEL_PREVIEWS = ['waiting', 'waiting-setup'];
+export const ME_RECORD_PANEL_PREVIEWS = ['waiting'];
 
 /** The no-access state's words (design review R4-M1, phase 3 design review §11): the gate's, on every Workbench page, and the panel's. */
 export const ME_RECORD_NO_ACCESS = { title: 'You can\'t open Workbench', description: 'Ask one of this Rancher\'s administrators to give you access.' };
@@ -92,14 +90,13 @@ export const ME_RECORD_NO_ACCESS = { title: 'You can\'t open Workbench', descrip
  * What the agent panel draws (P2.7, design B3, design review R2-B2), from:
  *   me, known  GET /me as api.ts meNow holds it
  *   tried      GET /me was asked once and settled, answered or not
- *   finish     /system/health's `update.finish`, or GET /me's 409 (api.ts meNow.finish) for a person health refuses:
- *              'needed', 'setup' or ''
+ *   finish     what is unfinished, by GET /me's 409 (api.ts meNow.finish), or ''
  *   preview    `?drawer-preview=`
  *   noAccess   /live and GET /me both refused (install-state.ts): someone with no road to Workbench (design review R4-M1)
  * The answer is `{ state }`: `no-access` the gate's words, and nothing of the Assistant; `own` today's panel; `other` design B3's line, with `name` (GET /me's `agentFor`, never the
- * person's own `name`); `waiting` R2-B2's line, `setup` for its setup form; `unknown` until GET /me has settled, when
- * nothing agent-only is drawn. GET /me failing (dev-api down) is today's panel unless health says Finish is waiting,
- * so a dev-api outage never hides a person's own conversations.
+ * person's own `name`); `waiting` that the setup isn't finished; `unknown` until GET /me has settled, when nothing
+ * agent-only is drawn. GET /me failing (dev-api down) is today's panel, so an outage never hides a person's own
+ * conversations.
  */
 export function meRecordPanel({
   me = null, known = false, tried = false, finish = '', preview = '', noAccess = false,
@@ -108,7 +105,7 @@ export function meRecordPanel({
     return { state: 'no-access' };
   }
   if (ME_RECORD_PANEL_PREVIEWS.includes(preview)) {
-    return { state: 'waiting', setup: preview === 'waiting-setup' };
+    return { state: 'waiting' };
   }
   const own = meRecordAgentOwn(me, known);
 
@@ -118,13 +115,13 @@ export function meRecordPanel({
   if (own === false) {
     const name = typeof me.agentFor === 'string' ? me.agentFor.trim() : '';
 
-    return name ? { state: 'other', name } : { state: 'waiting', setup: me.finish === 'setup' || finish === 'setup' };
+    return name ? { state: 'other', name } : { state: 'waiting' };
   }
   if (!tried) {
     return { state: 'unknown' };
   }
 
-  return finish === 'needed' || finish === 'setup' ? { state: 'waiting', setup: finish === 'setup' } : { state: 'own' };
+  return { state: ME_RECORD_FINISH.includes(finish) ? 'waiting' : 'own' };
 }
 
 /** The panel's words for a state meRecordPanel answered (design B3's line, design review R2-B2 and R3-B1). */
@@ -138,11 +135,7 @@ export function meRecordPanelCopy(panel) {
     };
   }
   if (panel?.state === 'waiting') {
-    return panel.setup ? {
-      tone: 'warn', line: 'The agent is waiting for Workbench\'s setup to be finished.', fix: 'That step says whose the agent is.',
-    } : {
-      tone: 'warn', line: 'The agent is waiting for Workbench\'s update to be finished.', fix: 'Nothing here is lost.',
-    };
+    return { tone: 'warn', line: 'Workbench\'s setup isn\'t finished.', fix: 'An administrator finishes it by opening Workbench. Nothing is lost.' };
   }
 
   return null;

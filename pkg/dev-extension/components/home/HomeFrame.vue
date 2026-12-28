@@ -8,8 +8,8 @@ import {
 import { openAssistant } from '../../overlay';
 import { meNow } from '../../api';
 import { WIDGETS } from '../../home/widgets';
-import { WIDGET_TYPES } from '../../home-layout.mjs';
-import { home, serviceState } from '../../home/home-data';
+import { WIDGET_TYPES, widgetNeedsGithub } from '../../home-layout.mjs';
+import { home } from '../../home/home-data';
 import { setupCardTitle } from '../../setup-status.mjs';
 import { firstStepsNow } from '../../home/first-steps';
 import { widgetDescription } from '../../first-run-copy.mjs';
@@ -20,9 +20,6 @@ import { agoWords } from '../../time-format.mjs';
 import {
   HEIGHTS_KEPT, heightsFromKept, withHeight, keptHeights, reserveFor,
 } from '../../my-work-cache.mjs';
-
-/** The widgets whose content is GitHub's. */
-const GITHUB_WIDGETS = ['next-up', 'pr-list', 'issue-list', 'dependabot'];
 
 /** How long a body's size is left to settle before it is kept as the widget's height. */
 const MEASURE_MS = 800;
@@ -57,14 +54,25 @@ export default {
       type:    Boolean,
       default: true,
     },
+    /** GitHub is connected and its token works (My Work's `connected`). */
+    connected: {
+      type:    Boolean,
+      default: true,
+    },
   },
 
   emits: ['update:open', 'hide'],
 
   setup: () => ({ now: useNow(30_000) }),
 
+  provide() {
+    return { readWidgetAgain: () => this.tries++ };
+  },
+
   data() {
     return {
+      /** How often a widget that could not be read was asked for again (WidgetUnread). */
+      tries:   0,
       /**
        * The body's last height on this screen while what is in it loads (its code, then its first read): the space it
        * will fill, held (no more and no less) so the widgets under it do not move when it lands. 0 for none kept, or
@@ -81,10 +89,11 @@ export default {
   computed: {
     /**
      * The Workbench's Suggested work (the Assistant, spec step 1): the dock open on the Assistant, for anyone the
-     * dock opens for: whoever GET /me answers a record, as its gate says (AgentPanel.vue mayOpen, D's N=43).
+     * dock opens for: whoever GET /me answers a record, as its gate says (AgentPanel.vue mayOpen, D's N=43). It ranks
+     * GitHub's work, so it is offered once GitHub is connected.
      */
     suggests() {
-      return this.widget.type === 'next-up' && !!meNow.record?.owner;
+      return this.connected && this.widget.type === 'next-up' && !!meNow.record?.owner;
     },
 
     entry() {
@@ -98,9 +107,7 @@ export default {
     count() {
       // A widget that lists GitHub's work counts nothing before GitHub is connected, or once its token stopped
       // working: its one line says so, and a number beside it would contradict it (onboarding P3, the design's 2.2).
-      const github = serviceState('github');
-
-      if (GITHUB_WIDGETS.includes(this.widget.type) && (github === 'todo' || github === 'failed')) {
+      if (!this.connected && widgetNeedsGithub(this.widget)) {
         return null;
       }
 
@@ -131,7 +138,7 @@ export default {
 
     /** "GitHub as of 25 minutes ago", in Next up's header, once that is old enough to matter: My Work's own "updated" says the rest. */
     githubAge() {
-      if (this.widget.type !== 'next-up' || ['todo', 'failed'].includes(serviceState('github'))) {
+      if (this.widget.type !== 'next-up' || !this.connected) {
         return '';
       }
       const at = Date.parse(home.queue.checkedAt || home.queue.standing?.checkedAt || '') || 0;
@@ -316,6 +323,7 @@ export default {
       >
         <component
           :is="entry.component"
+          :key="tries"
           :widget="widget"
           @remove="$emit('hide')"
         />

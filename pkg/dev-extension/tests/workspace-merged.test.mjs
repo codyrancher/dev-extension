@@ -219,15 +219,15 @@ test('the question says what would be lost, by branch, and says when it could no
   const both = { known: true, changed: 1, stashed: 2, ahead: [{ branch: 'color-tool', commits: 7 }, { branch: 'primitives', commits: 1 }] };
 
   assert.equal(onlyHere(both), '7 commits on color-tool, 1 commit on primitives, 1 uncommitted file and 2 stashes');
-  assert.deepEqual(deleteQuestionWith('lte-issue-7', clean), {
-    title: 'Delete the workspace lte-issue-7?', message: 'All its work is on GitHub. The PR and the conversations\' transcripts stay.', confirmLabel: 'Delete', danger: true,
+  assert.deepEqual(deleteQuestionWith('Fix #7', clean), {
+    title: 'Delete the workspace “Fix #7”?', message: 'All its work is on GitHub. The PR and the conversations\' transcripts stay.', confirmLabel: 'Delete', danger: true,
   });
-  const lost = deleteQuestionWith('lte-issue-7', both);
+  const lost = deleteQuestionWith('Fix #7', both);
 
   assert.match(lost.message, /^Deleting it loses work that is not on GitHub: 7 commits on color-tool, /);
   assert.equal(lost.confirmLabel, 'Delete anyway');
   // Something found before the read stopped is said all the same.
-  assert.match(deleteQuestionWith('lte-issue-7', { ...both, known: false }).message, /^Deleting it loses work/);
-  assert.match(deleteQuestionWith('lte-issue-7', { ...clean, known: false }).message, /^It could not be checked/);
-  assert.match(deleteQuestionWith('lte-issue-7', null).message, /^It could not be checked/);
+  assert.match(deleteQuestionWith('Fix #7', { ...both, known: false }).message, /^Deleting it loses work/);
+  assert.match(deleteQuestionWith('Fix #7', { ...clean, known: false }).message, /^It could not be checked/);
+  assert.match(deleteQuestionWith('Fix #7', null).message, /^It could not be checked/);
 });

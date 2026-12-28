@@ -4,6 +4,7 @@
 // which node tests read; tests/home-widgets.test.mjs holds the two halves to the same list of types.
 import { defineAsyncComponent } from 'vue';
 import WidgetSkeleton from '../components/home/WidgetSkeleton.vue';
+import WidgetUnread from '../components/home/WidgetUnread.vue';
 import { prRows, issueRows, alertRows } from '../row-actions.mjs';
 import {
   home, homeRepo, dependabotOf, readDependabot, readJira, queueDrawn,
@@ -23,9 +24,12 @@ export interface WidgetEntry {
 
 /**
  * A widget's code, loaded when one is drawn: until it is, the frame draws the widget's own skeleton (WidgetSkeleton,
- * handed the widget), at once, so a frame is never an empty box that grows when its code lands.
+ * handed the widget), at once, so a frame is never an empty box that grows when its code lands. Code that cannot be read
+ * is said there (WidgetUnread).
  */
-const lazy = (load: () => Promise<Json>) => defineAsyncComponent({ loader: load, loadingComponent: WidgetSkeleton, delay: 0 });
+const lazy = (load: () => Promise<Json>) => defineAsyncComponent({
+  loader: load, loadingComponent: WidgetSkeleton, errorComponent: WidgetUnread, delay: 0,
+});
 
 export const WIDGETS: Record<string, WidgetEntry> = {
   setup: {

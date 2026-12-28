@@ -106,7 +106,7 @@ test('a pod an older dev-api made gets the Secret and its Role put right, with n
 });
 
 /** server.mjs's personPodApply over a namespace holding `objects` (path to body); what it read and sent. */
-function apply(objects) {
+function apply(objects, refused = {}) {
   const reads = [];
   const sent = [];
   const stubs = {
@@ -122,6 +122,9 @@ function apply(objects) {
         return SEED;
       }
       sent.push([init.method, p]);
+      if (refused[init.method]) {
+        throw Object.assign(new Error('refused'), { status: refused[init.method] });
+      }
 
       return {};
     },
@@ -137,8 +140,8 @@ function apply(objects) {
     AGENT_SEED_MAP:     'agent-seed',
     console:            { log() {}, error() {} },
   };
-  const start = server.search(/^async function personPodApply\(/m);
-  const fn = new Function(...Object.keys(stubs), `${ server.slice(start, server.indexOf('\n}\n', start) + 2) }\nreturn personPodApply;`)(...Object.values(stubs));
+  const slice = (name) => server.slice(server.indexOf(`\nasync function ${ name }(`), server.indexOf('\n}\n', server.indexOf(`\nasync function ${ name }(`)) + 2);
+  const fn = new Function(...Object.keys(stubs), `${ slice('personPodSend') }${ slice('personPodApply') }\nreturn personPodApply;`)(...Object.values(stubs));
 
   return { fn, reads, sent };
 }
@@ -163,6 +166,12 @@ test('the minute\'s loop reads every object once in a dev-api\'s life, puts an o
   r.reads.length = 0;
   await r.fn(C, { start: true });
   assert.equal(r.reads.length, w.objects.length, 'a start reads everything, as it did');
+
+  // What another call made meanwhile is what was wanted; any other refusal is one.
+  objects[at('role')] = oldRole(w);
+  await apply(objects, { POST: 409 }).fn(C, { tend: true });
+  await assert.rejects(apply(objects, { PUT: 409 }).fn(C, { tend: true }), { status: 409 });
+  await assert.rejects(apply(objects, { POST: 403 }).fn(C, { tend: true }), { status: 403 });
 
   // A person with no pod yet: nothing is made by the loop, and the next loop reads everything again.
   const none = apply({});

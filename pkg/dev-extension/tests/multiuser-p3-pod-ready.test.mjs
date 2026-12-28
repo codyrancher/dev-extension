@@ -72,6 +72,7 @@ function rig(c) {
     personPodRunning:  map,
     personPodLooking:  new Map(),
     agentPodNamespaceOf: (person) => person?.namespace || '',
+    agentGate:         { ask: async() => true },
     PERSON_POD_NAME:   'agent',
   }, ['personPodLook', 'personPodRunningNow', 'personPodKnown'].map(slice).join('\n'), ['personPodLook', 'personPodRunningNow', 'personPodKnown']);
   const refused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
@@ -155,8 +156,9 @@ test('N=45: the split is in server.mjs: up for the supervisor, Ready for the dra
   assert.match(slice('personPodLook'), /personPodRunning\.set\(namespace, \{ at: Date\.now\(\), running: up \}\);/);
   assert.match(slice('personAgentAnswer'), /if \(!adopted && up && state\.state !== 'running'\) \{\n {4}agentsApiOwn\.of\(person\.owner, namespace\)\.call\('\/healthz'\)\.catch\(\(\) => null\);/);
   assert.match(slice('partsPersonOf'), /await personPodKnown\(req\.devPerson\);/);
-  assert.match(slice('serveTerminal'), /await personPodKnown\(person\);/);
-  assert.match(slice('serveChat'), /await personPodKnown\(person\);/);
+  for (const socket of ['serveTerminal', 'serveChat', 'serveMachineTerminal']) {
+    assert.match(slice(socket), /await agentsApiUpgrade\(req, /, 'a socket through agentsApiOf, and so through partsPersonOf');
+  }
   // The drawer's `running` stays Ready's (N=44): a pod up and not answering is `starting`.
   const pod = { metadata: { name: 'p' }, status: { phase: 'Running', conditions: [{ type: 'Ready', status: 'False' }] } };
 

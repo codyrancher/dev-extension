@@ -74,6 +74,6 @@ export default {
 
 <template>
   <Page title="Workbench">
-    <UiLoading label="Opening Workbench…" />
+    <UiLoading />
   </Page>
 </template>

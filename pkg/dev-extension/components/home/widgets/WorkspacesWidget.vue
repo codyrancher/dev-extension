@@ -157,7 +157,7 @@ export default {
             :id="`workspace-facts-${ row.name }`"
             sr-only
           >
-            {{ [row.title ? row.name : '', config.showStage ? stage(row.name) : '', row.takenOut ? 'not made' : row.state && row.state !== 'running' ? row.state : '', opened(row)].filter(Boolean).join(' · ') }}
+            {{ [config.showStage ? stage(row.name) : '', row.takenOut ? 'not made' : row.state && row.state !== 'running' ? row.state : '', opened(row)].filter(Boolean).join(' · ') }}
           </UiText>
         </template>
         <template

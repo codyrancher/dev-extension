@@ -139,3 +139,41 @@ test('a person with no browser yet is signed out, where one that could not be as
     assert.equal((await other.contexts(PERSON)).none, undefined, why);
   }
 });
+
+test('the contexts and tabs the browser has are one reading, for the list and for the window it always keeps', async() => {
+  const span = (from) => server.slice(server.indexOf(from), server.indexOf('\n}\n', server.indexOf(from)) + 2);
+  const sent = [];
+  const answers = { 'Target.getBrowserContexts': { browserContextIds: ['ONE'] }, 'Target.getTargets': { targetInfos: [{ targetId: 'T1' }] } };
+  const session = { close() {}, send: async(method) => sent.push(method) && (answers[method] || {}) };
+  const deps = {
+    browserSession: async() => session, browserContextRecords: async() => ({ 'lte-one': { id: 'ONE' } }), browserContextsView: (given) => given, BROWSER_CONTEXT_IDLE_MS: 1, browserHomeNeeded: ({ contextIds, targets, closing }) => contextIds.length + targets.length === closing.length, BROWSER_HOME_URL: 'https://home.test/',
+  };
+  const { list, keep } = new Function(...Object.keys(deps), `${ ['browserTargets', 'browserKeepWindow', 'browserContextsList'].map((name) => span(`async function ${ name }(`)).join('\n') }\nreturn { list: browserContextsList, keep: browserKeepWindow };`)(...Object.values(deps)); // eslint-disable-line no-new-func
+
+  assert.deepEqual(await list(PERSON), {
+    reachable: true, idleMs: 1, records: { 'lte-one': { id: 'ONE' } }, contextIds: ['ONE'], targets: [{ targetId: 'T1' }],
+  });
+  await keep(session);
+  assert.ok(!sent.includes('Target.createTarget'), 'something is left in it');
+  await keep(session, ['T1', 'T2']);
+  assert.equal(sent.at(-1), 'Target.createTarget', 'nothing would be');
+});
+
+test('signing out asks the browser itself, and one that does not answer is a 503', async() => {
+  const at = server.indexOf('async function githubBrowserSignOut(');
+  const written = [];
+  const make = (browserSession) => new Function('browserSession', 'GITHUB_SESSION_COOKIES', 'hubPublish', `${ server.slice(at, server.indexOf('\n}\n', at) + 2) }\nreturn githubBrowserSignOut;`)(browserSession, ['user_session'], () => {}); // eslint-disable-line no-new-func
+  const session = {
+    send: async(method, params) => {
+      if (params?.cookies) {
+        written.push(...params.cookies.map((c) => [c.name, c.value]));
+      }
+
+      return { cookies: [{ name: 'user_session', domain: '.github.com' }, { name: 'user_session', domain: 'other.test' }] };
+    },
+  };
+
+  assert.deepEqual(await make(async() => session)(PERSON), { signedOut: true, cookies: 1 });
+  assert.deepEqual(written, [['user_session', '']]);
+  await assert.rejects(make(async() => Promise.reject(Object.assign(new Error('not answering'), { status: 503 })))(PERSON), (e) => e.status === 503);
+});

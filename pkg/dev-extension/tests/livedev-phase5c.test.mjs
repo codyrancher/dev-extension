@@ -40,7 +40,6 @@ import {
 } from '../dev-api/release-verify.mjs';
 import * as runner from '../dev-api/release-runner.mjs';
 import { releaseCopyKeep, releaseCopyList, RELEASE_COPY_SERVICES, RELEASE_COPY_LABEL } from '../dev-api/release-copies.mjs';
-import { liveReleaseView } from '../live-release.mjs';
 import { UI_AGG_NAME, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH, UI_AGG_APISERVICE } from '../ui-aggregator-api/names.mjs';
 import { SITES } from './page-write-sites.mjs';
 import {
@@ -699,7 +698,7 @@ const facts = (more = {}) => ({
   devApi:     [{ pod: 'dev-api-1', ready: true, release: V }, { pod: 'dev-api-0', ready: false, release: '' }],
   aggregator: { ready: true, release: V, error: '' },
   seed:       {
-    ok: true, seed: '..2026_11_16_20_00_00.1', label: '0.3.802', error: '',
+    ok: true, seed: '..2026_11_16_20_00_00.1', sum: { loaded: 'a1', held: 'a1' }, label: '0.3.802', error: '',
   },
   ...more,
 });
@@ -721,6 +720,7 @@ test('the four checks: the source labels, every Ready dev-api\'s GET /, the aggr
   assert.deepEqual(failing({ aggregator: { ready: false, release: V } }), ['aggregator']);
   assert.deepEqual(failing({ seed: { ...facts().seed, seed: 'stale ..a ..b' } }), ['seed']);
   assert.deepEqual(failing({ seed: { ...facts().seed, ok: false } }), ['seed']);
+  assert.deepEqual(failing({ seed: { ...facts().seed, sum: { loaded: 'a1', held: 'b2' } } }), ['seed']);
   assert.deepEqual(failing({ seed: { ...facts().seed, label: '9.9.9' } }), ['seed']);
   assert.equal(releaseVerifyChecks(V, facts({ devApi: [{ pod: 'a', ready: true, release: '0.3.901' }] })).superseded, true);
   // The aggregator is read as the page's gate reads it: its own `release` field, since step C1; nothing added to it.
@@ -964,7 +964,7 @@ test('one release in the cluster at a time: the next Ship waits while one is ins
 
 /** dev-api's look after the install, its restore and Ship's check, from server.mjs, over a fake cluster. */
 function verifyRig({
-  state, configMap = null, labels = {}, pods = [], aggregator = { ready: true, release: V }, agents = { ok: true, seed: '..x' }, seedLabel = '0.3.802', mine = V, verified = true,
+  state, configMap = null, labels = {}, pods = [], aggregator = { ready: true, release: V }, agents = { ok: true, seed: '..x' }, seedLabel = '0.3.802', seedHeld = { 'boot.sh': 'new' }, seedLoaded = seedHeld, mine = V, verified = true,
   index = [V, '0.3.899'], own = { name: 'dev-api-old', hash: 'old' }, source = null, root = freshDir('release'), workspaces = freshDir('ws'), store = {},
 }) {
   const rig = {
@@ -1022,7 +1022,7 @@ function verifyRig({
       return meta({ [RELEASE_COPY_LABEL]: labels[label[1]] || '' });
     }
     if (p === '/api/v1/namespaces/dev-agents/configmaps/agent') {
-      return meta({ [RELEASE_COPY_LABEL]: seedLabel });
+      return init.headers ? meta({ [RELEASE_COPY_LABEL]: seedLabel }) : { data: clone(seedHeld) };
     }
     if (p === '/api/v1/namespaces/dev-system/pods?labelSelector=app%3Ddev-api') {
       return { items: clone(pods) };
@@ -1071,6 +1071,10 @@ function verifyRig({
       return { json: async() => ({ api: 'ok', release: pod?.release ?? '' }) };
     },
     agentsApiStatus:           async() => clone(agents),
+    crypto,
+    AGENT_SEED_MAP:            'agent',
+    // agents-api sums the files it started from as dev-api sums the ConfigMap (release-seed-mounted.test.mjs holds the two together).
+    agentsApiClient:           { call: async(route) => ({ '/seed': { sum: rig.releaseVerifySeedSum(seedLoaded) } })[route] },
     releaseRunnerLoad:         () => clone(rig.saved),
     releaseRunnerSave:         (s) => {
       rig.saved = clone(s);
@@ -1092,7 +1096,7 @@ function verifyRig({
   const start = server.indexOf('const RELEASE_VERIFY_RECORD = ');
   const code = server.slice(start, server.indexOf('\n// -- The release runner (live dev, Phase 5b) ', start));
 
-  Object.assign(rig, built(stubs, code, '{ releaseVerifyLook, releaseVerifyRestoreLook, releaseVerifyShipCheck, releaseVerifyHeld }'), { root, workspaces });
+  Object.assign(rig, built(stubs, code, '{ releaseVerifyLook, releaseVerifyRestoreLook, releaseVerifyShipCheck, releaseVerifyHeld, releaseVerifySeedSum }'), { root, workspaces });
 
   return rig;
 }
@@ -1127,6 +1131,14 @@ test('server.mjs: a ready release waits for a page, follows the claim, checks on
     state: rig.saved, configMap: rig.cm, labels: Object.fromEntries(RELEASE_COPY_SERVICES.map((s) => [s, V])), pods: podsOf(V, ''),
   });
 
+  // The page has written the new seed, and the node has not brought it into the agent's pod yet (V47).
+  const early = verifyRig({
+    state: rig.saved, configMap: rig.cm, labels: Object.fromEntries(RELEASE_COPY_SERVICES.map((s) => [s, V])), pods: podsOf(V, ''), seedLoaded: { 'boot.sh': 'old' },
+  });
+
+  await early.releaseVerifyLook();
+  assert.equal(early.saved.release.state, 'verifying');
+  assert.deepEqual(early.saved.release.checks.filter((c) => !c.ok).map((c) => c.said), ['agents-api runs an earlier seed: the node has not brought the new one into its pod yet']);
   await all.releaseVerifyLook();
   assert.equal(all.saved.release.state, 'verified');
   assert.deepEqual(all.saved.release.checks.map((c) => [c.name, c.ok]), [['labels', true], ['dev-api', true], ['aggregator', true], ['seed', true]]);
@@ -1258,40 +1270,9 @@ test('server.mjs: the verify look runs after the runner\'s own, on the holder, i
   assert.doesNotMatch(read('dev-api/release-verify.mjs'), /k8s\(|fetch\(/);
 });
 
-// ── 6. The release's view (the Ship view's, the Dev menu's Live section's since the Live tab went), and the sizes ────────────────────────────────────────────────────────────────
+// ── 6. The menu's Live row, and the sizes ────────────────────────────────────────────────────────────────
 
-test('the Live section draws each state after ready, the install, the checks, the pin and the owner\'s Clear', async() => {
-  const view = (release) => liveReleaseView(release);
-  const titles = {
-    ready:             ['0.3.900 ready: an admin page installs it', 'busy', true],
-    installing:        ['Installing 0.3.900', 'busy', true],
-    verifying:         ['0.3.900 installed · checking', 'busy', true],
-    verified:          ['Stable is 0.3.900. All checks passed.', 'ok', false],
-    'rolling-back':    ['0.3.900 failed its checks: rolling back to 0.3.899', 'failed', true],
-    'rolled-back':     ['Rolled back to 0.3.899', 'failed', false],
-    unverified:        ['0.3.900 failed its checks: nothing to roll back to', 'failed', false],
-    'install-failed':  ['0.3.900 was not installed', 'failed', false],
-    'rollback-failed': ['The rollback to 0.3.899 failed', 'failed', false],
-    superseded:        ['0.3.900 was overtaken by a later release', 'off', false],
-  };
-
-  for (const [state, want] of Object.entries(titles)) {
-    const v = view({ state, version: V, rollback: { to: '0.3.899' } });
-
-    assert.deepEqual([v.title, v.tone, v.busy], want, state);
-  }
-  const drawn = view({
-    state: 'verifying', version: V, install: { purpose: 'release', version: V, state: 'installed', by: 'tab-1', loadedAt: 'then' }, checks: [{ name: 'labels', ok: false, said: 'dev-api 0.3.899' }, { name: 'seed', ok: true, said: 's' }], pin: { pin: '0.3.899', reason: 'r' },
-  });
-
-  assert.equal(drawn.install, 'Install of 0.3.900: installed by tab-1; first loaded then');
-  assert.deepEqual(drawn.checks, [{
-    name: 'labels', ok: false, label: 'source labels', said: 'dev-api 0.3.899',
-  }, {
-    name: 'seed', ok: true, label: 'agents-api\'s seed', said: 's',
-  }]);
-  assert.equal(drawn.pin, 'Pinned to 0.3.899: r');
-  // LiveMenu.vue is a compact UiSwitch toggle (zero verbose release/pin rows).
+test('the menu\'s Live row is a switch, and draws nothing of the release or the pin', () => {
   const vue = read('components/LiveMenu.vue');
 
   assert.match(vue, /data-testid="dev-menu-live-switch"/);

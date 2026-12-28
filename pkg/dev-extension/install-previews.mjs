@@ -3,7 +3,7 @@
 // be reviewed and captured without breaking a cluster. A preview changes what is drawn and nothing else.
 //
 // Plain JavaScript with no imports but other plain modules.
-import { installMessage, installPullFailure } from './install-messages.mjs';
+import { INSTALL_KEPT, installMessage, installPullFailure } from './install-messages.mjs';
 import { INSTALL_TYPICAL_MS } from './install-phase.mjs';
 import { REMOVAL_ROWS } from './install-removal.mjs';
 
@@ -18,6 +18,9 @@ const ROWS = [
   ['browser', 'Shared browser', 'deployment/github-browser'],
 ];
 
+/** The row for what an earlier Workbench kept, in the phases that have one. */
+const KEPT = ['kept', INSTALL_KEPT.label, 'deployment/dev-api'];
+
 /** The failure each `progress-failed-<id>` preview shows, on the row it would happen on. */
 export const PREVIEW_FAILURES = {
   privileged:         ['cluster', () => installMessage('privileged', {}, 'pods "agent-admission-check" is forbidden: violates PodSecurity "baseline:latest": privileged (container "agent" must not set securityContext.privileged=true), hostPath volumes (volumes "workspace", "extensions", "workspaces")')],
@@ -29,6 +32,7 @@ export const PREVIEW_FAILURES = {
   crash:              ['extApi', () => installMessage('crash', { service: 'External services API', pod: 'pod/external-services-api-7c9d8-x2kq' }, 'Error: listen EADDRINUSE: address already in use :::8080')],
   'pending-full':     ['agent', () => installMessage('pending-full', { service: 'The agent pod' }, '0/1 nodes are available: 1 Insufficient memory. preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod.')],
   'pending-taint':    ['agent', () => installMessage('pending-taint', { service: 'The agent pod' }, '0/1 nodes are available: 1 node(s) had untolerated taint {node.kubernetes.io/disk-pressure: }.')],
+  kept:               ['kept', () => installMessage('kept', {}, 'dev-api could not make the record: persistentvolumeclaims "dev-users" not found')],
   apiservice:         ['uiAgg', () => installMessage('apiservice', {}, 'FailedDiscoveryCheck: failing or missing response from https://10.43.12.7:443/apis/ui.dev-extension/v1alpha1: Get "https://10.43.12.7:443/apis/ui.dev-extension/v1alpha1": dial tcp 10.43.12.7:443: connect: connection refused')],
 };
 
@@ -67,17 +71,19 @@ const PREVIEW_SLOW_LINK = {
 /**
  * Setup rows as they would stand: `phase` is `progress`, `slow`, `failed-<id>`, `browser-failed` (the browser failed
  * while blocking rows still start), `downloading` (node:24 and the browser six minutes into a slow download),
- * `browser-interrupted` (the browser's download cut off while node:24 still downloads), `ready`, `ready-browser(-failed)`,
+ * `browser-interrupted` (the browser's download cut off while node:24 still downloads), `whose` (every row ready, and
+ * the question whose the notes from before are), `ready`, `ready-kept-<how>`, `ready-browser(-failed)`,
  * or `ready-browser-long`, `-again` and `-interrupted` (setup done, the browser 22 or 47 minutes into its download, or cut off).
  */
 export function previewSetupRows(phase, now = Date.now()) {
   const failed = phase.startsWith('failed-') ? PREVIEW_FAILURES[phase.slice(7)] : null;
   const slowLink = PREVIEW_SLOW_LINK[phase];
-  const readyUpTo = {
+  const kept = /^(whose|failed-kept|ready-kept)/.test(phase);
+  const readyUpTo = kept ? 8 : {
     progress: 3, 'browser-failed': 3, slow: 5, ready: 8, 'ready-browser': 7, 'ready-browser-failed': 7, 'ready-browser-long': 7, 'ready-browser-again': 7, 'ready-browser-interrupted': 7,
   }[phase] ?? 5;
 
-  return ROWS.map(([id, label, resourceLabel], n) => {
+  return [...ROWS, ...(kept ? [KEPT] : [])].map(([id, label, resourceLabel], n) => {
     const typicalMs = INSTALL_TYPICAL_MS[id] || 60_000;
     const row = {
       id, label, resourceLabel, href: '#', typicalMs, optional: id === 'browser', failure: null, doing: '', reason: '', downloading: null,
@@ -103,6 +109,9 @@ export function previewSetupRows(phase, now = Date.now()) {
     }
     if (n < readyUpTo) {
       return { ...row, status: 'ready', tookMs: Math.round(typicalMs * 0.8) };
+    }
+    if (id === 'kept') {
+      return phase === 'whose' ? { ...row, said: INSTALL_KEPT.asks } : { ...row, status: 'ready', said: INSTALL_KEPT.ready };
     }
     if (phase === 'ready-browser-failed' && id === 'browser') {
       return { ...row, status: 'failed', failure: installPullFailure(PREVIEW_BROWSER_UNREACHABLE, { image: 'lscr.io/linuxserver/chromium@sha256:03e51eb010a4', container: 'github-browser' }) };
@@ -157,6 +166,7 @@ export function previewRemovalRows(phase, now = Date.now()) {
 export const SETUP_PREVIEWS = [
   'consent', 'checks-running', 'checks-local', 'checks-nodes', 'checks-size', 'checks-size-warn', 'checks-arch', 'checks-unreadable', 'checks-leftover', 'checks-leftover-terminating', 'checks-leftover-folders', 'checks-leftover-newer',
   'progress', 'progress-slow', 'progress-interrupted', 'progress-browser-failed', 'progress-downloading', 'progress-browser-interrupted', ...Object.keys(PREVIEW_FAILURES).map((id) => `progress-failed-${ id }`),
+  'progress-whose', 'ready-kept-back', 'ready-kept-theirs', 'ready-kept-left', 'ready-kept-said', 'down-whose',
   'ready', 'ready-browser', 'ready-browser-failed', 'ready-browser-long', 'ready-browser-again', 'ready-browser-interrupted', 'down', 'removing', 'removing-stuck', 'removed', 'removed-reinstall', 'notice', 'remove-review',
   'ready-setup',
 ];

@@ -117,5 +117,5 @@ test('T4: Retry setup is the main button for a failure or after a few minutes, a
   const setup = read('components/setup/ClusterSetup.vue');
 
   assert.match(setup, /retryMain\(\) \{\n\s+return installRetryMain\(this\.trouble, this\.now\);/);
-  assert.match(setup, /:face="\{ id: 'retry', label: 'Retry setup' \}"\n\s+:menu="progressMenu"\n\s+:variant="retryMain \? 'primary' : 'secondary'"/);
+  assert.match(setup, /face: \{ id: 'retry', label: 'Retry setup' \}, menu: this\.progressMenu, variant: this\.retryMain \? 'primary' : 'secondary'/);
 });

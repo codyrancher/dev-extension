@@ -81,7 +81,7 @@ function roomServer(entry) {
 }
 
 /** One thing it is doing: said first with its time (`first`), said second without one, and what a pause loses of it. */
-function roomDoing(entry, { now, mine }) {
+function roomDoing(entry, { now, mine, opens }) {
   const time = roomSince(entry?.since, now);
   const comma = time ? `, ${ time }` : '';
 
@@ -101,7 +101,7 @@ function roomDoing(entry, { now, mine }) {
   };
   case 'tests': return { first: `Tests are running${ comma }`, second: 'tests are running', loses: 'The test run ends and has to be started again.' };
   case 'working': return {
-    first: `An agent is working${ comma }`, second: 'an agent is working', loses: 'Its agent stops half way. It goes on when you open the workspace and ask it to.',
+    first: `An agent is working${ comma }`, second: 'an agent is working', loses: `Its agent stops half way. It goes on when ${ opens }.`,
   };
   case 'asked': return {
     first:  `Its agent is waiting for ${ mine ? 'your' : 'an' } answer`,
@@ -120,8 +120,10 @@ function roomDoing(entry, { now, mine }) {
 
 function roomDoings(user, now) {
   const rank = (entry) => (roomLosses.includes(entry?.kind) ? roomLosses.indexOf(entry.kind) : roomLosses.length);
+  // Only its owner's opening starts somebody else's work again, so the person who pauses it is not told to.
+  const opens = user?.mine === false || user?.needsReason ? `${ user.owner || 'its owner' } opens the workspace and asks it to` : 'you open the workspace and ask it to';
 
-  return [...(user?.doing || [])].sort((a, b) => rank(a) - rank(b)).map((entry) => roomDoing(entry, { now, mine: user.mine !== false })).filter(Boolean);
+  return [...(user?.doing || [])].sort((a, b) => rank(a) - rank(b)).map((entry) => roomDoing(entry, { now, mine: user.mine !== false, opens })).filter(Boolean);
 }
 
 /** What a workspace is doing, two things at most: "A command has been running for 3 h, and an agent is working". */
@@ -191,9 +193,16 @@ export const ROOM_UNPAUSE = { id: 'start', label: 'Start the workspace' };
 export const ROOM_PAUSING = 'Pausing…';
 export const ROOM_PAUSED = 'Paused';
 
-/** Why a pause did not happen, as its row says it. */
-export function roomRefused(why, verb = 'paused') {
-  return `It was not ${ verb }: ${ String(why || 'it did not answer').trim().replace(/[.\s]+$/, '') }.`;
+/** A reason as a sentence of its own, whatever was sent; `none` when nothing was. */
+function roomReason(why, none) {
+  const said = String(why || '').trim().replace(/[.\s]+$/, '') || none;
+
+  return `${ said.charAt(0).toUpperCase() }${ said.slice(1) }.`;
+}
+
+/** Why a pause did not happen, as its row says it; `named` is what a sentence calls it where there is no row beside it. */
+export function roomRefused(why, { verb = 'paused', named = 'It' } = {}) {
+  return `${ named } was not ${ verb }. ${ roomReason(why, 'It did not answer') }`;
 }
 
 /** What a row says of its pause, `pausing`, `paused` or `refused`: one of the person's own tools (`tool`) is stopped. */
@@ -201,7 +210,7 @@ export function roomPausingWords({ state, why = '' }, { tool = false } = {}) {
   return {
     pausing: tool ? 'Stopping…' : ROOM_PAUSING,
     paused:  tool ? 'Stopped' : ROOM_PAUSED,
-    refused: roomRefused(why, tool ? 'stopped' : 'paused'),
+    refused: roomRefused(why, { verb: tool ? 'stopped' : 'paused' }),
   }[state] || '';
 }
 
@@ -219,7 +228,7 @@ const roomWhatIsShort = {
     pods:      'It is running almost as many things as it can.',
   },
   full: {
-    processor: 'All of its processor is in use.',
+    processor: 'Almost all of its processor is in use.',
     memory:    'Almost all of its memory is in use.',
     started:   'What was just started is still coming up, so there is no room for anything else yet.',
   },
@@ -237,9 +246,20 @@ export function roomCanMake(capacity) {
 
 /**
  * The sheet's words. `level` and `reason` are the answer's until a reading is there, so they are never waited for;
- * `eased` is a sheet that was open while the room came back.
+ * `eased` is a sheet that was open while the room came back. `none` is what was started and has no room, as a sentence
+ * calls it: all of this Rancher is then promised to what runs, however little of it is in use. `making` is while a pause
+ * for it is freeing its room.
  */
-export function roomSheetWords({ level, reason = '', capacity = null, eased = false }) {
+export function roomSheetWords({ level, reason = '', capacity = null, eased = false, none = '', making = false }) {
+  if (none) {
+    const itself = `${ none } starts by itself as soon as there is enough.`;
+
+    return eased ? { title: `There is room for ${ none } now`, what: '', next: 'It is starting.' } : {
+      title: `There is no room for ${ none }`,
+      what:  'Everything that runs keeps room for itself, even while it is idle. Too little is left.',
+      next:  making ? `Making room. ${ itself }` : roomCanPause(capacity) ? `Pause something to make room. ${ itself }` : itself,
+    };
+  }
   if (eased) {
     return { title: 'This Rancher has room again', what: '', next: 'What was in line is starting.' };
   }
@@ -281,24 +301,35 @@ export function roomUserKey(user) {
 
 /**
  * One row of "Using the most": what it is, what it is doing and how it is paused. `press` is 'pause' for one press,
- * 'ask' for a question first, '' for no button.
+ * 'ask' for a question first, '' for no button. A `gone` one uses too little to be in the reading: pausing it would make
+ * no room, so its button is `off`, and still drawn, because nothing moves under a press.
  */
 export function roomUserRow(user, now = Date.now()) {
   const tool = !!user.tool && !user.workspace;
   const asks = !!user.ask || !!user.needsReason;
   const readOnly = !user.mine && !user.mayPause;
+  const named = {
+    key:   roomUserKey(user),
+    tool,
+    title: user.what || user.workspace || user.tool,
+    whose: roomWhose(user),
+    label: `${ tool ? 'Stop' : 'Pause' }${ asks ? '…' : '' }`,
+  };
+
+  if (user.gone) {
+    return {
+      ...named, idle: false, working: false, words: 'Uses next to nothing now.', share: '', press: '', off: !!user.mayPause,
+    };
+  }
 
   return {
-    key:     roomUserKey(user),
-    tool,
-    title:   user.what || user.workspace || user.tool,
-    whose:   roomWhose(user),
+    ...named,
     idle:    !user.ask,
     working: !!user.ask && roomRuns(user),
     words:   readOnly ? `Ask ${ user.owner || 'its owner' } to pause it.` : roomDoingWords(user, now),
     share:   `${ Math.round(user.share || 0) }%`,
     press:   !user.mayPause ? '' : asks ? 'ask' : 'pause',
-    label:   `${ tool ? 'Stop' : 'Pause' }${ asks ? '…' : '' }`,
+    off:     false,
   };
 }
 
@@ -306,12 +337,14 @@ export function roomUserRow(user, now = Date.now()) {
  * The part of the sheet called "Using the most …". `order` is the keys as they were first drawn, with the caption each
  * was under: a row keeps its place while the sheet is open, so nothing moves under a press, and a new one goes to the
  * end. Answers the rows under each caption, the first ROOM_ROWS unless `all`. What is said over them goes by what they
- * are now: `paused` is the keys paused here, or on their way, which are neither idle nor in use.
+ * are now: `paused` is the keys paused here, or on their way, which are neither idle nor in use. With `none` (the sheet
+ * for one thing that has no room) no share is said: pausing one that uses nothing helps as much. While a pause is `making`
+ * room, nobody is told what else there is to stop.
  */
-export function roomUsers(capacity, { order = [], all = false, paused = [], now = Date.now() } = {}) {
+export function roomUsers(capacity, { order = [], all = false, paused = [], none = '', making = false, now = Date.now() } = {}) {
   const at = new Map(order.map(({ key }, i) => [key, i]));
   const was = new Map(order.map(({ key, idle }) => [key, idle]));
-  const rows = (capacity?.users || []).map((user) => ({ ...roomUserRow(user, now), user }))
+  const rows = (capacity?.users || []).map((user) => ({ ...roomUserRow(user, now), ...(none ? { share: '' } : {}), user }))
     .map((row) => ({ ...row, under: was.get(row.key) ?? row.idle }))
     .sort((a, b) => (at.get(a.key) ?? order.length) - (at.get(b.key) ?? order.length));
   const sorted = [...rows.filter((row) => row.under), ...rows.filter((row) => !row.under)];
@@ -321,13 +354,13 @@ export function roomUsers(capacity, { order = [], all = false, paused = [], now 
   const { others, rest } = capacity || {};
 
   return {
-    heading: capacity?.reason === 'memory' ? 'Using the most memory' : 'Using the most processor',
+    heading: none ? 'Running here' : capacity?.reason === 'memory' ? 'Using the most memory' : 'Using the most processor',
     idle:    shown.filter((row) => row.under),
     busy:    shown.filter((row) => !row.under),
     more:    sorted.length - shown.length,
-    note:    !left.some((row) => row.idle) && left.some((row) => row.press) ? 'Nothing idle is using much. Pausing one of these stops what it is doing.' : '',
-    others:  others?.count ? { text: `Other people's workspaces, ${ others.count }`, share: `${ Math.round(others.share || 0) }%` } : null,
-    rest:    rest?.share > largest ? { text: 'Rancher, Workbench and open chats', share: `${ Math.round(rest.share) }%` } : null,
+    note:    !making && !left.some((row) => row.idle) && left.some((row) => row.press) ? `${ none ? 'Nothing here is idle' : 'Nothing idle is using much' }. Pausing one of these stops what it is doing.` : '',
+    others:  others?.count ? { text: `Other people's workspaces, ${ others.count }`, share: none ? '' : `${ Math.round(others.share || 0) }%` } : null,
+    rest:    !none && rest?.share > largest ? { text: 'Rancher, Workbench and open chats', share: `${ Math.round(rest.share) }%` } : null,
   };
 }
 
@@ -403,13 +436,15 @@ export function roomEntryAction(line) {
   return { face: roomTakeOut, menu: anyway ? [roomStartAnyway] : [] };
 }
 
-/** The question before starting something on a full Rancher, for AskQuestion. */
-export const ROOM_START_ANYWAY = {
-  title:        'Start it on a full Rancher?',
-  message:      'Everything on it gets slower. Pages and chats may stop answering until something ends.',
-  confirmLabel: 'Start it',
-  danger:       true,
-};
+/** The question before starting a waiting thing on a full Rancher, for AskQuestion. */
+export function roomStartQuestion(line) {
+  return {
+    title:        `Start ${ line?.what ? roomNamed(line) : 'it' } on a full Rancher?`,
+    message:      'Everything on it gets slower. Pages and chats may stop answering until something ends.',
+    confirmLabel: 'Start it',
+    danger:       true,
+  };
+}
 
 /** What a pressed card or row says at once: "3rd in line. It starts by itself." */
 export function roomOutcomeWords(line) {
@@ -474,7 +509,7 @@ export function roomWorkspaceView({
 /** The one line over a workspace that is held below its usual speed. */
 export const ROOM_SLOWED = 'Slower for now, because this Rancher is full. It speeds up by itself.';
 
-/** The start card's words when nothing on this Rancher can take it. */
+/** What a tool that was started and finds no room says of itself: it starts by itself once there is. */
 export const ROOM_NONE = 'There is no room for it right now.';
 
 /** The notice after starting what waits: "Storybook is 2nd in line and starts by itself.", or a workspace by its title. */
@@ -547,7 +582,7 @@ export function roomEasedWords(ended) {
 }
 
 export function roomFailedWords(ended) {
-  return `${ roomNamed(ended) } did not start: ${ String(ended.why || 'no reason given').trim().replace(/[.\s]+$/, '') }.`;
+  return `${ roomNamed(ended) } did not start. ${ roomReason(ended.why, 'Workbench could not find out why') }`;
 }
 
 /** What the bell's item about a long wait does: both open the sheet. */

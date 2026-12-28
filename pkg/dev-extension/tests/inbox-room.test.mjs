@@ -52,7 +52,8 @@ test('a tool\'s workspace stays in its quotes when the bell cuts it short', () =
 test('what could not start says why, each on its own, and Open goes to its page', () => {
   const failed = (kind, workspace) => inboxItems({ now: NOW, room: { capacity: doc([], [over(7, 5, 'failed', { kind, workspace, why: 'the node is gone.' })]), from: 1 } })[0];
 
-  assert.deepEqual(bell(doc([], [over(7, 5, 'failed', { why: 'the node is gone.' }), over(8, 5, 'failed')])).map((i) => i[1]), ['“Fix #7” did not start: the node is gone.', '“Fix #8” did not start: no reason given.']);
+  assert.deepEqual(bell(doc([], [over(7, 5, 'failed', { why: 'the node is gone.' }), over(8, 5, 'failed')])).map((i) => i[1]), ['“Fix #7” did not start. The node is gone.', '“Fix #8” did not start. Workbench could not find out why.']);
+  assert.equal(bell(doc([], [over(7, 5, 'failed', { why: 'Rancher did not answer. Start it again.' })]))[0][1], '“Fix #7” did not start. Rancher did not answer. Start it again.');
   assert.deepEqual([['workspace', 'lte-issue-7'], ['run', ''], ['tool', 'me'], ['tool', 'lte-issue-7']].map(([kind, ws]) => failed(kind, ws).action).map((a) => [a.page, a.workspace]), [['workspace', 'lte-issue-7'], ['automations', ''], ['tools', ''], ['workspace', 'lte-issue-7']]);
 });
 

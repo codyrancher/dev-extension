@@ -250,6 +250,41 @@ test('a start that fails is tried again; one that is refused ends, and says why'
   assert.deepEqual(await told(who(ANN)), [['tool', true]], 'why one did not start is there for a day');
 });
 
+test('a start Rancher itself does not answer keeps its place for ten minutes, and then says so in a person\'s words', async() => {
+  const webhook = Object.assign(new Error('500 from /api/v1/namespaces: Internal error occurred: failed calling webhook "rancher.cattle.io.namespaces": no endpoints available'), { status: 500 });
+  const slow = Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+
+  for (const [away, how, why] of [[3 * 60_000, 'started', ''], [60 * 60_000, 'failed', 'Rancher did not answer. Start it again.']]) {
+    const { world, dev } = await full();
+    let asked = 0;
+
+    await dev.capacity.admit({ kind: 'tool', workspace: 'lte-a', tool: 'storybook', owner: ANN }, who(ANN));
+    world.pods.forEach((p) => {
+      p.wants = 0.05;
+    });
+    let back = 0;
+    let own = 0;
+
+    world.beginning = () => {
+      asked += 1;
+      back = back || world.now + away;
+      if (world.now < back) {
+        throw asked % 2 ? webhook : slow;
+      }
+      own += 1;
+      if (own < 3) {
+        throw new Error('the App is not there yet');
+      }
+    };
+    await world.run(dev, 9 * 60_000);
+    assert.ok(asked > 4, `${ asked }`);
+    assert.equal(own, how === 'started' ? 3 : 0, 'and its own three tries are still to come');
+    assert.equal(world.line().entries.length + world.line().going.length, how === 'started' ? 0 : 1, 'still in line');
+    await world.run(dev, 3 * 60_000);
+    assert.deepEqual(world.line().ended.map((e) => [e.how, e.why]), [[how, why]]);
+  }
+});
+
 test('what keeps failing to start is not counted as on its way, so it holds nobody else back', async() => {
   const { world, dev } = await full();
 
@@ -443,7 +478,7 @@ test('a workspace has one name everywhere: its title, else its pull request\'s o
   assert.deepEqual((await dev.capacity.answer(who(ANN))).ended.map((e) => e.what), ['p1', 'Menu stays open', 'Second look', 'Dev server for “Fix #1”', 'Storybook for “Menu stays open”', 'Notes for lte-a']);
 });
 
-test('short of pods, the idle ones are listed too, the longest idle first; short of anything else, only what uses it', async() => {
+test('short of pods, or with room and a start that finds none, the idle ones are listed too, the longest idle first; busy or full, only what uses it', async() => {
   const world = rig({ nodes: [{ name: 'node-1', cores: 12, podsOf: 8 }] });
   const dev = world.process();
   const [, late, early] = ['lte-works', 'lte-late', 'lte-early'].map((name) => world.pod(name, 3));
@@ -460,13 +495,21 @@ test('short of pods, the idle ones are listed too, the longest idle first; short
   assert.ok(short.users[0].idleSince < short.users[1].idleSince && !short.users[2].idleSince);
   assert.ok(!('unread' in short.users[0]));
 
-  const roomy = rig();
-  const other = roomy.process();
+  const listed = async(...more) => {
+    const other = rig();
+    const process = other.process();
+    const [, , , second] = [['lte-little', 1], ['lte-works', 2], ['lte-first', 0.001], ['lte-second', 1], ...more.map((name) => [name, 4])].map(([name, wants]) => other.pod(name, wants));
 
-  roomy.pod('lte-works', 3);
-  roomy.pod('lte-idle', 0.001);
-  await roomy.run(other, 120_000);
-  assert.deepEqual((await other.capacity.answer(who(ANN))).users.map((u) => u.workspace), ['lte-works']);
+    await other.run(process, 120_000);
+    second.wants = 0.001;
+    await other.run(process, 11 * 60_000);
+    const { level, users } = await process.capacity.answer(who(ANN));
+
+    return [level, ...users.map((u) => u.workspace)];
+  };
+
+  assert.deepEqual(await listed(), ['ok', 'lte-works', 'lte-little', 'lte-first', 'lte-second'], 'what uses something comes first, the largest first');
+  assert.deepEqual(await listed('lte-a', 'lte-b'), ['full', 'lte-a', 'lte-b', 'lte-works', 'lte-little']);
 });
 
 test('a setup between two tries has not started its agent, and one that failed is not counted, so Retry finds room', async() => {

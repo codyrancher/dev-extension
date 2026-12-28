@@ -25,7 +25,7 @@ import {
 } from '../dev-api/informer.mjs';
 import { terminalsToRepair, terminalRepairOutcome } from '../dev-api/workspace-setup.mjs';
 import { singleFlight } from '../dev-api/housekeeping.mjs';
-import { personPodUnplaced } from '../dev-api/person-pod.mjs';
+import { PERSON_POD_REASONS, personPodUnplaced } from '../dev-api/person-pod.mjs';
 import { treeVolumesBaselineFixes } from '../dev-api/tree-volumes.mjs';
 import { automationWriteNameOk } from '../dev-api/automation-writes.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
@@ -547,9 +547,11 @@ function workspaceObjects(name, { cluster = 'local', role = '' } = {}) {
  * own readers and event wiring built over them: what the loops read, what an event sets off, and
  * every call that reaches the apiserver (`api.log`).
  */
-async function rig({ local = ['a'], downstream = [], tools = [], defs = [], setups = new Map() } = {}) {
+async function rig({
+  local = ['a'], unmade = [], downstream = [], tools = [], defs = [], setups = new Map(),
+} = {}) {
   const api = await fakeApiserver();
-  const objects = [...local.map((n) => workspaceObjects(n)), ...downstream.map((n) => workspaceObjects(n, { cluster: 'c-m-1' }))];
+  const objects = [...[...local, ...unmade].map((n) => workspaceObjects(n)), ...downstream.map((n) => workspaceObjects(n, { cluster: 'c-m-1' }))];
   const kinds = {
     // A share's Installation: not a workspace, so on no list here.
     instances:   api.kind(INSTANCES, {}, [...objects.map((o) => o.instance), { ...named('share-a', { labels: { 'dev.rancher.io/cluster': 'c-m-1' } }), spec: { app: 'rancher-share' } }]),
@@ -727,8 +729,10 @@ test('dev-api watches the eight kinds the loops read, each with its own selector
 });
 
 test('a workspace taken out of line before it was made says so on its row, and one only paused does not', async() => {
-  const setups = new Map([['d', { takenOut: 'workspace' }], ['a', { takenOut: 'start' }]]);
-  const r = await rig({ local: ['a', 'b'], downstream: ['d'], setups });
+  const setups = new Map([['d', { takenOut: 'workspace' }], ['c', { inLine: 'x1', title: 'Search keeps its words' }], ['a', { takenOut: 'start', title: 'As it was asked' }]]);
+  const r = await rig({
+    local: ['a', 'b'], unmade: ['c'], downstream: ['d'], setups,
+  });
   const rows = async() => {
     await r.reconcileWorkspaces();
 
@@ -740,6 +744,8 @@ test('a workspace taken out of line before it was made says so on its row, and o
 
     // Not `stopped`: opening the page of a stopped one starts it.
     assert.deepEqual(said.d, ['starting', 'not made', true]);
+    // One not made yet is called what its own page and the line call it; one that is made has its namespace's title.
+    assert.deepEqual(['a', 'c'].map((name) => r.registrar().workspaces.find((ws) => ws.name === name).title), [undefined, 'Search keeps its words']);
     assert.deepEqual([said.a[2], said.b[2]], [undefined, undefined]);
     setups.set('d', {});
     assert.deepEqual((await rows()).d, ['starting', undefined, undefined], 'made after all');
@@ -913,27 +919,42 @@ test('podTool answers a tool that is not running from the copy, and asks the api
   assert.deepEqual(calls, ['/api/v1/namespaces/a-storybook'], 'no copy to vouch: asked');
   await build(null)('a', 'storybook', true);
   assert.equal(calls.length, 2, 'just started: asked, whatever the copy says');
-  // One that runs: why it does not answer yet, and `noRoom` when the scheduler found no node with enough left.
-  const running = (status, readyReplicas = 0) => new Function('kube', 'k8s', 'toolNs', 'personPodUnplaced', `
+  // One that runs: why it does not answer yet, `noRoom` when the scheduler found no node with enough left, and
+  // `problem` when waiting will not help.
+  const running = (pods, status = {}) => new Function('kube', 'k8s', 'toolNs', 'personPodUnplaced', 'PERSON_POD_REASONS', `
     const TOOL_PORTS = {}, TOOL_SCHEMES = {}, TOOL_DRIVE_PORTS = {}, LEASE_ANNOTATION = 'lease', LEASE_MINUTES_ANNOTATION = 'minutes';
-    const USER_TOOL_PORT_ANNOTATION = 'port', USER_TOOL_SCHEME_ANNOTATION = 'scheme', USER_TOOL_LABEL = 'user-tool', TOOL_EXEC_CONTAINERS = {}, FAILED_REASONS = [];
+    const USER_TOOL_PORT_ANNOTATION = 'port', USER_TOOL_SCHEME_ANNOTATION = 'scheme', USER_TOOL_LABEL = 'user-tool', TOOL_EXEC_CONTAINERS = {};
     const userToolIsKind = () => false, userToolIsPersonalNamespace = () => false;
+    ${ /^const TOOL_PROBLEMS = .*$/m.exec(server)[0] }
+    ${ fnOf(server, 'function replicaFailure(') }
     ${ fnOf(server, 'function podTrouble(') }
     ${ fnOf(server, 'async function podTool(workspace, kind, fresh = false, nsOverride = \'\') {') }
     return podTool('a', 'storybook');
   `)(
-    { get: () => ({ metadata: {} }) }, async(p) => (p.endsWith('/pods') ? { items: [{ status }] } : { status: { readyReplicas } }), (ws, kind) => `${ ws }-${ kind }`, personPodUnplaced,
-  ).then(({ detail, noRoom }) => [detail, noRoom]);
+    { get: () => ({ metadata: {} }) }, async(p) => (p.endsWith('/pods') ? { items: [pods].flat().map((s) => ({ status: s })) } : { status }), (ws, kind) => `${ ws }-${ kind }`, personPodUnplaced, PERSON_POD_REASONS,
+  ).then(({ detail, noRoom, problem }) => [detail, noRoom, problem]);
   const refused = (message) => ({ phase: 'Pending', conditions: [{ type: 'PodScheduled', status: 'False', reason: 'Unschedulable', message }] });
   const cpu = refused('0/1 nodes are available: 1 Insufficient cpu.');
 
-  assert.deepEqual(await running(cpu), ['waiting for room on the node', true]);
-  assert.deepEqual(await running(refused('0/1 nodes are available: 1 Too many pods.')), ['waiting for room on the node', true]);
-  assert.deepEqual(await running(cpu, 1), ['', undefined], 'an older pod still answers');
-  assert.deepEqual(await running(refused('1 node(s) had untolerated taint')), ['cannot be placed: 1 node(s) had untolerated taint', undefined]);
-  assert.deepEqual(await running({ phase: 'Pending' }), ['starting', undefined]);
-  assert.deepEqual(await running({ phase: 'Running' }), ['starting up', undefined]);
-  assert.deepEqual(await running({ phase: 'Failed' }), ['Failed', undefined]);
+  assert.deepEqual(await running(cpu), ['waiting for room on the node', true, undefined]);
+  assert.deepEqual(await running(refused('0/1 nodes are available: 1 Too many pods.')), ['waiting for room on the node', true, undefined]);
+  assert.deepEqual(await running(cpu, { readyReplicas: 1 }), ['', undefined, undefined], 'an older pod still answers');
+  assert.deepEqual(await running(refused('1 node(s) had untolerated taint')), ['cannot be placed: 1 node(s) had untolerated taint', undefined, 'This Rancher refused to run it.']);
+  assert.deepEqual(await running({ phase: 'Running' }), ['starting up', undefined, undefined]);
+  const waits = (reason, message) => ({ phase: 'Pending', containerStatuses: [{ state: { waiting: { reason, message } } }] });
+
+  // An ordinary wait is not told in Kubernetes' words, to anybody.
+  for (const status of [{ phase: 'Pending' }, waits('ContainerCreating'), waits('PodInitializing')]) {
+    assert.deepEqual(await running(status), ['starting', undefined, undefined]);
+  }
+  assert.deepEqual(await running(waits('ImagePullBackOff', 'no such image')), ['ImagePullBackOff: no such image', undefined, 'Something it needs can\'t be downloaded.']);
+  assert.deepEqual(await running(waits('CrashLoopBackOff')), ['CrashLoopBackOff: the container will not start', undefined, 'It keeps stopping as it starts.']);
+  assert.deepEqual(await running(waits('CreateContainerConfigError', 'secret "x" not found')), ['CreateContainerConfigError: secret "x" not found', undefined, 'Something it needs is missing.']);
+  // The pod a full node turned out stays beside its replacement, and says nothing of it.
+  assert.deepEqual(await running([{ phase: 'Failed' }, cpu]), ['waiting for room on the node', true, undefined]);
+  assert.deepEqual(await running({ phase: 'Failed' }), ['no pod yet', undefined, undefined]);
+  // No pod at all, because the cluster takes none.
+  assert.deepEqual(await running([], { conditions: [{ type: 'ReplicaFailure', status: 'True', message: 'exceeded quota' }] }), ['exceeded quota', undefined, 'It can\'t start.']);
   assert.match(fnOf(server, 'async function renderTool('), /podTool\(workspace, kind, true\)/);
   assert.match(fnOf(server, 'async function renewTool('), /podTool\(workspace, kind, true\)/);
 });

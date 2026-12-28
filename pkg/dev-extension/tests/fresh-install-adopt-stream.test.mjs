@@ -9,7 +9,7 @@ import {
   personEnsure, personRecordBody, personRecordLegacyPlaces, personRecordMounts,
   PERSON_RECORD_AGENT_POD, PERSON_RECORD_KINDS,
 } from '../dev-api/person-record.mjs';
-import { personScopeActive, personScopeAdopted } from '../dev-api/person-scope.mjs';
+import { personScopeAdopted } from '../dev-api/person-scope.mjs';
 import {
   personIdCanonical, personIdNamespace, personIdValid, PERSON_ID_STORE_SECRET,
 } from '../person-id.mjs';
@@ -67,8 +67,8 @@ function harnessAdopt({
   records = [], nothing = true, caller = { class: 'person', admin: true, username: 'user-admin1' },
   displayName = 'Default Admin', alreadyExists = false,
 } = {}) {
-  const state = { records, nothing, forgot: 0, ensured: [], posted: [] };
-  const { systemAdoptFresh } = built({
+  const state = { records, nothing, forgot: 0, ensured: [], posted: [], kept: [] };
+  const { systemAdopt } = built({
     NAMESPACE:               'dev-system',
     WS_PERSON_READER:        { namespace: 'dev-system', name: 'external-services-api' },
     SECRET_KIND_LABEL:       'dev.rancher.io/kind',
@@ -78,7 +78,6 @@ function harnessAdopt({
     personIdNamespace,
     personRecordMounts,
     personRecordLegacyPlaces,
-    personScopeActive,
     personScopeAdopted,
     personIdValid,
     failure,
@@ -101,10 +100,15 @@ function harnessAdopt({
       return null;
     },
     peopleRecordsNow:        async() => state.records,
-    meNothingHeld:           { get: async() => (typeof state.nothing === 'function' ? state.nothing() : state.nothing), forget: () => { state.forgot++; } },
+    // Whose the kept data is, over real folders, is kept-data.test.mjs's.
+    adoptFound:              async() => ({ earlier: '', ask: !(typeof state.nothing === 'function' ? await state.nothing() : state.nothing) }),
+    adoptAsked:              async() => false,
+    adoptOwnerKeep:          (userId) => state.kept.push(userId),
+    personUnsaved:           async() => Object.assign(failure(409, 'whose'), { finish: 'whose' }),
+    meNothingHeld:           { forget: () => { state.forgot++; } },
     routeGuard:              { caller: async() => caller },
     meNameOf:                async() => displayName,
-    people:                  { adopted: async() => personScopeAdopted(state.records || []) },
+    people:                  { people: async() => state.records || [] },
     personEnsure:            async(opts) => {
       state.ensured.push(opts);
       const record = {
@@ -126,19 +130,20 @@ function harnessAdopt({
 
       return { record, wrote: ['namespace', 'record'] };
     },
-  }, slice('systemAdoptFresh'), ['systemAdoptFresh']);
+  }, slice('systemAdopt'), ['systemAdopt']);
 
-  return { systemAdoptFresh, state };
+  return { systemAdopt, state };
 }
 
 test('POST /system/adopt adopts the installing admin on a brand-new fresh install and is idempotent', async() => {
-  const { systemAdoptFresh, state } = harnessAdopt();
-  const res = await systemAdoptFresh({});
+  const { systemAdopt, state } = harnessAdopt();
+  const res = await systemAdopt({});
 
   assert.deepEqual(res, {
     adopted: true,
     owner:   'local---user-admin1',
     userId:  'user-admin1',
+    name:    'Default Admin',
     wrote:   ['namespace', 'record'],
   });
   assert.equal(state.ensured.length, 1);
@@ -146,6 +151,7 @@ test('POST /system/adopt adopts the installing admin on a brand-new fresh instal
   assert.deepEqual(state.ensured[0].adopt.moved, PERSON_RECORD_KINDS);
   assert.equal(state.ensured[0].adopt.home, '/var/lib/rancher/dev-extension/agent');
   assert.equal(state.forgot, 1, 'meNothingHeld cache is cleared after adoption');
+  assert.deepEqual(state.kept, ['user-admin1'], 'and whose the first places are is written beside them');
   assert.equal(state.posted.length, 2, 'seeds empty secrets Secret and prefs ConfigMap');
   assert.equal(state.posted[0].path, '/api/v1/namespaces/dev-u-user-admin1/secrets');
   assert.equal(state.posted[0].body.metadata.name, PERSON_ID_STORE_SECRET);
@@ -157,48 +163,41 @@ test('POST /system/adopt adopts the installing admin on a brand-new fresh instal
   // Tolerates 409 AlreadyExists when seeding secrets/prefs.
   const existingSeeds = harnessAdopt({ alreadyExists: true });
 
-  await existingSeeds.systemAdoptFresh({});
+  await existingSeeds.systemAdopt({});
   assert.equal(existingSeeds.state.posted.length, 2);
 
   // Calling again is a no-op returning the existing adopted owner.
-  const again = await systemAdoptFresh({});
+  const again = await systemAdopt({});
 
   assert.deepEqual(again, {
     adopted: true,
     owner:   'local---user-admin1',
     userId:  'user-admin1',
+    name:    'Default Admin',
     wrote:   [],
   });
   assert.equal(state.ensured.length, 1, 'personEnsure is not called a second time');
 });
 
-test('POST /system/adopt refuses upgraded clusters with legacy data, restored records, unreadable records, or non-user callers', async() => {
+test('POST /system/adopt asks whose data is here when nothing says so, and refuses unreadable records and callers who are no user', async() => {
   const legacy = harnessAdopt({ records: [], nothing: false });
 
-  await assert.rejects(legacy.systemAdoptFresh({}), (e) => e.status === 409 && /Existing Workbench data/.test(e.message));
+  await assert.rejects(legacy.systemAdopt({}), (e) => e.status === 409 && e.finish === 'whose');
   assert.equal(legacy.state.ensured.length, 0);
-
-  const restored = harnessAdopt({
-    records: [{ userId: 'u-old', owner: 'local---u-old', state: 'restored', adoptedBy: 'person-adopt' }],
-    nothing: true,
-  });
-
-  await assert.rejects(restored.systemAdoptFresh({}), (e) => e.status === 409 && /Person records already exist/.test(e.message));
-  assert.equal(restored.state.ensured.length, 0);
 
   const unread = harnessAdopt({ records: null });
 
-  await assert.rejects(unread.systemAdoptFresh({}), (e) => e.status === 503);
+  await assert.rejects(unread.systemAdopt({}), (e) => e.status === 503);
 
   // What the cluster holds not read is not data found: the page asks again after a 503, and never after a 409.
   const unsaid = harnessAdopt({ nothing: () => Promise.reject(failure(503, 'ask again')) });
 
-  await assert.rejects(unsaid.systemAdoptFresh({}), (e) => e.status === 503);
+  await assert.rejects(unsaid.systemAdopt({}), (e) => e.status === 503);
   assert.equal(unsaid.state.ensured.length, 0);
 
   const nonUser = harnessAdopt({ caller: { class: 'person', admin: true, username: '' } });
 
-  await assert.rejects(nonUser.systemAdoptFresh({}), (e) => e.status === 400);
+  await assert.rejects(nonUser.systemAdopt({}), (e) => e.status === 400);
 });
 
 test('personEnsure honors adopt.moved when provided and defaults to [] when omitted', async() => {
@@ -253,10 +252,10 @@ test('personEnsure honors adopt.moved when provided and defaults to [] when omit
 });
 
 test('wiring: POST /system/adopt is registered as admin, documented in OpenAPI, allowed by aggregator, and called before readyCard/releaseSetupHold', () => {
-  assert.match(server, /\['POST', \/\^\\\/system\\\/adopt\$\/, async\(m, url, body, req\) => systemAdoptFresh\(req\), 'a'\]/);
+  assert.match(server, /\['POST', \/\^\\\/system\\\/adopt\$\/, async\(m, url, body, req\) => wsLocked\('\/system\/adopt', \(\) => systemAdopt\(req, body\)\), 'a'\]/);
   assert.match(openapi, /'\/system\/adopt': \{/);
   assert.equal(uiAggDevApiAllowed('POST', '/system/adopt'), true);
-  assert.match(installSetup, /devFetch\(`\$\{ DEV_API \}\/system\/adopt`, \{ method: 'POST'/);
+  assert.match(installSetup, /devFetch\(`\$\{ DEV_API \}\/system\/adopt`, \{\s+method: 'POST'/);
   assert.match(installReadiness, /await markSetupDone\(\);[\s\S]{0,420}?return true;\s*\}\s*\}\s*installState\.setupDoneAt = Date\.now\(\);\s*installState\.setUp = true;\s*installState\.readyCard = true;\s*releaseSetupHold\(\);/);
 });
 

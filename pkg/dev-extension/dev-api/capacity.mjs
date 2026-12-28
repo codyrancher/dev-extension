@@ -43,6 +43,8 @@ const CAPACITY_ENDED_MOST = 200;
 /** How many times a start from the line is tried, and how long apart. */
 const CAPACITY_TRIES = 3;
 const CAPACITY_RETRY_MS = 30_000;
+/** How long a start that Rancher itself did not answer is asked again, as while its webhook restarts: none of its tries. */
+const CAPACITY_UNANSWERED_MS = 10 * 60_000;
 /** How long a setup that was let go counts as being set up before its own record has to say so. */
 const CAPACITY_LET_GO_MS = 10_000;
 /** Starts made in one look at the line. */
@@ -783,19 +785,22 @@ export function capacityFor({
       await end(entry, 'started');
     } catch (e) {
       const refused = e?.status >= 400 && e.status < 500;
+      // The apiserver's own 5xx, as dev-api words it, or none at all.
+      const silent = !refused && (/\b5\d\d from \/apis?\//.test(e?.message) || e?.name === 'TimeoutError');
+      const silentAt = silent ? entry.silentAt || now() : 0;
 
       log(`${ entry.key } did not start from the line: ${ e?.message || e }`);
       // Nothing of it is still to come: counted on, a start that keeps failing would hold everybody else back.
       await store.change((doc) => {
         doc.starts = doc.starts.filter((s) => !s.id || s.id !== entry.id);
       }).catch(() => {});
-      if (refused || entry.tries + 1 >= CAPACITY_TRIES) {
-        await end(entry, 'failed', e?.message || e).catch(() => {});
+      if (silent ? now() - silentAt >= CAPACITY_UNANSWERED_MS : refused || entry.tries + 1 >= CAPACITY_TRIES) {
+        await end(entry, 'failed', silent ? 'Rancher did not answer. Start it again.' : e?.message || e).catch(() => {});
       } else {
         await store.change((doc) => {
           doc.going = doc.going.filter((g) => g.id !== entry.id);
           doc.entries.push({
-            ...entry, tries: entry.tries + 1, front: entry.front || now(), notBefore: now() + CAPACITY_RETRY_MS,
+            ...entry, tries: entry.tries + (silent ? 0 : 1), silentAt, front: entry.front || now(), notBefore: now() + CAPACITY_RETRY_MS,
           });
         }).catch(() => {});
         moved(entry);
@@ -1263,10 +1268,14 @@ export function capacityFor({
     });
     const largest = (a, b) => by(b) - by(a);
     const idleFrom = (row) => (row.doing.length ? Infinity : Date.parse(row.idleSince) || Number.MAX_SAFE_INTEGER);
-    // Short of pods, what uses nothing is the best to pause: it is kept in, and the longest idle comes first.
-    const listed = here.reason === 'pods' ?
-      seen.map((row) => ({ ...row, ...doingIn(row) })).sort((a, b) => idleFrom(a) - idleFrom(b) || largest(a, b)).slice(0, CAPACITY_USERS) :
-      seen.filter((row) => share(by(row)) > 0).sort(largest).slice(0, CAPACITY_USERS).map((row) => ({ ...row, ...doingIn(row) }));
+    const told = (some) => some.map((row) => ({ ...row, ...doingIn(row) }));
+    const longestIdle = (a, b) => idleFrom(a) - idleFrom(b) || largest(a, b);
+    const using = (row) => share(by(row)) > 0;
+    // What uses nothing is the best to pause when pods run out, and when a start finds no room on a Rancher that is not
+    // busy: what is promised to it is in the way.
+    const listed = (here.reason === 'pods' ? told(seen).sort(longestIdle) : [
+      ...told(seen.filter(using).sort(largest)), ...(here.effective === 'ok' ? told(seen.filter((row) => !using(row))).sort(longestIdle) : []),
+    ]).slice(0, CAPACITY_USERS);
 
     return {
       users: listed.map(({ mine, owner, label, since, unread, doing, ask, idleSince, ...row }) => ({

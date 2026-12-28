@@ -288,11 +288,10 @@ function rig({ records = [recordA(), recordC()] } = {}) {
     personOf:               async(req) => req?.person || null,
     personMade:             async(person) => person,
     ROUTE_GUARD_UNFINISHED,
-    meNothingHeld:          { forget() {}, get: async() => false },
-
-    // Every migration R2 needs is applied once person-adopt is (N=21's partial Finish: multiuser-p2-nothing-borrowed).
-    personMigrationsOpen: async() => false,
-
+    meNothingHeld:          { forget() {} },
+    peopleRecordsNow:       async() => [],
+    adoptFound:             async() => ({ ask: true }),
+    adoptAsked:    async() => false,
     secretStores:           heldFor(30_000, () => api.k8s(`/api/v1/namespaces/${ NS }/secrets`)),
     personStoresHeld:       new Map(),
     ...tokenEndsModule,
@@ -484,7 +483,7 @@ test('where a /me write goes before its person has somewhere: 409 for a record w
 
   for (const who of ['A', 'C']) {
     for (const [method, p, body] of [['PUT', '/me/comment-style', { maxSentences: 1 }], ['PUT', '/me/prompts/x', { template: 't' }], ['PUT', '/me/skills/my-pr-review', { content: 'x' }], ['PUT', '/me/actions', { actions: {} }]]) {
-      await assert.rejects(before.call(who, method, p, body), (e) => e.status === 409 && e.message === ROUTE_GUARD_UNFINISHED.needed, `${ who } ${ method } ${ p }`);
+      await assert.rejects(before.call(who, method, p, body), (e) => e.status === 409 && e.message === ROUTE_GUARD_UNFINISHED.whose, `${ who } ${ method } ${ p }`);
     }
   }
   assert.deepEqual(before.api.writes(), []);
@@ -651,7 +650,7 @@ test('PATCH /me/secrets: the agent pod and a workspace\'s command are refused, p
   const first = rig({ records: [] });
 
   for (const who of ['A', 'C']) {
-    await assert.rejects(first.call(who, 'PATCH', '/me/secrets', { data: { GH_TOKEN: FAKE } }), (e) => e.status === 409 && e.message === ROUTE_GUARD_UNFINISHED.needed, who);
+    await assert.rejects(first.call(who, 'PATCH', '/me/secrets', { data: { GH_TOKEN: FAKE } }), (e) => e.status === 409 && e.message === ROUTE_GUARD_UNFINISHED.whose, who);
   }
   assert.deepEqual(first.api.writes(), []);
 });

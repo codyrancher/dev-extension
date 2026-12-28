@@ -281,7 +281,7 @@ export default {
       </template>
       <template #empty>
         <ConnectGithub
-          v-if="(github === 'todo' || github === 'failed') && config.source !== 'followed'"
+          v-if="github === 'todo' || github === 'failed'"
           :github="github"
           why="My Work reads the issues assigned to you from GitHub with your token."
         />
@@ -310,8 +310,9 @@ export default {
         />
       </template>
     </WorkList>
+    <!-- Following an issue reads it from GitHub first, so it is offered once GitHub is connected. -->
     <UiDisclosure
-      v-if="config.source !== 'unassigned'"
+      v-if="config.source !== 'unassigned' && github !== 'todo' && github !== 'failed'"
       v-model:open="followOpen"
     >
       <template #summary>

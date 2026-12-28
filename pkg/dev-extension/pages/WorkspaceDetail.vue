@@ -31,9 +31,9 @@ import WorkspaceRail from '../components/WorkspaceRail.vue';
 import WorkspaceStart from '../components/WorkspaceStart.vue';
 import PrViewLoading from '../components/pr/PrViewLoading.vue';
 import {
-  canMakeRoom, levelNow, openRoom, pause, readRoomAgain, room, ROOM_PREVIEW, roomAct, roomPreviewOf, startAnswered, watchRoom, workspaceLine
+  canMakeRoom, canPauseHere, levelNow, openRoom, openRoomFor, pause, readRoomAgain, room, ROOM_PREVIEW, roomAct, roomFound, roomPreviewOf, startAnswered, watchRoom, workspaceLine
 } from '../room';
-import { ROOM_SLOWED } from '../room-words.mjs';
+import { ROOM_SLOWED, roomRefused } from '../room-words.mjs';
 import { subscribeNow } from '../now';
 import { linkOf } from '../workspace-link.mjs';
 import { readKept, writeKept } from '../page-memory.mjs';
@@ -151,6 +151,8 @@ export default {
       room,
       /** dev-api's answer when opening it started nothing, `{ level, mayStartNow }`: this Rancher was busy or full. */
       held:         null,
+      /** When this page first saw it wait for room, until it is started some other way: the start says there is room now. */
+      roomWaitedAt: 0,
       /** Its place in line as a press here was answered, until the list has it. */
       answeredLine: null,
       /** Since a minute it is held below its usual speed, and when it last was. */
@@ -398,6 +400,27 @@ export default {
       return canMakeRoom();
     },
 
+    /** It was started and the cluster has no room for it, which can be so on a Rancher that is not busy. */
+    noRoom() {
+      return this.notReady && this.start?.state === 'cannot' && this.start.cause === 'no-room';
+    },
+
+    /** It waits for room, in line or as the cluster sees it, and starts by itself. */
+    waitsForRoom() {
+      return !!this.roomLine || this.noRoom;
+    },
+
+    /** What became of the room it wanted: 'none', 'found', 'over' once it does not start, '' when that could not be read. */
+    roomWanted() {
+      const read = this.start || (['running', 'stopped'].includes(this.workspace?.state) ? this.workspace : null);
+
+      if (this.noRoom || !read) {
+        return this.noRoom ? 'none' : '';
+      }
+
+      return ['starting', 'slow', 'running'].includes(read.state) ? 'found' : 'over';
+    },
+
     /** Its entry among the workspaces held below their usual speed. */
     slowedNow() {
       return (this.room.state === 'read' && (this.room.capacity?.slowed || []).find((it) => !it.tool && [this.wsName, '*'].includes(it.workspace))) || null;
@@ -431,7 +454,7 @@ export default {
       }
       if (this.notReady) {
         return {
-          kind: 'start', ...it, verdict: this.start, autoStarted: this.autoStarted, createdAt: this.workspace.createdAt, canMake: this.canMakeRoom,
+          kind: 'start', ...it, verdict: this.start, autoStarted: this.autoStarted, createdAt: this.workspace.createdAt, waitedAt: this.roomWaitedAt, canMake: canPauseHere(),
         };
       }
 
@@ -476,6 +499,20 @@ export default {
         this.startWait?.();
         this.startWait = null;
         this.workspace = null;
+      }
+    },
+
+    waitsForRoom: {
+      handler(on) {
+        this.roomWaitedAt = on ? (this.roomWaitedAt || Date.now()) : this.roomWaitedAt;
+      },
+      immediate: true,
+    },
+
+    /** The sheet that is open for it says that it starts, or closes. */
+    roomWanted(now) {
+      if (now === 'found' || now === 'over') {
+        roomFound(identityQuoted(this.title), now === 'found');
       }
     },
 
@@ -888,6 +925,8 @@ export default {
       } else {
         this.start = null;
         this.startAskedAt = 0;
+        // Its next start is another one. While it is stopped its turn may just have come, before the start is seen here.
+        this.roomWaitedAt = this.workspace.replicas > 0 ? 0 : this.roomWaitedAt;
       }
       // The log's last line, only while the workspace is still coming up: quoted when the dev
       // server or the dependencies stall, and once the workspace is running it is the terminal's
@@ -952,7 +991,12 @@ export default {
     /** Start now or Take it out, on its place in line. Taken out, a paused one stays paused while this page is open. */
     actInLine(id) {
       return this.run(async() => {
-        if (await roomAct(id, this.roomLine, (question) => this.askText(question)) && id === 'take-out') {
+        if (!await roomAct(id, this.roomLine, (question) => this.askText(question))) {
+          return;
+        }
+        // Started by the press, or not to be started: either way not because there is room.
+        this.roomWaitedAt = 0;
+        if (id === 'take-out') {
           this.heldStopped = true;
           this.answeredLine = null;
         }
@@ -985,6 +1029,8 @@ export default {
 
     /** The one way to start a workspace from this page: G's Open it, H's answers, and D's Try again after a refused start. */
     startStopped(how = 'wait') {
+      this.roomWaitedAt = 0;
+
       return this.run(() => this.startIt(how), () => {});
     },
 
@@ -1004,6 +1050,8 @@ export default {
      * does not wait (`now`): it takes back what it just gave up.
      */
     restartWorkspace() {
+      this.roomWaitedAt = 0;
+
       return this.run(async() => {
         await setWorkspaceRunning(this.wsName, false);
         await setWorkspaceRunningVia(this.wsName, true, { manual: true, room: 'now' }).then((answer) => this.startTook(answer), (e) => this.startRefused(e));
@@ -1012,8 +1060,13 @@ export default {
 
     /** D's Pause it, asked first when something of it would be lost: this open does not start it again on its own. */
     pauseWorkspace() {
-      return this.run(() => pause({ workspace: this.wsName, what: this.title }, (question) => this.askText(question), () => {
+      return this.run(() => pause({
+        workspace: this.wsName, what: this.title, mine: !this.isSharedWorkspace, owner: String(this.workspace?.ownerDisplayName || '').split(/\s+/)[0],
+      }, (question) => this.askText(question), () => {
         this.heldStopped = true;
+        this.roomWaitedAt = 0;
+      }).catch((e) => {
+        throw new Error(roomRefused(e?.message || e, { named: identityQuoted(this.title) }));
       }), () => {});
     },
 
@@ -1032,7 +1085,11 @@ export default {
         return;
       }
       if (id === 'make-room') {
-        openRoom();
+        if (this.noRoom) {
+          openRoomFor(identityQuoted(this.title));
+        } else {
+          openRoom();
+        }
       } else if (ROOM_PREVIEW) {
         return;
       } else if (this.roomLine) {

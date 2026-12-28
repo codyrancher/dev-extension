@@ -125,6 +125,11 @@ export default {
       type:    String,
       default: '',
     },
+    /** What the caret's rows are about, the title over them on a phone ("Menu stays open after Escape"); else `moreLabel`. */
+    menuTitle: {
+      type:    String,
+      default: '',
+    },
     /** ── workspace design ── A toolbar's height, 28 (`--dev-control-sm`), for a variant; 32 otherwise. */
     small: {
       type:    Boolean,
@@ -352,6 +357,7 @@ export default {
       :min-width="menuMin"
       :max-width="menuMax"
       :aria-label="moreLabel || label || undefined"
+      :sheet-title="menuTitle"
       @select="pick"
       @aux="middle"
     >

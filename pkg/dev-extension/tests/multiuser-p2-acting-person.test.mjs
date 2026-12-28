@@ -9,10 +9,10 @@ import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { fileURLToPath } from 'node:url';
 
-import { personScopeFor, personScopeRecords } from '../dev-api/person-scope.mjs';
+import { personScopeAdopted, personScopeFor, personScopeRecords } from '../dev-api/person-scope.mjs';
 import { extServicesClient } from '../dev-api/external-services.mjs';
 import {
-  liveSlotAlwaysStep, liveSlotWaiting, LIVE_SLOT_WAIT_SETUP, LIVE_SLOT_WAIT_UPDATE,
+  liveSlotAlwaysStep, liveSlotWaiting, LIVE_SLOT_WAIT_SETUP, LIVE_SLOT_WAIT_PERSON,
 } from '../dev-api/live-slot.mjs';
 import { personRecordBody } from '../dev-api/person-record.mjs';
 import { personIdCanonical } from '../person-id.mjs';
@@ -208,14 +208,16 @@ test('a workspace made with no person is refused, and one made for a person take
 
 // ── The live build: as lte-live's owner or the agent pod's person, else it waits and says why ───
 
-/** liveAlwaysTick and its two helpers over stubs: `records` are the people, `nothing` whether there is nothing to adopt. */
-function liveRig({ records = [], instance = null, nothing = false } = {}) {
+/** liveAlwaysTick and its two helpers over stubs: `records` are the people. */
+function liveRig({ records = [], instance = null } = {}) {
   const people = peopleOver({ records });
   const said = [];
   const made = [];
   const stubs = {
     people,
-    meNothingHeld:       { get: async() => nothing },
+    peopleRecordsNow:    async() => records,
+    adoptFound:          async() => ({ ask: false }),
+    personScopeAdopted,
     auto:                { holder: true },
     liveAlwaysHeld:      { running: false },
     k8s:                 async() => (instance ? structuredClone(instance) : Promise.reject(Object.assign(new Error('404'), { status: 404 }))),
@@ -232,38 +234,31 @@ function liveRig({ records = [], instance = null, nothing = false } = {}) {
     workspaceRequest:    async(body) => made.push({ body, as: people.now()?.owner }),
     stopTool:            async() => {},
     startTool:           async() => made.push({ start: true, as: people.now()?.owner }),
-
-    // Every migration R2 needs is applied once person-adopt is (N=21's partial Finish: multiuser-p2-nothing-borrowed).
-    personMigrationsOpen: async() => false,
   };
   const code = ['async function personFinish(', 'async function liveAlwaysPerson(', 'async function liveAlwaysWaiting(', 'async function liveAlwaysTick('].map(slice).join('\n');
 
   return { ...built(stubs, code, ['liveAlwaysTick', 'liveAlwaysWaiting']), said, made };
 }
 
-test('the live keeper makes lte-live as the adopted person; before Finish it waits, with the setup line when there is nothing to adopt', async() => {
+test('the live keeper makes lte-live as whoever set Workbench up; before the setup it waits, and says so', async() => {
   const after = liveRig({ records: ADOPTED() });
 
   await after.liveAlwaysTick();
   assert.deepEqual(after.made.map((m) => m.as), ['local---u-4xw7c'], after.said.join('; '));
 
-  // R2 has no legacy record: before Finish nothing is made, and the line says what is unfinished.
-  const before = liveRig();
-
-  await before.liveAlwaysTick();
-  assert.deepEqual(before.made, [], 'nothing is made for nobody');
-  assert.deepEqual(before.said, [`waiting: ${ LIVE_SLOT_WAIT_UPDATE }`]);
-  const fresh = liveRig({ nothing: true });
+  const fresh = liveRig();
 
   await fresh.liveAlwaysTick();
-  assert.deepEqual(fresh.made, []);
+  assert.deepEqual(fresh.made, [], 'nothing is made for nobody');
   assert.deepEqual(fresh.said, [`waiting: ${ LIVE_SLOT_WAIT_SETUP }`]);
   assert.equal(await fresh.liveAlwaysWaiting(null), LIVE_SLOT_WAIT_SETUP);
-  assert.doesNotMatch(LIVE_SLOT_WAIT_SETUP, /update/, 'a fresh install says no "update" (design review R3-B1)');
-  // Adopted, with nobody naming the agent pod: the update's line, whatever there was to adopt.
-  const adoptedNoAgent = liveRig({ records: [recorded(A, { adoptedBy: 'person-adopt', state: 'active' })], nothing: true });
+  // Set up by somebody the first places were not for: the live build is theirs all the same.
+  assert.equal(await liveRig({ records: [recorded(A, { adoptedBy: 'person-adopt', state: 'active' })] }).liveAlwaysWaiting(null), '');
+  // Whoever set it up has no access any more: nobody to build it as, and no setup to wait for.
+  const gone = liveRig({ records: [recorded(A, { adoptedBy: 'person-adopt', agentPod: 'dev-agents/agent', state: 'removed' }), recorded(C)] });
 
-  assert.equal(await adoptedNoAgent.liveAlwaysWaiting(null), LIVE_SLOT_WAIT_UPDATE, 'no record names the agent pod');
+  await gone.liveAlwaysTick();
+  assert.deepEqual(gone.said, [`waiting: ${ LIVE_SLOT_WAIT_PERSON }`]);
   assert.equal(await after.liveAlwaysWaiting(null), '', 'someone to act for: not waiting');
   assert.match(server, /waiting: binding \? '' : await liveAlwaysWaiting\(/, '/live says it');
 });

@@ -9,6 +9,7 @@ import {
 import { NarrowMixin } from '../../design/narrow';
 import { readRemovalFacts, readRemovalHolds, startRemoval } from '../../install-remove';
 import { plural } from '../../format.mjs';
+import { identityTitle } from '../../workspace-identity.mjs';
 import { removalGroups, removalStays, removalMissing, REMOVAL_WORD } from '../../install-removal.mjs';
 
 export default {
@@ -55,9 +56,14 @@ export default {
       return this.facts ? removalGroups({ ...this.facts, reinstall: this.reinstall }) : [];
     },
 
-    /** Work that may be nowhere else, said at the choice it goes with (the designer's N2). */
+    /** Work that may be nowhere else, said at the choice that deletes it, while that is on (the designer's N2, N10). */
     lost() {
-      return this.groups.filter((g) => ['unpushed', 'unchecked'].includes(g.id));
+      return this.deleteFolders ? this.groups.filter((g) => ['unpushed', 'unchecked'].includes(g.id)) : [];
+    },
+
+    /** The rest of what goes. */
+    parts() {
+      return this.groups.filter((g) => !['unpushed', 'unchecked'].includes(g.id));
     },
 
     /** Who else loses their Workbench: a row each once there is more than the administrator (design.md §7.5, F2.3). */
@@ -97,7 +103,7 @@ export default {
       return;
     }
     this.checking = this.facts.checkouts.length;
-    const { unpushed, unchecked } = await readRemovalHolds(this.facts.checkouts).catch(() => ({ unpushed: [], unchecked: this.facts.checkouts.map((c) => c.name) }));
+    const { unpushed, unchecked } = await readRemovalHolds(this.facts.checkouts).catch(() => ({ unpushed: [], unchecked: this.facts.checkouts.map((c) => identityTitle(c)) }));
 
     this.facts = { ...this.facts, unpushed, unchecked };
     this.checking = 0;
@@ -249,7 +255,7 @@ export default {
             What is removed
           </UiText>
           <UiStatusLine
-            v-for="g in groups.filter((x) => !lost.includes(x))"
+            v-for="g in parts"
             :key="g.id"
             :state="g.warn ? 'warn' : 'info'"
             :spoken="''"

@@ -118,7 +118,8 @@ test('the Skills page names where they come from and never the setting', () => {
   const page = read('pages/Skills.vue');
 
   assert.match(page, /this\.origin = repo \? `\$\{ repo \} · \$\{ skillsRowSource\(source\) \}` : '';/);
-  assert.match(page, /this\.error = skillsRowReason\(\{ status: e\?\.status, message: e\?\.message \|\| String\(e\) \}\);/);
+  assert.match(page, /const failure = \{ status: e\?\.status, message: e\?\.message \|\| String\(e\) \};/);
+  assert.match(page, /this\.error = skillsRowReason\(failure\);/);
 });
 
 test('an answer from a dev-api before this release (skills, no repository) reads as ready, not as none', () => {

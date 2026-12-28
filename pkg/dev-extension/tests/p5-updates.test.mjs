@@ -250,7 +250,7 @@ function look(data, facts, now, mine = '0.3.870') {
 }
 
 const factsFor = (v, devApi = v) => ({
-  labels: { 'dev-api': v, 'external-services-api': v, 'ui-aggregator-api': v }, devApi: [{ pod: 'dev-api-1', ready: true, release: devApi }], aggregator: { ready: true, release: v }, seed: { ok: true, seed: 'abc', label: v }, reasons: {},
+  labels: { 'dev-api': v, 'external-services-api': v, 'ui-aggregator-api': v }, devApi: [{ pod: 'dev-api-1', ready: true, release: devApi }], aggregator: { ready: true, release: v }, seed: { ok: true, seed: 'abc', sum: { loaded: 'a1', held: 'a1' }, label: v }, reasons: {},
 });
 
 test('an update pressed with no runner is checked, verified, and its history kept', () => {
@@ -526,6 +526,20 @@ test('installed back while this page still runs the version left: the services w
 
   assert.notEqual(after.state, 'rolling');
   assert.doesNotMatch(after.statusText, /^Updating/);
+});
+
+test('"reload this page to finish going back" is said until the page has been reloaded, and not after (V51)', () => {
+  const said = (ours) => releaseUpdatesView({
+    role:   'admin', ours, installed: '0.3.975', index: [], notes: [], now: NOW,
+    record: {
+      version: '0.3.975', purpose: 'rollback', state: 'installed', from: '0.3.976', startedAt: iso(60_000), at: iso(30_000),
+    },
+    track: { verify: { state: 'rolling-back', version: '0.3.976', cycle: iso(60_000), rollbackCycle: iso(60_000), rollback: { to: '0.3.975' } }, history: [] },
+    pin:   { pin: '0.3.975', at: iso(60_000) },
+  }).blocks.find((b) => b.kind === 'rows').rows[0].failure.fix;
+
+  assert.equal(said('0.3.976'), 'Workbench 0.3.975 is installed again: reload this page to finish going back.');
+  assert.equal(said('0.3.975'), 'Workbench is going back to 0.3.975 by itself. There is nothing to press.');
 });
 
 test('F9 only when nothing Dev did explains older pages: a go-back that finished is not a downgrade from Rancher\'s page', () => {

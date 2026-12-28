@@ -255,7 +255,7 @@ test('Customize is drawn only once GET /me says the person has an agent of their
   const shown = (record, known) => {
     const agentOwn = runComputed(page, 'agentOwn', { meRecordAgentOwn, meNow: { record, known } });
 
-    return new Function('drawable', 'widgets', 'agentOwn', `return ${ gate[1] };`)(true, [{ id: 'next' }], agentOwn);
+    return new Function('drawable', 'connected', 'widgets', 'agentOwn', `return ${ gate[1] };`)(true, true, [{ id: 'next' }], agentOwn);
   };
   const me = { owner: 'local---u-dana1', userId: 'u-dana1', agentPod: '' };
 
@@ -428,7 +428,7 @@ test('mutation: drop the plural, and the words test fails', async() => {
 });
 
 test('mutation: drop the issue line\'s plural, and its test fails', async() => {
-  const text = read('first-run-copy.mjs');
+  const text = read('first-run-copy.mjs').replace("'./workspace-identity.mjs'", `'${ new URL('../workspace-identity.mjs', import.meta.url) }'`);
   const mutated = text.replace("followed issue${ n === 1 ? '' : 's' }", 'followed issue');
 
   assert.notEqual(mutated, text, 'the mutant is made');
@@ -436,4 +436,11 @@ test('mutation: drop the issue line\'s plural, and its test fails', async() => {
 
   assert.notEqual(mutant.followedUnreadableLine(3), followedUnreadableLine(3));
   assert.throws(() => assert.equal(mutant.followedUnreadableLine(3), '3 followed issues can\'t be read with your GitHub token.'));
+});
+
+test('the Release timeline with no plan says what it is for, and names no place a plan is kept (R18)', () => {
+  const unset = /this\.unset = \/no such path\/i\.test\(message\) \? '[^\n]*?' : '([^\n]*)';/.exec(releasesPage)[1];
+
+  assert.match(releasesPage, /title="No release plan yet"\n\s+:description="unset"/);
+  assert.equal(unset, 'It shows what ships when, once an administrator has added one.');
 });

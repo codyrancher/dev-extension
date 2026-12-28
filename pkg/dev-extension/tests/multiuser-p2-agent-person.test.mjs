@@ -59,7 +59,7 @@ const users = [
 ];
 
 /** A classifier whose one address is the agent pod; `record` is what names it, `admins` who reviews allow. */
-function agentClassifier({ record = null, admins = ['u-admin'], finish = 'needed' } = {}) {
+function agentClassifier({ record = null, admins = ['u-admin'], finish = 'setup' } = {}) {
   const reviews = [];
   const c = callerClassFor({
     pods:        async(ip) => (ip === '10.0.9.1' ? [agentPod] : []),
@@ -100,14 +100,14 @@ test('the agent pod\'s call carries the names and administrator check of the rec
 });
 
 test('a record whose owner is an older name finds its user by that name; R2 marks nothing legacy', async() => {
-  const { c, reviews } = agentClassifier({ record: { owner: 'github-user---7', userId: '' }, admins: ['u-a'], finish: 'needed' });
+  const { c, reviews } = agentClassifier({ record: { owner: 'github-user---7', userId: '' }, admins: ['u-a'], finish: 'setup' });
   const agent = await c.of({ ip: '10.0.9.1' });
 
   assert.equal(agent.person, 'github-user---7');
   assert.equal('legacy' in agent, false);
   // A record names it, yet a Finish stopped after person-adopt is unfinished for it too (N=21); once nothing is, it
   // carries nothing.
-  assert.equal(agent.finish, 'needed');
+  assert.equal(agent.finish, 'setup');
   assert.equal('finish' in await agentClassifier({ record: { owner: 'github-user---7', userId: '' }, admins: ['u-a'], finish: '' }).c.of({ ip: '10.0.9.1' }), false);
   assert.deepEqual(agent.names.slice(0, 1), [A], 'the user\'s canonical name, found through the principal');
   assert.ok(agent.names.includes('github-user---7'));
@@ -165,13 +165,13 @@ const adminC = {
 
 test('an agent no record names gets the gate\'s 409 on a person\'s route, its pod routes still pass, and an unproven caller gets 401', async() => {
   const { g } = guard();
-  const before = await g.check({ caller: nobody('needed') }, 'GET', '/strata/notes');
+  const before = await g.check({ caller: nobody('whose') }, 'GET', '/strata/notes');
 
   assert.equal(before.status, 409);
-  assert.equal(before.body.error, 'Workbench\'s data here is from before multi-user, and this version can\'t take it over yet. Nothing on this Rancher has been changed or deleted.');
+  assert.deepEqual(before.body, { error: ROUTE_GUARD_UNFINISHED.whose, finish: 'whose' });
   assert.equal((await g.check({ caller: nobody('setup') }, 'PUT', '/comment-style')).body.error, ROUTE_GUARD_UNFINISHED.setup);
-  assert.equal((await g.check({ caller: nobody('needed') }, 'PATCH', `/prefs/${ A }`)).status, 409, 'before the object, so nothing is said of it');
-  assert.equal(await g.check({ caller: nobody('needed') }, 'GET', '/agent-seed/skills'), null, 'class w is the pod\'s, whoever it is');
+  assert.equal((await g.check({ caller: nobody('whose') }, 'PATCH', `/prefs/${ A }`)).status, 409, 'before the object, so nothing is said of it');
+  assert.equal(await g.check({ caller: nobody('whose') }, 'GET', '/agent-seed/skills'), null, 'class w is the pod\'s, whoever it is');
   // Finished, and still no record names it (a record deactivated): nobody's, which is no unfinished update.
   const after = await g.check({ caller: nobody('') }, 'GET', '/strata/notes');
 
@@ -222,7 +222,7 @@ function creating({ agent, userList = users }) {
     },
     failure:              (status, message) => Object.assign(new Error(message), { status }),
     people:               { agent: async() => agent },
-    meUsers:             { get: async() => ({ items: userList }) },
+    meUsers:             { get: async() => userList },
     PERSON_SCOPE_AGENT_POD,
     agentPlacesAdopted,
     LABEL_CLUSTER:       'dev.rancher.io/cluster',
@@ -352,5 +352,5 @@ test('the route is class w, so the agent pod calls it with no credential, and se
   assert.match(wired, /agentPerson:/);
   // Phase 4 R2 (P4.11) closes S11 so networkPolicyInputs no longer computes browserOwner.
   assert.doesNotMatch(server, /browserOwner:/);
-  assert.match(slice('treeLinksStanding'), /people\.agent\(\)/);
+  assert.match(slice('treeLinksStanding'), /people\.agentOwner\(\)/);
 });

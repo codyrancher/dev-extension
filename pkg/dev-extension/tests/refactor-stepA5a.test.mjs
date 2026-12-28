@@ -935,7 +935,8 @@ test('a background pane start gives up after two minutes with the 503 a page wou
   const steps = server.slice(server.indexOf('const WS_STEPS = {'), server.indexOf('\n};\n', server.indexOf('const WS_STEPS = {')));
 
   // `onHold || true`: chats P1's B3 hands the hold through, and the start still waits.
-  assert.equal([...steps.matchAll(/wsStartPane\(record\.name, c\.id, c\.cli, \{ patient: (onHold \|\| )?true \}\)/g)].length, 2);
+  assert.equal([...steps.matchAll(/await wsSetupPane\(record, c, onHold\)/g)].length, 2);
+  assert.match(slice('wsSetupPane'), /wsStartPane\(record\.name, c\.id, c\.cli, \{ patient: onHold \|\| true \}\)/);
   assert.match(steps, /await typeIntoPane\(c\.id, c\.prompt \|\| '', \{ patient: (onHold \|\| )?true \}\)/);
   // An automation's run waits a held restart out, all of it (chats P1 W5): tests/chat-p1-held-create.test.mjs.
   assert.match(slice('startAutoRun'), /await conversationPaneStart\(id, '', \{ patient: patience \}\);/);

@@ -121,7 +121,7 @@ import { workspaceRoute } from '../../../home/run-action';
 import { machineConversationRoute } from '../../../machines-api';
 import { WORKSPACE_ROUTE } from '../../../config/constants';
 import { NarrowMixin } from '../../../design/narrow';
-import { identityFromName } from '../../../workspace-identity.mjs';
+import { identityFromName, identityQuoted, identityTitle } from '../../../workspace-identity.mjs';
 import { docsWorkspaceOf, docsWorkSkillFor } from '../../../docs-work.mjs';
 
 // Loaded on the first press that opens a workspace: nothing of the workspace page is fetched while nobody asks.
@@ -2491,10 +2491,12 @@ export default {
     /** Delete a merged pull request's workspace: checked, asked, then its card is what happened for a moment (DeleteWorkspace.vue). */
     async deleteWorkspaceOf(item) {
       const name = item.workspace;
+      // Its title, as Workspaces has it: the card is the pull request's, and what is deleted is the workspace.
+      const title = identityTitle({ name, title: home.workspaces.find((w) => w.name === name)?.title }, this.data.statuses?.[name]?.title);
 
       this.errors = { ...this.errors, [item.key]: '' };
       this.busy = item.key;
-      const gone = await this.$refs.remover.remove(name, { repo: item.repo, pr: Number(item.number) }).finally(() => {
+      const gone = await this.$refs.remover.remove(name, title, { repo: item.repo, pr: Number(item.number) }).finally(() => {
         this.busy = '';
       });
 
@@ -2503,9 +2505,9 @@ export default {
       }
       // Said like every finished task, so the card does not come back before the list has dropped its workspace.
       taskDone({ task: 'workspace-deleted', workspace: name });
-      this.settle(item, `✓ Deleted ${ name.replace(/^lte-/, '') }`);
+      this.settle(item, `✓ Deleted ${ title }`);
       this.clear(item);
-      this.notice(`The workspace ${ name } is deleted.`);
+      this.notice(`The workspace ${ identityQuoted(title) } is deleted.`);
       this.focusAfter(item, true);
     },
 
@@ -2945,9 +2947,12 @@ export default {
             />
           </template>
         </NextUpFilterBar>
-        <!-- Loading: the filter bar's lines where the bar will be, so the list under them does not move when it lands. -->
+        <!--
+          Loading: the filter bar's lines where the bar will be, so the list under them does not move when it lands. Not
+          without GitHub: no bar is coming then.
+        -->
         <NextUpSkeleton
-          v-else-if="loading && !syncing"
+          v-else-if="loading && !syncing && !githubLine"
           part="filters"
         />
         <!--

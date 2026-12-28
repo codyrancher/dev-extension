@@ -665,8 +665,8 @@ test('the drawer says its token ended there, once, and the inbox does not (sign-
 });
 
 test('before GitHub is connected, its widgets count nothing and Dependabot is not drawn (#1)', () => {
-  assert.match(read('components/home/HomeFrame.vue'), /if \(GITHUB_WIDGETS\.includes\(this\.widget\.type\) && \(github === 'todo' \|\| github === 'failed'\)\) \{\n\s+return null;/);
-  assert.match(read('pages/MyWork.vue'), /\(connected \|\| w\.type !== 'dependabot'\)/);
+  assert.match(read('components/home/HomeFrame.vue'), /if \(!this\.connected && widgetNeedsGithub\(this\.widget\)\) \{\n\s+return null;/);
+  assert.match(read('pages/MyWork.vue'), /\(this\.connected \|\| w\.type !== 'dependabot'\)/);
 });
 
 // ── The PM's pre-release fixes ──────────────────────────────────────────────────────────────────────

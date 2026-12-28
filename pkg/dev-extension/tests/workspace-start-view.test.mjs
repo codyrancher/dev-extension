@@ -37,7 +37,7 @@ test('A: four rows with fixed labels, the current one running with its time in t
   });
 
   assert.equal(view.heading, 'Starting “issue-18062”');
-  assert.deepEqual(labels(view), ['Creating its pod', 'Finding room on a node', 'Getting images', 'Starting its containers']);
+  assert.deepEqual(labels(view), ['Getting it ready', 'Finding a place for it', 'Downloading what it needs', 'Starting it']);
   assert.deepEqual(states(view), ['ok', 'running', 'idle', 'idle']);
   assert.equal(view.rows[1].trail, '· 2 s');
   assert.equal(view.rows[0].trail, undefined, 'only the current row ticks');
@@ -51,18 +51,18 @@ test('A: four rows with fixed labels, the current one running with its time in t
   }
 });
 
-test('A: row 3 says "Downloading images · 1 of 2" while a pull runs, and its label otherwise', () => {
+test('A: row 3 counts what has come while a download runs, and has its label otherwise', () => {
   const pulling = startViewOfStart({
     name: NAME, verdict: { state: 'starting', step: 'images', since: NOW - 20_000, images: { pulled: 1, total: 2, pulling: true } }, now: NOW,
   });
 
-  assert.equal(pulling.rows[2].label, 'Downloading images · 1 of 2');
+  assert.equal(pulling.rows[2].label, 'Downloading what it needs · 1 of 2');
   assert.equal(pulling.rows[2].trail, '· 20 s');
   const waiting = startViewOfStart({
     name: NAME, verdict: { state: 'starting', step: 'images', since: NOW, images: { pulled: 1, total: 2, pulling: false } }, now: NOW,
   });
 
-  assert.equal(waiting.rows[2].label, 'Getting images');
+  assert.equal(waiting.rows[2].label, 'Downloading what it needs');
 });
 
 test('A: the line is the first that is true, and "stopped while idle" is never said', () => {
@@ -73,7 +73,14 @@ test('A: the line is the first that is true, and "stopped while idle" is never s
 
   assert.equal(line({ autoStarted: true, createdAt: new Date(NOW - 60_000).toISOString() }), 'It was paused. Opening it starts it again.');
   assert.equal(line({ createdAt: new Date(NOW - 60_000).toISOString() }), 'Its first start downloads what it needs, so it can take a few minutes.');
-  assert.equal(line({ createdAt: new Date(NOW - 20 * 60_000).toISOString() }), 'Its pod stopped, so it\'s starting again.');
+  assert.equal(line({ createdAt: new Date(NOW - 20 * 60_000).toISOString() }), 'It wasn\'t running, so it\'s starting again.', 'true of every start: a page opened later cannot know why');
+  // Q18: this page saw it wait for room. One that never ran is told by when the wait began, not by how long it took.
+  const long = { createdAt: new Date(NOW - 3 * 3600_000).toISOString() };
+
+  assert.equal(line({ ...long, waitedAt: NOW - 60_000 }), 'There is room for it now.');
+  assert.equal(line({ ...long, autoStarted: true, waitedAt: NOW - 60_000 }), 'There is room for it now.');
+  assert.equal(line({ ...long, waitedAt: NOW - 3 * 3600_000 + 5000 }), 'There is room for it now. Its first start downloads what it needs, so it can take a few minutes.');
+  assert.equal(line({ ...long, autoStarted: true, waitedAt: NOW - 3 * 3600_000 + 5000 }), 'There is room for it now.', 'it was paused, so it has run');
   // W8, with the idle stop removed: no state, fixture or variant says it.
   for (const name of START_PREVIEWS) {
     assert.doesNotMatch(words(startView(startPreviewInput(name, { name: NAME, at: NOW }), NOW)), /idle|nobody was using it/i, name);
@@ -118,22 +125,22 @@ test('C: after dev-api\'s one restart, an info line with the 12-hour time and th
     name: NAME, verdict: { state: 'starting', step: 'schedule', since: at + 2000, restarted: { at, step: 'containers' } }, now: at + 4000,
   });
 
-  assert.equal(view.notice, 'Workbench started it again at 11:22 PM because starting its containers took too long.');
+  assert.equal(view.notice, 'Workbench started it again at 11:22 PM because starting it took too long.');
   assert.deepEqual(states(view), ['ok', 'running', 'idle', 'idle']);
   // dev-api answers its times as numbers or ISO strings: both read.
   const iso = startViewOfStart({
     name: NAME, verdict: { state: 'starting', step: 'pod', since: new Date(at).toISOString(), restarted: { at: new Date(at).toISOString(), step: 'pod' } }, now: at + 4000,
   });
 
-  assert.equal(iso.notice, 'Workbench started it again at 11:22 PM because creating its pod took too long.');
+  assert.equal(iso.notice, 'Workbench started it again at 11:22 PM because getting it ready took too long.');
   assert.equal(iso.rows[0].trail, '· 4 s');
 });
 
 test('D: each cause, its sentence, the failed row quoting the cluster, Ask the agent as the face, and Restart it and Pause it in the caret', () => {
   const cases = {
-    'no-room':     ['schedule', 'There is no room for it right now.', '0/1 nodes are available: 1 Insufficient memory.'],
-    image:         ['images', 'One of its images can\'t be downloaded.', 'lscr.io/linuxserver/chromium:latest: Back-off pulling image'],
-    crash:         ['containers', 'Its container keeps stopping as it starts.', 'line 1\nline 2\nline 3'],
+    unplaced:      ['schedule', 'This Rancher refused to run it.', '0/1 nodes are available: 1 node(s) had untolerated taint {maintenance: true}.'],
+    image:         ['images', 'Something it needs can\'t be downloaded.', 'lscr.io/linuxserver/chromium:latest: Back-off pulling image'],
+    crash:         ['containers', 'It keeps stopping as it starts.', 'line 1\nline 2\nline 3'],
     'stuck-twice': ['containers', 'It got stuck twice, so Workbench stopped trying.', ''],
   };
 
@@ -153,20 +160,21 @@ test('D: each cause, its sentence, the failed row quoting the cluster, Ask the a
     assert.deepEqual(view.action.face, { id: 'ask', label: 'Ask the agent to fix it' }, cause);
     assert.deepEqual(view.action.menu.map((m) => m.label), ['Restart it', 'Pause it'], cause);
   }
-  const noRoom = startViewOfStart({
+  const unplaced = startViewOfStart({
     name: NAME, verdict: {
-      state: 'cannot', cause: 'no-room', step: 'schedule', since: NOW, quote: '0/1 nodes are available: 1 Insufficient memory.',
+      state: 'cannot', cause: 'unplaced', step: 'schedule', since: NOW, quote: '0/1 nodes are available: 1 node(s) had untolerated taint.',
     }, now: NOW,
   });
 
-  assert.equal(noRoom.prompt, 'Workspace issue-18062 can\'t start. It is stuck at "Finding room on a node", and the cluster says: 0/1 nodes are available: 1 Insufficient memory. Find out why, fix it, and start it again.');
+  // The agent gets the step as the cluster has it: "Finding a place for it" alone would send it looking for the wrong thing.
+  assert.equal(unplaced.prompt, 'Workspace issue-18062 can\'t start. It is stuck at "Finding a place for it" (its pod is on no node), and the cluster says: 0/1 nodes are available: 1 node(s) had untolerated taint. Find out why, fix it, and start it again.');
   const twice = startViewOfStart({
     name: NAME, verdict: {
       state: 'cannot', cause: 'stuck-twice', step: 'containers', since: NOW, quote: '', restarted: { at: NOW - 100_000, step: 'containers' },
     }, now: NOW,
   });
 
-  assert.equal(twice.prompt, 'Workspace issue-18062 can\'t start. It is stuck at "Starting its containers". Find out why, fix it, and start it again.');
+  assert.equal(twice.prompt, 'Workspace issue-18062 can\'t start. It is stuck at "Starting it" (its containers do not run). Find out why, fix it, and start it again.');
   assert.equal(twice.notice, '', 'stuck twice already says it was started again');
 });
 
@@ -244,16 +252,18 @@ test('G: paused, with Start it and no caret', () => {
   assert.deepEqual(view.action, { face: { id: 'start', label: 'Start it' }, menu: [], about: NAME });
 });
 
-test('D and H with no room: Make room first where something can be paused, and how long it has waited in the trail', () => {
-  const verdict = { state: 'cannot', cause: 'no-room', step: 'schedule', since: NOW };
-  const labels = (canMake) => {
-    const { action } = startView({ kind: 'start', name: NAME, verdict, canMake }, NOW);
+test('D and H with no room: one sentence and Make room where something can be paused, no steps and nobody to ask why', () => {
+  const verdict = {
+    state: 'cannot', cause: 'no-room', step: 'schedule', since: NOW, quote: '0/1 nodes are available: 1 Insufficient memory.', restarted: { at: NOW - 60_000, step: 'schedule' },
+  };
+  const seen = (canMake) => {
+    const it = startView({ kind: 'start', name: NAME, title: 'Fix #101', verdict, canMake }, NOW);
 
-    return [action.face, ...action.menu].map((row) => row.label);
+    return [it.heading, it.line, it.notice, it.rows, [it.action.face, ...it.action.menu].map((row) => row.label), it.prompt];
   };
 
-  assert.deepEqual(labels(true), ['Make room', 'Ask the agent to fix it', 'Restart it', 'Pause it']);
-  assert.deepEqual(labels(false), ['Ask the agent to fix it', 'Restart it', 'Pause it']);
+  assert.deepEqual(seen(true), ['“Fix #101” is waiting for room', 'It starts by itself as soon as there is enough.', '', [], ['Make room', 'Pause it'], '']);
+  assert.deepEqual(seen(false), ['“Fix #101” is waiting for room', 'It starts by itself as soon as there is enough.', '', [], ['Pause it'], '']);
   const line = { place: 3, for: 'room', level: 'full', since: new Date(NOW - 12 * 60_000).toISOString(), mayTakeOut: true };
   const view = startView({ kind: 'room', name: NAME, line }, NOW);
 
@@ -384,7 +394,7 @@ test('the page: the start view in place of the old notice, Restart sent as manua
   assert.match(page, /await startWorkspaceVia\(this\.wsName, how\)\.then\(\(answer\) => this\.startTook\(answer\), \(e\) => this\.startRefused\(e\)\)/);
   assert.match(page, /startRefused\(e\) \{\n\s+this\.refused = \{ message: e\?\.message \|\| String\(e\) \};/);
   // Pause it holds this open's own start off, once nothing more is asked.
-  assert.match(page, /pauseWorkspace\(\) \{[\s\S]{0,200}this\.heldStopped = true;/);
+  assert.match(page, /pauseWorkspace\(\) \{[\s\S]{0,320}this\.heldStopped = true;/);
   assert.match(page, /if \(!this\.autoStarted && !this\.heldStopped && !this\.startPreview && !ROOM_PREVIEW && !this\.roomLine && !this\.isSharedViewer && this\.workspace\?\.state === 'stopped' && !this\.startWait\) \{/);
   // Presence went with the idle stop.
   assert.doesNotMatch(page, /sayShowing|stopShowing|SHOWING_MS|everyWhileShown|\/presence/);
@@ -400,14 +410,23 @@ test('the page: the start view in place of the old notice, Restart sent as manua
   assert.doesNotMatch(ask, /sendInput|sendText|send\(/);
 });
 
+test('no state of a start says what the cluster calls things, but where it quotes the cluster or asks the agent', () => {
+  for (const name of START_PREVIEWS) {
+    const view = startView(startPreviewInput(name, { name: NAME, at: NOW }), NOW);
+    const said = [view.heading, view.line, view.notice, ...(view.rows || [view.row]).flatMap((r) => [r.label, r.fix]), view.action?.face.label, ...(view.action?.menu || []).map((m) => m.label)].join('\n');
+
+    assert.doesNotMatch(said, /\bpods?\b|\bnodes?\b|container|\bimages?\b|pending|schedul/i, name);
+  }
+});
+
 test('?start-preview= draws every state from a fixture and writes nothing', () => {
-  assert.deepEqual(START_PREVIEWS, ['pod', 'schedule', 'images', 'containers', 'slow', 'restarted', 'no-room', 'image', 'crash', 'stuck-twice', 'refused', 'e-dev', 'e-dev-stuck', 'e-deps', 'e-deps-stuck', 'f', 'f-late', 'g', 'roll']);
+  assert.deepEqual(START_PREVIEWS, ['pod', 'schedule', 'images', 'containers', 'slow', 'restarted', 'no-room', 'unplaced', 'image', 'crash', 'stuck-twice', 'refused', 'e-dev', 'e-dev-stuck', 'e-deps', 'e-deps-stuck', 'f', 'f-late', 'g', 'roll']);
   const kinds = Object.fromEntries(START_PREVIEWS.map((n) => [n, startView(startPreviewInput(n, { name: NAME, at: NOW }), NOW).kind]));
 
   assert.deepEqual(kinds, {
-    pod: 'start', schedule: 'start', images: 'start', containers: 'start', slow: 'start', restarted: 'start', 'no-room': 'cannot', image: 'cannot', crash: 'cannot', 'stuck-twice': 'cannot', refused: 'cannot', 'e-dev': 'server', 'e-dev-stuck': 'server', 'e-deps': 'server', 'e-deps-stuck': 'server', f: 'waiting', 'f-late': 'waiting', g: 'stopped', roll: 'start',
+    pod: 'start', schedule: 'start', images: 'start', containers: 'start', slow: 'start', restarted: 'start', 'no-room': 'cannot', unplaced: 'cannot', image: 'cannot', crash: 'cannot', 'stuck-twice': 'cannot', refused: 'cannot', 'e-dev': 'server', 'e-dev-stuck': 'server', 'e-deps': 'server', 'e-deps-stuck': 'server', f: 'waiting', 'f-late': 'waiting', g: 'stopped', roll: 'start',
   });
-  assert.equal(startView(startPreviewInput('images', { name: NAME, at: NOW }), NOW).rows[2].label, 'Downloading images · 1 of 2');
+  assert.equal(startView(startPreviewInput('images', { name: NAME, at: NOW }), NOW).rows[2].label, 'Downloading what it needs · 1 of 2');
   assert.equal(startView(startPreviewInput('e-dev-stuck', { name: NAME, at: NOW }), NOW).stuck, true);
   assert.equal(startView(startPreviewInput('f-late', { name: NAME, at: NOW }), NOW).rows[0].state, 'warn');
   assert.equal(startPreviewInput('nope', { name: NAME }), null);
@@ -452,10 +471,10 @@ test('the stuck E box\'s action is outlined, so the stage\'s button stays the pa
   const stuck = view.slice(view.indexOf('v-if="view.stuck"'), view.indexOf('<UiStatusLine\n      v-else'));
 
   assert.match(stuck, /<SetupAction[^>]*\n\s+variant="secondary"\n/);
-  // A to D, F and G keep the filled face: there it is the page's one action.
+  // A to D, F and G keep the filled face: there it is the page's one action. Pause it is what nobody has to press.
   const card = view.slice(view.indexOf('v-else-if="view"'));
 
-  assert.doesNotMatch(card, /variant=/);
+  assert.deepEqual(card.match(/variant=.*/g), ['variant="view.action.face.id === \'pause\' ? \'secondary\' : \'primary\'"']);
 });
 
 test('StickyBar: its scroller is the one position: sticky uses, and a bottom sentinel takes back its parent\'s gap (review-1 §3, §4)', () => {
@@ -490,7 +509,7 @@ test('a roll: a remembered pod, not ready, whose start reads starting, slow or c
   const roll = startView(startPreviewInput('roll', { name: NAME, at: NOW }), NOW);
 
   assert.equal(roll.kind, 'start');
-  assert.equal(roll.line, 'Its pod stopped, so it\'s starting again.');
+  assert.equal(roll.line, 'It wasn\'t running, so it\'s starting again.');
   assert.deepEqual(roll.rows.map((r) => r.state), ['ok', 'ok', 'ok', 'running']);
   assert.equal(roll.action, null);
 

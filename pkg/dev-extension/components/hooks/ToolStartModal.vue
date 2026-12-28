@@ -198,7 +198,7 @@ export default {
       <UiButton
         variant="primary"
         :disabled="!canStart"
-        :loading="busy"
+        :busy="busy"
         data-testid="dev-tool-start-submit"
         @click="start"
       >

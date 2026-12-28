@@ -348,7 +348,8 @@ export default {
   margin-right: 6px;
 }
 
-.ui-button--done .ui-button__state {
+// On the accent's fill the check is in the label's ink: the done color is 1.4:1 there in dark and 1.2:1 in light.
+.ui-button--done:not(.variant-primary) .ui-button__state {
   color: var(--status-done, var(--success));
 }
 

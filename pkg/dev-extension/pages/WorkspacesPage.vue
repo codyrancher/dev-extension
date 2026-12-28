@@ -31,7 +31,7 @@ import {
 } from '../api';
 import { canMakeRoom, openRoom, pause, room, ROOM_PREVIEW, startAnswered, watchRoom, workspaceLine } from '../room';
 import {
-  ROOM_PAUSE, ROOM_TAKEN_OUT, ROOM_UNPAUSE, roomEntryAction, roomInLine, roomPlaceHint,
+  ROOM_PAUSE, ROOM_TAKEN_OUT, ROOM_UNPAUSE, roomEntryAction, roomInLine, roomPlaceHint, roomRefused,
 } from '../room-words.mjs';
 import { identityQuoted } from '../workspace-identity.mjs';
 import { startWorkspaceVia } from '../workspace-service';
@@ -95,6 +95,21 @@ const PREVIEW = typeof window === 'undefined' ? '' : (new URLSearchParams(window
  * is drawn without them: drawn sooner, the rows moved between groups as they landed (the person, 2026-12-06).
  */
 const SETTLE_WAIT_MS = 4000;
+
+/**
+ * A row's split button: Open, and `actions` behind its caret. On a row the viewer cannot open, the first of `actions` is
+ * its face instead, and there is no button when there is none.
+ */
+function rowButton(actions, opens = true) {
+  const [face, ...rest] = opens ? [{ id: 'open', face: 'Open' }, ...actions] : actions;
+
+  return face ? {
+    options: [{ id: face.id, label: face.face }],
+    verb:    face.face.replace('…', ''),
+    variant: face.danger ? 'danger' : 'secondary',
+    menu:    rest.filter((row, i) => i || !row.divider),
+  } : null;
+}
 
 export default {
   name: 'DevWorkspacesPage',
@@ -217,6 +232,8 @@ export default {
     machineRows() {
       return machineWorkspaceRows(this.machines, { removing: this.machineRemoving, conversations: this.conversations || [] }).map((row) => ({
         ...row,
+        opens:   true,
+        button:  rowButton(row.actions),
         signal:  this.agentSignal(row.agent),
         moved:   row.movedAt ? ago(new Date(Math.min(row.movedAt, this.now)).toISOString()) : '',
         movedOn: row.movedAt ? new Date(row.movedAt).toLocaleString() : '',
@@ -325,8 +342,9 @@ export default {
       return held ? `${ count } · ${ held }` : count;
     },
 
+    /** Each group is a table of its own, so no width is left to what is in one. The last has room for "Take it out" (168px) and the row's edge. */
     columns() {
-      return this.narrow ? ['minmax(0, 1fr)'] : ['minmax(0, 5fr)', 'minmax(0, 4fr)', '96px', '104px', '80px', 'auto'];
+      return this.narrow ? ['minmax(0, 1fr)'] : ['minmax(0, 5fr)', 'minmax(0, 4fr)', '96px', '104px', '80px', '180px'];
     },
 
     head() {
@@ -401,6 +419,7 @@ export default {
 
   methods: {
     openRoom,
+    quoted: identityQuoted,
 
     /** A /registrar frame: the rows, and their statuses asked for behind them. */
     takeList(doc) {
@@ -592,6 +611,8 @@ export default {
         ? { known: workspace.yourCost > 0, usd: workspace.yourCost }
         : (this.heard ? workspaceCostIn(this.heard, name) : null);
       const isMine = !inSharedScope && meRecordKeeps(meNow.record, workspace.owner, this.install?.admin !== false);
+      // Its page refuses everybody but its owner and the people it is shared with (WorkspaceDetail notYours).
+      const opens = isMine || inSharedScope || this.sharedWorkspaces.some((shared) => shared.name === name);
       // A workspace's lifecycle colors its disc where it is not up (stopped quiet, failing or going red); otherwise the
       // disc and the stage share what the work wants of you (attentionTone).
       const lifecycle = { stopped: 'muted', removing: 'error', error: 'error', 'in-line': 'waiting' }[run.state];
@@ -613,13 +634,13 @@ export default {
           actions = [];
         }
       } else if (inAllScope && !isMine) {
-        if (ownerRemoved) {
+        if (ownerRemoved || run.state === 'removing') {
           actions = [];
         } else {
           actions = [
-            run.state === 'stopped' ? { id: 'admin-start', label: `${ ROOM_UNPAUSE.label }…` } : { id: 'pause', label: `${ ROOM_PAUSE.label }…` },
+            run.state === 'stopped' ? { id: 'admin-start', label: `${ ROOM_UNPAUSE.label }…`, face: 'Start…' } : { id: 'pause', label: `${ ROOM_PAUSE.label }…`, face: 'Pause…' },
             { id: 'admin-div', divider: true },
-            { id: 'admin-delete', label: 'Delete the workspace…', danger: true },
+            { id: 'admin-delete', label: 'Delete the workspace…', face: 'Delete…', danger: true },
           ];
         }
       }
@@ -645,7 +666,7 @@ export default {
         tone,
         dotTitle:     lifecycle ? (unmade && ROOM_TAKEN_OUT) || RUN_STATES[run.state].what : (status ? attentionReason({ ...status, agent }) : ''),
         signal:       line ? null : this.agentSignal(agent),
-        fresh:        inSharedScope ? workspace.seen === false : !!(this.seenLoaded && unread(name, status)),
+        fresh:        inSharedScope ? workspace.seen === false : opens && !!(this.seenLoaded && unread(name, status)),
         refs:         workRefs(status?.links),
         repo:         workspaceRepoOf(workspace, status),
         cluster:      workspace.cluster && workspace.cluster !== 'local' ? workspace.cluster : '',
@@ -660,7 +681,9 @@ export default {
         moved:        movedAt ? ago(new Date(Math.min(movedAt, this.now)).toISOString()) : '',
         movedOn:      movedAt ? new Date(movedAt).toLocaleString() : '',
         cost:         cost?.known && !line ? `$${ cost.usd.toFixed(2) }` : '',
-        actions,
+        opens,
+        still:        !opens,
+        button:       rowButton(actions, opens),
         // A conversation that waits for the agent's restart: Open lands on its tab (design review of phase 3, 3.3).
         to:           {
           name: WORKSPACE_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: name }, ...(run.waiting ? { query: { open: 'conversation', focus: run.waiting } } : {}),
@@ -678,6 +701,9 @@ export default {
     },
 
     open(row) {
+      if (!row.opens) {
+        return;
+      }
       if (row?.inSharedScope && row.workspace?.seen === false) {
         row.workspace.seen = true;
         markWorkspaceSeen(row.name).catch(() => {});
@@ -751,14 +777,15 @@ export default {
       }
     },
 
-    async run(row, action) {
+    /** Do something with a row's workspace; `said` words why it did not happen. */
+    async run(row, action, said = (why) => `${ identityQuoted(row.title) }: ${ why }`) {
       this.error = '';
       this.busy = { ...this.busy, [row.name]: true };
       try {
         await action();
         await this.read();
       } catch (e) {
-        this.error = `${ identityQuoted(row.title) }: ${ e?.message || e }`;
+        this.error = said(e?.message || String(e));
       } finally {
         this.busy = Object.fromEntries(Object.entries(this.busy).filter(([name]) => name !== row.name));
       }
@@ -766,9 +793,11 @@ export default {
 
     /** Pause it, asked first when something of it would be lost, and with a reason when it is somebody else's. */
     pauseRow(row) {
-      const target = { workspace: row.name, what: row.title, owner: row.ownerName.split(/\s+/)[0], needsReason: !row.isMine && !row.inSharedScope };
+      const target = {
+        workspace: row.name, what: row.title, mine: row.isMine, owner: row.ownerName.split(/\s+/)[0], needsReason: !row.isMine && !row.inSharedScope,
+      };
 
-      return this.run(row, () => pause(target, (question) => this.askText(question)));
+      return this.run(row, () => pause(target, (question) => this.askText(question)), (why) => roomRefused(why, { named: identityQuoted(row.title) }));
     },
 
     /** The rows of a group that are drawn: on a phone only the first few in line, until all are asked for. */
@@ -804,14 +833,14 @@ export default {
     async remove(row) {
       this.error = '';
       try {
-        const gone = await this.askQuestion({ ...deleteQuestion(row.name), work: () => deleteWorkspace(this.$store, row.name) });
+        const gone = await this.askQuestion({ ...deleteQuestion(row.title), work: () => deleteWorkspace(this.$store, row.name) });
 
         if (gone) {
           this.deleting = { ...this.deleting, [row.name]: 'mine' };
           await this.read();
         }
       } catch (e) {
-        this.error = `Could not delete ${ row.name }: ${ e?.message || e }`;
+        this.error = `Could not delete ${ identityQuoted(row.title) }: ${ e?.message || e }`;
       }
     },
   },
@@ -892,7 +921,6 @@ export default {
           Showing {{ shown.length }} of {{ rows.length }} workspace{{ rows.length === 1 ? '' : 's' }}
         </UiText>
         <UiLinkAction
-          size="xs"
           data-testid="dev-workspaces-filter-clear"
           @click="clear"
         >
@@ -1062,6 +1090,7 @@ export default {
                   <!-- By its key, not its name: a machine workspace may share a pod workspace's name, and its key is
                        `machine:<name>` (workspace-inventory.mjs), so a pod row's ids stay what they were. -->
                   <UiLink
+                    v-if="row.opens"
                     :to="row.to"
                     tone="default"
                     :data-testid="`dev-workspaces-row-${ row.key }`"
@@ -1073,6 +1102,14 @@ export default {
                       <TitleWords :text="row.title" />
                     </UiText>
                   </UiLink>
+                  <UiText
+                    v-else
+                    size="lg"
+                    weight="medium"
+                    :data-testid="`dev-workspaces-row-${ row.key }`"
+                  >
+                    <TitleWords :text="row.title" />
+                  </UiText>
                   <UiText
                     v-if="row.fresh"
                     sr-only
@@ -1130,20 +1167,20 @@ export default {
                       @failed="error = $event"
                     />
                     <UiSplitButton
-                      v-else
-                      variant="secondary"
+                      v-else-if="row.button"
+                      :variant="row.button.variant"
                       block
-                      :options="[{ id: 'open', label: 'Open' }]"
-                      value="open"
-                      :menu="row.actions"
-                      :label="`Open ${ row.title }`"
-                      :more-label="`More for ${ row.title }`"
+                      :options="row.button.options"
+                      :menu="row.button.menu"
+                      :label="`${ row.button.verb } ${ row.title }`"
+                      :more-label="`More for ${ quoted(row.title) }`"
+                      :menu-title="row.title"
                       :busy="!!busy[row.name]"
                       :pulse="row.fresh"
                       :testid="`dev-workspaces-actions-${ row.key }`"
                       @pick="(id) => pick(row, id)"
                     >
-                      Open
+                      {{ row.button.options[0].label }}
                     </UiSplitButton>
                   </template>
                   <!-- A machine workspace: its machine and its folder. -->
@@ -1252,20 +1289,20 @@ export default {
                 @failed="error = $event"
               />
               <UiSplitButton
-                v-else
-                variant="secondary"
+                v-else-if="row.button"
+                :variant="row.button.variant"
                 small
-                :options="[{ id: 'open', label: 'Open' }]"
-                value="open"
-                :menu="row.actions"
-                :label="`Open ${ row.title }`"
-                :more-label="`More for ${ row.title }`"
+                :options="row.button.options"
+                :menu="row.button.menu"
+                :label="`${ row.button.verb } ${ row.title }`"
+                :more-label="`More for ${ quoted(row.title) }`"
+                :menu-title="row.title"
                 :busy="!!busy[row.name]"
                 :pulse="row.fresh"
                 :testid="`dev-workspaces-actions-${ row.key }`"
                 @pick="(id) => pick(row, id)"
               >
-                Open
+                {{ row.button.options[0].label }}
               </UiSplitButton>
             </template>
           </UiRowTable>

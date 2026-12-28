@@ -164,7 +164,7 @@ export function cleanAttachments(list) {
     .map((a) => ({ path: a.path.trim().slice(0, 400), caption: typeof a.caption === 'string' ? a.caption.slice(0, 400) : '' }));
 }
 
-/** GitHub `user-attachments` upload and fetch helpers over the shared CDP browser. */
+/** GitHub `user-attachments` upload and fetch helpers, over the browser of whoever each is for (`cdpBase(person)`). */
 export function browserUploadFor({
   cdpBase,
   githubSigninAsk,
@@ -183,13 +183,13 @@ export function browserUploadFor({
   keepBytes = BROWSER_UPLOAD_ASSET_KEEP_BYTES,
   keepMs = BROWSER_UPLOAD_ASSET_KEEP_MS,
 }) {
-  /** address -> { flight, value }: `value` once it is fetched, and `flight` its promise from the start. */
+  /** person and address -> { flight, value }: `value` once it is fetched, and `flight` its promise from the start. */
   const assets = new Map();
   const uploadCache = new Map();
 
-  function dropAsset(assetUrl, held) {
-    if (assets.get(assetUrl) === held) {
-      assets.delete(assetUrl);
+  function dropAsset(at, held) {
+    if (assets.get(at) === held) {
+      assets.delete(at);
       held.value?.close?.();
     }
   }
@@ -240,16 +240,18 @@ export function browserUploadFor({
   /**
    * One attachment, `{ type, size, open }`, or `{ type, size, tooBig: true }` for one that is not shown here. Asked for by
    * every range a player reads, several at once, so it is fetched once and held: for ten minutes, and until newer ones
-   * need its room. The newest stays whatever its size.
+   * need its room. The newest stays whatever its size. Held for `person` alone: a private one is what their session sees.
    */
-  function fetchGithubAsset(assetUrl) {
-    if (!assets.has(assetUrl)) {
+  function fetchGithubAsset(assetUrl, person = null) {
+    const at = `${ person?.owner || '' } ${ assetUrl }`;
+
+    if (!assets.has(at)) {
       const held = { value: null };
 
-      assets.set(assetUrl, held);
-      held.flight = readGithubAsset(assetUrl).then((value) => {
+      assets.set(at, held);
+      held.flight = readGithubAsset(assetUrl, person).then((value) => {
         held.value = value;
-        setTimeout(dropAsset, keepMs, assetUrl, held).unref();
+        setTimeout(dropAsset, keepMs, at, held).unref();
         let room = keepBytes - [...assets.values()].reduce((sum, a) => sum + (a.value?.open ? a.value.size : 0), 0);
 
         for (const [key, a] of assets) {
@@ -261,12 +263,12 @@ export function browserUploadFor({
 
         return value;
       }, (e) => {
-        dropAsset(assetUrl, held);
+        dropAsset(at, held);
         throw e;
       });
     }
 
-    return assets.get(assetUrl).flight;
+    return assets.get(at).flight;
   }
 
   /**
@@ -275,10 +277,10 @@ export function browserUploadFor({
    * On a public repository the asset is a redirect to a signed S3 URL that anyone may follow, so
    * this pod fetches it itself - as a browser, since GitHub answers 404 to a bare client. What
    * that cannot reach (a private repository, an asset only a session may see) falls back to the
-   * shared signed-in browser, the same one the upload uses; there the bytes come back over CDP,
+   * browser `person`'s agents are signed in with, the same one the upload uses; there the bytes come back over CDP,
    * so only small ones (8 MB) - a big recording is meant to be opened on GitHub.
    */
-  async function readGithubAsset(assetUrl) {
+  async function readGithubAsset(assetUrl, person) {
     try {
       const direct = await fetchFn(assetUrl, {
         redirect: 'follow',
@@ -293,7 +295,7 @@ export function browserUploadFor({
       await direct.body?.cancel?.();
     } catch { /* the browser below is the other way */ }
 
-    const base = await cdpBase();
+    const base = await cdpBase(person);
     const opened = await fetchFn(`${ base }/json/new?${ encodeURIComponent('https://github.com/') }`, { method: 'PUT' })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`the shared GitHub browser would not open a tab (${ r.status })`))));
     const session = connect(opened.webSocketDebuggerUrl);
@@ -377,7 +379,7 @@ export function browserUploadFor({
   }
 
   /**
-   * One file to `user-attachments`, through the shared browser, as the `user-attachments` href.
+   * One file to `user-attachments`, through `person`'s own browser, as the `user-attachments` href.
    *
    * `hostUrl` is the PR's own page. A page with the classic uploader gets BROWSER_UPLOAD_IN_PAGE; the React
    * pull request page, which has none, gets its bottom comment box (github-upload.mjs). The tab is
@@ -386,7 +388,7 @@ export function browserUploadFor({
    * forced because the shared browser's display can be 1x1 when nobody is watching it, and GitHub then
    * serves a mobile layout with no uploader at all.
    */
-  async function uploadToGithub(file, hostUrl) {
+  async function uploadToGithub(file, hostUrl, person = null) {
     const stat = fsApi.statSync(file);
     const key = `${ file }:${ stat.size }:${ stat.mtimeMs }`;
 
@@ -401,7 +403,7 @@ export function browserUploadFor({
       throw new Error(`${ name } is not an image or a recording, so it cannot be uploaded.`);
     }
 
-    const base = await cdpBase();
+    const base = await cdpBase(person);
     const opened = await fetchFn(`${ base }/json/new?about:blank`, { method: 'PUT' })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`the shared GitHub browser would not open a tab (${ r.status })`))));
     const session = connect(opened.webSocketDebuggerUrl);
@@ -434,7 +436,7 @@ export function browserUploadFor({
          * not submit because the shared browser had lost its session, and this said it was signed in.
          */
         if (page.loaded && page.signedOut) {
-          await githubSigninAsk(githubSigninWho(file), `uploading ${ name }`).catch(() => {});
+          await githubSigninAsk(githubSigninWho(file), `uploading ${ name }`, person).catch(() => {});
           throw new Error(`The shared GitHub browser is signed out of GitHub, so ${ name } could not be uploaded and nothing was submitted. Open it from the Tools page (Open the GitHub browser), sign in, and submit again.`);
         }
         if ((page.loaded && !page.box && ++missing > 3) || Date.now() > deadline) {
@@ -447,7 +449,7 @@ export function browserUploadFor({
           const where = seen ? `it ended on ${ seen.url } ("${ seen.title }")` : 'and the page could not be read';
 
           if (seen?.login) {
-            await githubSigninAsk(githubSigninWho(file), `uploading ${ name }`).catch(() => {});
+            await githubSigninAsk(githubSigninWho(file), `uploading ${ name }`, person).catch(() => {});
           }
           const why = !seen ? ''
             : seen.login ? ' That is a sign-in page: the shared browser is signed out of GitHub, so open it from the Tools page (Open the GitHub browser) and sign in.'

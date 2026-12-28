@@ -51,6 +51,8 @@ import { fromRailRows } from './code/rows';
 import {
   readStatusNow, knownStatus, provisionalStatus, agentLabel, displayTone, setManualStage, clearManualStage, workspaceTitle, markSeen, noteRepo, statusNote
 } from '../workspace-status';
+import { identityQuoted } from '../workspace-identity.mjs';
+import { deleteQuestion } from '../workspace-inventory.mjs';
 import {
   stepsFor, gatherEvidence, recomposeEvidence, forgetBranch, ago, commitFiles, combinedFiles, skillsFor, skillPrompt, skillTemplate, contextClause, promptVars, expandPrompt, ACTION_TEMPLATES, sectionTitle, PR_VIEW_SECTIONS
 } from '../workspace-rail';
@@ -1186,7 +1188,7 @@ export default {
         doneLabel: this.doneLabel(),
         // With only deleting left there is nothing to put forward, and the button says Edit actions….
         variant:   this.railButton.face ? 'primary' : 'secondary',
-        moreLabel: `More actions for ${ this.workspace.name }`,
+        moreLabel: `More actions for ${ identityQuoted(this.title) }`,
       };
     },
 
@@ -4351,12 +4353,7 @@ export default {
     },
 
     async remove() {
-      if (!await this.askQuestion({
-        title:        `Delete the workspace ${ this.workspace.name }?`,
-        message:      "The PR and the conversations' transcripts stay.",
-        confirmLabel: 'Delete',
-        danger:       true,
-      })) {
+      if (!await this.askQuestion(deleteQuestion(this.title))) {
         return false;
       }
       await deleteWorkspace(this.$store, this.workspace.name);

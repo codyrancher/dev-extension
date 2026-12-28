@@ -335,6 +335,7 @@ export default {
             :busy="busy === row.id"
             :pulse="!!row.face.pulse"
             :block="narrow"
+            :menu-title="row.title"
             :more-label="`More for ${ row.title }`"
             :testid="`first-steps-${ row.id }-face`"
             @pick="pick(row, $event)"

@@ -58,6 +58,14 @@ function startEventImage(e) {
   return m ? m[1] : '';
 }
 
+/**
+ * Whether the scheduler refused a pod for want of room, by its own sentence: that frees by itself, or by a pause. A taint,
+ * a selector or a volume that is not there does not, and its words are the only clue there is.
+ */
+export function startNoRoom(message) {
+  return /Insufficient |Too many pods/.test(String(message || ''));
+}
+
 /** The container the workspace is: `workspace` when there is one, else the first. */
 function startMain(pod) {
   const names = (pod?.spec?.containers || []).map((c) => c.name);
@@ -73,9 +81,9 @@ function startMain(pod) {
  *
  * Answers `{ running, runningSince }` once it runs, `{ stopped: true }` with no replicas, and otherwise
  * `{ step, since, images: { pulled, total, pulling }, problem }`, `problem` being `{ cause, quote }` when
- * the cluster has said the start cannot go on as it is: `no-room` (the scheduler gave its reason),
- * `image` (a pull failed), `crash` (the container keeps stopping). `quote` is the cluster's own words
- * for the current step, when it has any.
+ * the cluster has said the start cannot go on as it is: `no-room` (the scheduler found too little left),
+ * `unplaced` (it refused for another reason), `image` (a pull failed), `crash` (the container keeps
+ * stopping). `quote` is the cluster's own words for the current step, when it has any.
  */
 export function startReading({
   replicas = 0, pod = null, events = [], startedAt = 0, logTail = '', now = Date.now(),
@@ -111,7 +119,7 @@ export function startReading({
     const reason = String(failed?.message || (scheduled?.reason === 'Unschedulable' ? scheduled.message || '' : '')).trim();
 
     return {
-      step: 'schedule', since: created, images: null, problem: reason ? { cause: 'no-room', quote: reason } : null, quote: reason,
+      step: 'schedule', since: created, images: null, problem: reason ? { cause: startNoRoom(reason) ? 'no-room' : 'unplaced', quote: reason } : null, quote: reason,
     };
   }
   const scheduledAt = startTime(scheduled.lastTransitionTime) || created;
@@ -194,7 +202,7 @@ export function startReading({
  *   'stopped' | 'running'
  *   'starting'  on time
  *   'slow'      past its step's limit, and dev-api is about to restart it (once)
- *   'cannot'    `cause`: 'no-room' | 'image' | 'crash' | 'stuck-twice'
+ *   'cannot'    `cause`: 'no-room' | 'unplaced' | 'image' | 'crash' | 'stuck-twice'
  *
  * 'cannot' is never final: the next reading says again, so a pull the kubelet retried, or room that
  * freed up, brings the start back to where the pod is.

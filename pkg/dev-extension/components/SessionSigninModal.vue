@@ -3,7 +3,7 @@
 // Starts the person's browser where it is not up (browser-start.ts), then embeds the desktop in `<UiFrame>` with an
 // "Open in new tab" header action. Uses `ui/` primitives exclusively.
 import {
-  Box, Stack, UiButton, UiFrame, UiLoading, UiModal, UiStatusLine,
+  Box, UiButton, UiFrame, UiLoading, UiModal, UiStatusLine,
 } from '../ui';
 import { globalBrowserUrl } from '../api';
 import { startPersonBrowser } from '../browser-start';
@@ -32,7 +32,7 @@ export default {
   name: 'SessionSigninModal',
 
   components: {
-    Box, Stack, UiButton, UiFrame, UiLoading, UiModal, UiStatusLine,
+    Box, UiButton, UiFrame, UiLoading, UiModal, UiStatusLine,
   },
 
   props: {
@@ -135,10 +135,11 @@ export default {
       />
     </Box>
 
-    <Stack
+    <Box
       v-else-if="error"
-      gap="3"
       gutter="wide"
+      inset-top
+      inset-bottom
     >
       <UiStatusLine
         state="error"
@@ -146,7 +147,7 @@ export default {
       >
         {{ error }}
       </UiStatusLine>
-    </Stack>
+    </Box>
 
     <UiFrame
       v-else-if="frameUrl"

@@ -457,12 +457,16 @@ test('the sweep: a gone workspace\'s tree takes its token along before it goes, 
 
   tree(root, 'lte-pr-30', { token: gone.value, artifacts: { 'a.png': 'png' } });
   tree(root, 'kept-one', {});
+  // Changed after it was made, as any real one: the same time for both is a disk that can't say when it was made.
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  fs.utimesSync(path.join(root, 'lte-pr-30'), new Date(), new Date());
   const order = [];
   // Nothing sets a ctime back, so the sweep's clock runs ahead instead, past the age a tree must reach.
   const later = Date.now() + 2 * TREE_AGE_FLOOR_MS;
   const report = await sweepHousekeeping({
     ...rig.housekeepingDeps,
     now:           () => later,
+    setUpAt:       async() => 0,
     run:           async(cmd, args) => {
       order.push(cmd);
 

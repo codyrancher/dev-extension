@@ -34,6 +34,8 @@ export interface Tool {
   line?: RoomLine | null;
   /** It is started, and no node has room for it. */
   noRoom?: boolean;
+  /** Why it can't start as it is, one sentence for a person; `detail` has the cluster's words. */
+  problem?: string;
   /** When the lease runs out (ISO), and what it was granted for. */
   expires?: string;
   minutes?: number;
@@ -214,13 +216,12 @@ export function leaseLeft(tool: Tool): string {
   return minutes < 60 ? `${ minutes }m left` : `${ Math.round(minutes / 60) }h left`;
 }
 
-/** What a tool that is not up yet is waiting for, to a person: `detail` is written for agents too. After its line it is dev-api's words of its old place. */
+/**
+ * What a tool that is not up yet is waiting for, to a person. Never `detail`, which has the cluster's words: a `problem`
+ * is the sentence for them, except while it waits in line, when it is of its old place.
+ */
 export function toolComing(tool: Tool): string {
-  if (tool.noRoom) {
-    return ROOM_NONE;
-  }
-
-  return tool.line || !tool.detail || /^(starting( up)?|no pod yet|Pending|ContainerCreating|PodInitializing)$/.test(tool.detail) ? 'Starting…' : tool.detail;
+  return tool.noRoom ? ROOM_NONE : (!tool.line && tool.problem) || 'Starting…';
 }
 
 /** What a tool's row says it is doing, in a few words. */

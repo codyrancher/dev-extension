@@ -203,15 +203,10 @@ test('the panel: agentFor names the agent\'s person, never the viewer, and \'\' 
 
   const waiting = meRecordPanel({ me: NOBODY, known: true });
 
-  assert.deepEqual(waiting, { state: 'waiting', setup: false });
+  assert.deepEqual(waiting, { state: 'waiting' });
   assert.deepEqual(meRecordPanelCopy(waiting), {
-    tone: 'warn', line: 'The agent is waiting for Workbench\'s update to be finished.', fix: 'Nothing here is lost.',
+    tone: 'warn', line: 'Workbench\'s setup isn\'t finished.', fix: 'An administrator finishes it by opening Workbench. Nothing is lost.',
   });
-  const setup = meRecordPanelCopy(meRecordPanel({ me: { ...NOBODY, finish: 'setup' }, known: true }));
-
-  assert.equal(setup.line, 'The agent is waiting for Workbench\'s setup to be finished.');
-  assert.equal(setup.fix, 'That step says whose the agent is.');
-  assert.ok(![setup.line, setup.fix].some((w) => /update/i.test(w)), 'the setup form never says update (R3-B1)');
 });
 
 test('the panel: the agent\'s own person, unknown, a failed read, and health\'s update.finish', () => {
@@ -219,17 +214,16 @@ test('the panel: the agent\'s own person, unknown, a failed read, and health\'s 
   assert.deepEqual(meRecordPanel({ me: null, known: true }), { state: 'own' }, 'a dev-api older than R1');
   assert.deepEqual(meRecordPanel({ known: false }), { state: 'unknown' }, 'nothing agent-only before GET /me settles');
   assert.deepEqual(meRecordPanel({ known: false, tried: true }), { state: 'own' }, 'dev-api down never hides the person\'s conversations');
-  assert.deepEqual(meRecordPanel({ known: false, tried: true, finish: 'needed' }), { state: 'waiting', setup: false });
-  assert.deepEqual(meRecordPanel({ known: false, tried: true, finish: 'setup' }), { state: 'waiting', setup: true });
-  assert.deepEqual(meRecordPanel({ me: NOBODY, known: true, finish: 'setup' }), { state: 'waiting', setup: true });
+  for (const finish of ['setup', 'whose', 'needed']) {
+    assert.deepEqual(meRecordPanel({ known: false, tried: true, finish }), { state: 'waiting' });
+  }
   assert.equal(meRecordPanelCopy({ state: 'own' }), null);
   assert.equal(meRecordPanelCopy({ state: 'unknown' }), null);
 });
 
-test('the panel: ?drawer-preview=waiting and waiting-setup draw the waiting state over any record, and read nothing', () => {
-  assert.deepEqual(ME_RECORD_PANEL_PREVIEWS, ['waiting', 'waiting-setup']);
-  assert.deepEqual(meRecordPanel({ me: A, known: true, preview: 'waiting' }), { state: 'waiting', setup: false });
-  assert.deepEqual(meRecordPanel({ me: A, known: true, preview: 'waiting-setup' }), { state: 'waiting', setup: true });
+test('the panel: ?drawer-preview=waiting draws the waiting state over any record, and reads nothing', () => {
+  assert.deepEqual(ME_RECORD_PANEL_PREVIEWS, ['waiting']);
+  assert.deepEqual(meRecordPanel({ me: A, known: true, preview: 'waiting' }), { state: 'waiting' });
   assert.deepEqual(meRecordPanel({ me: A, known: true, preview: 'empty' }), { state: 'own' });
   const panel = read('components/AgentPanel.vue');
   const open = panel.slice(panel.indexOf('    setOpen(open'), panel.indexOf('    startAgent() {'));
@@ -280,7 +274,7 @@ test('Settings\' Agent CLI, the footer\'s plan bars and the Automations line fol
   const agents = read('pages/Automations.vue');
 
   assert.match(agents, /return whose\.state === 'other' \? meRecordPanelCopy\(whose\) : null;/, 'B3\'s line, with the same words, only for someone else\'s agent');
-  assert.match(agents, /data-testid="agents-new"/, 'New automation stays');
+  assert.match(agents, /label: 'New automation', testid: 'agents-new'/, 'New automation stays');
   // Since R2 (P2.15) Setup has no queue-owner section at all: every person's queue is their own.
   assert.doesNotMatch(read('pages/Setup.vue'), /id="queue"|secret-owner|owners/);
 });
@@ -330,7 +324,7 @@ function runRig({ person, missing = '' }) {
   // eslint-disable-next-line no-new-func
   const fns = new Function(...names, [
     serverPart('const AUTO_SKIPPED = '), serverPart('const AGENT_PREFIX = '), serverPart('const AUTO_POD_WAIT_MS = '),
-    pods.code, serverPart('function autoDirInPod('), serverPart('async function autoPodFor('),
+    pods.code, serverPart('function autoDirInPod('), serverPart('async function agentPodOf('), serverPart('async function autoPodFor('),
     serverPart('function assistantRunMoved('), serverPart('function updateAutoRun('), serverPart('async function startAutoRun('),
     'return { startAutoRun, updateAutoRun };',
   ].join('\n'))(...names.map((n) => stubs[n]));

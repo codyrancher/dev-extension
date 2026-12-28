@@ -8,7 +8,7 @@
 // Admins only: it reads Deployments, pods, events, an APIService and CRDs, which nobody else may. Everybody else
 // reads the same facts from dev-api's GET /system/health (status.ts).
 import {
-  devFetch, clusterBase, askUiAggregatorApiService, probeDevApiHealth, readMe, forgetSecretStore, DEV_SYSTEM_NAMESPACE, OUR_VERSION,
+  devFetch, clusterBase, askUiAggregatorApiService, probeDevApiHealth, readMe, meNow, forgetSecretStore, DEV_SYSTEM_NAMESPACE, OUR_VERSION,
 } from './api';
 import { resetUiAggReadRoad } from './ui-aggregator-write.mjs';
 import { releaseSetupHold } from './setup-hold.mjs';
@@ -23,7 +23,7 @@ import { installSetupReady } from './install-phase.mjs';
 import { markerOf } from './install-situation.mjs';
 import { DEFAULT_APP } from './config/constants';
 import {
-  installState, setInstallStep, markInstallWritten, registerInstallVerify,
+  installState, setInstallStep, markInstallWritten, registerInstallVerify, markFinish, keptRow,
 } from './install-state';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -217,21 +217,38 @@ export async function readInstallReadiness(): Promise<boolean> {
   // hold and showing "Dev is installed." (R14) so background pollers and Continue never hit a 409 lock.
   if (installState.setupStartedAt && !installState.setupDoneAt && installSetupReady(installState.steps)) {
     resetUiAggReadRoad();
-    if (installState.following) {
-      // The tab running setup still has the record to make: opened before it says done, every read here is refused.
-      if (!markerOf(devSystem)?.doneAt) {
+    const { adoptInstaller, markSetupDone } = await import('./install-setup');
+    // The tab running setup still has the record to make: opened before it says done, every read here is refused.
+    const waits = installState.following && !markerOf(devSystem)?.doneAt;
+
+    // Whose the notes from before are is said once, in any tab and by any administrator: GET /me tells when it was.
+    if (waits || installState.finish === 'whose') {
+      await readMe(true);
+      if (meNow.finish === 'whose') {
+        markFinish('whose');
+
         return true;
       }
+      if (waits) {
+        if (installState.finish === 'whose') {
+          await adoptInstaller().catch(() => undefined);
+        }
+
+        return true;
+      }
+    }
+    if (installState.following) {
       await readMe(true);
       forgetSecretStore();
     } else {
-      const { markSetupDone } = await import('./install-setup');
-
       try {
         await markSetupDone();
       } catch (e: Json) {
-        // Read again like any other failed row: the next pass finds the service ready and asks once more.
-        setInstallStep('devApi', 'failed', 'Running, but it could not make your record yet. Trying again.', e?.message || String(e));
+        // Read again like any other failed row: the next pass finds the service ready and asks once more. Where an
+        // earlier Workbench kept something, that row says it.
+        if (!keptRow()) {
+          setInstallStep('devApi', 'failed', 'Running, but it could not make your record yet. Trying again.', e?.message || String(e));
+        }
 
         return true;
       }

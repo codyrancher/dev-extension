@@ -37,11 +37,11 @@ let page;
 afterEach(() => page.unmount());
 
 /** The menu for `ROWS`, opened from its own control; `picked` is what it said. */
-async function opened(narrow) {
+async function opened(narrow, more = {}) {
   const Menu = menu(narrow);
   const picked = [];
 
-  page = mount(() => h(Menu, { items: ROWS, ariaLabel: 'Actions for demo', value: 'fork', onSelect: (id) => picked.push(id) }));
+  page = mount(() => h(Menu, { items: ROWS, ariaLabel: 'Actions for demo', value: 'fork', ...more, onSelect: (id) => picked.push(id) }));
   const control = page.host.querySelector('button');
 
   control.focus();
@@ -65,6 +65,13 @@ test('on a phone the rows are an action sheet, with everything the menu says of 
   assert.ok(row('fork').querySelector('i.ui-action-sheet__icon:not(.ui-action-sheet__check)'), 'no glyph of its own keeps the others\' column');
   assert.equal(row('fork').getAttribute('aria-current'), 'true');
   assert.ok(row('remove').className.includes('--danger'));
+});
+
+test('the sheet is headed by what the rows are about, and not by what its control is called', async() => {
+  const { control } = await opened(true, { ariaLabel: 'More for demo', sheetTitle: 'demo' });
+
+  assert.equal(document.querySelector('.ui-action-sheet h2').textContent.trim(), 'demo');
+  assert.equal(control.getAttribute('aria-label'), 'More for demo');
 });
 
 test('a row picked says so once and gives the focus back; Cancel and Escape say nothing', async() => {

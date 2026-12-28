@@ -24,8 +24,8 @@ let loads = 0;
 process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 
 const fail = (status) => Promise.reject(Object.assign(new Error(`HTTP ${ status }`), { status }));
-/** What a read of a kind Finish has not moved answers since R2 (P2.15): design B2's words, as dev-api's person routes. */
-const NOT_MOVED = 'Workbench\'s data here is from before multi-user, and this version can\'t take it over yet. Nothing on this Rancher has been changed or deleted.';
+/** What a read of the person's own answers until the setup is finished, as dev-api's person routes. */
+const NOT_MOVED = 'Workbench\'s setup isn\'t finished. An administrator finishes it by opening Workbench. Nothing is lost.';
 const ME = {
   owner: 'local---u-abc12', userId: 'u-abc12', name: 'Dana', agentPod: '', moved: [],
 };
@@ -56,7 +56,7 @@ async function apiRig(answer, { owner = ME.owner, legacyName = '' } = {}) {
   const file = path.join(dir, `api-${ n }.ts`);
 
   fs.writeFileSync(file, `
-import { meRecordPlace } from ${ url('me-record.mjs') };
+import { meRecordFinishForm, meRecordPlace } from ${ url('me-record.mjs') };
 type Json = any;
 const it = globalThis.muP2Page${ n };
 const reactive = <T>(o: T): T => o;
@@ -97,7 +97,9 @@ test('GET /me\'s namespace is person-id.mjs\'s, and a kind is read from it only 
   assert.equal(meRecordPlace(moved, 'local---u-other', 'secrets'), '', 'an answer for someone else decides nothing');
   assert.equal(meRecordPlace(null, ME.owner, 'secrets'), '', 'a dev-api from before phase 2');
   assert.equal(meRecordPlace({ ...moved, moved: 'secrets' }, ME.owner, 'secrets'), '');
-  assert.equal(meRecordFinishForm({ ...ME, finish: 'setup' }), 'setup');
+  for (const finish of ['setup', 'whose', 'needed']) {
+    assert.equal(meRecordFinishForm({ ...ME, finish }), finish);
+  }
   assert.equal(meRecordFinishForm({ ...ME, finish: 'other' }), '');
   assert.equal(meRecordFinished(ME), true);
   assert.equal(meRecordFinished({ ...ME, finish: 'needed' }), false);
@@ -154,7 +156,7 @@ test('the tab that sets Workbench up asked before there was a dev-api: Kubernete
   // Setup's end makes the record, then has the page read it and the store again (install-setup.ts adoptInstaller).
   const done = read('install-setup.ts').split('export async function adoptInstaller(')[1].split('\n}\n')[0];
 
-  assert.match(done, /\/system\/adopt`[\s\S]*\n  await readMe\(true\);\n  forgetSecretStore\(\);$/);
+  assert.match(done, /\/system\/adopt`[\s\S]*\n  await readMe\(true\);\n  forgetSecretStore\(\);\n  await keptEnded\(answer, mine, asked\);$/);
 });
 
 test('the store and preferences: their own namespace once moved, and before then nowhere: R2 answers 409 (P2.15)', async() => {
@@ -187,10 +189,10 @@ test('the store and preferences: their own namespace once moved, and before then
   assert.deepEqual(moved.rig.docOwners, []);
   await moved.readSecretStoreNow();
   assert.equal(moved.rig.calls.at(-1)[1], '/k8s/clusters/local/v1/secrets/dev-u-u-abc12/secrets');
-  // GET /me answers 409 `needed` to an installation from before multi-user. No other failure says that of the data here.
+  // GET /me answers 409 with what is unfinished. No other failure says that of the setup.
   const unsaid = (e) => e.status === 409 && /^Workbench's API has not said where your settings are kept\./.test(e.message);
 
-  for (const [answer, said] of [[{ status: 409, finish: 'needed' }, unfinished], [{ status: 404 }, unsaid], [{ status: 503 }, unsaid]]) {
+  for (const [answer, said] of [...['needed', 'setup', 'whose'].map((finish) => [{ status: 409, finish }, unfinished]), [{ status: 404 }, unsaid], [{ status: 503 }, unsaid]]) {
     const { status } = answer;
     const before = await apiRig((u) => (u === '/api/me' ? Promise.reject(Object.assign(new Error('no'), answer)) : Promise.resolve({ data: {} })));
 
@@ -281,7 +283,7 @@ async function defsRig(me, owner = ME.owner) {
   const file = path.join(dir, `defs-${ ++loads }.ts`);
 
   fs.writeFileSync(file, `
-import { meRecordPlace } from ${ url('me-record.mjs') };
+import { meRecordFinishForm, meRecordPlace } from ${ url('me-record.mjs') };
 type Json = any;
 const DEV_SYSTEM_NAMESPACE = 'dev-system';
 const defName = (name: string) => 'dev-agent-' + name;

@@ -277,7 +277,7 @@ const factRows = computed(() => {
           <UiButton
             variant="secondary"
             size="small"
-            :loading="stopping"
+            :busy="stopping"
             data-testid="automation-run-take-out"
             @click="stopIt"
           >

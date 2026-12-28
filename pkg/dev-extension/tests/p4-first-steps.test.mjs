@@ -242,6 +242,9 @@ test('R10, R11, R14, R24: the words My Work says about itself', async () => {
   ]);
   assert.equal(workspaceItemName({ name: 'lte-issue-1', identity: { kind: 'fix', issue: 1 }, title: 'The last book never appears in the list' }), 'Fix #1 · The last book never appears in the list');
   assert.equal(workspaceItemName({ name: 'lte-pr-3', identity: { kind: 'review', pr: 3 } }), 'Review #3');
+  // V54: a workspace of nobody's item is called what the Workspaces page calls it.
+  assert.equal(workspaceItemName({ name: 'lte-render-test', identity: null }), 'render-test');
+  assert.equal(workspaceItemName({ name: 'notes', title: 'Keep the footer' }), 'Keep the footer');
   // R12: a card whose press makes a workspace says so, now on every card from what its face does (next-up.mjs
   // faceDoes, held for every task in fresh-install-lap1.test.mjs).
   const { faceDoes } = await import('../next-up.mjs');

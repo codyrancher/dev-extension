@@ -8,7 +8,8 @@
  *
  * `press` makes it a list of places (the Workspaces page): a row tints under a pointer and a press anywhere on it but on
  * a control of its own emits `press` with the row. The row's own link stays the way in for a keyboard and a screen
- * reader, so this adds a larger target for a pointer and nothing a keyboard has to learn.
+ * reader, so this adds a larger target for a pointer and nothing a keyboard has to learn. A row with `still` leads
+ * nowhere: no tint, no hand, no press.
  *
  * Below 760px a row wraps instead: its first cell on a line of its own, the rest after it.
  */
@@ -53,7 +54,7 @@ export default {
   methods: {
     /** A press on the row itself, not on a link, a button or a field inside it, which do their own thing. */
     pressed(row, event) {
-      if (!this.press || event.target?.closest?.('a, button, input, select, textarea, [role="button"], [role="menu"], [role="menuitem"], [role="dialog"]')) {
+      if (!this.press || row.still || event.target?.closest?.('a, button, input, select, textarea, [role="button"], [role="menu"], [role="menuitem"], [role="dialog"]')) {
         return;
       }
       this.$emit('press', row);
@@ -88,7 +89,7 @@ export default {
       v-for="(row, index) in rows"
       :key="row.key"
       class="ui-row-table__row"
-      :class="{ 'ui-row-table__row--selected': selected !== null && row.key === selected, 'ui-row-table__row--press': press }"
+      :class="{ 'ui-row-table__row--selected': selected !== null && row.key === selected, 'ui-row-table__row--press': press && !row.still }"
       role="row"
       @click="pressed(row, $event)"
     >

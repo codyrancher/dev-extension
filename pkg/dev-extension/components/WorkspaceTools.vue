@@ -21,7 +21,7 @@ import {
   STATIC_SHARE_COPY, SHARE_PROMPTS, sharePromptSent, staticSites,
 } from '../static-shares.mjs';
 import { watch } from '../events';
-import { canMakeRoom, lineLeft, lineNow, openRoom, startAnswered } from '../room';
+import { canPauseHere, lineLeft, lineNow, openRoomFor, roomFound, startAnswered } from '../room';
 import { ROOM_NONE, roomInLine, roomToolNotice } from '../room-words.mjs';
 import RoomAction from './room/RoomAction.vue';
 import { pageVisit } from '../visit-gate.mjs';
@@ -217,6 +217,17 @@ export default {
       this.releaseForStage();
     },
 
+    /** One that had no room has it now, or was stopped: the sheet that is open for it says so, or closes. */
+    tools(now, was) {
+      for (const tool of was.filter((it) => it.noRoom)) {
+        const it = now.find((t) => t.kind === tool.kind);
+
+        if (!it?.noRoom) {
+          roomFound(this.labelOf(tool), !!it?.running && !it.removing && !it.problem && !it.line);
+        }
+      }
+    },
+
     '$route.query.open': {
       immediate: true,
       handler(val) {
@@ -293,11 +304,22 @@ export default {
       return tool?.line && !lineLeft(tool.line) ? lineNow(tool.line) : null;
     },
 
-    /** Why it is not up when that is for want of room: its place in line, or that nothing here has room for it. */
-    roomOf(tool) {
+    /** What keeps it from coming up: its place in line, no room for it, or why it can't start, with the cluster's words to hover. */
+    heldBy(tool) {
       const line = this.lineOf(tool);
 
-      return line ? { text: roomInLine(line), tone: 'waiting' } : tool?.noRoom ? { text: ROOM_NONE, tone: 'attention' } : null;
+      if (tool?.removing) {
+        return null;
+      }
+      if (line) {
+        return { text: roomInLine(line), tone: 'waiting' };
+      }
+
+      return tool?.noRoom ? { text: ROOM_NONE, tone: 'attention' } : tool?.problem ? { text: tool.problem, tone: 'error', title: tool.detail } : null;
+    },
+
+    labelOf(tool) {
+      return tool.label || TOOLS[tool.kind]?.label || tool.kind;
     },
 
     memberToolOwner(ut) {
@@ -321,7 +343,7 @@ export default {
       const stop = { id: 'stop', label: 'Stop' };
       const rest = [{ id: 'renew', label: `Add ${ DEFAULT_LEASE_MINUTES } minutes` }, ...(own ? [{ id: 'logs', label: 'Logs' }] : [])];
 
-      if (tool.noRoom && canMakeRoom()) {
+      if (tool.noRoom && canPauseHere()) {
         return [{ id: 'make-room', label: 'Make room' }, stop, ...rest];
       }
 
@@ -337,7 +359,7 @@ export default {
       } else if (actionId === 'logs') {
         window.open(toolLogsHref(this.workspace, kind), '_blank', 'noopener');
       } else if (actionId === 'make-room') {
-        openRoom();
+        openRoomFor(this.labelOf(tool));
       } else if (actionId === 'edit') {
         const id = String(tool.hookId || kind.replace(/^u-/, ''));
         const spec = hookPromptHelp({ kind: 'tool', mode: 'edit', hookId: id });
@@ -357,7 +379,7 @@ export default {
      */
     async change(tool, actionId) {
       const { kind } = tool;
-      const label = tool.label || TOOLS[kind]?.label || kind;
+      const label = this.labelOf(tool);
 
       this.busy = kind;
       this.toolError = '';
@@ -420,7 +442,7 @@ export default {
     /** One tool as it is now, in its place in the list. What an answer about a tool leaves out, a person's own tool's name, stays. */
     replace(tool) {
       this.tools = this.tools.some((t) => t.kind === tool.kind)
-        ? this.tools.map((t) => (t.kind === tool.kind ? { ...t, error: '', line: null, ...tool } : t))
+        ? this.tools.map((t) => (t.kind === tool.kind ? { ...t, error: '', line: null, noRoom: false, problem: '', ...tool } : t))
         : [...this.tools, tool];
     },
 
@@ -557,12 +579,13 @@ export default {
           </template>
           <template #meta>
             <UiText
-              v-if="roomOf(row.tool)"
+              v-if="heldBy(row.tool)"
               size="sm"
-              :tone="roomOf(row.tool).tone"
+              :tone="heldBy(row.tool).tone"
+              :title="heldBy(row.tool).title"
               :data-testid="`workspace-tools-line-${ row.kind }`"
             >
-              {{ roomOf(row.tool).text }}
+              {{ heldBy(row.tool).text }}
             </UiText>
             <template v-else>
               {{ row.state }}
@@ -601,12 +624,13 @@ export default {
           </template>
           <template #meta>
             <UiText
-              v-if="roomOf(ut)"
+              v-if="heldBy(ut)"
               size="sm"
-              :tone="roomOf(ut).tone"
+              :tone="heldBy(ut).tone"
+              :title="heldBy(ut).title"
               :data-testid="`workspace-tools-line-${ ut.kind }`"
             >
-              {{ roomOf(ut).text }}
+              {{ heldBy(ut).text }}
             </UiText>
             <template v-else>
               {{ isAdminOnly || ut.memberOpenOnly || role === 'collaborator'

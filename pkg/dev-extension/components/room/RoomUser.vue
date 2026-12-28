@@ -36,8 +36,9 @@ export default {
       return tone ? { text: roomPausingWords(this.pausing, { tool: this.row.tool }), tone } : { text: this.row.words, tone: this.row.idle ? 'muted' : 'default' };
     },
 
+    /** On a phone one that is off keeps its line, so that no row below it moves; beside the words nothing would. */
     button() {
-      return !!this.row.press && this.at !== 'paused';
+      return (!!this.row.press || (this.row.off && this.narrow)) && this.at !== 'paused';
     },
   },
 };
@@ -117,6 +118,7 @@ export default {
         <UiButton
           variant="secondary"
           block
+          :disabled="row.off"
           :busy="at === 'pausing'"
           :aria-label="`${ row.label } ${ row.title }`"
           data-testid="dev-room-pause"

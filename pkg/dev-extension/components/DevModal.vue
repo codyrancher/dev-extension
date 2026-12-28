@@ -623,9 +623,10 @@ export default {
                 :slots="owners.title.slots"
                 name="title"
               />
-              <template v-else>
-                {{ title }}
-              </template>
+              <span
+                v-else
+                class="dev-modal__words"
+              >{{ title }}</span>
             </slot>
           </div>
           <div
@@ -911,6 +912,20 @@ export default {
     font-weight:   700;
     text-overflow: ellipsis;
     white-space:   nowrap;
+  }
+
+  // The title's own box: a flex box's ellipsis is not for bare text in it, which was cut off mid-letter.
+  &__words {
+    min-width:     0;
+    overflow:      hidden;
+    text-overflow: ellipsis;
+  }
+
+  // A dialog as tall as its content says its title whole: a question names what it is about there. A sheet's stays one line.
+  &--auto &__head:not(.dev-modal__head--sheet) &__words,
+  &--medium &__head:not(.dev-modal__head--sheet) &__words {
+    overflow-wrap: anywhere;
+    white-space:   normal;
   }
 
   /* ── workspace design ── a flush view that holds the header starts its title on its own left edge (10). */

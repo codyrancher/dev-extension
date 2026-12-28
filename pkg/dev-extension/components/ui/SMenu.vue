@@ -57,10 +57,16 @@ export default {
       default: 'right',
     },
 
-    /** What the menu is for: the name of the control drawn here, and the title over the rows on a phone. */
+    /** What the menu is for: the name of the control drawn here. */
     ariaLabel: {
       type:    String,
       default: 'More actions',
+    },
+
+    /** What the rows are about, the title over them on a phone; `ariaLabel` when it has none. */
+    sheetTitle: {
+      type:    String,
+      default: '',
     },
 
     /**
@@ -234,7 +240,7 @@ export default {
 
     <UiActionSheet
       v-if="narrow && open"
-      :title="ariaLabel"
+      :title="sheetTitle || ariaLabel"
       :items="sheetRows"
       :current="value"
       @pick="(id) => choose({ id })"

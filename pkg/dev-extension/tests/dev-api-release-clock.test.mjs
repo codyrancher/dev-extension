@@ -71,7 +71,7 @@ test('a record an older page wrote, with `loadedAt` alone, is judged from that a
 const REPLIES = { since: ago(0), busy: 5, until: ago(-AGENTS_API_RESTART_HOLD_MS) };
 /** Everything of the release is in but the seed, which agents-api takes once it restarts. `more` is what else is so. */
 const waiting = (seed, more = {}) => ({
-  labels: Object.fromEntries(Object.keys(facts.labels).map((name) => [name, '0.3.900'])), devApi: [{ pod: 'dev-api-1', ready: true, release: '0.3.900' }], aggregator: { ready: true, release: '0.3.900' }, seed: { ok: true, seed: 'stale 1 2', ...seed }, ...more,
+  labels: Object.fromEntries(Object.keys(facts.labels).map((name) => [name, '0.3.900'])), devApi: [{ pod: 'dev-api-1', ready: true, release: '0.3.900' }], aggregator: { ready: true, release: '0.3.900' }, seed: { ok: true, seed: 'stale 1 2', sum: { loaded: 'b2', held: 'b2' }, ...seed }, ...more,
 });
 /** Every look at the release from its installers' end, `every` ms apart: what `factsAt` finds, till it settles. */
 function looks(factsAt, every = 15_000) {

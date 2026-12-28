@@ -194,6 +194,7 @@ export function releaseRunnerShipPrompt({ workspace = '', main = '', newest = ''
     `5. Set "version" in pkg/dev-extension/package.json to one patch above the higher of main's version (\`git show origin/main:pkg/dev-extension/package.json\`) and the newest version the charts index lists (\`release.index.newest\` in \`curl -s "$CLAUDE_HARNESS_API/live"\`).${ seen }`,
     '6. Commit that change alone, "Release <version>", with the checkout\'s own git identity and no Co-Authored-By line. Then `git push origin HEAD:main`. Refused because main moved: `git reset --hard HEAD~1` and start again at 2.',
     '7. Tell dev-api, from this workspace: `curl -s -X POST -H "content-type: application/json" -d "{\\"sha\\":\\"$(git rev-parse HEAD)\\"}" "$CLAUDE_HARNESS_API/live/shipped"`. Report the version, the sha, and what its answer says the runner will do.',
+    '8. When `state` in `curl -s "$CLAUDE_HARNESS_API/live"` is no longer `building`, read `release.live` there: empty, or why the live build of this commit failed. The release goes out either way; report it and fix it in the next one.',
     '',
     'Never run scripts/publish-local.sh or scripts/install-local.sh: dev-api publishes the release, and installing it is the owner\'s.',
   ].join('\n');
@@ -682,6 +683,23 @@ export function releaseRunnerLog(parts) {
 const RELEASE_RUNNER_IN_HAND = ['published', 'ready', 'installing', 'verifying', 'rolling-back'];
 
 /**
+ * Why the live build of the commit last shipped failed, '' when it did not. The release's Job builds from nothing and
+ * passes all the same, and a live tab goes on showing the last build that worked (LB1: two and a half hours, and
+ * nobody was told).
+ */
+export function releaseRunnerLive(state, build) {
+  const shipped = (state?.shipped || []).at(-1) || state?.release;
+
+  if (!shipped?.sha || build?.state !== 'failed' || build.sha !== shipped.sha) {
+    return '';
+  }
+  const error = String(build.errors?.[0]?.message || build.why || '').split('\n')[0].slice(0, 200);
+  const what = `The live build of ${ shipped.version || shipped.sha.slice(0, 12) }${ build.dirty ? ', with uncommitted changes on top,' : '' } failed`;
+
+  return `${ what }${ error ? `: ${ error }` : '' }. ${ build.serving ? `Live tabs stay on #${ build.serving }` : 'Live tabs have no build' } until it builds.`;
+}
+
+/**
  * The release field of GET /live, from what the runner keeps (`state`), the lock and the index as last read. `state`
  * is one of RELEASE_RUNNER_STATES: what the runner is doing now. While a shipped sha waits its turn it is `queued`
  * (its version not read yet) or `waiting` (read; why in `pending.why`), unless the release before it is still in hand
@@ -689,7 +707,7 @@ const RELEASE_RUNNER_IN_HAND = ['published', 'ready', 'installing', 'verifying',
  * finished, and what became of it. Bounded: pushed to every page that follows /live.
  */
 export function releaseRunnerView({
-  state = null, lock = null, index = null,
+  state = null, lock = null, index = null, build = null,
 } = {}) {
   const release = state?.release || null;
   const waiting = (state?.shipped || []).filter((e) => e.state === 'pending');
@@ -738,11 +756,19 @@ export function releaseRunnerView({
     rollback: release?.rollback || null,
     good:     state?.good || null,
     pin:      state?.pin || null,
+    live:     releaseRunnerLive(state, build),
   };
 }
 
-/** What the answer to `POST /live/shipped` says the runner will do with `sha`, in a sentence the agent reports. */
+/**
+ * What the answer to `POST /live/shipped` says the runner will do with `sha`, in a sentence the agent reports, and the
+ * live build's failure on it when that is known already.
+ */
 export function releaseRunnerNote(view, sha) {
+  return [releaseRunnerNoteOf(view, sha), view?.live].filter(Boolean).join(' ');
+}
+
+function releaseRunnerNoteOf(view, sha) {
   const short = String(sha || '').slice(0, 12);
   const entry = (view?.shipped || []).find((e) => e.sha === sha);
 

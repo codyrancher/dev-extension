@@ -9,7 +9,7 @@
 // share one copy (DevSidebar imports them).
 //
 // Pure, so `node --test` loads it: tests/workspace-inventory.test.mjs.
-import { identityOf } from './workspace-identity.mjs';
+import { identityOf, identityQuoted } from './workspace-identity.mjs';
 import { attentionRank, ATTENTION_RANK, workspaceAgents } from './stage-derive.mjs';
 import { machineFolderShown, machineStatus, machineWorkspaceState } from './machine-words.mjs';
 import { ROOM_PAUSE, ROOM_UNPAUSE } from './room-words.mjs';
@@ -245,10 +245,10 @@ export function inventoryActions(run) {
   return rows;
 }
 
-/** The question a delete asks first: the workspace page's own (WorkspaceRail's `remove`). */
-export function deleteQuestion(name) {
+/** The question a delete asks first; `title` is what the workspace is called in front of a person. */
+export function deleteQuestion(title) {
   return {
-    title:        `Delete the workspace ${ name }?`,
+    title:        `Delete the workspace ${ identityQuoted(title) }?`,
     message:      "The PR and the conversations' transcripts stay.",
     confirmLabel: 'Delete',
     danger:       true,

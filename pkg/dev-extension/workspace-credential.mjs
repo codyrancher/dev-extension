@@ -254,6 +254,12 @@ export async function credentialHelperMain(service, apiserver, saDir, kind = 'gi
       } catch { /* said below */ }
     }
     account = account || 'dev-workspace';
+    if (account === 'default') {
+      // A tool's pod (the e2e runner) has no account of its own, so no wait would ever let it mint one.
+      say('only the workspace\'s own pod is given this; run it through dev-shell.');
+
+      return 1;
+    }
     let ca;
 
     try {

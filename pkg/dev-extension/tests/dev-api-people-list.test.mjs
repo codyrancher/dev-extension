@@ -33,7 +33,7 @@ function list({ records = RECORDS, looks = {} } = {}) {
   const names = ['meUsers', 'k8s', 'INSTANCES', 'LABEL_WORKSPACE', 'peopleRecordsNow', 'people', 'failure', 'accessPeopleList', 'userIsAdmin', 'agentPlacesAdopted', 'AGENT_NAMESPACE', 'personPodNamespace', 'personPodLook'];
 
   return new Function(...names, `${ slice('accessPeopleInstances') } ${ slice('accessPeopleAgentState') } ${ slice('accessPeopleListNow') } return accessPeopleListNow();`)(
-    { get: async() => ({ items: USERS }) }, async() => ({ items: [] }), '/apis/appsplus.io/v1alpha1/appinstances', 'dev.rancher.io/workspace', async() => records,
+    { get: async() => USERS }, async() => ({ items: [] }), '/apis/appsplus.io/v1alpha1/appinstances', 'dev.rancher.io/workspace', async() => records,
     { people: async() => (records || []).filter((r) => r.state === 'active') }, failure, accessPeopleList, async(uid) => uid === 'u-a',
     (r) => r.agentPod === 'dev-agents/agent', 'dev-agents', (r) => `dev-u-${ r.userId }`,
     async(namespace) => {

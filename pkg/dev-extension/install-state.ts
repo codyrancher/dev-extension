@@ -13,6 +13,8 @@ import {
   INSTALL_TYPICAL_MS, INSTALL_DEGRADED_GRACE_MS, installPhaseNext, installStepStuck, installHealthFinish,
 } from './install-phase.mjs';
 import { previewBrowserRow, previewArrivingRow } from './install-previews.mjs';
+import { INSTALL_KEPT, installMessage } from './install-messages.mjs';
+import { meRecordFinishForm } from './me-record.mjs';
 import { SHARED_BROWSER_USE } from './browser-session.mjs';
 import { markSetupPending, releaseSetupHold } from './setup-hold.mjs';
 
@@ -52,6 +54,8 @@ export interface InstallStep {
   downloading: InstallDownload | null;
   /** While it is ready, when its newest container started running (ms, the cluster's clock), 0 otherwise. */
   runningSince: number;
+  /** Its state in words of its own, in place of the ones every row has. */
+  said?: string;
 }
 
 export interface InstallDownload {
@@ -109,10 +113,12 @@ export const installState = reactive<{
    */
   setUp: boolean;
   /**
-   * The person waits on Finish (multi-user P2.13 part 3): GET /me's `finish`, `needed` or `setup`, '' when they do not.
-   * Reached dev-api with it set is the phase `needs-finish`, the setup gate's `finish` view.
+   * The setup isn't finished: GET /me's `finish` (me-record.mjs), '' when it is. `whose` is a question for an
+   * administrator, about the notes and conversations an earlier Workbench kept.
    */
-  finish: '' | 'needed' | 'setup';
+  finish: '' | 'needed' | 'setup' | 'whose';
+  /** What became of those, for the setup's last card (install-messages.mjs installKeptLine). */
+  kept: { how: '' | 'back' | 'theirs' | 'left' | 'said'; name: string };
   /**
    * GET /me was refused (403) as well as dev-api's /live: someone with no road to Workbench, refused by Rancher before
    * dev-api sees the call. The gate draws its no-access state on every page, and nothing is read after it (design review
@@ -137,6 +143,7 @@ export const installState = reactive<{
   leftover:        { kind: 'none', line: null },
   setUp:           false,
   finish:          '',
+  kept:            { how: '', name: '' },
   noAccess:        false,
   // The rows of P2's design 1.4, in order: each thing on the consent card has one (install-objects.mjs maps them).
   steps:           [
@@ -284,14 +291,39 @@ export function finishOfHealth(health: Json): string {
   return installHealthFinish(health);
 }
 
-/** Whether the person waits on Finish, and in which form (GET /me's `finish`, me-record.mjs): `needs-finish` while they do. */
-export function markFinish(form: string) {
-  const next = form === 'needed' || form === 'setup' ? form : '';
+/** The row for what an earlier Workbench kept, undefined when it kept nothing this page knows of. */
+export function keptRow(): InstallStep | undefined {
+  return installState.steps.find((s) => s.id === 'kept');
+}
 
-  if (installState.finish !== next) {
-    installState.finish = next;
-    syncPhase();
+/** That row's state, the row made the first time. `why` is what refused it, for a failure. */
+export function markKept(status: InstallStepStatus, why = '') {
+  if (!keptRow()) {
+    installState.steps.push(step('kept', INSTALL_KEPT.label, '', '/dashboard/c/local/explorer/apps.deployment/dev-system/dev-api', 'deployment/dev-api'));
   }
+  const row = keptRow() as InstallStep;
+  const words: Record<string, string> = { running: INSTALL_KEPT.running, ready: INSTALL_KEPT.ready, pending: installState.finish === 'whose' ? INSTALL_KEPT.asks : '' };
+
+  row.said = words[status] || '';
+  row.failure = status === 'failed' ? installMessage('kept', {}, why) : null;
+  setInstallStep('kept', status, '', why);
+}
+
+/** Whether the setup isn't finished, and in which form (GET /me's `finish`, me-record.mjs). */
+export function markFinish(form: string) {
+  const row = keptRow();
+
+  installState.finish = meRecordFinishForm({ finish: form });
+  if (installState.finish === 'whose' && installState.admin !== false) {
+    // An answer on its way stays, and so does one that was refused, until Retry setup.
+    if (!row || (row.status !== 'running' && (row.status !== 'failed' || installState.retrying))) {
+      markKept('pending');
+    }
+  } else if (row && !installState.finish && !installState.setupStartedAt) {
+    // Back without a setup on this page, as after an update: the setup page lists what runs, and this is over.
+    installState.steps = installState.steps.filter((s) => s !== row);
+  }
+  syncPhase();
 }
 
 /** The person is not an admin, and dev-api is not answering at all (5xx or no answer): the gate's "not answering" card. */
@@ -372,6 +404,7 @@ export function syncPhase() {
     writing:      Object.keys(installState.writing).length > 0,
     failingSince: installState.failingSince,
     finish:       installState.finish,
+    admin:        installState.admin,
     setUp:        installState.setUp,
   }, now);
 
@@ -472,7 +505,7 @@ export function whenInstallersRan(): Promise<void> {
 
 /** What the installers did not do, by row, for the release's record: '' for nothing. `ended` is whether they finished. */
 export function installersLeft(ended: boolean): string {
-  return installState.steps.filter((s) => s.status === 'failed' || (!ended && s.status !== 'ready'))
+  return installState.steps.filter((s) => s.id !== 'kept' && (s.status === 'failed' || (!ended && s.status !== 'ready')))
     .map((s) => (s.status === 'failed' ? `${ s.label } failed: ${ s.detail }` : `${ s.label } did not finish`)).join('; ');
 }
 
@@ -484,4 +517,9 @@ export function whenServicesInstalled(ms: number): Promise<void> {
 /** Whether a setup is running on this cluster: then the agent pod is made at once, since it is the slowest row. */
 export function setupRunning(): boolean {
   return !!installState.setupStartedAt && !installState.setupDoneAt;
+}
+
+/** Whether a page says that Workbench is being set up: the setup rows' heading and the footer, so the two agree (R22). */
+export function settingUpNow(): boolean {
+  return installState.phase === 'bootstrapping' || setupRunning();
 }

@@ -12,6 +12,7 @@ import vm from 'node:vm';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { fileURLToPath } from 'node:url';
 
+import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
 import { personDefaultsFor } from '../dev-api/person-defaults.mjs';
 import { launchFor, launchProblem } from '../launch-options.mjs';
 import { triggersOfDef } from '../dev-api/automation-rules.mjs';
@@ -126,6 +127,7 @@ function resourceRig() {
   const inFlight = [];
   const ref = {};
   const stubs = {
+    agentPlacesAdopted,
     vm,
     people,
     partsPerson,

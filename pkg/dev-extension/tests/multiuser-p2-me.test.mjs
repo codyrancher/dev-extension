@@ -52,7 +52,7 @@ function built(stubs, code, names) {
 
 /**
  * GET /me over a cluster of records: `records` by owner, `agent` the record naming the agent pod (or null), `adopted`
- * whether person-adopt has applied (null: the records could not be read), `nothing` whether there is nothing to adopt.
+ * whether Workbench is set up (null: the records could not be read), `nothing` whether nobody's data is here.
  */
 function me({
   records, agent = null, adopted = false, nothing = false, adoptSetup = false,
@@ -67,8 +67,11 @@ function me({
     personOf:      async(req) => records[req.who] || null,
     personIdOf,
     failure:       (status, message) => Object.assign(new Error(message), { status }),
-    meUsers:       { get: async() => users },
-    meNothingHeld: { get: async() => nothing },
+    heldFor,
+    k8s:           async(path) => (path === '/apis/management.cattle.io/v3/users' ? users : Promise.reject(new Error(path))),
+    peopleRecordsNow: async() => [],
+    adoptFound:    async() => ({ ask: !nothing }),
+    adoptAsked:    async() => false,
     migrations:    { get: async() => ({ body: { setup: adoptSetup } }) },
     people:        { adopted: async() => adopted, agent: async() => agent },
     ROUTE_GUARD_UNFINISHED,
@@ -77,24 +80,21 @@ function me({
     personPodNamespace,
     PERSON_POD_NAME,
     agentPlacesAdopted,
-
-    // Every migration R2 needs is applied once person-adopt is (N=21's partial Finish: multiuser-p2-nothing-borrowed).
-    personMigrationsOpen: async() => false,
-  }, ['meNameOf', 'personFinish', 'personUnsaved', 'personFinished', 'meAnswer'].map(slice).join('\n'), ['meAnswer']).meAnswer;
+  }, [/^const meUsers = .*$/m.exec(server)[0], ...['meNameOf', 'personFinish', 'personUnsaved', 'personFinished', 'meAnswer'].map(slice)].join('\n'), ['meAnswer']).meAnswer;
 }
 
 const recordOf = (owner, extra = {}) => ({
   owner, userId: owner.slice('local---'.length), names: [owner], agentPod: '', moved: [], ...extra,
 });
 
-test('before Finish every GET /me is the gate\'s 409, needed or setup, an administrator\'s included; unreadable records are a 503', async() => {
+test('before Finish every GET /me is the gate\'s 409, whose or setup, an administrator\'s included; unreadable records are a 503', async() => {
   // R2 (P2.15) has no legacy person: nobody is anybody's until person-adopt is applied, so /me answers nobody either.
   const records = { [A]: recordOf(A, { agentPod: 'dev-agents/agent' }), [C]: recordOf(C) };
 
   for (const who of [A, C]) {
-    const needed = await me({ records })({ who }).catch((e) => e);
+    const whose = await me({ records })({ who }).catch((e) => e);
 
-    assert.deepEqual([needed.status, needed.message], [409, ROUTE_GUARD_UNFINISHED.needed], who);
+    assert.deepEqual([whose.status, whose.message], [409, ROUTE_GUARD_UNFINISHED.whose], who);
     const setup = await me({ records, nothing: true })({ who }).catch((e) => e);
 
     assert.deepEqual([setup.status, setup.message], [409, ROUTE_GUARD_UNFINISHED.setup], who);

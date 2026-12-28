@@ -7,9 +7,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
 import { agentsListingEmpty, agentsListingKey, agentsListingMerge } from '../dev-api/agents-listing.mjs';
 import { personPodNamespace } from '../dev-api/person-pod.mjs';
-import { PERSON_RECORD_MOUNTS } from '../dev-api/person-record.mjs';
+import { PERSON_RECORD_AGENT_POD, PERSON_RECORD_MOUNTS } from '../dev-api/person-record.mjs';
 import { personIdNamespace, personIdOf } from '../person-id.mjs';
 
 const server = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-api', 'server.mjs'), 'utf8');
@@ -42,7 +43,7 @@ function serverPodsStatement(prefix) {
  * Which pod: a person's agent namespace, their agents-api, the code running now's, a listing's pod, a pod's root; and a
  * stream open to a person's own pod, counted so their pod is not stopped under it.
  */
-export const SERVER_PODS_ROUTING = ['agentPodNamespaceOf', 'agentsApiFor', 'agentsApiHere', 'agentsApiOf', 'listingPodOf', 'agentRootOf', 'personPodStream'];
+export const SERVER_PODS_ROUTING = ['agentPodNamespaceOf', 'agentsApiFor', 'agentsApiHere', 'agentsApiOf', 'agentsApiUpgrade', 'listingPodOf', 'agentRootOf', 'agentRootFor', 'personPodStream'];
 /** The per-person listing beside the adopted pod's: read each running pod's list, and merge them for the fold. */
 export const SERVER_PODS_LISTING = ['personPodListings', 'listingPods', 'listingUnheard', 'personPodDown'];
 
@@ -82,8 +83,16 @@ export function serverPods({ client, own = {}, person = null } = {}) {
       personOf:        async(req) => (req && 'devPerson' in req ? req.devPerson : acting.person),
       // A socket looks at its person's pod first if dev-api has not yet (N=45): these pods are the rig's, always up.
       personPodKnown:  async() => {},
+      // A request's person; one that names none here is the adopted pod's.
+      partsPersonOf:   async(req) => {
+        req.devPerson ||= acting.person || { owner: 'local---u-adopted', userId: 'u-adopted', agentPod: PERSON_RECORD_AGENT_POD };
+      },
+      // The adopted person is an administrator here: who else may reach that pod is original-agent-gate.test.mjs's.
+      agentGate:       { ask: async() => true, check: () => {}, enter: async() => {}, original: agentPlacesAdopted },
+      agentGateHold:   () => {},
       personPodStreams: streams,
       personPodNamespace,
+      agentPlacesAdopted,
       personIdOf,
       PERSON_RECORD_MOUNTS,
       AGENT_ROOT:      '/agent-workspace',

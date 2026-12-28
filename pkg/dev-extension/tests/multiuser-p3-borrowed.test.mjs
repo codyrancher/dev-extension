@@ -40,9 +40,9 @@ function meAgent() {
   };
 
   return new Function('personHere', 'agentPlacesAdopted', 'AGENT_NAMESPACE', 'personPodNamespace', 'personPodLook', 'personPodObjects', 'personPodRoots', // eslint-disable-line no-new-func
-    'personPodTreesFor', 'personPodRestart', 'personPodBusyOf', 'PERSON_POD_NAME', 'agentPlaces', `${ slice('personAgentAnswer') }\nreturn personAgentAnswer;`)(
+    'personPodTreesFor', 'personPodRestart', 'personPodBusyOf', 'PERSON_POD_NAME', 'agentPlaces', 'agentGate', `${ slice('personAgentAnswer') }\nreturn personAgentAnswer;`)(
     async(req) => req.person, agentPlacesAdopted, 'dev-agents', personPodNamespace, async() => ({ deployment: null, state: { running: true } }), unused,
-    { get: unused }, unused, unused, unused, 'agent', agentPlaces,
+    { get: unused }, unused, unused, unused, 'agent', agentPlaces, { ask: async() => true, check: () => {} },
   );
 }
 

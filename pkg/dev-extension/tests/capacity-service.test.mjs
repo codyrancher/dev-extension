@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { capacityServiceFor } from '../dev-api/capacity-service.mjs';
 import { newSetup, setupSummary } from '../dev-api/workspace-setup.mjs';
+import { roomPausingWords } from '../room-words.mjs';
 import { ANN, DANA, rig } from './capacity-rig.mjs';
 
 const failure = (status, message) => Object.assign(new Error(message), { status });
@@ -276,8 +277,70 @@ test('pause rests the agents, then stops the tools, then the workspace; one that
   const stuck = await service({ rows, holdBack: { rest: 'agents-api did not answer' } });
 
   stuck.tools.push(server);
-  await assert.rejects(stuck.as('ann', () => stuck.capacity.pause('lte-a')), (e) => e.status === 502 && /was not paused: its agent still runs: mc-lte-a-1 \(agents-api did not answer\)/.test(e.message));
+  await assert.rejects(stuck.as('ann', () => stuck.capacity.pause('lte-a')), { status: 502 });
   assert.deepEqual(stuck.calls, [`rest mc-lte-a-1 ${ ANN }`]);
+});
+
+test('a pause that is refused answers the reason alone, by the names a person knows; what failed underneath is logged', async(t) => {
+  const row = (n, tabTitle = '') => ({ id: `mc-lte-a-${ n }`, workspace: 'lte-a', alive: true, resting: false, state: 'working', owner: ANN, ...(tabTitle ? { tabTitle } : {}) });
+  const tool = (kind, label = '') => ({
+    metadata: { name: `dev-lte-a-${ kind }`, labels: { 'dev.rancher.io/tool': kind, 'dev.rancher.io/tool-of': 'lte-a' }, annotations: label ? { 'dev.rancher.io/tool-label': label } : {} },
+  });
+  const logged = t.mock.method(console, 'log', () => {});
+  const refused = async(rows, tools, holdBack) => {
+    const s = await service({ rows, holdBack });
+
+    s.tools.push(...tools);
+    const e = await s.as('ann', () => s.capacity.pause('lte-a')).then(() => assert.fail('it was paused'), (error) => error);
+
+    assert.equal(e.status, 502);
+    assert.doesNotMatch(e.message, /lte-a|not paused|did not answer/);
+
+    // As the page's row draws it.
+    return roomPausingWords({ state: 'refused', why: e.message });
+  };
+  const rest = { rest: 'agents-api did not answer' };
+  const stopTool = { stopTool: '500 from /api/v1/namespaces/dev-lte-a-dev-server: it did not answer' };
+
+  assert.equal(await refused([row(1, 'Why is it red?')], [], rest), 'It was not paused. Its agent still runs: “Why is it red?”. Try again.');
+  assert.equal(await refused([row(1, 'Why is it red?'), row(2, 'Second look')], [], rest), 'It was not paused. Its agents still run: “Why is it red?”, “Second look”. Try again.');
+  assert.equal(await refused([row(1)], [], rest), 'It was not paused. Its agent still runs. Try again.', 'one with no name of its own');
+  assert.equal(await refused([row(1), row(2, 'Second look'), row(3)], [], rest), 'It was not paused. Its agents still run: “Second look”, 2 more. Try again.');
+  assert.match(logged.mock.calls.map((c) => c.arguments[0]).join('\n'), /room: .*lte-a.*mc-lte-a-1.*agents-api did not answer/);
+  const tools = [tool('dev-server'), tool('u-notes', 'Notes')];
+
+  assert.equal(await refused([row(1)], tools, stopTool), 'It was not paused. Its agent stopped, but these tools still run: dev server, Notes. Try again.');
+  assert.equal(await refused([], tools.slice(0, 1), stopTool), 'It was not paused. This tool still runs: dev server. Try again.', 'no agent of it ran');
+  assert.match(logged.mock.calls.map((c) => c.arguments[0]).join('\n'), /room: .*lte-a.*dev-server.*500 from/);
+});
+
+test('a pause whose last step fails says that it still runs, and what was stopped before; one of no workspace is still a 404', async(t) => {
+  const logged = t.mock.method(console, 'log', () => {});
+  const row = { id: 'mc-lte-a-1', workspace: 'lte-a', alive: true, resting: false, state: 'working', owner: ANN };
+  const server = { metadata: { name: 'dev-lte-a-dev-server', labels: { 'dev.rancher.io/tool': 'dev-server', 'dev.rancher.io/tool-of': 'lte-a' } } };
+  const failed = async(why, { rows = [], tools = [], name = 'lte-a' } = {}) => {
+    const s = await service({ rows });
+
+    s.tools.push(...tools);
+    s.api.wsStartAsked = async() => {
+      throw why;
+    };
+    const e = await s.as('ann', () => s.capacity.pause(name)).then(() => assert.fail('it was paused'), (error) => error);
+
+    return [e.status, e.message];
+  };
+  const down = failure(500, '500 from /apis/apps/v1/namespaces/dev-lte-a/deployments/dev-lte-a: it did not answer');
+  const none = (name) => failure(404, `${ name } has no Deployment to stop.`);
+  const stopped = [502, 'Its agents and tools stopped, but it still runs. Try again.'];
+
+  assert.deepEqual(await failed(down, { rows: [row], tools: [server] }), stopped);
+  assert.deepEqual(await failed(down, { rows: [row] }), stopped);
+  assert.deepEqual(await failed(down, { tools: [server] }), stopped);
+  assert.deepEqual(await failed(down), [502, 'It still runs. Try again.'], 'nothing was stopped before it');
+  assert.match(logged.mock.calls.map((c) => c.arguments[0]).join('\n'), /room: lte-a was not paused: .*500 from/);
+  // A Deployment that could not be read is answered as one that is not there (workspaceRunning).
+  assert.deepEqual(await failed(none('lte-a')), [502, 'It still runs. Try again.']);
+  assert.deepEqual(await failed(none('lte-gone'), { name: 'lte-gone' }), [404, 'lte-gone has no Deployment to stop.']);
 });
 
 test('whom an answer is for: the caller of the request, and nobody\'s administrator in a loop', async() => {

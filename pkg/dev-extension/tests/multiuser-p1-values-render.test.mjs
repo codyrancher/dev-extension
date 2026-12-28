@@ -408,7 +408,7 @@ function setupRunner(c, r, name) {
     unqueueMessage:    async() => {},
     PANE_SEND_FAILURE: {},
   };
-  const code = `${ server.slice(server.indexOf('const WS_STEPS = {'), server.indexOf('\n};\n', server.indexOf('const WS_STEPS = {')) + 4) }\n${ fnOf('async function wsSetupRun(name) {') }\nreturn wsSetupRun;`;
+  const code = `${ fnOf('async function wsSetupPane(record, c, onHold) {') }\n${ server.slice(server.indexOf('const WS_STEPS = {'), server.indexOf('\n};\n', server.indexOf('const WS_STEPS = {')) + 4) }\n${ fnOf('async function wsSetupRun(name) {') }\nreturn wsSetupRun;`;
   const names = Object.keys(deps);
   const run = new Function(...names, code)(...names.map((n) => deps[n]));
 

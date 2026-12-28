@@ -155,11 +155,10 @@ export function routeGuardAdminPasses(caller, object = null) {
   return caller?.admin === true && (!object || !object.owner);
 }
 
-/** The words a person's route answers before Finish (design B2), by the caller's `finish`; `setup` with nothing to adopt. */
-export const ROUTE_GUARD_UNFINISHED = {
-  needed: 'Workbench\'s data here is from before multi-user, and this version can\'t take it over yet. Nothing on this Rancher has been changed or deleted.',
-  setup:  'Workbench\'s setup isn\'t finished, so it shows nobody\'s work yet. An administrator finishes it on any Workbench page.',
-};
+/** The words a person's route answers before Workbench is set up, by the caller's `finish` (server.mjs personFinish). */
+export const ROUTE_GUARD_UNFINISHED = Object.fromEntries(['setup', 'whose'].map((finish) => [
+  finish, 'Workbench\'s setup isn\'t finished. An administrator finishes it by opening Workbench. Nothing is lost.',
+]));
 
 /** Extract and trim the admin-with-reason string from request header or body (P5.5, F18.6). */
 export function routeGuardAdminReason(req, body = null) {

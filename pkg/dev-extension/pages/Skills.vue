@@ -11,13 +11,21 @@
 // The list is the same row and the same hover card the navigation uses (NavRow, HoverCard), so
 // a list of skills reads like a list of workspaces rather than like a different product.
 //
+// A list that cannot be read is one empty state with the press that helps, in place of the page: Connect GitHub before
+// there is a token, another repository when this one has nothing to read, Try again otherwise (skills-row.mjs,
+// skillsPageUnread).
+//
 // There is no agent on this page. Asking an agent to improve a skill used to be a panel at the
 // bottom with a conversation picker of its own, which is a second way to start a conversation on
 // a page whose subject is a file - and the product already has one that is always to hand.
 import {
   Box, Stack, Row, SplitLayout, PageHeader, UiLoading, UiBanner, UiDialog, UiInput, UiField, UiSplitButton, UiTextarea, UiText, UiDot, UiBadge, UiChip, UiEmptyState
 } from '../ui';
-import { skillsRowReason, skillsRowSource } from '../skills-row.mjs';
+import {
+  skillsRowReason, skillsRowSource, skillsNoticeAfter, skillsPageUnread, SKILLS_NOTICE_RETRY_MS
+} from '../skills-row.mjs';
+import { requireSetup } from '../setup-status';
+import { onConnectionSaved } from '../connect';
 import NavRow from '../components/NavRow.vue';
 import NavHead from '../components/NavHead.vue';
 import HoverCard from '../components/HoverCard.vue';
@@ -28,6 +36,7 @@ import {
 } from '../skills';
 import { installState } from '../install-state';
 import { meNow, readMe } from '../api';
+import { BLANK_CLUSTER, DEV_PRODUCT, SETTINGS_ROUTE } from '../config/constants';
 
 /** What the save button says for two seconds once each of its actions is done. */
 const DONE = { commit: 'Saved and committed', save: 'Saved', reset: 'Back to shipped' };
@@ -72,6 +81,12 @@ export default {
       loadingSkill:  false,
       busy:          '',
       error:         '',
+      /** Why there is no list to draw, `{ status, message }` as dev-api answered, or null. */
+      failure:       null,
+      /** It is being read again, after a press or while Workbench's services have not seen a new token yet. */
+      reading:       false,
+      /** When GitHub was connected on this visit, 0 for not: a read then waits for the token to arrive. */
+      connectedAt:   0,
       origin:        '',
       notice:        '',
       /** Which button just finished (`save`, `commit`, `reset`): it says so on itself for two seconds. */
@@ -84,6 +99,10 @@ export default {
   },
 
   computed: {
+    unread() {
+      return this.failure ? skillsPageUnread(this.failure, { reading: this.reading, canEdit: this.canEdit }) : null;
+    },
+
     shown() {
       const f = this.filter.trim().toLowerCase();
 
@@ -147,22 +166,69 @@ export default {
     },
   },
 
+  mounted() {
+    this.stopSaved = onConnectionSaved((id) => {
+      if (id === 'github' && this.failure) {
+        this.connected();
+      }
+    });
+  },
+
+  beforeUnmount() {
+    this.stopSaved?.();
+    clearTimeout(this.timer);
+    this.gone = true;
+  },
+
   methods: {
     async load() {
+      const wasUnread = !!this.failure;
+
+      clearTimeout(this.timer);
       try {
         const [{ skills, version, repo, source }] = await Promise.all([listSkills(), readMe().catch(() => null)]);
 
+        this.failure = null;
         this.skills = skills;
         this.version = version;
         // Where they come from (onboarding P4): the repository and "The default for Dev" or "Chosen on this Rancher".
         this.origin = repo ? `${ repo } · ${ skillsRowSource(source) }` : '';
+        this.reading = false;
       } catch (e) {
-        // Never the setting's name: the row's own sentence, and Settings → Skills to choose one (design 7.1).
-        this.error = skillsRowReason({ status: e?.status, message: e?.message || String(e) });
+        const failure = { status: e?.status, message: e?.message || String(e) };
+
+        if (this.skills.length) {
+          // Never the setting's name: the row's own sentence, and Settings → Skills to choose one (design 7.1).
+          this.error = skillsRowReason(failure);
+        } else {
+          this.failure = failure;
+          this.reading = skillsNoticeAfter({ failure }, { since: this.connectedAt }).retry;
+          if (this.reading && !this.gone) {
+            this.timer = setTimeout(() => this.load(), SKILLS_NOTICE_RETRY_MS);
+          }
+        }
       }
-      if (!this.selected && this.skills.length && !this.$route.query.skill) {
-        this.open(this.skills[0].name);
+      if (this.skills.length && (wasUnread || (!this.selected && !this.$route.query.skill))) {
+        this.open(this.selected || this.$route.query.skill || this.skills[0].name);
       }
+    },
+
+    /** The empty state's press: `choose` a repository in Settings, read the list `again`, or `connect` GitHub. */
+    async pressUnread(id) {
+      if (id === 'choose') {
+        this.$router.push({ name: SETTINGS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER }, hash: '#skills' });
+      } else if (id === 'again') {
+        this.reading = true;
+        await this.load();
+      } else if (await requireSetup(['github'], 'Workbench reads your skills from GitHub with your token.')) {
+        await this.connected();
+      }
+    },
+
+    async connected() {
+      this.connectedAt = Date.now();
+      this.reading = true;
+      await this.load();
     },
 
     async open(name) {
@@ -326,8 +392,34 @@ export default {
       gap="3"
       fill
     >
+      <UiEmptyState
+        v-if="unread"
+        fill
+        icon="icon-file"
+        :state="unread.state"
+        :title="unread.title"
+        :description="unread.description"
+        data-testid="skills-unread"
+      >
+        <template
+          v-if="unread.actions.length"
+          #actions
+        >
+          <UiSplitButton
+            :variant="unread.actions[0].id === 'again' ? 'secondary' : 'primary'"
+            :options="unread.actions.slice(0, 1)"
+            :menu="unread.actions.slice(1)"
+            more-label="Other ways to read your skills"
+            menu-title="Skills"
+            testid="skills-unread-action"
+            @pick="pressUnread"
+          >
+            {{ unread.actions[0].label }}
+          </UiSplitButton>
+        </template>
+      </UiEmptyState>
       <UiBanner
-        v-if="error"
+        v-else-if="error"
         color="error"
         :label="error"
       />
@@ -349,6 +441,7 @@ export default {
         {{ notice }}
       </UiText>
       <SplitLayout
+        v-if="!unread"
         side-width="280px"
         gap="5"
         fill

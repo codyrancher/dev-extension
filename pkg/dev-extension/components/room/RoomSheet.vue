@@ -20,6 +20,11 @@ import {
   ROOM_USERS_UNREAD, roomBar, roomPressedWords, roomSheetAction, roomSheetWords, roomUserKey, roomUsers, roomUsersTurned,
 } from '../../room-words.mjs';
 
+/** How long a pause may take to free its room before the sheet asks for another. */
+const MAKING_MS = 60_000;
+/** The share at which an idle one that had left the reading counts as using something again: at 1% it comes and goes. */
+const BACK_SHARE = 2;
+
 export default {
   name: 'RoomSheet',
 
@@ -42,10 +47,14 @@ export default {
       /** The largest users as they were first drawn, `{ key, idle }`, and what each was when last seen. */
       order:   [],
       seen:    {},
+      /** The keys of those that use too little by now to be in the reading. */
+      gone:    [],
       /** One of them turned from idle to in use or back, so neither caption is drawn until it is opened again. */
       turned:  false,
       /** Row key -> `{ state, why }` of its pause. */
       pausing: {},
+      /** What one was paused for less than MAKING_MS ago, as `none` calls it. */
+      freeing: '',
       reading: false,
     };
   },
@@ -60,8 +69,18 @@ export default {
       return this.room.state === 'read' && !this.room.capacity?.note;
     },
 
+    /** What was started and has no room, when the sheet is about that and not about how busy this Rancher is. */
+    none() {
+      return this.room.sheet.none;
+    },
+
     eased() {
-      return this.known && levelNow() === 'ok';
+      return this.known && (this.none ? this.room.sheet.found : levelNow() === 'ok');
+    },
+
+    /** A pause for the one thing is on its way, or its room is still being freed. */
+    making() {
+      return !!this.none && (this.freeing === this.none || Object.values(this.pausing).some((it) => it?.state === 'pausing'));
     },
 
     level() {
@@ -70,7 +89,7 @@ export default {
 
     words() {
       return roomSheetWords({
-        level: this.level, reason: this.known ? this.room.capacity.reason : this.room.sheet.reason, capacity: this.known ? this.room.capacity : null, eased: this.eased,
+        level: this.level, reason: this.known ? this.room.capacity.reason : this.room.sheet.reason, capacity: this.known ? this.room.capacity : null, eased: this.eased, none: this.none, making: this.making,
       });
     },
 
@@ -93,7 +112,7 @@ export default {
     },
 
     waitingWords() {
-      return this.eased ? '' : roomPressedWords(this.waiting);
+      return this.eased || this.none ? '' : roomPressedWords(this.waiting);
     },
 
     action() {
@@ -105,14 +124,23 @@ export default {
       return Object.keys(this.pausing).filter((key) => ['pausing', 'paused'].includes(this.pausing[key]?.state));
     },
 
-    /** What uses the most, a row that has left the reading kept with nothing to its name while the sheet is open. */
-    users() {
-      const listed = this.known ? this.room.capacity.users || [] : [];
-      const keys = new Set(listed.map(roomUserKey));
-      const gone = this.order.filter(({ key }) => !keys.has(key) && this.seen[key]).map(({ key }) => ({ ...this.seen[key], share: 0 }));
+    /** The reading's rows. With room again it also has what uses nothing, which no longer has to be paused for anybody. */
+    listed() {
+      const users = this.known ? this.room.capacity.users || [] : [];
 
-      return roomUsers(this.known ? { ...this.room.capacity, users: [...listed, ...gone] } : null, {
-        order: this.order, all: this.all, paused: this.paused, now: this.now,
+      return this.none || levelNow() !== 'ok' ? users : users.filter((user) => user.share > 0 || this.seen[roomUserKey(user)]);
+    },
+
+    /** What uses the most, a row that has left the reading kept in its place while the sheet is open. */
+    users() {
+      const { listed } = this;
+      const keys = new Set(listed.map(roomUserKey));
+      const left = this.order.filter(({ key }) => !keys.has(key) && this.seen[key]).map(({ key }) => ({ ...this.seen[key], share: 0 }));
+      // One with a pause of its own says what became of that.
+      const users = [...listed, ...left].map((user) => ({ ...user, gone: this.gone.includes(roomUserKey(user)) && !this.pausing[roomUserKey(user)] }));
+
+      return roomUsers(this.known ? { ...this.room.capacity, users } : null, {
+        order: this.order, all: this.all, paused: this.paused, none: this.none, making: this.making, now: this.now,
       });
     },
   },
@@ -146,6 +174,7 @@ export default {
   beforeUnmount() {
     this.stopRoom?.();
     this.stopClock?.();
+    clearTimeout(this.freed);
   },
 
   methods: {
@@ -153,14 +182,24 @@ export default {
       closeRoom();
     },
 
+    /** Whether a part's caption is drawn: not once a row turned, nor in the sheet for one thing over what is all paused. */
+    captioned(rows) {
+      return !this.turned && !(this.none && rows.every((row) => this.paused.includes(row.key)));
+    },
+
     keepOrder() {
       if (!this.open || !this.known) {
         return;
       }
-      const users = this.room.capacity.users || [];
+      const users = this.listed;
       const have = new Set(this.order.map(({ key }) => key));
+      const now = new Map(users.map((user) => [roomUserKey(user), user]));
+      // The reading leaves out what uses next to nothing only while the Rancher is busy, and not when it is short of pods.
+      const small = !this.none && levelNow() !== 'ok' && this.room.capacity.reason !== 'pods';
+      const isGone = (key) => !now.has(key) || (this.gone.includes(key) && !now.get(key).ask && now.get(key).share < BACK_SHARE);
 
       this.turned = this.turned || roomUsersTurned(this.room.capacity, { order: this.order, paused: this.paused });
+      this.gone = small ? [...have].filter(isGone) : [];
       this.order = [...this.order, ...users.filter((user) => !have.has(roomUserKey(user))).map((user) => ({ key: roomUserKey(user), idle: !user.ask }))];
       this.seen = { ...this.seen, ...Object.fromEntries(users.map((user) => [roomUserKey(user), user])) };
     },
@@ -196,6 +235,8 @@ export default {
         this.pausing = { ...this.pausing, [key]: state ? { state, why } : null };
       };
 
+      const { none } = this;
+
       if (this.pausing[key]?.state === 'pausing') {
         return;
       }
@@ -203,6 +244,13 @@ export default {
         const done = await pause(user, (question) => this.askText(question), () => say('pausing'));
 
         say(done ? 'paused' : '');
+        if (done) {
+          this.freeing = none;
+          clearTimeout(this.freed);
+          this.freed = setTimeout(() => {
+            this.freeing = '';
+          }, MAKING_MS);
+        }
       } catch (e) {
         say('refused', e?.message || String(e));
       }
@@ -267,6 +315,7 @@ export default {
       />
 
       <Stack
+        v-if="!none || !eased"
         gap="3"
         data-testid="dev-room-users"
       >
@@ -334,13 +383,13 @@ export default {
                 gap="1"
               >
                 <UiText
-                  v-if="!turned"
+                  v-if="captioned(part.rows)"
                   size="sm"
                   tone="muted"
                 >
                   {{ part.label }}
                 </UiText>
-                <UiList :label="turned ? users.heading : part.label">
+                <UiList :label="captioned(part.rows) ? part.label : users.heading">
                   <RoomUser
                     v-for="row in part.rows"
                     :key="row.key"
@@ -370,7 +419,7 @@ export default {
               muted
             >
               <template #title>
-                {{ row.text }} · {{ row.share }}
+                {{ [row.text, row.share].filter(Boolean).join(' · ') }}
               </template>
             </UiListRow>
           </UiList>

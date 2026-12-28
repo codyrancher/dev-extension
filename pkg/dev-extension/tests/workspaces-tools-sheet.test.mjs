@@ -49,7 +49,7 @@ const Tools = compile('components/WorkspaceTools.vue', {
   UiLinkAction: stub('UiLinkAction', { tag: 'a' }),
   UiListRow,
   UiSplitButton,
-  RoomAction, ROOM_NONE, roomInLine, roomToolNotice, canMakeRoom: room.canMakeRoom, openRoom: room.openRoom, lineLeft: room.lineLeft, lineNow: room.lineNow, startAnswered: room.startAnswered,
+  RoomAction, ROOM_NONE, roomInLine, roomToolNotice, canPauseHere: room.canPauseHere, openRoomFor: room.openRoomFor, roomFound: room.roomFound, lineLeft: room.lineLeft, lineNow: room.lineNow, startAnswered: room.startAnswered,
   workspaceTools:        async() => [],
   startTool:             act('start', (workspace, kind) => ({ kind, workspace, running: true, ready: false, detail: 'starting', ...(inLine ? { line: inLine } : {}) })),
   stopTool:              act('stop'),
@@ -145,16 +145,48 @@ test('one that no machine here has room for says that, and offers Make room wher
   const said = (kind) => page.host.querySelector(`[data-testid="workspace-tools-line-${ kind }"]`)?.textContent.trim();
 
   assert.deepEqual([said('storybook'), said('u-registry')], ['There is no room for it right now.', 'There is no room for it right now.']);
-  assert.deepEqual(page.words('action-storybook'), ['Stop', 'Add 90 minutes'], 'this Rancher is not busy: there is nothing to make room with');
-  room.push(roomPreviewCapacity('full'));
+  assert.deepEqual(page.words('action-storybook'), ['Stop', 'Add 90 minutes'], 'nothing here may be paused for it');
+  room.push({ ...roomPreviewCapacity('full'), level: 'ok', reason: '' });
   await flush();
-  assert.deepEqual(page.words('action-storybook'), ['Make room', 'Stop', 'Add 90 minutes']);
+  assert.deepEqual(page.words('action-storybook'), ['Make room', 'Stop', 'Add 90 minutes'], 'whatever the level is: what runs has it all set aside');
   await page.press('action-storybook', 'Make room');
-  assert.equal(room.room.sheet.open, true);
+  assert.deepEqual([room.room.sheet.open, room.room.sheet.none, room.room.sheet.found], [true, 'Storybook', false]);
   assert.deepEqual(calls.filter(([name]) => name !== 'line'), []);
-  room.closeRoom();
+  page.it.tools = page.it.tools.map((tool) => (tool.kind === 'storybook' ? { ...tool, noRoom: undefined, detail: 'starting' } : tool));
+  await flush();
+  assert.equal(room.room.sheet.found, true, 'and the sheet hears that it has room');
+  // Its time ran out, or it can't start for another reason: nothing is starting, so the sheet closes.
+  for (const over of [{ running: false }, { problem: 'It keeps stopping as it starts.' }]) {
+    const now = (as) => page.it.tools.map((tool) => (tool.kind === 'storybook' ? { kind: 'storybook', ...as } : tool));
+
+    page.it.tools = now(refused);
+    await flush();
+    await page.press('action-storybook', 'Make room');
+    assert.deepEqual([room.room.sheet.open, room.room.sheet.found], [true, false]);
+    page.it.tools = now({ ...refused, noRoom: undefined, ...over });
+    await flush();
+    assert.deepEqual([room.room.sheet.open, room.room.sheet.found], [false, false]);
+  }
   room.push({ level: 'ok', note: '' });
   stop?.();
+  page.unmount();
+});
+
+test('one that can\'t start says why in our words, with the cluster\'s to hover; stopped, it says neither that nor that there is no room', async() => {
+  const page = await sheet([
+    { kind: 'storybook', running: true, ready: false, problem: 'It keeps stopping as it starts.', detail: 'CrashLoopBackOff: back-off 5m0s' },
+    { kind: 'rancher', running: true, ready: false, noRoom: true, detail: 'waiting for room on the node' },
+    { kind: 'u-notes', label: 'Notebook', running: true, ready: false, removing: true, noRoom: true },
+  ]);
+  const row = (kind) => page.host.querySelector(`[data-testid="workspace-tools-row-${ kind }"]`);
+  const said = page.host.querySelector('[data-testid="workspace-tools-line-storybook"]');
+
+  assert.deepEqual([said.textContent.trim(), said.getAttribute('title'), said.getAttribute('tone')], ['It keeps stopping as it starts.', 'CrashLoopBackOff: back-off 5m0s', 'error']);
+  assert.equal(page.host.querySelector('[data-testid="workspace-tools-line-rancher"]').getAttribute('tone'), 'attention', 'no room is only a wait');
+  assert.equal(page.host.querySelector('[data-testid="workspace-tools-line-u-notes"]'), null, 'one that is going away needs no room');
+  await page.press('action-storybook', 'Stop');
+  await page.press('action-rancher', 'Stop');
+  assert.deepEqual(['storybook', 'rancher'].map((kind) => /Not running/.test(row(kind).textContent) && !/room|stopping/.test(row(kind).textContent)), [true, true]);
   page.unmount();
 });
 

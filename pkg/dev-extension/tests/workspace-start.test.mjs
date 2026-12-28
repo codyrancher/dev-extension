@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  startReading, startVerdict, startDecide, START_LIMITS, START_CONFIRM_MS,
+  startNoRoom, startReading, startVerdict, startDecide, START_LIMITS, START_CONFIRM_MS,
 } from '../workspace-start.mjs';
 
 const T0 = Date.parse('2026-12-09T23:20:45Z');
@@ -44,6 +44,19 @@ test('not scheduled: on time, then slow; a scheduler reason is no-room at once, 
   const v = startVerdict(full, {}, T0 + 4000);
 
   assert.deepEqual([v.state, v.cause, v.quote], ['cannot', 'no-room', words]);
+});
+
+test('a refusal that is not for room is not called one: its words are the only clue', () => {
+  const taint = '0/1 nodes are available: 1 node(s) had untolerated taint {maintenance: true}.';
+  const conditions = [{ type: 'PodScheduled', status: 'False', reason: 'Unschedulable', message: taint }];
+  const v = startVerdict(startReading({ replicas: 1, pod: pod({ phase: 'Pending', conditions }), now: T0 + 5000 }), {}, T0 + 5000);
+
+  assert.deepEqual([v.state, v.cause, v.quote], ['cannot', 'unplaced', taint]);
+  // One node of several without room is still a want of room: what frees there is what it waits for.
+  assert.deepEqual([
+    '0/3 nodes are available: 1 Insufficient cpu, 2 node(s) had untolerated taint {maintenance: true}.', '0/1 nodes are available: 1 Too many pods.',
+    '0/1 nodes are available: 1 node(s) didn\'t match Pod\'s node affinity/selector.', 'pod has unbound immediate PersistentVolumeClaims', '', undefined,
+  ].map(startNoRoom), [true, true, false, false, false, false]);
 });
 
 test('images: counted per distinct image, pulling until each is Pulled; a pull is never restarted', () => {

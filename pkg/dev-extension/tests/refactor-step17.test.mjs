@@ -399,6 +399,7 @@ function requests(initial = []) {
     wsDeletingNames:         () => new Set(),
     wsSetup:                 { records: new Map() },
     wsSetupSave:             (record) => writes.push(['setup', record.name]),
+    partsPerson:             () => null,
     wsSetupKick:             () => {},
     workspaceMoved:          () => {},
     workspaceRole:           async() => {},
@@ -722,6 +723,8 @@ function lookups(items, dirs = [], repos = {}) {
   const stubs = {
     kube:            { list: (kind) => (kind === 'instances' ? it.items : null) },
     LABEL_WORKSPACE: WS,
+    routeGuard:      { caller: async(req) => req.caller },
+    personOf:        async(req) => req.person,
     PREVIEW_APP:     'dashboard-preview',
     DEFAULT_REPO:    DEFAULT,
     REPO_NAME:       /^[\w.-]+\/[\w.-]+$/,
@@ -775,6 +778,19 @@ test('GET /workspaces/for: the workspaces that are the work, by their labels, ne
   for (const bad of ['', 'pr=1&issue=2', 'repo=nope&pr=1', 'pr=abc']) {
     await assert.rejects(() => ask(bad), (e) => e.status === 400, bad);
   }
+  // A person is answered their own, an administrator those nobody owns as well, and everyone's only when they ask.
+  const owned = lookups(['mine', 'theirs', ''].map((owner, i) => {
+    const item = labelled(`lte-pr-8-${ i }`, { context: { pr: 8 }, created: `2026-11-0${ i + 1 }T00:00:00Z` });
+
+    return { ...item, metadata: { ...item.metadata, labels: { ...item.metadata.labels, ...(owner ? { 'dev.rancher.io/owner': owner } : {}) } } };
+  }));
+  const seen = async(admin, more = '', person = { owner: 'mine' }) => (await owned.workspacesForAnswer(new URL(`http://x/workspaces/for?pr=8${ more }`), { caller: { admin, names: person ? [] : ['mine'] }, person })).workspaces.map((w) => w.name);
+
+  assert.deepEqual(await seen(false), ['lte-pr-8-0']);
+  assert.deepEqual(await seen(false, '&scope=all', null), ['lte-pr-8-0'], 'by the caller\'s names as well');
+  assert.deepEqual(await seen(true), ['lte-pr-8-2', 'lte-pr-8-0']);
+  assert.deepEqual(await seen(true, '&scope=all'), ['lte-pr-8-2', 'lte-pr-8-1', 'lte-pr-8-0']);
+  assert.equal(server.split('const listed = workspacesListed(caller, person);').length, 3, 'GET /workspaces/setup answers the same ones');
   // The route, before any route that could take `for` for a workspace's name, and its spec.
   const route = server.indexOf("['GET', /^\\/workspaces\\/for$/, async(m, url, body, req) => workspacesForAnswer(url, req), 'p'],");
 

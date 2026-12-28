@@ -802,7 +802,7 @@ function setupRig(r, record) {
   const steps = server.slice(server.indexOf('const WS_STEPS = {'), server.indexOf('\n};\n', server.indexOf('const WS_STEPS = {')) + 4);
   const code = [
     line('const CONVERSATION_ID ='), line('const PANE_START_WAIT_MS ='), line('const ADAPTERS_STRUCTURED ='), 'const PANE_SEND_FAILURE = {};',
-    ...['paneWrite', 'wsStartPane', 'paneStartAdapter', 'wsStartRefused', 'wsFirstMissed', 'saidError', 'wsSetupRun', 'wsSetupWakeAgents'].map(slice), steps,
+    ...['paneWrite', 'wsStartPane', 'paneStartAdapter', 'wsSetupPane', 'wsFirstMissed', 'saidError', 'wsSetupRun', 'wsSetupWakeAgents'].map(slice), steps,
   ].join('\n');
   const { wsSetupRun, wsSetupWakeAgents } = built({ ...stubs, CONV_ID_PATTERN }, code, ['wsSetupRun', 'wsSetupWakeAgents']);
 

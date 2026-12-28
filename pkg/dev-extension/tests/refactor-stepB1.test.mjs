@@ -1064,7 +1064,7 @@ test('the hub topics: an error is its line and its item only; the list is the li
   assert.deepEqual(hub.moved, ['lte-pr-6', '(status tick)', '(wanted)']);
 });
 
-test('the topics\' shapes: the list and an item are the store\'s answers, passed through as they come', () => {
+test('the topics\' shapes: the list and an item are the store\'s answers, passed through as they come', async() => {
   const item = newItem('o/r', 5, Date.parse('2026-11-14T12:00:00Z'));
 
   item.roles.workspaces = ['lte-pr-5'];
@@ -1077,7 +1077,12 @@ test('the topics\' shapes: the list and an item are the store\'s answers, passed
   ]) {
     assert.ok(server.includes(`${ route }${ call }`), `${ route } passes through`);
   }
-  assert.match(slice('async function prDetail('), /githubCall\(`\/github\/items\/\$\{ repo \}\/\$\{ num \}\?kind=pr`\);\n\n  if \(item\.kind !== 'pr' \|\| !item\.detail\)/);
+  assert.match(slice('async function prItem('), /githubCall\(`\/github\/items\/\$\{ repo \}\/\$\{ num \}\?kind=pr`\);\n\n  if \(item\.kind !== 'pr' \|\| !item\.detail\)/);
+  const prItem = (item) => new Function('githubCall', 'failure', `${ slice('async function prItem(') }\nreturn prItem;`)(async() => item, (status, message) => Object.assign(new Error(message), { status }))('acme/app', 7); // eslint-disable-line no-new-func
+
+  assert.deepEqual(await prItem({ kind: 'pr', detail: {} }), { kind: 'pr', detail: {} });
+  await assert.rejects(prItem({ kind: 'issue', detail: {} }), { status: 404, message: 'acme/app#7 is not a pull request.' });
+  assert.equal([...server.matchAll(/await prItem\(repo, num\)/g)].length, 2, 'the whole answer and the context');
   // The watchable list is unchanged, so a page's watch reaches the same loop with the same floors; the
   // number-only composite is no topic since step 14 (no page watched it).
   for (const watched of ["[/^\\/github\\/items$/, 60_000]", "[/^\\/github\\/items\\/[\\w.-]+\\/[\\w.-]+\\/\\d+$/, 60_000]", "[/^\\/github\\/status$/, 10_000]"]) {

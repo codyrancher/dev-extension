@@ -153,7 +153,7 @@ function passThrough(client) {
   const code = [fnOf(server, 'function send(res, status, body) {'), fnOf(server, 'async function serveAgentsApi('), 'return { serveAgentsApi, send };'].join('\n');
   // eslint-disable-next-line no-new-func
   // Since multi-user P3.4 each caller's own pod answers (agentsApiOf); here there is one, `client`.
-  const built = new Function('agentsApiPassRoute', 'agentsApiOf', 'Readable', code)(agentsApiPassRoute, async() => client, Readable);
+  const built = new Function('agentsApiPassRoute', 'agentsApiOf', 'agentGateHold', 'Readable', code)(agentsApiPassRoute, async() => client, () => undefined, Readable);
 
   // dev-api's own dispatch, as the handler spells it (pinned above): GET and that shape, or its 404.
   return (req, res) => {

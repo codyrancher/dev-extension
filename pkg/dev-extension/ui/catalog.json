@@ -160,8 +160,8 @@
     },
     "UiSpinner": {
       "source": "ui/base/UiSpinner.vue",
-      "purpose": "Inline loading spinner with optional caption",
-      "props": ["size", "label"],
+      "purpose": "Inline loading spinner with optional caption, in the `tone` of the words beside it (muted when none is given)",
+      "props": ["size", "label", "tone"],
       "replaces": ["i.icon-spinner"]
     },
     "UiWorking": {
@@ -172,7 +172,7 @@
     },
     "UiLoading": {
       "source": "ui/base/UiLoading.vue",
-      "purpose": "Loading state for an area whose shape is not known yet: full-area (wrapping @shell/components/Loading), or inline at a reserved min-height",
+      "purpose": "Loading state for an area whose shape is not known yet: full-area (wrapping @shell/components/Loading, with its own words), or inline at a reserved min-height; `label` is the words beside the spinner, with `inline` only",
       "props": ["label", "inline", "minHeight"],
       "replaces": ["Loading"]
     },
@@ -369,8 +369,8 @@
     },
     "UiMenu": {
       "source": "components/ui/SMenu.vue",
-      "purpose": "Context or dropdown menu; a row can pulse (not yet seen) and tone its note; on a phone the same rows are a UiActionSheet titled by `ariaLabel`, so a page never chooses",
-      "props": ["items", "value", "align", "ariaLabel", "minWidth", "maxWidth"],
+      "purpose": "Context or dropdown menu; a row can pulse (not yet seen) and tone its note; on a phone the same rows are a UiActionSheet titled by `sheetTitle` (else `ariaLabel`), so a page never chooses",
+      "props": ["items", "value", "align", "ariaLabel", "sheetTitle", "minWidth", "maxWidth"],
       "replaces": ["ul.menu"]
     },
     "UiModal": {

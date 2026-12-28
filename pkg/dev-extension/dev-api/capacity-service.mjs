@@ -5,6 +5,7 @@
 //
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with `capacity` or `CAPACITY_`.
 import { capacityToolName } from '../capacity.mjs';
+import { identityQuoted } from '../workspace-identity.mjs';
 import { accessPeopleOwnerDisplayNames } from './access-people.mjs';
 import { capacityFor, capacityReaderFor, capacityStoreFor } from './capacity.mjs';
 import { LIVE_SLOT_KIND } from './live-slot.mjs';
@@ -80,13 +81,13 @@ export function capacityServiceFor(api) {
 
   /** Whom an answer is for: the caller of the request being handled, else the person a loop runs for. */
   async function who(req = api.callerRequest.getStore()) {
-    const [caller, person, usersRes, records] = await Promise.all([
+    const [caller, person, users, records] = await Promise.all([
       req ? api.routeGuard.caller(req).catch(() => null) : null,
       req ? api.personOf(req).catch(() => null) : api.personActing().catch(() => null),
-      api.meUsers.get().catch(() => null),
+      api.meUsers.get().catch(() => []),
       people.people().catch(() => []),
     ]);
-    const shown = accessPeopleOwnerDisplayNames({ users: Array.isArray(usersRes) ? usersRes : (usersRes?.items || []), records: records || [] });
+    const shown = accessPeopleOwnerDisplayNames({ users, records: records || [] });
 
     return {
       names:     new Set([person?.owner, ...(caller?.names || [])].filter(Boolean)),
@@ -450,32 +451,56 @@ export function capacityServiceFor(api) {
     return !!workspace && (!!wsSetup.records.get(workspace)?.inLine || !!core.waiting(['agent', workspace, '', id, ''].join(':')));
   }
 
+  /** What still runs, by the names a person knows it by; one with no name of its own is only counted. */
+  function stillRuns(names) {
+    const named = names.filter(Boolean);
+    const more = named.length && named.length < names.length ? [`${ names.length - named.length } more`] : [];
+
+    return `still run${ names.length === 1 ? 's' : '' }${ named.length ? `: ${ [...named, ...more].join(', ') }` : '' }. Try again.`;
+  }
+
   /**
    * Pause a workspace: its agents rested, its tools stopped, then its pod (the spec's G6). In that order, so that nothing
-   * is stopped under an agent that could not be rested; asked again, it does what is left.
+   * is stopped under an agent that could not be rested; asked again, it does what is left. Refused, it throws the reason
+   * alone: the page that shows it says what was not paused.
    */
   async function pause(name) {
     const rows = Object.values((await api.conversationDoc(true))?.items || {}).filter((row) => row?.workspace === name && row.alive && !row.resting);
     const tools = (await api.toolNamespacesNow()).filter((ns) => ns.metadata?.labels?.[LABEL_TOOL_OF] === name && !ns.metadata.deletionTimestamp)
-      .map((ns) => String(ns.metadata.labels[LABEL_TOOL] || '')).filter((kind) => kind && kind !== LIVE_SLOT_KIND);
+      .map((ns) => ({ kind: String(ns.metadata.labels[LABEL_TOOL] || ''), label: ns.metadata.annotations?.[USER_TOOL_LABEL_ANNOTATION] })).filter(({ kind }) => kind && kind !== LIVE_SLOT_KIND);
     const left = [];
+    const failed = (id, called) => (e) => {
+      log(`${ name } was not paused: ${ id }: ${ e.message || e }`);
+      left.push(called);
+    };
 
     await core.leave((entry) => entry.workspace === name);
     for (const row of rows) {
-      await api.personAs(row.owner || api.workspaceOwnerOf(name), () => api.conversationRest(row.id)).catch((e) => left.push(`${ row.tabTitle || row.id } (${ e.message || e })`));
+      await api.personAs(row.owner || api.workspaceOwnerOf(name), () => api.conversationRest(row.id)).catch(failed(row.id, row.tabTitle && identityQuoted(row.tabTitle)));
     }
     if (left.length) {
-      throw failure(502, `${ name } was not paused: its agent still runs: ${ left.join(', ') }.`);
+      throw failure(502, `${ left.length === 1 ? 'Its agent' : 'Its agents' } ${ stillRuns(left) }`);
     }
-    for (const kind of tools) {
-      await api.stopTool(name, kind).catch((e) => left.push(`${ kind } (${ e.message || e })`));
+    for (const { kind, label } of tools) {
+      await api.stopTool(name, kind).catch(failed(kind, label || capacityToolName(kind)));
     }
     if (left.length) {
-      throw failure(502, `${ name } was not paused: its agents are at rest, and its tools still run: ${ left.join(', ') }.`);
+      const agents = rows.length ? `${ rows.length === 1 ? 'Its agent' : 'Its agents' } stopped, but t` : 'T';
+
+      throw failure(502, `${ agents }${ left.length === 1 ? 'his tool' : 'hese tools' } ${ stillRuns(left) }`);
     }
 
+    const answer = await api.wsStartAsked(name, false).catch(async(e) => {
+      // Of a workspace that is not there nothing runs; a Deployment that could not be read is a 404 too.
+      if (e.status === 404 && !(await api.installationNamed(name))) {
+        throw e;
+      }
+      log(`${ name } was not paused: ${ e.message || e }`);
+      throw failure(502, `${ rows.length || tools.length ? 'Its agents and tools stopped, but it' : 'It' } still runs. Try again.`);
+    });
+
     return {
-      ...(await api.wsStartAsked(name, false)), paused: true, rested: rows.length, stopped: tools,
+      ...answer, paused: true, rested: rows.length, stopped: tools.map(({ kind }) => kind),
     };
   }
 

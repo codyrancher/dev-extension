@@ -7,7 +7,7 @@
  * Page code that Chrome runs: browser functions are called bare.
  */
 import {
-  devFetch, clusterBase, DEV_SYSTEM_NAMESPACE, DEV_API, OUR_VERSION, readMe, forgetSecretStore,
+  devFetch, clusterBase, DEV_SYSTEM_NAMESPACE, DEV_API, OUR_VERSION, readMe, forgetSecretStore, currentOwner,
 } from './api';
 import { CHANNEL } from './channel';
 import { AGENT_NS } from './pod';
@@ -19,7 +19,9 @@ import { whenInstallNamesKnown } from './install-names';
 import { installCreateFailure } from './install-messages.mjs';
 import { markerOf, setupSituationOf, SETUP_MARKER } from './install-situation.mjs';
 import { removalFoldersOf, removalStateOf } from './install-removal.mjs';
-import { installState, setInstallStep } from './install-state';
+import {
+  installState, setInstallStep, markFinish, markKept, keptRow, setupRunning, verifyInstallNow,
+} from './install-state';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -143,26 +145,48 @@ export async function setupEnded(): Promise<boolean> {
   return !!ns && (!marker || !!marker.doneAt);
 }
 
-/** dev-api's answers that asking again will not change: it has records or older data here, or no such route (an older one). */
-const ADOPT_ANSWERS = [400, 404, 405, 409];
+/** dev-api's answers that end a setup without a record: the caller is no Rancher user, or it has no such route (an older one). */
+const ADOPT_ANSWERS = [400, 404, 405];
+
+/** No answer, or dev-api not there for a moment: asked again, where any other refusal waits for Retry setup. */
+const ADOPT_AGAIN = [0, 502, 503, 504];
 
 /**
- * Make the installing administrator's record, without which dev-api's person routes answer everybody 409. Throws while
- * dev-api cannot do it yet (its role still spreading, a restart): a setup called done without it was one nobody could open.
+ * Make the record without which dev-api's person routes answer everybody 409: whoever set Workbench up here before, else
+ * the installing administrator. `mine` is their answer to whose the notes and conversations here are, when they were
+ * asked. Throws when there is none yet: a setup called done without it was one nobody could open. The row says why (V64).
  */
-export async function adoptInstaller(): Promise<void> {
+export async function adoptInstaller(mine?: boolean): Promise<void> {
   if (CHANNEL === 'live') {
     return;
   }
+  const asked = installState.finish === 'whose';
+  let answer: Json = null;
+
+  if (keptRow()?.status === 'pending' || (keptRow()?.status === 'failed' && installState.retrying)) {
+    markKept('running');
+  }
   for (let attempt = 1; ; attempt++) {
     try {
-      await devFetch(`${ DEV_API }/system/adopt`, { method: 'POST', timeoutMs: 15_000 });
+      answer = await devFetch(`${ DEV_API }/system/adopt`, {
+        method: 'POST', timeoutMs: 15_000, ...(mine === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mine }) }),
+      });
       break;
     } catch (e: Json) {
-      if (ADOPT_ANSWERS.includes(Number(e?.status))) {
+      const status = Number(e?.status) || 0;
+
+      if (ADOPT_ANSWERS.includes(status)) {
         break;
       }
-      if (attempt === 3) {
+      if (status === 409 && e.finish === 'whose') {
+        markFinish('whose');
+        markKept('pending');
+        throw e;
+      }
+      if (status === 409 || attempt === 3) {
+        if (status === 409 || (keptRow() && !ADOPT_AGAIN.includes(status))) {
+          markKept('failed', e?.message || String(e));
+        }
         throw e;
       }
       await sleep(1_000);
@@ -171,6 +195,42 @@ export async function adoptInstaller(): Promise<void> {
   // Their record and store exist from now on. This page asked before there were any, and would go on as if there were none.
   await readMe(true);
   forgetSecretStore();
+  await keptEnded(answer, mine, asked);
+}
+
+/** What became of the notes and conversations an earlier Workbench kept, from dev-api's answer: said on the last card. */
+async function keptEnded(answer: Json, mine: boolean | undefined, asked: boolean): Promise<void> {
+  const me = await currentOwner();
+  const theirs = !!me && !!answer?.owner && answer.owner !== me;
+  const made = !!answer?.wrote?.length;
+  let how: typeof installState.kept.how = '';
+
+  if (theirs) {
+    how = asked ? 'said' : (made ? 'theirs' : '');
+  } else if (mine === false) {
+    how = 'left';
+  } else if (made && keptRow()) {
+    how = 'back';
+  }
+  if (how) {
+    installState.kept = { how, name: answer?.name === answer?.userId ? '' : String(answer?.name || '') };
+  }
+  if (keptRow()) {
+    markKept('ready');
+  }
+  markFinish('');
+  // Workbench was set up before this page: its last card is where they are told whose the question turned out to be.
+  installState.readyCard ||= how === 'said' && !setupRunning();
+}
+
+/** The administrator's answer to whose the kept notes and conversations are. A tab that followed another's setup ends it. */
+export async function answerKept(mine: boolean): Promise<void> {
+  const answered = await adoptInstaller(mine).then(() => true, () => false);
+
+  if (answered && setupRunning()) {
+    installState.following = false;
+    await verifyInstallNow();
+  }
 }
 
 let markingDone: Promise<void> | null = null;

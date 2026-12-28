@@ -1377,7 +1377,7 @@ test('the gap a restart leaves is read from the conversation\'s generation on, n
   }
   // The route reads the generation of the conversation that holds the id now.
   // Since multi-user P3.4, in the sessions folder of the pod the conversation is in.
-  assert.match(server, /hookEvents\(m\[1\], Number\(url\.searchParams\.get\('limit'\) \|\| 50\), held\?\.stamped \? held\.born : '', `\$\{ agentRootOf\(listingPodOf\(person\)\) \}\/sessions`\)/);
+  assert.match(server, /hookEvents\(m\[1\], Number\(url\.searchParams\.get\('limit'\) \|\| 50\), held\?\.stamped \? held\.born : '', `\$\{ agentRootFor\(person\) \}\/sessions`\)/);
   assert.match(slice('absorb'), /hookGap\(row\.id, before\.hookAt, row\.at, record\.stamped \? row\.born : '', `\$\{ agentRootOf\(own\) \}\/sessions`\)/);
 });
 

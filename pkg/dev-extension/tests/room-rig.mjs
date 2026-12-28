@@ -45,9 +45,9 @@ const UiDialog = {
 };
 
 const UiButton = {
-  props: ['variant', 'size', 'busy', 'block'],
+  props: ['variant', 'size', 'busy', 'block', 'disabled'],
   render() {
-    return Vue.h('button', { disabled: this.busy, 'data-variant': this.variant }, this.$slots.default?.());
+    return Vue.h('button', { disabled: this.busy || this.disabled, 'data-variant': this.variant }, this.$slots.default?.());
   },
 };
 

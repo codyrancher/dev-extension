@@ -91,8 +91,8 @@ test('a row offers what the old table, the workspace page and a conversation tab
 
   assert.equal(rest.label, 'Stop the agent', 'the name a conversation tab gives it');
   assert.equal(inventoryActions({ state: 'resting', live: [] }).at(-1).danger, true);
-  assert.deepEqual(deleteQuestion('lte-issue-1'), {
-    title: 'Delete the workspace lte-issue-1?', message: "The PR and the conversations' transcripts stay.", confirmLabel: 'Delete', danger: true,
+  assert.deepEqual(deleteQuestion('Menu stays open'), {
+    title: 'Delete the workspace “Menu stays open”?', message: "The PR and the conversations' transcripts stay.", confirmLabel: 'Delete', danger: true,
   }, 'the workspace page asks the same');
 });
 

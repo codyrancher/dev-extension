@@ -158,7 +158,7 @@ test('N=43: the start line\'s quote of the pod\'s own words stays an administrat
   assert.equal((script.match(/this\.admin\b/g) || []).length, 1, 'the quote is its only use');
   const frame = read('components/home/HomeFrame.vue');
 
-  assert.match(frame, /suggests\(\) \{\n\s+return this\.widget\.type === 'next-up' && !!meNow\.record\?\.owner;\n\s+\},/);
+  assert.match(frame, /suggests\(\) \{\n\s+return this\.connected && this\.widget\.type === 'next-up' && !!meNow\.record\?\.owner;\n\s+\},/);
   assert.doesNotMatch(frame, /isAdminUser/);
   assert.match(read('overlay.ts'), /return !!\(await readMe\(\)\.catch\(\(\) => null\)\)\?\.owner;/, 'the same signal the chord asks');
 });
@@ -187,7 +187,7 @@ test('a press before setup is finished says that, not that Workbench did not ans
   panel.toggle();
   await settle();
   assert.deepEqual([panel.unanswered, panel.agentOwn], [true, false], 'the panel is there to say it');
-  assert.equal(panel.whoseCopy.line, 'The agent is waiting for Workbench\'s setup to be finished.');
+  assert.equal(panel.whoseCopy.line, 'Workbench\'s setup isn\'t finished.');
 });
 
 /** overlay.ts's own answer to the chord: `press` answers whether it kept the key from the browser, `toggled` counts the panel's. */

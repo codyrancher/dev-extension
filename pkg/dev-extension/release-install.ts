@@ -496,7 +496,9 @@ async function installersRan(again: boolean): Promise<string> {
   const { whenInstallersRan, installersLeft } = await import('./install-state');
   const ran = async() => {
     if (again) {
-      await import('./install-rerun').then(({ rerunInstallers }) => rerunInstallers()).catch(() => undefined);
+      // Part of the page itself, not a file of its own: a release has just been installed over the one this page is from,
+      // so Rancher may no longer serve that one's files, and the checks would begin with nothing run again.
+      await import(/* webpackMode: "eager" */ './install-rerun').then(({ rerunInstallers }) => rerunInstallers()).catch(() => undefined);
     }
     await whenInstallersRan();
 

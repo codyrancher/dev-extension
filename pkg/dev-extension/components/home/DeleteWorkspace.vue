@@ -16,14 +16,17 @@ export default {
   mixins: [ask],
 
   methods: {
-    /** Whether workspace `name` was deleted: false when the person kept it. `about` is its merged pull request, `{ repo, pr }`. */
-    async remove(name, about) {
+    /**
+     * Whether workspace `name` was deleted: false when the person kept it. `title` is what the question calls it, and
+     * `about` is its merged pull request, `{ repo, pr }`.
+     */
+    async remove(name, title, about) {
       // Loaded on the press: nothing of the workspace tools is fetched while nobody deletes one.
       const { workspaceHolds } = await import('../../workspace-tools');
       const holds = await workspaceHolds(name, about);
 
       return this.askQuestion({
-        ...deleteQuestionWith(name, holds),
+        ...deleteQuestionWith(title, holds),
         // Gone already (deleted in another tab) is what was asked for.
         work:   () => deleteWorkspace(this.$store, name).catch((e) => (devApiSaid(e, 404) ? null : Promise.reject(e))),
         failed: (e) => `It was not deleted: ${ e?.message || e }`,

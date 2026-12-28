@@ -135,6 +135,7 @@ function serverBlock(io) {
 
 function rig({
   settings = null, secretKey = '', answer = 200, agent = {}, staleSettings = false, systemHealth = { forget: () => {} }, secretFails = false,
+  held = { rev: 1, conversations: new Map([['p-lte-live-27', {}], ['p-lte-live-1', {}]]) }, files = {},
 } = {}) {
   const state = {
     settings, secretKey, writes: [], execs: [], fetches: [], published: 0, errors: [], secretFails,
@@ -202,12 +203,12 @@ function rig({
 
       return `${ JSON.stringify(agent[mode] || (mode === 'forget' ? { ok: true } : { adopted: false, why: 'none' })) }\n`;
     },
-    heldConversations:   async() => ['p-lte-live-27', 'p-lte-live-1'],
+    agentsHeld:          held,
     systemHealth,
     hubPublish:          () => {
       state.published++;
     },
-    fs:      { readFileSync: () => '' },
+    fs:      { readFileSync: (file) => files[path.basename(file)] || '' },
     path,
     failure,
     console: {
@@ -320,6 +321,14 @@ test('a workspace\'s pod cannot change the connection or the key; the page, thro
 
   // Since multi-user's route guard every route has a class: this one is an administrator's (`a`), the key being one for everyone.
   assert.match(routes, /\['POST', \/\^\\\/claude\\\/connection\$\/, claudeConnSave, 'a'\]/, 'the route hands the handler its request');
+});
+
+test('the counts are of every conversation listed, the Assistant\'s with the workspaces\', and none before the list is known (V50)', async() => {
+  const held = { rev: 3, conversations: new Map(['agent-1', 'agent-2', 'agent-3', 'h-scratch-1', 'p-lte-live-1'].map((id) => [id, {}])) };
+  const files = { 'agent-1.connection': 'aws\n', 'agent-2.connection': 'aws\n', 'agent-3.launch': 'agy\n' };
+
+  assert.deepEqual((await rig({ held, files }).api.claudeConnView()).counts, { login: 2, aws: 2 });
+  assert.equal((await rig({ held: { rev: 0, conversations: new Map() } }).api.claudeConnView()).counts, null, 'not "0 and 0"');
 });
 
 test('a Secret that cannot be read is not a key AWS refused, and is not kept as the key\'s state', async() => {

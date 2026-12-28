@@ -99,6 +99,7 @@ function resolver({ acting, doc = { items: {} }, held = agentsListingEmpty(), po
   const made = built({
     personPodNamespace,
     agentPlacesAdopted,
+    agentGate:      { check: () => {} },
     failure:        (status, message) => Object.assign(new Error(message), { status }),
     agentsApiOwn:   { of: (owner, namespace) => clients.get(namespace) || clients.set(namespace, client(namespace, asked)).get(namespace) },
     agentsApiClient: client('adopted', asked),
@@ -160,8 +161,9 @@ test('two pods each hold agent-1: a person\'s read and write of it reach their o
 
   // Every way in names the caller's pod: no route reaches the adopted pod's client by name.
   assert.doesNotMatch(server, /agentsApiClient\.(relay|upgrade)\(/);
-  assert.match(slice('serveTerminal'), /agentsApiFor\(person\)\.upgrade\(/);
-  assert.match(slice('serveChat'), /agentsApiFor\(person\)\.upgrade\(/);
+  assert.match(slice('serveTerminal'), /await agentsApiUpgrade\(req, /);
+  assert.match(slice('serveChat'), /await agentsApiUpgrade\(req, /);
+  assert.match(slice('agentsApiUpgrade'), /const own = await agentsApiOf\(req\)\.catch\(\(e\) => e\);[\s\S]*?own\.upgrade\(/);
   assert.match(slice('serveAgentsApi'), /const own = await agentsApiOf\(req\)\.catch\(\(e\) => e\);[\s\S]*?own\.relay\(/);
   assert.match(slice('agentsApiWrite'), /return agentsApiHere\(\)\.write\(/);
   // Mutation: resolve by id alone (agentsApiFor answers agentsApiClient) - the first deepEqual fails.
@@ -285,8 +287,7 @@ test('an automation run goes to its owner\'s pod, started first; its stop goes t
   const podOf = (namespace) => ({ metadata: { namespace, name: 'agent-x' } });
   const runs = built({
     personPodNamespace,
-    agentPod:         async() => podOf('dev-agents'),
-    agentPodOf:       async() => (up ? podOf(NS_C) : null),
+    agentPodOf:       async(person) => (agentPlacesAdopted(person) ? podOf('dev-agents') : up ? podOf(NS_C) : null),
     personPodApply:   async(person, how) => {
       applied.push([person.owner, how]);
       up = true;
@@ -318,7 +319,7 @@ test('an automation run goes to its owner\'s pod, started first; its stop goes t
 
   assert.match(stop, /const pod = await agentPodOf\(partsPerson\(\)\);/);
   assert.match(stop, /'P="\$1\/runs\/\$2\/"; pkill -TERM -f "\$P"; sleep 2; pkill -KILL -f "\$P"; echo ok', 'stop', autoDirInPod\(partsPerson\(\)\), id,/);
-  // Mutation: the adopted pod (autoPodFor answers agentPod()) - the first line fails.
+  // Mutation: the adopted pod (agentPodOf(null)) - the first line fails.
 });
 
 test('GET /me/agent\'s busy reads the person\'s own pod\'s listing: working and asking, with titles; unread or stale is unknown', async() => {
@@ -422,7 +423,7 @@ test('a waiting conversation is made in its person\'s pod, listed `waiting` in t
     projectMembersState:                 { current: null },
     PERSON_RECORD_MOUNTS:                { users: '' },
     membersReadEnded:                    () => ({}),
-    meUsers:                             { get: async() => ({ items: [] }) },
+    meUsers:                             { get: async() => [] },
     people:                              { people: async() => [] },
     accessPeopleOwnerDisplayNames:       () => new Map(),
     accessPeopleResolveOwnerDisplayName: (o) => o,
@@ -494,7 +495,7 @@ function cluster({ trees = ['ws-one'], liveTrees = ['ws-one'], since = Date.now(
     personPodWaitingStart: async() => {},
     console:            { log: () => {} },
   };
-  const tick = built({ ...stubs, singleFlight: (fn) => fn }, [slice('personPodConversations'), slice('personPodBusyOf'), slice('personPodApply'), sliceFlight('personPodTick')].join('\n'), 'personPodTick');
+  const tick = built({ ...stubs, singleFlight: (fn) => fn }, [slice('personPodConversations'), slice('personPodBusyOf'), slice('personPodSend'), slice('personPodApply'), sliceFlight('personPodTick')].join('\n'), 'personPodTick');
 
   return {
     tick, sent, pods, heard: (records) => pods.set(C.owner, { namespace: NS_C, held: heldOf(records), readAt: Date.now() }),

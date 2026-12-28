@@ -14,7 +14,7 @@ import { whenLoggedIn, whenDashboardStore } from './dashboard-app';
 import { whenManagementReady } from './channel';
 import { devFetch, clusterBase, DEV_SYSTEM_NAMESPACE } from './api';
 import {
-  installState, markAdmin, markNeedsConsent, verifyInstallNow, setInstallStep,
+  installState, markAdmin, markNeedsConsent, verifyInstallNow, setInstallStep, markKept,
 } from './install-state';
 import { readSetupFacts, setupSituation, adoptHere } from './install-setup';
 import { installNames } from './install-names';
@@ -137,14 +137,15 @@ export function whenInstallAllowed(then: () => void): void {
 
         return true;
       }
+      // Waiting from the start: setup is not done before what an earlier Workbench kept is back.
+      if (facts.keptFolders) {
+        markKept('pending');
+      }
       if (found.kind === 'following') {
         markSetupPending();
         installState.phase = 'bootstrapping';
         installState.following = true;
-        // Every row is read from the cluster here: none is this tab's to create.
-        for (const row of installState.steps) {
-          setInstallStep(row.id, 'running');
-        }
+        readEveryRow();
         installState.setupStartedAt = Number(facts.marker?.startedAt) || Date.now();
         await verifyInstallNow();
         // Followed until it is done, or until the tab running it goes quiet: then this one carries it on (A5).
@@ -174,9 +175,7 @@ export function whenInstallAllowed(then: () => void): void {
       if (choice === 'following') {
         installState.phase = 'bootstrapping';
         installState.following = true;
-        for (const row of installState.steps) {
-          setInstallStep(row.id, 'running');
-        }
+        readEveryRow();
         await verifyInstallNow();
         if (await followSetup() !== 'resume') {
           return false;
@@ -207,6 +206,13 @@ export function whenInstallAllowed(then: () => void): void {
       then();
     }
   });
+}
+
+/** Every row is read from the cluster on a following tab: none is its to create. What was kept comes after the others. */
+function readEveryRow(): void {
+  for (const row of installState.steps.filter((s) => s.id !== 'kept')) {
+    setInstallStep(row.id, 'running');
+  }
 }
 
 /**

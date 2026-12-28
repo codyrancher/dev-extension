@@ -333,7 +333,7 @@ export default {
       <UiButton
         v-else
         variant="primary"
-        :loading="restoring"
+        :busy="restoring"
         :done="restoredDone"
         done-label="Done"
         data-testid="dev-hook-versions-restore"

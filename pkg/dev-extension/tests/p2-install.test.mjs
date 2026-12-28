@@ -372,7 +372,7 @@ test('R26, R29: removal does not start until the word is typed and, with cloud R
   });
 
   assert.equal(groups[0].title, '3 workspaces, 1 preview and 2 shares');
-  assert.match(groups.find((g) => g.id === 'unpushed').title, /^1 workspace has work that isn't on GitHub: lte-issue-1 \(uncommitted changes\)\.$/);
+  assert.match(groups.find((g) => g.id === 'unpushed').title, /^1 workspace has work that isn't on GitHub: “lte-issue-1” \(uncommitted changes\)\.$/);
   assert.match(groups.find((g) => g.id === 'cluster').text, /kept: the Apps Plus extension still uses them/);
   assert.equal(removalGroups({ people: 0 }).find((g) => g.id === 'settings').text, 'Workbench\'s settings and the My Work layout.');
   const stays = removalStays({

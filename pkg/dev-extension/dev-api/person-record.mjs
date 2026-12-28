@@ -6,11 +6,12 @@
 //
 // - Paths are written as the node sees them, because they outlive any one pod's mounts. Each service maps them to its
 //   own mounts (personRecordPaths): dev-api's `/dev-workspaces`, `/agent-workspace` and `/dev-users`.
-// - The person adopted from before (`person-adopt`, migrate-p2-person.mjs) keeps their data where it already is: their
-//   notes in `<workspaces>/.strata`, and so on, and the agent's folder as their home. Anyone after them gets a home of
-//   their own, `<node root>/users/<id>/`.
-// - `state` is `active`, `removed` or `restored`. Only `active` is a record: Undo marks the adopted record `restored`
-//   rather than deleting it, so nothing is lost and the next Finish brings back the same paths.
+// - Whoever set Workbench up (`adopt`) has the places that were there first: their notes in `<workspaces>/.strata`, and
+//   so on, and the agent's folder as their home. Anyone after them gets a home of their own, `<node root>/users/<id>/`.
+// - A removal can keep the folders, and takes the records. So whose the first places are is also kept beside them
+//   (PERSON_RECORD_OWNER_FILE), for the setup that finds them (personRecordEarlier).
+// - `state` is `active`, `removed` or `restored`. Only `active` is a record: Undo marked the adopted record `restored`
+//   rather than deleting it, so nothing is lost and the next setup brings back the same paths.
 // - A record is only ever made with everything it points at already there (the namespace, both Roles, the home), so a
 //   record that exists can be used at once, and a failure part way leaves no record and is tried again by the next call.
 // - Once written, a record's `home`, `paths`, `parts` and `agentPod` never change here, whatever its state. A record
@@ -19,7 +20,7 @@
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name starts with `personRecord`, `PERSON_RECORD_` or
 // `person` + a verb. The apiserver (`k8s(path, init)`, throwing with `status`) and `fs` are handed in.
 import {
-  personIdCanonical, personIdNamespace, personIdValid, PERSON_ID_RECORD,
+  personIdCanonical, personIdNamespace, personIdValid, PERSON_ID_NAMESPACE_PREFIX, PERSON_ID_RECORD,
 } from '../person-id.mjs';
 import { personNamespaceEnsure } from './person-namespace.mjs';
 
@@ -44,6 +45,9 @@ export const PERSON_RECORD_PARTS = ['.assistant', '.jira', '.dependabot', 'jira-
 export const PERSON_RECORD_HOME_DIRS = ['strata', 'automations', 'artifacts', 'github-store', 'scratch'];
 /** Who owns a home on the node: the agent's and the workspaces' user, so their pods can use it as it is. */
 export const PERSON_RECORD_UID = 1000;
+
+/** Beside the trees, which skip a dotted name: `{ userId, version, at }`, whose the first places are (personRecordEarlier). */
+export const PERSON_RECORD_OWNER_FILE = '.workbench-owner.json';
 
 const PERSON_RECORD_STATES = ['active', 'removed', 'restored'];
 const PERSON_RECORD_PATH_KEYS = ['notes', 'automations', 'artifacts', 'githubStore'];
@@ -153,6 +157,30 @@ export function personRecordParse(configMap) {
     adoptedBy:   String(body.adoptedBy || ''),
     finishedBy:  String(body.finishedBy || ''),
   };
+}
+
+/**
+ * The user id of whoever set Workbench up on this node before, '' when nothing says: the record that names the first
+ * agent, else the file kept beside the folders, else, for a Workbench removed by a version that kept none, the login's
+ * place as the agent pod was last told it (seed/claude-credentials.mjs). Only one of this Rancher's `users`: a record
+ * for anybody else would be nobody's to open, and its notes with it. `owner` and `places` are the two files' texts.
+ */
+export function personRecordEarlier({ records = [], owner = '', places = '', users = [] }) {
+  const parsed = (text) => {
+    try {
+      return JSON.parse(text) || {};
+    } catch {
+      return {};
+    }
+  };
+  const login = String(parsed(places).places?.login?.namespace || '');
+  const known = new Set(users);
+
+  return [
+    records.find((r) => r.agentPod === PERSON_RECORD_AGENT_POD)?.userId,
+    parsed(owner).userId,
+    login.startsWith(PERSON_ID_NAMESPACE_PREFIX) ? login.slice(PERSON_ID_NAMESPACE_PREFIX.length) : '',
+  ].map((id) => String(id || '')).find((id) => personIdValid(id) && known.has(id)) || '';
 }
 
 /** Whether a record is one: `restored` and `removed` records are read as none. */
@@ -293,16 +321,19 @@ async function personRecordPut(k8s, configMap, record) {
  * Answers `{ record, wrote }`: `wrote` names what had to be written, and `record` is null for a record that is not
  * `active`, which is left exactly as it is.
  *
- * - `adopt` is `person-adopt`'s apply, and only it: `{ home, paths, parts, agentPod, finishedBy }`, the places of
+ * - `adopt` is the setup's, and only its: `{ home, paths, parts, agentPod, finishedBy }`, the places of
  *   personRecordLegacyPlaces and the agent pod. The record is made with those, or, when this user has a record that
- *   `person-adopt` wrote, that record is made `active` again with its own places. Any other record refuses (409): it
+ *   a setup wrote, that record is made `active` again with its own places. Any other record refuses (409): it
  *   is a home of their own, and rewriting its paths would hide what is in it.
  * - Without `adopt`, a new person's home is `<usersRoot>/<id>`, where `usersRoot` is the node folder `mounts` shows at
  *   `/dev-users`. They name no agent pod until phase 3, and every kind is `moved`: their data starts in the new places.
+ * - `back` makes a `removed` record `active` again, for somebody who may use Workbench again.
+ * - `setUp` is a setup by somebody the first places are not for: a home of their own, and the record says Workbench is
+ *   set up, as an adopted one does.
  * - `reader` is external-services-api's ServiceAccount, `{ namespace, name }`, for the namespace's reader Role.
  */
 export async function personEnsure({
-  k8s, fs, userId, displayName = '', adopt = null, reader, mounts = {}, again = true,
+  k8s, fs, userId, displayName = '', adopt = null, back = false, setUp = false, reader, mounts = {}, again = true,
 }) {
   if (!personIdNamespace(userId)) {
     throw personRecordFail(400, `"${ userId }" is not a Rancher user id, so it has no record.`);
@@ -316,7 +347,7 @@ export async function personEnsure({
     if (adopt && record.adoptedBy !== 'person-adopt') {
       throw personRecordFail(409, `${ userId } already has a home of their own, so nothing is adopted into it.`);
     }
-    if (!adopt && !personRecordActive(record)) {
+    if (!adopt && !setUp && !personRecordActive(record) && !(back && record.state === 'removed')) {
       return { record: null, state: record.state, wrote: [] };
     }
     const { wrote } = await personNamespaceEnsure({
@@ -325,7 +356,9 @@ export async function personEnsure({
     const next = {
       ...record,
       displayName: displayName || record.displayName,
-      ...(adopt ? { state: 'active', finishedBy: String(adopt.finishedBy || '') } : {}),
+      state:       'active',
+      ...(adopt ? { finishedBy: String(adopt.finishedBy || '') } : {}),
+      ...(setUp ? { adoptedBy: 'person-adopt' } : {}),
     };
 
     if (JSON.stringify(next) !== JSON.stringify(record)) {
@@ -371,7 +404,7 @@ export async function personEnsure({
     agentPod:    adopt ? String(adopt.agentPod || PERSON_RECORD_AGENT_POD) : '',
     moved:       adopt ? (Array.isArray(adopt.moved) ? [...adopt.moved] : []) : [...PERSON_RECORD_KINDS],
     state:       'active',
-    adoptedBy:   adopt ? 'person-adopt' : '',
+    adoptedBy:   adopt || setUp ? 'person-adopt' : '',
     finishedBy:  adopt ? String(adopt.finishedBy || '') : '',
   };
   const body = personRecordBody(record);
@@ -382,7 +415,7 @@ export async function personEnsure({
     // Another call made it first: theirs stands, as if this one had come second.
     if (e?.status === 409 && again) {
       return personEnsure({
-        k8s, fs, userId, displayName, adopt, reader, mounts, again: false,
+        k8s, fs, userId, displayName, adopt, back, setUp, reader, mounts, again: false,
       });
     }
     throw e;
