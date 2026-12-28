@@ -1,1 +1,1 @@
-0.3.1071	19c4e946b44b0aed	Deleting an installation now says when its cluster goes too. A reply cut off by an update keeps its words, with Continue. Reload Workbench tabs that were open before this update.
+0.3.1072	19c4e946b44b0aed	Give access under Settings, People works, for a person or a group, and lets in someone who is waiting. Removing access no longer says it failed when it was done.

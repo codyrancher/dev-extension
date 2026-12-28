@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1072",
+    "date": "2026-12-28",
+    "summary": "Give access under Settings, People works, for a person or a group, and lets in someone who is waiting. Removing access no longer says it failed when it was done."
+  },
+  {
     "version": "0.3.1071",
     "date": "2026-12-28",
     "summary": "Deleting an installation now says when its cluster goes too. A reply cut off by an update keeps its words, with Continue. Reload Workbench tabs that were open before this update."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1043",
     "date": "2026-12-21",
     "summary": "Workspace pods now clean up finished processes, so test runs no longer pile up leftover processes on the node; each workspace restarts once, when idle, to take it."
-  },
-  {
-    "version": "0.3.1042",
-    "date": "2026-12-21",
-    "summary": "A structured chat waiting on your answer, including Antigravity chats and chats on a machine, shows in the Assistant as asking you again, with its choices."
   }
 ];
 
