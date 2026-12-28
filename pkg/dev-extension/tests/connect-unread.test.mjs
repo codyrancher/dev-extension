@@ -115,6 +115,7 @@ test('the agent\'s row waits for the first word on its sign-in, with no button',
   assert.equal((await row({ state: 'signed-in', account: 'mona@example.com' })).statusText, 'Connected');
   assert.equal((await row({ state: 'signed-out' })).statusText, 'Not signed in');
   assert.deepEqual([(await row({ state: 'unknown' })).statusText, (await row({ state: 'unknown' })).face.label], ['Could not be checked', 'Sign in']);
+  assert.deepEqual([(await row({ state: 'unknown', none: true })).statusText, (await row({ state: 'unknown', none: true })).face.label], ['Not signed in', 'Sign in'], 'no agent of theirs has run');
 });
 
 test('the VPN is Connected only while it is up, whatever its last login was', async() => {

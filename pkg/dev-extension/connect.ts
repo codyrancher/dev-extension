@@ -685,10 +685,10 @@ export async function readConnectionStates(facts: {
       kept.checkedAt = agent.checkedAt;
       kept.identity = agent.identity;
       problem = agent.problem;
-      // Signed out is dev-api's word for it. Before it said anything, a person who is signed in was told they are not.
+      // Signed out is dev-api's word for it, and so is `none`, a person whose agent has never run. Before it said anything, a person who is signed in was told they are not.
       const state = facts.agentClaude?.state;
 
-      unread = set || ['signed-out', 'not-installed'].includes(state) ? '' : (state || !saved ? 'failed' : 'checking');
+      unread = set || facts.agentClaude?.none || ['signed-out', 'not-installed'].includes(state) ? '' : (state || !saved ? 'failed' : 'checking');
     }
     // The VPN is checked by being up: a session the pod holds now. A login that worked once is kept beside it with its
     // time, which said Connected of a VPN that was down.

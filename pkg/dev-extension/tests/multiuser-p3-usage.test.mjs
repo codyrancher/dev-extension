@@ -77,6 +77,8 @@ const reading = (percent, at, claude = {}) => ({
 function rig({ saved = {} } = {}) {
   const maps = new Map(Object.entries(saved));
   const running = new Map();
+  /** Pods this process has not looked at yet: down is only what it takes them for. */
+  const guesses = new Set();
   const prints = new Map();
   const execs = [];
   const writes = [];
@@ -107,6 +109,7 @@ function rig({ saved = {} } = {}) {
     personIdNamespace,
     agentPlacesAdopted,
     personPodRunningNow: (namespace) => running.get(namespace) ?? true,
+    personPodRunning:    { get: (namespace) => ({ guess: guesses.has(namespace) }) },
     agentPodIn:          async(namespace) => (running.get(namespace) === false ? fail(404) : pod(namespace)),
     agentPod:            async() => pod('dev-agents'),
     podExec:             async(namespace) => {
@@ -121,7 +124,7 @@ function rig({ saved = {} } = {}) {
     k8sUpsertConfigMap,
   };
   const code = [
-    span('const PLAN_USAGE_MAP', 'const planUsages'),
+    span('const PLAN_USAGE_MAP', 'const planUsages'), span('const PLAN_USAGE_NONE', '};'),
     slice('agentPodNamespaceOf'), slice('agentPodOf'), slice('planUsageFor'), slice('planUsageLoad'), slice('planUsageSave'), slice('readPlanUsage'),
   ].join('\n');
   const meter = built(stubs, code, ['planUsageFor']);
@@ -142,7 +145,7 @@ function rig({ saved = {} } = {}) {
   };
 
   return {
-    maps, running, prints, execs, writes, clock, get, ...meter,
+    maps, running, guesses, prints, execs, writes, clock, get, ...meter,
   };
 }
 
@@ -255,6 +258,37 @@ test('/system/health\'s cli is the caller\'s own: A\'s Claude step stays open wh
 
   assert.equal((await fresh.get(C, '/system/health')).cli.claude.state, 'unknown');
   assert.equal(fresh.execs.length, before);
+});
+
+test('a person whose agent has never run: known to have none, which is not a read that failed, and no attention', async() => {
+  const r = rig();
+
+  r.running.set('dev-u-u-c', false);
+  const health = await r.get(C, '/system/health');
+
+  assert.deepEqual([health.cli.claude.state, health.cli.claude.none], ['unknown', true]);
+  assert.equal(health.attention, 2);
+  const mine = await r.get(C, '/me/usage');
+
+  assert.deepEqual([mine.claude, mine.staleSince, mine.cli.claude.none], [null, '', true]);
+  assert.deepEqual(await r.get(C, '/system/usage'), {
+    claude: null, agy: null, at: '', ok: false, none: true,
+  }, 'as nobody read, for the meters');
+  assert.deepEqual(r.execs, []);
+  // Not said of a pod this process has not looked at, of one that is up, or while what was kept could not be read.
+  const other = rig();
+
+  other.running.set('dev-u-u-c', false);
+  other.guesses.add('dev-u-u-c');
+  assert.equal((await other.get(C, '/system/health')).cli.claude.none, undefined);
+  other.guesses.clear();
+  other.running.set('dev-u-u-c', true);
+  assert.equal((await other.get(C, '/system/health')).cli.claude.none, undefined);
+  const down = rig();
+
+  down.running.set('dev-u-u-c', false);
+  down.clock.down = true;
+  assert.equal((await down.get(C, '/system/health')).cli.claude.none, undefined);
 });
 
 test('cost is each pod\'s own: two pods\' panes of the same id both count, a stopped pod\'s too', () => {

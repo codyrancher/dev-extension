@@ -4103,7 +4103,13 @@ async function cdpBase(person = null) {
  * Whether `person`'s GitHub browser is signed in to GitHub, asked without loading a page.
  */
 async function githubBrowserSession(person = null) {
-  const base = await cdpBase(person);
+  // A person's own browser is made by their first sign-in to it. Its Service has no address until then, which says that
+  // they are signed out, and not that it could not be asked.
+  const base = await cdpBase(person).catch((e) => (e?.code === 'ENOTFOUND' && personBrowserPlace(person)?.adopted === false ? '' : Promise.reject(e)));
+
+  if (!base) {
+    return { signedIn: false, reachable: false, detail: 'Your agents have no browser yet. Sign in to start it.' };
+  }
   const info = await fetch(`${ base }/json/version`, { signal: AbortSignal.timeout(5000) })
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null);
@@ -23453,6 +23459,11 @@ const PLAN_USAGE_KEY = 'usage.json';
 const PLAN_USAGE_EVERY_MS = 5 * 60_000;
 const planUsages = new Map();
 
+/** The reading of a person whose agent has never run: nobody is signed in there, which is known, unlike a failed read. */
+const PLAN_USAGE_NONE = {
+  claude: null, agy: null, at: '', ok: false, none: true,
+};
+
 /**
  * The aggregator's group and version, whose discovery answers whether its APIService is Available: the one the page
  * handed in (DEV_UI_AGG_GROUP_VERSION) while it answers, else the one discovery lists (agg-here.mjs), since a
@@ -23870,7 +23881,11 @@ async function planUsageFor(person, { read = true } = {}) {
   if (!held.loaded) {
     held.loaded = true;
     // Read again by the next caller when it could not be: a stopped pod has no other reading to give.
-    const saved = await planUsageLoad(person).catch(() => {
+    const saved = await planUsageLoad(person).then((kept) => {
+      held.looked = true;
+
+      return kept;
+    }).catch(() => {
       held.loaded = false;
     });
 
@@ -23892,7 +23907,10 @@ async function planUsageFor(person, { read = true } = {}) {
     await held.reading;
   }
 
-  return { value: held.value, staleSince: stopped && held.value ? String(held.value.at || '') : '' };
+  // Seen to be down, with nothing kept of it: no agent of theirs has run. Not one this process has yet to look at.
+  const none = stopped && held.looked && !held.value && !personPodRunning.get(namespace)?.guess;
+
+  return { value: none ? PLAN_USAGE_NONE : held.value, staleSince: stopped && held.value ? String(held.value.at || '') : '' };
 }
 
 /** The reading kept in `person`'s namespace, or null. */

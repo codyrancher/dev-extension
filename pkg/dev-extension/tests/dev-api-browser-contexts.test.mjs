@@ -112,3 +112,17 @@ test('a new context that could not be written down is closed again', async() => 
   await assert.rejects(browserContextFor({}, 'lte-one'), /timed out/);
   assert.deepEqual([...state.open], []);
 });
+
+test('a person with no browser yet is signed out, where one that could not be asked is an error', async() => {
+  const at = server.indexOf('async function githubBrowserSession(');
+  const failing = (code, place) => new Function('cdpBase', 'personBrowserPlace', 'fetch', `${ server.slice(at, server.indexOf('\n}\n', at) + 2) }\nreturn githubBrowserSession;`)( // eslint-disable-line no-new-func
+    async() => Promise.reject(Object.assign(new Error(`getaddrinfo ${ code } browser.fake`), { code })), () => place, async() => assert.fail('nothing to ask'),
+  );
+  const none = await failing('ENOTFOUND', { adopted: false })(PERSON);
+
+  assert.deepEqual([none.signedIn, none.reachable], [false, false]);
+  assert.doesNotMatch(none.detail, /browser\.fake|getaddrinfo/, 'no inner host name');
+  await assert.rejects(failing('EAI_AGAIN', { adopted: false })(PERSON), /EAI_AGAIN/, 'a lookup that failed says nothing of the browser');
+  await assert.rejects(failing('ENOTFOUND', { adopted: true })(PERSON), /ENOTFOUND/, 'the shared browser is always there: gone is a fault');
+  await assert.rejects(failing('ENOTFOUND', null)(), /ENOTFOUND/);
+});

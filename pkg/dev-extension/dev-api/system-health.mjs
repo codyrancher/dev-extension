@@ -74,7 +74,8 @@ function systemHealthCliOf(read, name) {
 /**
  * Claude's and Antigravity's sign-ins, from GET /system/usage's value. Claude's carries `connection`, how new
  * conversations connect: `{ via: 'login' }`, or `{ via: 'aws', workspace, region, state }` with the free check's state.
- * The login's own state stays beside it, since every conversation that started on the login resumes on it.
+ * The login's own state stays beside it, since every conversation that started on the login resumes on it. `none` is a
+ * person whose agent has never run: not known by a read, and nothing to sign out of either, so it is no attention.
  */
 export function systemHealthCli(usage, connection) {
   const c = connection?.via === 'aws' ? {
@@ -83,7 +84,7 @@ export function systemHealthCli(usage, connection) {
 
   return {
     claude: {
-      ...systemHealthCliOf(usage?.claude, 'Claude'), plan: String(usage?.claude?.plan || ''), account: String(usage?.claude?.account || ''), connection: c,
+      ...systemHealthCliOf(usage?.claude, 'Claude'), ...(usage?.none ? { none: true, detail: 'No agent of yours has run yet.' } : {}), plan: String(usage?.claude?.plan || ''), account: String(usage?.claude?.account || ''), connection: c,
     },
     agy: systemHealthCliOf(usage?.agy, 'Antigravity'),
   };
