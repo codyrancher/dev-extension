@@ -8,13 +8,34 @@
 // with the `line_key` a line label is filed under.
 //
 // No DOM: this runs in dev-api. A tokenizer and a stack read Tiptap's HTML, and the Markdown read
-// is line by line. No imports but local ones: gen-dev-api.mjs inlines this into server.mjs.
-import { strataDecodeEntities } from './strata-store.mjs';
+// is line by line. No imports at all: gen-dev-api.mjs inlines this into server.mjs, and the note editor
+// bundles it into the page, which has none of Node's modules (tests/page-bundle-imports.test.mjs).
 
 // ── A note's HTML, read ───────────────────────────────────────────────────────────────────────
 //
 // Tiptap writes a small, well-formed subset of HTML, so a tokenizer and a stack are enough; there
 // is no browser here to lend a DOM.
+
+const STRATA_ENTITIES = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'"
+};
+
+/** HTML's character references as the characters they stand for. */
+export function strataDecodeEntities(text) {
+  return String(text || '').replace(/&(#\d+|#x[\da-f]+|[a-z]+);/gi, (whole, name) => {
+    if (STRATA_ENTITIES[name] !== undefined) {
+      return STRATA_ENTITIES[name];
+    }
+    if (/^#x/i.test(name)) {
+      return String.fromCodePoint(parseInt(name.slice(2), 16));
+    }
+    if (name.startsWith('#')) {
+      return String.fromCodePoint(Number(name.slice(1)));
+    }
+
+    return whole;
+  });
+}
 
 const STRATA_VOID_TAGS = new Set(['br', 'hr', 'img', 'input', 'wbr', 'col', 'area', 'base', 'embed', 'source', 'track']);
 

@@ -12,6 +12,8 @@
 // gen-dev-api.mjs inlines this into server.mjs, so its one `node:` import has a name of its own there.
 import cryptoStrata from 'node:crypto';
 
+import { strataDecodeEntities } from './strata-markdown.mjs';
+
 /** The tables, Strata's own plus the plain-text search column. */
 export const STRATA_SCHEMA = `
   CREATE TABLE IF NOT EXISTS notes (
@@ -87,27 +89,6 @@ export function strataInit(db) {
   // A rollout runs two dev-api pods on the one file for a few seconds.
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec(STRATA_SCHEMA);
-}
-
-const STRATA_ENTITIES = {
-  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'"
-};
-
-/** HTML's character references as the characters they stand for. */
-export function strataDecodeEntities(text) {
-  return String(text || '').replace(/&(#\d+|#x[\da-f]+|[a-z]+);/gi, (whole, name) => {
-    if (STRATA_ENTITIES[name] !== undefined) {
-      return STRATA_ENTITIES[name];
-    }
-    if (/^#x/i.test(name)) {
-      return String.fromCodePoint(parseInt(name.slice(2), 16));
-    }
-    if (name.startsWith('#')) {
-      return String.fromCodePoint(Number(name.slice(1)));
-    }
-
-    return whole;
-  });
 }
 
 /** A note's HTML as the words in it: what search reads. */
