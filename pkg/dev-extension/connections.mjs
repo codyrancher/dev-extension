@@ -31,6 +31,8 @@ export const CONNECTION_MASK = '••••';
 
 /** A token's expiry warning starts this many days before it ends (section 7). */
 export const CONNECTION_WARN_DAYS = 7;
+/** Without these no agent works or pushes, so their last day is said again, as something to do. */
+const CONNECTION_STOPS_AGENTS = ['agent', 'github'];
 
 /** Every GitHub scope the one token is asked for, with what each is for (github-scopes.mjs holds the list). */
 export const CONNECTION_GITHUB_SCOPES = GITHUB_SCOPES;
@@ -334,7 +336,11 @@ export const CONNECTIONS = {
     why:      'Your agents view the designs UX provides in the Figma frames linked from issues and pull requests, build to them, and check a change against them in review.',
     create:   'In Figma: Settings → Security → Personal access tokens. Choose File content: Read-only.',
     createUrl: 'https://www.figma.com/settings',
-    steps:    [{ id: 'token', fields: [{ key: 'FIGMA_API_KEY', label: 'Paste the token (starts with figd_)', kind: 'token' }] }],
+    steps:    [{ id: 'token', fields: [
+      { key: 'FIGMA_API_KEY', label: 'Paste the token (starts with figd_)', kind: 'token' },
+      // Figma tells nobody when a token ends, so its person may; kept beside it, never as a value of the store.
+      { key: 'FIGMA_EXPIRES', label: 'Expires on (optional)', kind: 'date', optional: true },
+    ] }],
     keys:     ['FIGMA_API_KEY'],
     hint:     'last4',
     noun:     'token',
@@ -516,6 +522,11 @@ export function connectionSuseLabOn(setting = '', connected = []) {
 
 /** The secret kinds: every field of one of these is a masked UiSecretInput (S-1). */
 export const CONNECTION_SECRET_KINDS = ['token', 'password', 'code', 'pem'];
+
+/** The input a field that is not a secret is drawn as. */
+export function connectionFieldType(field) {
+  return ['email', 'url', 'date'].includes(field?.kind) ? field.kind : 'text';
+}
 
 /**
  * Every key that holds a secret: lint-ui and the tests refuse a plain input bound to one. Each is a store key but
@@ -737,12 +748,8 @@ export function connectionGithubOutcome(user, sso = '', value = '', current = ''
       ...base, state: 'refused', tone: 'error', sentence: 'GitHub did not accept this token. Check that you copied all of it.',
     };
   }
-  if (status === 403) {
-    return {
-      ...base, state: 'refused', tone: 'error', sentence: 'GitHub did not accept this token. Check that you copied all of it.',
-    };
-  }
-  // GitHub down, in maintenance or rate limiting says nothing about the token: not checked, so not refused.
+  // GitHub down, in maintenance or rate limiting (a 403 or a 429) says nothing about the token: not checked, so
+  // not refused.
   if (status !== 200) {
     return {
       ...base, state: 'unreachable', tone: 'attention', sentence: `GitHub is not answering right now (${ status }), so the token was not checked. Nothing was saved. Try again later.`,
@@ -883,6 +890,9 @@ export function connectionCheckOutcome(id, answer = {}, now = Date.now()) {
   if (id === 'aws') {
     return { ...base, state: 'refused', tone: 'error', sentence: 'AWS did not accept this key.' };
   }
+  if (state === 'forbidden') {
+    return { ...base, state, tone: 'error', sentence: `${ def.provider || 'The provider' } does not let your account in. Nothing was saved. Once it does, try this ${ noun } again.` };
+  }
 
   return {
     ...base, state: 'refused', tone: 'error', sentence: `${ def.provider || 'The provider' } did not accept this ${ noun }. Check that you copied all of it.`,
@@ -930,6 +940,64 @@ export function connectionDaysLeft(at, now = Date.now()) {
   return Math.ceil((t - now) / 86_400_000);
 }
 
+/** A date as a date field gives it ("2027-03-01"), as the time it is kept as, that day's end; '' for none. */
+export function connectionDayTime(day) {
+  const at = /^\d{4}-\d{2}-\d{2}$/.test(String(day || '')) ? Date.parse(`${ day }T23:59:59Z`) : NaN;
+
+  return Number.isNaN(at) ? '' : new Date(at).toISOString();
+}
+
+/** What a saved credential its provider turned down says, on its row and in the bell. */
+export function connectionRefusedText(id) {
+  return `${ CONNECTIONS[id]?.provider || 'It' } did not accept this ${ CONNECTIONS[id]?.noun || 'token' }.`;
+}
+
+/** What one says whose provider knows it and does not let its account in: another token of that account changes nothing. */
+export function connectionForbiddenText(id) {
+  return `${ CONNECTIONS[id]?.provider || 'It' } does not let your account in. A new ${ CONNECTIONS[id]?.noun || 'token' } will not help.`;
+}
+
+/**
+ * The sentence kept beside a saved credential whose check failed. It is also what its row and the bell tell the two by,
+ * since the sentence is all that is kept.
+ */
+export function connectionProblemText(id, state) {
+  return state === 'forbidden' ? connectionForbiddenText(id) : connectionRefusedText(id);
+}
+
+/** What a replaced GitHub token did to the cluster's release Secrets that held the old one; '' when none did. */
+export function connectionCopiesText(copies = []) {
+  const left = copies.filter((copy) => !copy.updated).map((copy) => copy.name);
+
+  if (left.length) {
+    return `Releases still use the old token: Workbench could not update ${ left.join(' and ') } in dev-system.`;
+  }
+
+  return copies.length ? 'Releases use the new token too.' : '';
+}
+
+/**
+ * What is known of a saved connection: what the last check from this page kept beside it (`meta`), and what dev-api's own
+ * daily check found (`end`, one of GET /me/token-ends' tokens), the later of the two deciding whether it works. An end
+ * only one of them knows is kept: a date the person gave Figma's token is in `meta` alone.
+ */
+export function connectionKnown(id, meta = {}, end = null) {
+  if (!end) {
+    return meta || {};
+  }
+  const time = (at) => Date.parse(at || '') || 0;
+  const later = time(end.checkedAt) >= Math.max(time(meta?.checkedAt), time(meta?.problemAt));
+  const expiresAt = (later ? end.endsAt || meta?.expiresAt : meta?.expiresAt || end.endsAt) || '';
+
+  if (!later) {
+    return { ...meta, expiresAt };
+  }
+
+  return ['refused', 'forbidden'].includes(end.state) ? { ...meta, expiresAt, problem: connectionProblemText(id, end.state), refusedAt: end.refusedAt || '' } : {
+    ...meta, expiresAt, problem: '', checkedAt: end.checkedAt,
+  };
+}
+
 /**
  * One row of Settings → Connections, from what is known without reading any value:
  *   set       the connection's keys are in the store (or, for the agent and the browser, it is signed in)
@@ -975,7 +1043,7 @@ export function connectionRow(id, {
       line.push(meta.identity);
     }
     if (meta?.expiresAt) {
-      line.push(`Expires ${ connectionDate(meta.expiresAt, now) }`);
+      line.push(`${ days <= 0 ? 'Expired' : 'Expires' } ${ connectionDate(meta.expiresAt, now) }`);
     }
     line.push(...(extra || []).filter(Boolean));
   }
@@ -994,6 +1062,11 @@ export function connectionRow(id, {
   } else {
     face = { id: 'edit', label: 'Edit' };
     caret = [{ id: 'check', label: 'Check now' }, { id: 'remove', label: 'Remove' }, ...revoke];
+    // An account its provider does not let in: seeing what it says there comes before editing a token that is good.
+    if (problem === connectionForbiddenText(id) && def.base) {
+      caret = [caret[0], face, ...caret.slice(1)];
+      face = { id: 'open-provider', label: `Open ${ def.provider }` };
+    }
   }
   if (extras.length && status !== 'not-connected') {
     caret = [...caret, { id: 'divider-extras', divider: true }, ...extras];
@@ -1009,7 +1082,7 @@ const CONNECTION_INLINE_KEYS = {
   github:               ['GH_TOKEN'],
   jira:                 ['JIRA_TOKEN'],
   confluence:           ['CONFLUENCE_TOKEN'],
-  figma:                ['FIGMA_API_KEY'],
+  figma:                ['FIGMA_API_KEY', 'FIGMA_EXPIRES'],
   'rancher-oauth':      ['GITHUB_OAUTH_CLIENT_ID', 'GITHUB_OAUTH_CLIENT_SECRET'],
   registry:             ['PRIME_REGISTRY_USER', 'PRIME_REGISTRY_PASSWORD'],
   vpn:                  ['VPN_USERNAME', 'VPN_PASSWORD'],
@@ -1356,6 +1429,7 @@ export function connectionMetaWrite(raw, id, entry) {
     ...(entry.extra ? { extra: String(entry.extra).slice(0, 200) } : {}),
     // The last check's refusal, in its fixed sentence: what the row and the inbox's one item say until a check passes.
     ...(entry.problem ? { problem: String(entry.problem).slice(0, 200) } : {}),
+    ...(entry.problem && entry.problemAt ? { problemAt: String(entry.problemAt) } : {}),
   };
 
   return JSON.stringify(all);
@@ -1442,8 +1516,10 @@ export const CONNECTION_ATTRIBUTION = {
 
 /**
  * The inbox item for a saved credential that stopped working, or that expires within a week (section 7):
- * one per credential, `connection-<id>`, with one action that opens the ask. Null when there is nothing to say.
- * A network failure is not an expiry and makes no item.
+ * one per credential, `connection-<id>`, with one action that opens the ask. Null when there is nothing to say. `last` is
+ * the last day of one that stops the agents, which is said again to somebody who dismissed the week's warning.
+ * A network failure is not an expiry and makes no item. `open` is for an account its provider does not let in: the action
+ * opens the provider, since replacing the credential would not help.
  */
 export function connectionInboxItem(id, {
   set = false, problem = '', reason = '', expiresAt = '', now = Date.now(),
@@ -1465,6 +1541,11 @@ export function connectionInboxItem(id, {
     if (id === 'vpn') {
       return { id: `connection-${ id }`, group: 'needs', title: 'Your VPN session ended.', action: 'Enter a new code' };
     }
+    if (problem === connectionForbiddenText(id)) {
+      return {
+        id: `connection-${ id }`, group: 'needs', title: problem, action: `Open ${ def.provider }`, open: true,
+      };
+    }
 
     return {
       id: `connection-${ id }`, group: 'needs', title: `Your ${ noun } stopped working${ reason ? ` (${ reason })` : '' }.`, action: 'Replace it',
@@ -1473,8 +1554,10 @@ export function connectionInboxItem(id, {
   const days = connectionDaysLeft(expiresAt, now);
 
   if (days !== null && days <= CONNECTION_WARN_DAYS) {
+    const last = days <= 1 && CONNECTION_STOPS_AGENTS.includes(id);
+
     return {
-      id: `connection-${ id }`, group: 'fyi', title: `Your ${ noun } expires on ${ connectionDate(expiresAt, now) }.`, action: 'Replace it',
+      id: `connection-${ id }`, group: last ? 'needs' : 'fyi', title: `Your ${ noun } ${ days <= 0 ? 'expired' : 'expires' } on ${ connectionDate(expiresAt, now) }.`, action: id === 'agent' ? 'Sign in' : 'Replace it', last,
     };
   }
 

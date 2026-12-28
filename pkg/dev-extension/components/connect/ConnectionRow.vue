@@ -7,7 +7,7 @@ import {
   Stack, Row, UiText, UiField, UiInput, UiSecretInput, UiResultLine, UiListRow, UiSplitButton, UiActionSheet,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
-import { CONNECTION_SECRET_KINDS } from '../../connections.mjs';
+import { CONNECTION_SECRET_KINDS, connectionFieldType } from '../../connections.mjs';
 
 export default {
   name: 'ConnectionRow',
@@ -79,6 +79,8 @@ export default {
   },
 
   methods: {
+    fieldType: connectionFieldType,
+
     isSecret(field) {
       return CONNECTION_SECRET_KINDS.includes(field.kind);
     },
@@ -201,7 +203,7 @@ export default {
             <UiInput
               v-else
               :id="`inline-${ row.id }-${ field.key }`"
-              :type="field.kind === 'email' ? 'email' : (field.kind === 'url' ? 'url' : 'text')"
+              :type="fieldType(field)"
               :aria-label="field.label"
               :model-value="editValues[field.key] || ''"
               :disabled="busy"

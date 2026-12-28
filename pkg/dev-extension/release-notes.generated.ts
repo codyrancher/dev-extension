@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1069",
+    "date": "2026-12-28",
+    "summary": "Saved tokens are checked daily: Settings shows when each one expires, and the bell warns a week before, or at once when one stops working. Workspaces keep their Rancher sign-in."
+  },
+  {
     "version": "0.3.1068",
     "date": "2026-12-27",
     "summary": "Workbench keeps answering when the machine is full: it reserves processor and memory for itself, and listing your chats no longer starts thousands of processes."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1040",
     "date": "2026-12-21",
     "summary": "A conversation is no longer put to sleep for being idle while a helper agent it started is still working, so long checks are not cut off."
-  },
-  {
-    "version": "0.3.1039",
-    "date": "2026-12-21",
-    "summary": "Review the new commits now runs on its own after you asked for changes or left comments, not only when you are asked again; an approval still stays quiet."
   }
 ];
 

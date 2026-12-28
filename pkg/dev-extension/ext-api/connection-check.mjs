@@ -1,12 +1,16 @@
 // A credential checked with its provider before it is saved (onboarding P3, P-5): the page's connect sheet
 // sends the value it holds, this asks the provider once from the cluster, and the answer says only what it
-// meant - `{ state, identity, version, host, expiresAt, status }`, state ok, refused, expired, unreachable or not-found.
+// meant - `{ state, identity, version, host, expiresAt, status }`, state ok, refused, forbidden,
+// expired, unreachable or not-found.
 // Refused is the provider turning the credential down and nothing else: a provider that is down, in maintenance or
 // rate limiting says nothing about the credential, and is `unreachable` with the status it answered, so the page
 // keeps what it knew rather than telling the person their token stopped working (2026-12-03: Confluence's 503
 // maintenance page was reported as "Your Confluence token stopped working (it was refused).").
 // The value goes to the provider and nowhere else: never into the answer, an error, a log line or a cache, and
 // no message the provider wrote is passed back, since a provider may quote what it was sent.
+//
+// A token already saved is checked again once a day the same way (`saved: true`, dev-api's token-ends.mjs): this service
+// reads the value from the store of the person the call names, so dev-api never holds it.
 //
 // GitHub (the token's login, scopes and expiry, which a browser cannot read: GitHub does not expose its
 // expiry header across origins), Jira and Confluence (their address, then a personal access token on it),
@@ -17,9 +21,22 @@
 
 /** How long a provider gets to answer before the check says it could not be reached. */
 const CONNECTION_CHECK_TIMEOUT_MS = 12_000;
+/** The list of tokens' own: with the check before it, still inside the 20 s dev-api waits while somebody saves one. */
+const CONNECTION_CHECK_LIST_MS = 5_000;
 
 /** The ids this service checks, and nothing else. */
 export const CONNECTION_CHECK_IDS = ['github', 'jira', 'confluence', 'figma', 'registry', 'jira-address', 'confluence-address'];
+
+/** The key each one's value is saved under in its person's store; the registry's username is beside it. */
+const CONNECTION_CHECK_KEYS = {
+  github: 'GH_TOKEN', jira: 'JIRA_TOKEN', confluence: 'CONFLUENCE_TOKEN', figma: 'FIGMA_API_KEY', registry: 'PRIME_REGISTRY_PASSWORD',
+};
+/**
+ * Jira and Confluence write when a token was last used up to a minute late, so an earlier check of ours tells the tokens
+ * apart only this long after it, and one used within a minute of it counts as used since.
+ */
+const CONNECTION_CHECK_USED_MS = 10 * 60_000;
+const CONNECTION_CHECK_LATE_MS = 60_000;
 
 /** The registry Prime images come from. */
 const CONNECTION_CHECK_REGISTRY = 'registry.rancher.com';
@@ -76,9 +93,24 @@ export function connectionCheckState(answer) {
   return 'unreachable';
 }
 
-/** A 403 that is a rate limit rather than a refusal: the provider says it has no requests left (GitHub does). */
+/** A 403 that is a rate limit rather than a refusal: the provider says it has no requests left. */
 function connectionCheckRateLimited(answer) {
   return String(answer?.headers?.get?.('x-ratelimit-remaining') ?? '') === '0';
+}
+
+/**
+ * When the token a call was made with ends, from Jira's or Confluence's list of its person's tokens; '' when that cannot
+ * be told. The list does not say which one is asking. The only one that has not ended is it. Among several it is the only
+ * one used since `since`, when this service last used ours; another used since then too leaves two, and nothing is said.
+ * `at` is the provider's own clock.
+ */
+export function connectionCheckOwnEnd(tokens, { at, since = '' } = {}) {
+  const live = (Array.isArray(tokens) ? tokens : []).filter((t) => !(Date.parse(t?.expiringAt) <= at));
+  const last = Date.parse(since);
+  const used = live.length > 1 && at - last >= CONNECTION_CHECK_USED_MS ? live.filter((t) => Date.parse(t?.lastAccessedAt) >= last - CONNECTION_CHECK_LATE_MS) : live;
+  const ends = used.length === 1 ? Date.parse(used[0]?.expiringAt) : NaN;
+
+  return Number.isNaN(ends) ? '' : new Date(ends).toISOString();
 }
 
 /** The answer for a provider that did not serve the read: the status it gave, when it gave one. */
@@ -92,12 +124,13 @@ function connectionCheckUnreachable(host, answer) {
  * @param {object} deps
  * @param {Function} deps.fetch the outbound fetch
  * @param {() => {jiraBase?: string, confluenceBase?: string}} deps.settings the cluster's settings
+ * @param {(key: string) => Promise<string>} [deps.stored] one key of the store of the person the call names, '' for none
  */
-export function connectionCheckService({ fetch, settings = () => ({}) }) {
+export function connectionCheckService({ fetch, settings = () => ({}), stored = async() => '' }) {
   /** One call, with its own timeout; a network failure is `{ status: 0 }`. */
-  async function connectionCheckCall(url, headers = {}) {
+  async function connectionCheckCall(url, headers = {}, timeoutMs = CONNECTION_CHECK_TIMEOUT_MS) {
     const stop = new AbortController();
-    const timer = setTimeout(() => stop.abort(), CONNECTION_CHECK_TIMEOUT_MS);
+    const timer = setTimeout(() => stop.abort(), timeoutMs);
 
     try {
       const answer = await fetch(url, { headers: { accept: 'application/json', ...headers }, signal: stop.signal, redirect: 'manual' });
@@ -118,12 +151,13 @@ export function connectionCheckService({ fetch, settings = () => ({}) }) {
 
   async function github(value) {
     const user = await connectionCheckCall('https://api.github.com/user', { authorization: `Bearer ${ value }` });
-    const state = connectionCheckState(user);
 
-    if (state === 'refused') {
-      return { state, host: 'api.github.com' };
+    // A 401 alone: GitHub's documentation gives a 403 to a secondary rate limit too, and for a while to every call of an
+    // account that somebody has tried bad credentials for, "including ones with valid credentials".
+    if (user.status === 401) {
+      return { state: 'refused', host: 'api.github.com' };
     }
-    if (state !== 'ok') {
+    if (connectionCheckState(user) !== 'ok') {
       return connectionCheckUnreachable('api.github.com', user);
     }
 
@@ -160,7 +194,7 @@ export function connectionCheckService({ fetch, settings = () => ({}) }) {
     return { state: 'not-found', host };
   }
 
-  async function atlassianToken(id, value, base) {
+  async function atlassianToken(id, value, base, since) {
     const at = connectionCheckBase(base || (id === 'jira' ? settings().jiraBase : settings().confluenceBase));
 
     if (!at) {
@@ -174,6 +208,11 @@ export function connectionCheckService({ fetch, settings = () => ({}) }) {
     if (state === 'unreachable') {
       return connectionCheckUnreachable(host, me);
     }
+    // A token neither of them knows, an ended one included, is a 401. A 403 is a token it knows whose account it does not
+    // let in, and a new token of that account would get the same. The status is all that tells the two apart.
+    if (state === 'refused' && me.status === 403) {
+      return { state: 'forbidden', host };
+    }
     if (state !== 'ok') {
       return { state, host };
     }
@@ -184,7 +223,14 @@ export function connectionCheckService({ fetch, settings = () => ({}) }) {
     const name = String(me.body.displayName || me.body.name || '').slice(0, 120);
     const login = String(me.body.name || me.body.username || '').slice(0, 80);
 
-    return { state: 'ok', host, identity: id === 'jira' && login && login !== name ? `${ name } (${ login })` : name };
+    // A second read, and a failure of it is no end known: the token has just been shown to work.
+    const list = await connectionCheckCall(`${ at }/rest/pat/latest/tokens`, { authorization: `Bearer ${ value }` }, CONNECTION_CHECK_LIST_MS);
+    const clock = Date.parse(list.headers.get?.('date') || '') || Date.now();
+    const expiresAt = connectionCheckState(list) === 'ok' ? connectionCheckOwnEnd(list.body, { at: clock, since }) : '';
+
+    return {
+      state: 'ok', host, identity: id === 'jira' && login && login !== name ? `${ name } (${ login })` : name, expiresAt, at: new Date(clock).toISOString(),
+    };
   }
 
   async function figma(value) {
@@ -230,14 +276,33 @@ export function connectionCheckService({ fetch, settings = () => ({}) }) {
     return state === 'ok' ? { state, host, identity: String(username).slice(0, 80) } : { state, host };
   }
 
-  /** `POST /connections/check`'s body, `{ id, value, base, username }`, answered by what the provider said. */
+  /** The value its person saved, checked: `none` when there is none. `saved` in the answer says this service knew the ask. */
+  async function savedCheck(id, since) {
+    const key = CONNECTION_CHECK_KEYS[id];
+
+    if (!key) {
+      throw Object.assign(new Error('Not a connection that is saved.'), { status: 400 });
+    }
+    const value = await stored(key);
+
+    return { ...(value ? await asked(id, value, { username: id === 'registry' ? await stored('PRIME_REGISTRY_USER') : '', since }) : { state: 'none' }), saved: true };
+  }
+
+  /** `POST /connections/check`'s body, `{ id, value, base, username }` or `{ id, saved: true, since }`, answered by what the provider said. */
   async function check(body = {}) {
     const id = String(body?.id || '');
-    const value = String(body?.value || '').trim();
 
     if (!CONNECTION_CHECK_IDS.includes(id)) {
       throw Object.assign(new Error('Not a connection this service checks.'), { status: 400 });
     }
+    if (body?.saved === true) {
+      return savedCheck(id, String(body?.since || ''));
+    }
+
+    return asked(id, String(body?.value || '').trim(), body);
+  }
+
+  async function asked(id, value, body) {
     if (id === 'jira-address' || id === 'confluence-address') {
       return atlassianAddress(id, body?.base);
     }
@@ -248,7 +313,7 @@ export function connectionCheckService({ fetch, settings = () => ({}) }) {
       return github(value);
     }
     if (id === 'jira' || id === 'confluence') {
-      return atlassianToken(id, value, body?.base);
+      return atlassianToken(id, value, body?.base, body?.since);
     }
     if (id === 'figma') {
       return figma(value);

@@ -769,6 +769,21 @@ export const OPENAPI = {
         },
       },
     },
+    '/me/token-ends': {
+      get: {
+        operationId: 'readMyTokenEnds',
+        summary:     'When the caller\'s own saved tokens end, and whether they still work: `{ tokens, workspaces }`.',
+        description: [
+          '`tokens` is by connection (`github`, `jira`, `confluence`, `figma`, `registry`, `agent`), each `{ state, endsAt, checkedAt,',
+          'refusedAt }`: `state` is `ok`, `refused`, or `forbidden` (Jira or Confluence knows the token and does not let its account in),',
+          'and `endsAt` is \'\' when its provider does not say, which is not "never". Each is',
+          'checked once a day from the cluster; one that is not saved, or that no provider has answered for yet, is absent. `github` has',
+          '`copies`, the cluster\'s release Secrets that hold the same token. `workspaces` names the Rancher token their workspaces share',
+          '(`{ token, via, owner }`, `token` its name alone), for the page to renew. Never a value.',
+        ].join('\n'),
+        responses:   { 200: { description: 'The list.' }, 403: { description: 'The caller is not a person.' } },
+      },
+    },
     '/me/agent/start': {
       post: {
         operationId: 'startMyAgent',
@@ -1076,7 +1091,7 @@ export const OPENAPI = {
       post: { operationId: 'resetSkillMine', summary: 'Drop your copy of one file (`{ path }`, SKILL.md by default).', responses: { 200: { description: '{ ok, overridden, version }' } } },
     },
     '/me/secrets': {
-      patch: { operationId: 'patchSecretsMine', summary: 'Change keys of your own secret store, from the page only: `{ data: { KEY: value | null } }`, null taking a key out.', responses: { 200: { description: '`{ changed, at }`: the key names, never a value.' }, 403: { description: 'Not a person on the page.' } } },
+      patch: { operationId: 'patchSecretsMine', summary: 'Change keys of your own secret store, from the page only: `{ data: { KEY: value | null } }`, null taking a key out.', responses: { 200: { description: '`{ changed, at, copies }`: the key names, never a value; `copies`, for a replaced GitHub token, the cluster\'s release Secrets that held the old one, each `{ name, updated }`.' }, 403: { description: 'Not a person on the page.' } } },
     },
     '/prefs/{owner}/layout': {
       get:    { operationId: 'readLayout', summary: 'My Work\'s layout for a person: `{ layout, source }`, `source` own, cluster or default (`layout` \'\'). Watchable.', responses: { 200: { description: 'The layout.' } } },
@@ -2087,7 +2102,7 @@ export const OPENAPI = {
       post: { operationId: 'githubSigninSignout', summary: 'Sign the shared browser out of github.com for everyone on this Rancher: its session cookies are dropped. GitHub\'s own session list keeps it until it is ended there.', responses: { 200: { description: '{ signedOut, cookies }' } } },
     },
     '/connections/check': {
-      post: { operationId: 'connectionCheck', summary: 'Check a credential with its provider before the page saves it, from the cluster (external-services-api, version 6): body { id, value, base, username }, id one of github, jira, confluence, figma, registry, jira-address, confluence-address. Answers { state: ok|refused|expired|unreachable|not-found, identity, version, host, expiresAt }, never the value or the provider\'s words.', responses: { 200: { description: 'What the check meant.' } } },
+      post: { operationId: 'connectionCheck', summary: 'Check a credential with its provider before the page saves it, from the cluster (external-services-api, version 6): body { id, value, base, username }, id one of github, jira, confluence, figma, registry, jira-address, confluence-address. Answers { state: ok|refused|forbidden|expired|unreachable|not-found, identity, version, host, expiresAt }, never the value or the provider\'s words.', responses: { 200: { description: 'What the check meant.' } } },
     },
     '/browser/contexts': {
       get: { operationId: 'browserContexts', summary: 'The shared browser\'s contexts: each workspace\'s { workspace, id, created, used, live, closes, tabs: [{ id, title, url }] }, the contexts nobody filed (others), and the default context\'s tabs (shared). An idle workspace\'s context is closed with its tabs.', responses: { 200: { description: '{ reachable, idleMs, contexts, others, shared }' } } },

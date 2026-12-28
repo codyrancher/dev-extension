@@ -327,6 +327,10 @@ export const MU_P3_USER_ROUTES = [
     from: ['agent-now.ts:readAgent', 'credential.ts:agentAdoptedHere'],
   },
   {
+    call: 'GET /me/token-ends', now: 'p:me', where: 'the bell, Settings and every page', decision: 'own',
+    from: ['connect.ts:readTokenEnds', 'inbox.ts:follow (hub)', 'workspace-service.ts:renewRancherToken'],
+  },
+  {
     call: 'PUT /me/agent-credential', now: 'p:me', where: 'drawer and conversations', decision: 'own',
     from: ['credential.ts:writeSecret'],
   },

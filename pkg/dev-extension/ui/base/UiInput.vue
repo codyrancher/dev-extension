@@ -291,4 +291,7 @@ export default {
     &:hover { color: var(--body-text); }
   }
 }
+
+// The browser draws a date's picker itself, and on the dark theme its light one is a black icon on a dark field.
+body.theme-dark .ui-input__control[type='date'] { color-scheme: dark; }
 </style>

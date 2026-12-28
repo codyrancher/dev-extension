@@ -179,6 +179,9 @@ import {
 } from './person-record.mjs';
 import { agentPlaces, agentPlacesAdopted } from './agent-places.mjs';
 import {
+  tokenEndsFor, tokenEndsClaude, tokenEndsCopiesFollow, tokenEndsCopiesOf, TOKEN_ENDS_MAP, TOKEN_ENDS_KEY, TOKEN_ENDS_TICK_MS,
+} from './token-ends.mjs';
+import {
   personPodObjects, personPodActions, personPodState, personPodUp, personPodBusy, personPodIdle, personPodRestart, personPodNamespace,
   personPodWaitingParse, personPodWaitingBody, personPodWaitingAdd, personPodWaitingDrop, personPodWaitingDue, personPodWaits,
   PERSON_POD_NAME, PERSON_POD_ANNOTATIONS, PERSON_POD_WAITING, PERSON_POD_KIND,
@@ -10690,6 +10693,64 @@ async function skillMine(req, name, path, content) {
  */
 const SECRET_KEY = /^[-._a-zA-Z0-9]{1,253}$/;
 
+/** When each person's saved tokens end, and whether they work (token-ends.mjs). */
+const tokenEnds = tokenEndsFor({
+  read:    (person) => k8s(`/api/v1/namespaces/${ personIdNamespace(person.userId) }/configmaps/${ TOKEN_ENDS_MAP }`)
+    .then((c) => c?.data?.[TOKEN_ENDS_KEY] || '', (e) => (e?.status === 404 ? '' : Promise.reject(e))),
+  write:   (person, text) => k8sUpsertConfigMap(k8s, {
+    namespace: personIdNamespace(person.userId), name: TOKEN_ENDS_MAP, data: { [TOKEN_ENDS_KEY]: text }, labels: { 'dev.rancher.io/owner': person.owner },
+  }),
+  check:   (person, id, since) => extServices.call('/connections/check', {
+    what: 'connections', method: 'POST', body: { id, saved: true, since }, owner: person.owner, timeoutMs: 40_000,
+  }),
+  // Read when a token was replaced or checked, never kept: the value goes no further than the comparison.
+  copies:  async(person) => tokenEndsCopiesOf({ read: tokenCopyRead, token: await personStoreValue(person, 'GH_TOKEN') }),
+  live:    tokenEndsLive,
+  skip:    () => (devSettings().suseLab === 'off' ? ['jira', 'confluence', 'registry'] : []),
+  changed: () => hubPublish((p) => p === '/me/token-ends'),
+});
+
+function tokenCopyRead(name) {
+  return k8s(`/api/v1/namespaces/${ NAMESPACE }/secrets/${ name }`);
+}
+
+/**
+ * The ends read as the list is: the Claude Code sign-in's, unless conversations run on Claude Platform on AWS instead,
+ * and which Rancher token the person's workspaces share, by its name, with one of them to hand its successor to
+ * (`{ token, via, owner }`): the page renews it with the person's own session (workspace-service.ts).
+ */
+async function tokenEndsLive(person) {
+  const place = agentPlaces(person)?.login;
+  const [login, connection, kept] = await Promise.all([
+    place ? k8s(`/api/v1/namespaces/${ place.namespace }/secrets/${ place.name }`).catch(() => null) : null,
+    claudeConnRead().catch(() => null),
+    personNamespaceTokenRead({ k8s, userId: person.userId }).catch(() => null),
+  ]);
+  const credentials = login?.data?.['credentials.json'];
+  const via = kept ? ((kubeList('instances') || await k8s(INSTANCES).catch(() => null))?.items || [])
+    .find((i) => i.metadata?.labels?.['dev.rancher.io/owner'] === person.owner && i.metadata?.labels?.[LABEL_WORKSPACE] && !i.metadata.deletionTimestamp)?.metadata.labels[LABEL_WORKSPACE] : '';
+
+  return {
+    agent:      credentials && connection?.via !== 'aws' ? tokenEndsClaude(Buffer.from(credentials, 'base64').toString('utf8')) : '',
+    workspaces: via ? { token: kept.token.split(':')[0], via, owner: person.owner } : null,
+  };
+}
+
+/** Each person's tokens that are due, on the one process that may write their lists. */
+let tokenEndsTicking = false;
+
+async function tokenEndsTick() {
+  if (!auto.holder || tokenEndsTicking) {
+    return;
+  }
+  tokenEndsTicking = true;
+  try {
+    await people.each((person) => tokenEnds.look(person));
+  } finally {
+    tokenEndsTicking = false;
+  }
+}
+
 async function secretsMine(req, body) {
   if ((await routeGuard.caller(req))?.class !== 'person') {
     throw failure(403, 'Only you, on the page, change your own secrets.');
@@ -10710,6 +10771,13 @@ async function secretsMine(req, body) {
   const person = await personHere(req);
   const scope = people.scope(person);
   const units = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, value ? Buffer.from(value, 'utf8').toString('base64') : null]));
+  const stored = () => {
+    secretStores.forget();
+    personStoresHeld.get(scope.namespace)?.forget();
+  };
+
+  stored();
+  const before = data.GH_TOKEN ? await personStoreValue(person, 'GH_TOKEN').catch(() => '') : '';
   let stores;
 
   if (scope.moved('secrets')) {
@@ -10739,11 +10807,18 @@ async function secretsMine(req, body) {
       });
     }
   }
-  secretStores.forget();
-  personStoresHeld.get(scope.namespace)?.forget();
+  stored();
   meNothingHeld.forget();
+  await tokenEnds.forget(person, Object.keys(data)).catch((e) => console.error(`[dev-api] token ends: ${ String(e?.message || e).slice(0, 160) }`));
+  // Only an administrator's: these are the cluster's own Secrets, and a member's save must not reach them.
+  const copies = (await routeGuard.caller(req))?.admin !== true ? [] : await tokenEndsCopiesFollow({
+    read:  tokenCopyRead,
+    write: (name, copy) => k8s(`/api/v1/namespaces/${ NAMESPACE }/secrets/${ name }`, { method: 'PATCH', body: JSON.stringify({ data: copy }) }),
+    was:   before,
+    is:    String(data.GH_TOKEN || '').trim(),
+  });
 
-  return { changed: Object.keys(data), at: new Date().toISOString() };
+  return { changed: Object.keys(data), at: new Date().toISOString(), ...(copies.length ? { copies } : {}) };
 }
 
 /*
@@ -11384,6 +11459,7 @@ const routes = [
   ['GET', /^\/me$/, async(m, url, body, req) => meAnswer(req), 'p:me'],
   // The caller's own agent pod (multi-user phase 3): which, its state, and where its credential and login are.
   ['GET', /^\/me\/agent$/, async(m, url, body, req) => personAgentAnswer(req), 'p:me'],
+  ['GET', /^\/me\/token-ends$/, async(m, url, body, req) => tokenEnds.list(await personHere(req)), 'p:me'],
   ['GET', /^\/me\/private-workspaces$/, async(m, url, body, req) => privateMine(req), 'p:me'],
   // Machines (machines.mjs): each route's rights per caller are machinesRight's, the agent pod on three of them.
   ['GET', /^\/me\/machines$/, async(m, url, body, req) => machinesRun(req, 'list'), 'p:me'],
@@ -14814,6 +14890,8 @@ const WATCHABLE = [
   [/^\/me\/hooks\/status$/, 15_000],
   [/^\/me\/hook-events$/, 15_000],
   [/^\/me\/session-asks$/, 30_000],
+  // Pushed when a check or a save moves it; the floor is for a new Claude sign-in, which nothing announces.
+  [/^\/me\/token-ends$/, 60_000],
   // The person's machines (machines.mjs): each read carries what agents-api noticed on its own since the last check,
   // so a state that changed with nobody pressing anything reaches the footer within this (spec M11's 30 s).
   [/^\/me\/machines$/, 15_000],
@@ -24165,6 +24243,8 @@ server.listen(PORT, () => {
   setInterval(kickSeedRollout, SEED_ROLLOUT_EVERY_MS);
   setTimeout(() => strataBackupTick().catch(() => {}), 5 * 60_000);
   setInterval(() => strataBackupTick().catch((e) => console.error('[dev-api] strata backup tick failed:', e.message || e)), STRATA_BACKUP_TICK_MS);
+  setTimeout(() => tokenEndsTick().catch(() => {}), 60_000);
+  setInterval(() => tokenEndsTick().catch((e) => console.error('[dev-api] token ends tick failed:', e.message || e)), TOKEN_ENDS_TICK_MS);
   // What each workspace's chat has cost, as `workspace.cost-update` when it moves (workspaceCostTick).
   setInterval(() => workspaceCostTick().catch((e) => console.error('[dev-api] workspace cost events failed:', e.message || e)), WORKSPACE_COST_TICK_MS);
   // A stop (every release rolls this pod): the holder's work ends and the Lease is let go at once, so the

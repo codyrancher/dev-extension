@@ -405,9 +405,13 @@ test('the cluster\'s checks answer what the provider meant and never the value o
     return respond(404);
   };
   const svc = connectionCheckService({ fetch, settings: () => ({ jiraBase: 'https://jira.example.com', confluenceBase: 'https://wiki.example.com' }) });
+  const jira = await svc.check({ id: 'jira', value: VALUE });
+
+  assert.ok(Date.parse(jira.at), 'when it answered, by its own clock');
+  delete jira.at;
   const answers = [
     [await svc.check({ id: 'jira-address', base: 'https://jira.example.com/' }), { state: 'ok', host: 'jira.example.com', version: '9.12.4' }],
-    [await svc.check({ id: 'jira', value: VALUE }), { state: 'ok', host: 'jira.example.com', identity: 'Mona Lisa (mona)' }],
+    [jira, { state: 'ok', host: 'jira.example.com', identity: 'Mona Lisa (mona)', expiresAt: '' }],
     [await svc.check({ id: 'jira', value: 'EXAMPLEwrong' }), { state: 'refused', host: 'jira.example.com' }],
     [await svc.check({ id: 'jira', value: VALUE, base: 'https://down.example.com' }), { state: 'unreachable', host: 'down.example.com' }],
     [await svc.check({ id: 'confluence', value: VALUE }), { state: 'refused', host: 'wiki.example.com' }],

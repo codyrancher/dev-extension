@@ -27,7 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { githubService } from './github-service.mjs';
+import { githubService, ghSecretValue } from './github-service.mjs';
 import { jiraService } from './jira-service.mjs';
 import { confluenceService } from './confluence-service.mjs';
 import {
@@ -360,8 +360,20 @@ const auth = callerAuth({
   })).status,
 });
 
-// A credential checked with its provider before the page saves it (onboarding P3).
-const connections = connectionCheckService({ fetch: countedFetch, settings: () => devSettings() });
+// A credential checked with its provider before the page saves it (onboarding P3), and each day after.
+const connections = connectionCheckService({ fetch: countedFetch, settings: () => devSettings(), stored: savedValue });
+
+/** One key of the store of the person a call names, read fresh: a token replaced a moment ago must not be answered for by the last. */
+async function savedValue(key) {
+  const store = await people.storeOf(String(asking.getStore()?.owner || ''), true);
+
+  // No store is not a store without the key: "nothing saved" would take a token that is there off its person's list.
+  if (!store) {
+    throw Object.assign(new Error('This person has no store to read.'), { status: 409 });
+  }
+
+  return ghSecretValue(store, key);
+}
 
 const server = http.createServer(extHttpHandler({
   service,

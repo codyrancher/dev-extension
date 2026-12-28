@@ -1,6 +1,7 @@
 // Refused means refused (2026-12-03). Confluence went into maintenance and answered the daily check with a 503 page;
 // the check called that a refusal, kept it beside the token, and the inbox said "Your Confluence token stopped working
 // (it was refused)." Only a provider turning the credential down (401, or a 403 that is not a rate limit) is a refusal.
+// Jira's and Confluence's 403 is neither: they know the token, and do not let its account in. GitHub's says nothing.
 // A 5xx, a maintenance or sign-in page, a rate limit, a timeout or no network is the provider not serving the read:
 // `unreachable`, which writes nothing, so the last known state stands. The same rule for GitHub, Jira, Confluence,
 // Figma and the registry, from the provider's answer to the inbox.
@@ -81,14 +82,15 @@ test('a provider that is down, in maintenance or rate limiting is unreachable wi
   }
 });
 
-test('a 401, a 403 and Confluence\'s anonymous answer are refusals', async() => {
+test('a 401, a 403 and Confluence\'s anonymous answer are refusals, but for Jira\'s and Confluence\'s 403, which is about the account, and GitHub\'s, which may be a limit', async() => {
   for (const status of [401, 403]) {
     const svc = serviceAnswering(() => json(status, { message: `no ${ VALUE }` }));
 
     for (const id of IDS) {
       const got = await check(svc, id);
+      const about = { jira: { state: 'forbidden' }, confluence: { state: 'forbidden' }, github: { state: 'unreachable', status } };
 
-      assert.deepEqual(got, { state: 'refused', host: HOST[id] }, `${ id }: ${ status }`);
+      assert.deepEqual(got, { host: HOST[id], ...((status === 403 && about[id]) || { state: 'refused' }) }, `${ id }: ${ status }`);
       assert.ok(!JSON.stringify(got).includes(VALUE), 'the provider\'s words, which may quote the value, are not passed back');
     }
   }
@@ -96,6 +98,20 @@ test('a 401, a 403 and Confluence\'s anonymous answer are refusals', async() => 
 
   assert.deepEqual(await check(anonymous, 'confluence'), { state: 'refused', host: 'wiki.example.com' });
   assert.deepEqual(await check(anonymous, 'jira'), { state: 'refused', host: 'jira.example.com' }, 'JSON with nobody in it');
+});
+
+test('GitHub\'s secondary rate limit, a 403 or a 429 with requests left, never calls a working token refused', async() => {
+  const limits = [
+    [{ message: 'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.' }, { 'retry-after': '60', 'x-ratelimit-remaining': '4999' }],
+    [{ message: 'You have exceeded a secondary rate limit.' }, {}],
+    [{ message: 'Maximum number of login attempts exceeded. Please try again later.' }, { 'x-ratelimit-remaining': '4999' }],
+  ];
+
+  for (const status of [403, 429]) {
+    for (const [body, headers] of limits) {
+      assert.deepEqual(await check(serviceAnswering(() => json(status, body, headers)), 'github'), { state: 'unreachable', host: HOST.github, status }, `${ status }: ${ body.message }`);
+    }
+  }
 });
 
 test('each provider\'s own answer for a good credential is still ok', async() => {
@@ -144,7 +160,7 @@ test('the page reads an unreachable answer as not checked, with what the provide
   assert.equal(connectionCheckOutcome('confluence', { state: 'refused', host: 'wiki.example.com' }).state, 'refused');
 });
 
-test('GitHub from the browser: only a 401 or a 403 is a refusal, in the connect sheet and in the setup verdict', () => {
+test('GitHub from the browser: only a 401 is a refusal in the connect sheet, and a 403 that is no rate limit in the setup verdict too', () => {
   for (const status of [500, 502, 503, 429]) {
     const outcome = connectionGithubOutcome({ status, scopes: null, login: '' }, '', VALUE);
 
@@ -155,7 +171,7 @@ test('GitHub from the browser: only a 401 or a 403 is a refusal, in the connect 
     assert.deepEqual([verdict.state, verdict.fatal], ['unreachable', false], String(status));
     assert.equal(verdict.detail, `GitHub is not answering right now (${ status }), so the token was not checked.`);
   }
-  assert.equal(connectionGithubOutcome({ status: 403 }, '', VALUE).state, 'refused');
+  assert.deepEqual([401, 403].map((status) => connectionGithubOutcome({ status }, '', VALUE).state), ['refused', 'unreachable']);
   assert.deepEqual(['state', 'fatal'].map((k) => githubTokenVerdict({ status: 403, body: { message: 'Resource not accessible by personal access token' } })[k]), ['forbidden', true]);
   assert.deepEqual(['state', 'fatal'].map((k) => githubTokenVerdict({ status: 403, body: { message: 'API rate limit exceeded for user ID 1.' } })[k]), ['unreachable', false], 'a rate limit is not a refusal');
   assert.deepEqual(['state', 'fatal'].map((k) => githubTokenVerdict({ status: 401, body: { message: 'Bad credentials' } })[k]), ['refused', true]);
@@ -163,8 +179,8 @@ test('GitHub from the browser: only a 401 or a 403 is a refusal, in the connect 
 
 test('end to end: Confluence in maintenance leaves no "stopped working" item, a real refusal makes one', async() => {
   // connect.ts's checkSaved keeps a problem beside the token only for these states; a check that was not made keeps nothing.
-  assert.match(read('connect.ts'), /\['refused', 'expired', 'missing-required'\]\.includes\(outcome\.state\) && !id\.endsWith\('-address'\)\) \{\n\s+\/\/ A refusal is kept beside it/);
-  const KEPT = ['refused', 'expired', 'missing-required'];
+  assert.match(read('connect.ts'), /\['refused', 'forbidden', 'expired', 'missing-required'\]\.includes\(outcome\.state\) && !id\.endsWith\('-address'\)\) \{\n\s+\/\/ A refusal is kept beside it/);
+  const KEPT = ['refused', 'forbidden', 'expired', 'missing-required'];
   const install = { checked: true, phase: 'ready', devApiReachable: true, admin: true, steps: [] };
   const listFor = async(respond) => {
     const outcome = connectionCheckOutcome('confluence', await check(serviceAnswering(respond), 'confluence'));

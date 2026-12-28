@@ -12,8 +12,8 @@ import {
 import { NarrowMixin } from '../../design/narrow';
 import ConnectionRow from './ConnectionRow.vue';
 import {
-  connectionGroups, connectionRemoveText, connectionOf, CONNECTIONS, connectionInlineFields, connectionSuseLabOn, CONNECTION_SUSE_LAB_COPY,
-  CONNECTION_AGENT_EDIT_HASH, connectionAgentKey,
+  connectionGroups, connectionRemoveText, connectionOf, connectionInlineFields, connectionSuseLabOn, CONNECTION_SUSE_LAB_COPY,
+  CONNECTION_AGENT_EDIT_HASH, connectionAgentKey, connectionProblemText,
 } from '../../connections.mjs';
 import {
   ask, readConnectionStates, readMadeTokens, checkSaved, connectContext, onConnectionSaved, readConnectionSecret,
@@ -383,6 +383,8 @@ export default {
         }
       } else if (action === 'check') {
         await this.check(id);
+      } else if (action === 'open-provider') {
+        window.open(def.base, '_blank', 'noopener');
       } else if (action === 'revoke-page') {
         const url = def?.revoke?.url || (def?.base ? def.createUrl : '');
 
@@ -475,6 +477,9 @@ export default {
             await refreshSetupStatus(true).catch(() => {});
           }
           await this.load();
+          if (outcome.copiesLeft) {
+            this.states?.[id]?.extra.push(outcome.sentence);
+          }
           this.done = id;
           this.doneLabel = 'Saved';
           setTimeout(() => {
@@ -513,7 +518,7 @@ export default {
             this.done = '';
           }, 1000);
         } else {
-          this.checked = { ...this.checked, [id]: `${ CONNECTIONS[id]?.provider || 'It' } did not accept this ${ CONNECTIONS[id]?.noun || 'token' }.` };
+          this.checked = { ...this.checked, [id]: connectionProblemText(id, outcome.state) };
         }
       } finally {
         this.busy = '';

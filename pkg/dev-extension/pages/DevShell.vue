@@ -47,6 +47,7 @@ import {
 } from '../connect';
 import { settingsSource } from '../settings-source';
 import { pageVisit } from '../visit-gate.mjs';
+import { renewRancherToken } from '../workspace-service';
 import { watchSetupStatus } from '../setup-status';
 import { answeredState, loadAnswered, markAnswered, answeredStored } from '../answered';
 import { askToPrompt, askId } from '../ask-prompt.mjs';
@@ -566,6 +567,7 @@ export default {
       // The saved credentials checked once a day, on a person's visit (onboarding P3, section 7): never on an automated load.
       this.stopDaily = pageVisit().onVisit(() => {
         dailyCheck().catch(() => undefined);
+        renewRancherToken().catch(() => undefined);
       });
       loadAnswered();
       void syncPlayedTours();

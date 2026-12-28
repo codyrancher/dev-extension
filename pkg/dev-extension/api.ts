@@ -1074,10 +1074,12 @@ export async function secretValue(key: string): Promise<string> {
  * A key whose field was left alone is not in `changes` and is not touched, which is what stops
  * opening Settings and saving from blanking a value nobody could see. A key set to '' is a
  * deliberate clear.
+ *
+ * Answers the cluster's release Secrets that held the GitHub token this one replaced, each `{ name, updated }`.
  */
-export async function saveSecrets(changes: Record<string, string>): Promise<void> {
+export async function saveSecrets(changes: Record<string, string>): Promise<{ name: string; updated: boolean }[]> {
   if (!Object.keys(changes).length) {
-    return;
+    return [];
   }
 
   // Whatever is cached is now wrong, and the next read of it would be a token the person has just
@@ -1091,12 +1093,13 @@ export async function saveSecrets(changes: Record<string, string>): Promise<void
    * answers that it has no such route. The aggregator's road for the store went in multi-user P3.5.
    */
   try {
-    await devFetch(`${ DEV_API }/me/secrets`, {
+    const saved = await devFetch(`${ DEV_API }/me/secrets`, {
       method: 'PATCH', body: JSON.stringify({ data: Object.fromEntries(Object.entries(changes).map(([key, value]) => [key, value === '' ? null : value])) }),
     });
+
     forgetSecretStore();
 
-    return;
+    return saved?.copies || [];
   } catch (e: Json) {
     if (e?.status !== 404 && e?.status !== 405) {
       forgetSecretStore();
@@ -1107,6 +1110,8 @@ export async function saveSecrets(changes: Record<string, string>): Promise<void
 
   // Again, because a read that started during the write above would have cached what it replaced.
   forgetSecretStore();
+
+  return [];
 }
 
 /**

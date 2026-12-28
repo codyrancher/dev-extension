@@ -10,7 +10,7 @@ import {
   CONNECTIONS, CONNECTION_ORDER, CONNECTION_META_KEY, connectionGithubOutcome, connectionCheckOutcome, connectionMetaRead,
   connectionMetaWrite, connectionHint, connectionHostOf, connectionMadeTokens, connectionAuthorFrom, connectionOwnRepo, connectionAwsVpcs,
   connectionAwsRefusal, connectionSuccess, CONNECTION_AWS_REGION, connectionDailyDue, connectionAwsRegionGuess, connectionAgentFacts,
-  connectionRancherOauthOutcome, connectionWrongKind, connectionEmptyLine, CONNECTION_ATTRIBUTION, CONNECTION_SUSE_LAB, connectionSuseLabOn,
+  connectionKnown, connectionProblemText, connectionDayTime, connectionCopiesText, connectionRancherOauthOutcome, connectionWrongKind, connectionEmptyLine, CONNECTION_ATTRIBUTION, CONNECTION_SUSE_LAB, connectionSuseLabOn,
 } from './connections.mjs';
 import {
   saveSecrets, readSecretStore, forgetSecretStore, devFetch, DEV_API, clusterBase, DEV_SYSTEM_NAMESPACE, listCloudCredentials,
@@ -69,6 +69,8 @@ export interface Outcome {
   differentLogin: string;
   /** What a multi-step ask carries to its next step (the sign-in's id, the profile, the AWS account). */
   carry?: Json;
+  /** One of the cluster's release Secrets still holds the token this one replaced: said until the person closes it. */
+  copiesLeft?: boolean;
   /** GitHub: the commit author the token's account gives, saved with the token when none is saved yet. */
   author?: { name: string; email: string };
 }
@@ -441,7 +443,8 @@ async function storeNow(): Promise<Record<string, string>> {
 /**
  * Save a connection's values with its metadata beside them, in one write to the person's own store. Only after
  * the provider accepted it (the sheet calls this from an accepted check, or from Save anyway), so a credential
- * that failed its check is never stored.
+ * that failed its check is never stored. What it did to the cluster's copies of a GitHub token it replaced is added to
+ * `outcome`: said after its sentence, and `copiesLeft` when one still holds the old token.
  */
 export async function saveConnection(id: ConnectId, values: Record<string, string>, outcome: Partial<Outcome>, hintFrom = ''): Promise<void> {
   const def = DEFS[id];
@@ -454,9 +457,14 @@ export async function saveConnection(id: ConnectId, values: Record<string, strin
     expiresAt: outcome.expiresAt || '',
   });
 
-  await saveSecrets({ ...authorWith(id, store, outcome), ...values, [CONNECTION_META_KEY]: meta });
+  const copies = await saveSecrets({ ...authorWith(id, store, outcome), ...values, [CONNECTION_META_KEY]: meta });
+
   forgetSecretStore();
   announceSaved(id);
+  if (copies.length) {
+    outcome.sentence = `${ outcome.sentence || '' } ${ connectionCopiesText(copies) }`.trim();
+    outcome.copiesLeft = copies.some((copy) => !copy.updated);
+  }
 }
 
 /**
@@ -488,7 +496,7 @@ export async function noteChecked(id: ConnectId, outcome: Partial<Outcome> & { p
   await saveSecrets({
     [CONNECTION_META_KEY]: connectionMetaWrite(store[CONNECTION_META_KEY], id, passed ? {
       ...was, identity: outcome.identity || was.identity, scopes: outcome.scopes?.length ? outcome.scopes : was.scopes, checkedAt: new Date().toISOString(), expiresAt: outcome.expiresAt || was.expiresAt, problem: '',
-    } : { ...was, problem: outcome.problem || 'It was refused.' }),
+    } : { ...was, problem: outcome.problem || 'It was refused.', problemAt: new Date().toISOString() }),
   });
 }
 
@@ -525,13 +533,18 @@ export async function checkSaved(id: ConnectId): Promise<Outcome | null> {
   }
   if (outcome && ['ok', 'missing-wanted', 'sso'].includes(outcome.state) && !id.endsWith('-address')) {
     await noteChecked(id, outcome).catch(() => {});
-  } else if (outcome && ['refused', 'expired', 'missing-required'].includes(outcome.state) && !id.endsWith('-address')) {
+  } else if (outcome && ['refused', 'forbidden', 'expired', 'missing-required'].includes(outcome.state) && !id.endsWith('-address')) {
     // A refusal is kept beside it, so its row and the inbox's one item say so until a check passes; a network
     // failure is not a refusal and keeps nothing.
-    await noteChecked(id, { ...outcome, problem: `${ DEFS[id]?.provider || 'It' } did not accept this ${ DEFS[id]?.noun || 'token' }.` }, false).catch(() => {});
+    await noteChecked(id, { ...outcome, problem: connectionProblemText(id, outcome.state) }, false).catch(() => {});
   }
 
   return outcome;
+}
+
+/** GET /me/token-ends: `{ tokens, workspaces }` (dev-api's token-ends.mjs), or null when it could not be read. */
+export async function readTokenEnds(): Promise<Json> {
+  return devFetch(`${ DEV_API }/me/token-ends`).catch(() => null);
 }
 
 /** When the daily check last ran in this browser, for this person. */
@@ -540,7 +553,8 @@ const DAILY_KEY = 'connections-daily-check';
 /**
  * The daily check (section 7): once a day, on a person's visit (never on an automated load), each saved credential
  * that was not checked today is checked with its provider, its time or its refusal kept beside it. What stopped
- * working becomes its one inbox item; a network failure changes nothing.
+ * working becomes its one inbox item; a network failure changes nothing. A dev-api that keeps the list of ends checks them
+ * itself, page or none, so this asks nobody.
  */
 export async function dailyCheck(now = Date.now()): Promise<string[]> {
   const last = Number(readKept(DAILY_KEY) || 0);
@@ -551,6 +565,9 @@ export async function dailyCheck(now = Date.now()): Promise<string[]> {
     return [];
   }
   writeKept(DAILY_KEY, String(now));
+  if ((await readTokenEnds())?.tokens) {
+    return [];
+  }
   for (const id of due) {
     await checkSaved(id as ConnectId).catch(() => null);
   }
@@ -640,7 +657,7 @@ export async function readConnectionStates(facts: {
   /** Checks passed in this visit (Check now), `{ <id>: { identity, checkedAt } }`, over what the store says. */
   passed?: Record<string, { identity?: string; checkedAt: string }>;
 } = {}): Promise<Record<string, ConnectionState>> {
-  const store = await storeNow();
+  const [store, ends] = await Promise.all([storeNow(), readTokenEnds()]);
   const meta = connectionMetaRead(store[CONNECTION_META_KEY]);
   const out: Record<string, ConnectionState> = {};
   const settings = settingsNow();
@@ -649,7 +666,7 @@ export async function readConnectionStates(facts: {
 
   for (const id of CONNECTION_ORDER) {
     const def = DEFS[id];
-    const kept = { ...(meta[id] || {}) };
+    const kept: Json = { ...connectionKnown(id, meta[id], ends?.tokens?.[id]) };
     let set = keysSet(id, store);
     const extra: string[] = [];
     let problem = '';
@@ -664,6 +681,9 @@ export async function readConnectionStates(facts: {
         kept.checkedAt = facts.githubCheckedAt || new Date().toISOString();
       }
       problem = set && facts.githubFailed ? 'GitHub did not accept this token.' : '';
+      if (ends?.tokens?.github?.copies?.length) {
+        extra.push('Releases use it too');
+      }
       if (store.GIT_NAME && store.GIT_EMAIL) {
         extra.push(`Commits as ${ store.GIT_NAME } <${ store.GIT_EMAIL }>`);
       }
@@ -857,7 +877,7 @@ export async function readConnectionInlineInit(id: ConnectId): Promise<Record<st
     return { CONFLUENCE_TOKEN: String(store.CONFLUENCE_TOKEN || '') };
   }
   if (id === 'figma') {
-    return { FIGMA_API_KEY: String(store.FIGMA_API_KEY || '') };
+    return { FIGMA_API_KEY: String(store.FIGMA_API_KEY || ''), FIGMA_EXPIRES: String(connectionMetaRead(store[CONNECTION_META_KEY]).figma?.expiresAt || '').slice(0, 10) };
   }
   if (id === 'registry') {
     return {
@@ -970,6 +990,7 @@ export async function saveConnectionInline(id: ConnectId, values: Record<string,
     const outcome = await checkFromCluster(id, { value: token, base });
 
     if (outcome.state === 'ok' && outcome.canSave) {
+      outcome.expiresAt ||= id === 'figma' ? connectionDayTime(values.FIGMA_EXPIRES) : '';
       await saveConnection(id, { [key]: token }, outcome, token);
     }
 

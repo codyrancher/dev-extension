@@ -30,10 +30,11 @@ import {
 } from '../dev-api/route-guard.mjs';
 import { objectOwnerFor } from '../dev-api/object-owner.mjs';
 import { k8sUpsertConfigMap, k8sUpsertSecret } from '../dev-api/k8s-upsert.mjs';
+import * as tokenEndsModule from '../dev-api/token-ends.mjs';
 import {
   SKILLS_MAP, SKILL_NAME, SKILL_FILE, overrideKey, aiSkillsStoreFor,
 } from '../dev-api/ai-skills-store.mjs';
-import { secretStoreOwnerName } from '../secret-stores.mjs';
+import { secretStoreOwnerName, secretFromList } from '../secret-stores.mjs';
 import {
   launchFor, launchProblem, launchDefaultsOf, LAUNCH_CLIS,
 } from '../launch-options.mjs';
@@ -247,6 +248,7 @@ function rig({ records = [recordA(), recordC()] } = {}) {
     slice('workspacePersonOf'),
     slice('partsPerson'), slice('personFinish'), slice('personUnsaved'), slice('personFinished'), slice('personHere'),
     slice('defaultsOwnWrite'), slice('defaultsWhere'), slice('actionsChecked'), slice('promptMine'), slice('skillMine'), line('const SECRET_KEY = '), slice('secretsMine'),
+    slice('personStoreValue'), statement('const tokenEnds = tokenEndsFor({'), slice('tokenCopyRead'), slice('tokenEndsTick'), line('let tokenEndsTicking = '),
     statement('const layoutStore = layoutStoreFor({'), slice('layoutChange'), slice('prefsScopeOf'), statement('const prefsWrites = prefsWritesFor({'),
     slice('readSeedRollouts'), slice('readSeedRollout'), slice('seedRolloutRunning'), line('let seedRolloutOwners = '), statement('const skillRollout = seedRollouts({'),
     slice('seedRolloutAnswer'),
@@ -293,9 +295,15 @@ function rig({ records = [recordA(), recordC()] } = {}) {
 
     secretStores:           heldFor(30_000, () => api.k8s(`/api/v1/namespaces/${ NS }/secrets`)),
     personStoresHeld:       new Map(),
+    ...tokenEndsModule,
+    SECRET_STORES_HOLD_MS:  30_000,
+    devSettings:            () => ({}),
+    tokenEndsLive:          async() => ({}),
+    extServices:            { call: async(p, ask) => state.provider?.(ask) || null },
     SECRET_KIND_LABEL:      'dev.rancher.io/kind',
     PERSON_ID_STORE_SECRET: 'secrets',
     secretStoreOwnerName,
+    secretFromList,
     personIdNamespace,
     personDefaultsFor,
     personDefaultsOwn,
@@ -327,7 +335,7 @@ function rig({ records = [recordA(), recordC()] } = {}) {
     console:                { log() {}, error() {} },
   }, code, [
     'personDefaults', 'defaultsPerson', 'defaultsOf', 'launchOfAsk', 'actionsEditedBody', 'workspacePersonOf', 'layoutStore',
-    'prefsWrites', 'skillRollout', 'seedRolloutAnswer', 'readBody', 'routes', 'ROUTES_TEXT', 'personDefaultsMaps',
+    'prefsWrites', 'skillRollout', 'seedRolloutAnswer', 'readBody', 'routes', 'ROUTES_TEXT', 'personDefaultsMaps', 'tokenEnds', 'tokenEndsTick',
   ]);
   fns.agentSeed = aiSkillsStore.agentSeed;
   fns.seedVersion = aiSkillsStore.seedVersion;
@@ -646,6 +654,49 @@ test('PATCH /me/secrets: the agent pod and a workspace\'s command are refused, p
     await assert.rejects(first.call(who, 'PATCH', '/me/secrets', { data: { GH_TOKEN: FAKE } }), (e) => e.status === 409 && e.message === ROUTE_GUARD_UNFINISHED.needed, who);
   }
   assert.deepEqual(first.api.writes(), []);
+});
+
+test('PATCH /me/secrets: a replaced token leaves its person\'s list of ends at once, and a replaced GitHub token moves the cluster\'s copies of the old one, for an administrator alone', async() => {
+  const r = rig({ records: [recordA(), recordC(['docs', 'prefs', 'secrets'])] });
+  const copy = (name, key) => Buffer.from(r.api.data('secrets', NS, name)[key], 'base64').toString();
+
+  r.api.put('secrets', NS, 'dev-release-packages', { token: b64('old') });
+  r.api.put('secrets', NS, 'dev-extension-repo-token', { GH_TOKEN: b64('another') });
+  for (const id of ['u-a', 'u-c']) {
+    r.api.put('secrets', `dev-u-${ id }`, 'secrets', { GH_TOKEN: b64('old'), JIRA_TOKEN: b64('jira') });
+  }
+  const asked = [];
+
+  r.state.provider = (ask) => {
+    asked.push([ask.owner, ask.body]);
+
+    return { saved: true, state: 'ok', expiresAt: '2027-02-01T00:00:00.000Z', at: '2027-01-01T00:00:00.000Z' };
+  };
+  await r.tokenEndsTick();
+  assert.equal(asked.length, 10);
+  assert.ok(asked.every(([owner, body]) => [A, C].includes(owner) && body.saved === true && !('value' in body)), 'no value is sent');
+  const list = (who) => r.as(who, (req) => r.tokenEnds.list(req.person));
+
+  assert.deepEqual((await list('A')).tokens.github.copies, ['dev-release-packages']);
+
+  // C's token is the copy's too, and C is no administrator: theirs is saved, and the cluster's Secret is left alone.
+  assert.equal((await r.call('C', 'PATCH', '/me/secrets', { data: { GH_TOKEN: FAKE } })).copies, undefined);
+  assert.equal(copy('dev-release-packages', 'token'), 'old');
+  assert.equal((await list('C')).tokens.github, undefined);
+  assert.ok((await list('C')).tokens.jira);
+  assert.ok((await list('A')).tokens.github, 'somebody else\'s list is not touched');
+
+  const answer = await r.call('A', 'PATCH', '/me/secrets', { data: { GH_TOKEN: FAKE } });
+
+  assert.deepEqual(answer.copies, [{ name: 'dev-release-packages', updated: true }]);
+  assert.ok(!JSON.stringify(answer).includes(FAKE));
+  assert.equal(copy('dev-release-packages', 'token'), FAKE);
+  assert.equal(copy('dev-extension-repo-token', 'GH_TOKEN'), 'another', 'one that was another token is never updated');
+  // The list that cannot be written, or a copy that cannot, does not stop the save.
+  r.api.broken.add('configmaps/dev-u-u-a/token-ends');
+  r.api.broken.add(`secrets/${ NS }/dev-release-packages`);
+  assert.deepEqual((await r.call('A', 'PATCH', '/me/secrets', { data: { GH_TOKEN: 'newer' } })).changed, ['GH_TOKEN']);
+  assert.equal(Buffer.from(r.api.data('secrets', 'dev-u-u-a', 'secrets').GH_TOKEN, 'base64').toString(), 'newer');
 });
 
 test('PATCH /prefs/<A>: dev-system/dev-prefs-<A> before the move, dev-u-<id>/prefs after it, the old place again after restore; GET reads where the write went', async() => {

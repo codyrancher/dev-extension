@@ -18,6 +18,7 @@ import { watch } from './events';
 import type { ConversationOrigin } from './agent';
 import { versionedStore } from './versioned-store.mjs';
 import { whileHeld } from './conversations';
+import { readKept, writeKept } from './page-memory.mjs';
 import type { HeldStart } from './conversations';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -314,6 +315,29 @@ const CLAIM_AGAIN_MS = 30_000;
 /** name -> when this tab may next ask about that workspace's token. */
 const tokenAskAt = new Map<string, number>();
 
+/** A Rancher token minted with this page's session and handed to dev-api for workspace `name`; false when Rancher made none. */
+async function mintRancherToken(name: string, claim: { owner?: unknown } | null): Promise<boolean> {
+  // One token per person since multi-user P1.6, kept by dev-api for all their workspaces and never deleted
+  // with one (dev-api/token-revoke.mjs): the claim names whose it is. A dev-api from before names nobody,
+  // and then the token is the workspace's own, as it was.
+  const owner = typeof claim?.owner === 'string' && /^[a-z0-9][a-z0-9.-]{0,250}$/.test(claim.owner) ? claim.owner : '';
+  const minted = await devFetch('/v3/tokens', {
+    method: 'POST',
+    body:   JSON.stringify({ type: 'token', description: owner ? `dev workspaces ${ owner }` : `dev workspace ${ name }`, ttl: 0 }),
+  }).catch(() => null);
+
+  if (!minted?.token) {
+    return false;
+  }
+  // With the Rancher it was minted on, which is where it answers: dev-api tries it there as well as on
+  // the workspace's own.
+  const rancher = typeof window === 'undefined' ? '' : window.location.origin;
+
+  await call(`/workspaces/${ encodeURIComponent(name) }/rancher-token`, { method: 'POST', body: JSON.stringify({ token: minted.token, rancher }) });
+
+  return true;
+}
+
 /**
  * A Rancher token for a setup waiting on one, minted with this page's session and handed to
  * dev-api - the one thing a setup cannot do for itself.
@@ -340,23 +364,38 @@ export async function handRancherToken(name: string): Promise<boolean> {
     return false;
   }
   tokenAskAt.set(name, Date.now() + HANDED_KEEP_MS);
-  // One token per person since multi-user P1.6, kept by dev-api for all their workspaces and never deleted
-  // with one (dev-api/token-revoke.mjs): the claim names whose it is. A dev-api from before names nobody,
-  // and then the token is the workspace's own, as it was.
-  const owner = typeof claim?.owner === 'string' && /^[a-z0-9][a-z0-9.-]{0,250}$/.test(claim.owner) ? claim.owner : '';
-  const minted = await devFetch('/v3/tokens', {
-    method: 'POST',
-    body:   JSON.stringify({ type: 'token', description: owner ? `dev workspaces ${ owner }` : `dev workspace ${ name }`, ttl: 0 }),
-  }).catch(() => null);
 
-  if (!minted?.token) {
+  return mintRancherToken(name, claim);
+}
+
+/** How long before it ends the token a person's workspaces share is replaced: one visit in these two weeks is enough. */
+const RENEW_LEFT_MS = 14 * 24 * 60 * 60_000;
+
+/** How often this browser looks at that token, and when it last did, which also keeps its other tabs from minting too. */
+const RENEW_LOOK_MS = 12 * 60 * 60_000;
+const RENEW_LOOKED_KEY = 'workspace-token-looked';
+
+/**
+ * Replace the Rancher token the person's workspaces share before it ends. Rancher gives it 90 days at most, only the
+ * person's own session can mint another, and every workspace loses its Rancher at once when it ends. The one it replaces
+ * is left to end by itself: a conversation may be running on it.
+ */
+export async function renewRancherToken(now = Date.now()): Promise<boolean> {
+  if (now - (Number(readKept(RENEW_LOOKED_KEY)) || 0) < RENEW_LOOK_MS) {
     return false;
   }
-  // With the Rancher it was minted on, which is where it answers: dev-api tries it there as well as on
-  // the workspace's own.
-  const rancher = typeof window === 'undefined' ? '' : window.location.origin;
+  writeKept(RENEW_LOOKED_KEY, String(now));
+  const held = (await call('/me/token-ends').catch(() => null))?.workspaces;
 
-  await call(path, { method: 'POST', body: JSON.stringify({ token: minted.token, rancher }) });
+  if (!held?.token || !held?.via) {
+    return false;
+  }
+  // One Rancher no longer has is one that ended; a read that failed says nothing about it.
+  const token: Json | null = await devFetch(`/v3/tokens/${ encodeURIComponent(held.token) }`).catch((e: Json) => (e?.status === 404 ? { expired: true } : null));
 
-  return true;
+  if (!token || (!token.expired && !(Date.parse(token.expiresAt || '') - now < RENEW_LEFT_MS))) {
+    return false;
+  }
+
+  return mintRancherToken(held.via, held);
 }

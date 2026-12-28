@@ -11,7 +11,7 @@
 //
 // Pure, for node tests; inbox.ts reads the sources and keeps what was read and dismissed.
 import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
-import { connectionInboxItem } from './connections.mjs';
+import { connectionInboxItem, connectionKnown } from './connections.mjs';
 
 export const INBOX_GROUPS = ['blocking', 'needs', 'fyi'];
 export const INBOX_GROUP_LABEL = { blocking: 'Blocking', needs: 'Needs you', fyi: 'For your information' };
@@ -221,17 +221,25 @@ export function inboxItems(src) {
       id: 'connection-github', group: 'needs', title: github.detail || 'Your GitHub token stopped working.', action: { id: 'github-replace', label: 'Replace it' }, fp: `refused:${ github.detail || '' }`,
     });
   }
-  // A token whose provider said when it ends: one warning a week before (P3, section 7).
-  for (const [id, meta] of Object.entries(s.connections?.meta || {})) {
+  // Every token whose end is known: a warning a week before (P3, section 7), from what the page kept and dev-api's list.
+  const signedOut = step('agent')?.state === 'todo';
+  const ends = { ...(s.ends || {}), ...(signedOut ? { agent: null } : {}) };
+
+  for (const id of new Set([...Object.keys(s.connections?.meta || {}), ...Object.keys(ends)])) {
+    // One item a token: the refusal above says it already.
+    if (id === 'github' && github?.state === 'failed') {
+      continue;
+    }
+    const meta = connectionKnown(id, s.connections?.meta?.[id], ends[id]);
     // GitHub's own refusal is the item above, from setup's check; the others' from the daily check's, kept beside them.
     const problem = id === 'github' ? '' : String(meta?.problem || '');
-    const item = (s.connections?.set || []).includes(id) && connectionInboxItem(id, {
+    const item = ((s.connections?.set || []).includes(id) || (id === 'agent' && ends.agent)) && connectionInboxItem(id, {
       set: true, problem, reason: problem ? 'it was refused' : '', expiresAt: meta?.expiresAt || '', now,
     });
 
     if (item) {
       add({
-        id: item.id, group: item.group, title: item.title, action: { id: 'connection-replace', label: item.action, service: id }, fp: meta.expiresAt,
+        id: item.id, group: item.group, title: item.title, action: { id: item.open ? 'connection-open' : 'connection-replace', label: item.action, service: id }, fp: problem && meta.refusedAt ? `refused:${ meta.refusedAt }` : `${ meta.expiresAt }${ item.last ? ':last' : '' }`,
       });
     }
   }

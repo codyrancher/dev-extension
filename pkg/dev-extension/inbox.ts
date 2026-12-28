@@ -22,7 +22,8 @@ import { watchSetupStatus, setupHealth } from './setup-status';
 import { releaseNotice, watchReleaseNotice } from './release-notice';
 import { readAgentCredential, renewAgentCredential } from './credential';
 import { openSetupPrompt } from './setup-prompt';
-import { ask as askConnect, readConnectionMeta } from './connect';
+import { ask as askConnect, connectContext, readConnectionMeta } from './connect';
+import { connectionOf } from './connections.mjs';
 import { promptForSecret } from './secret-prompt';
 import { onPrefs, readPrefs, patchPrefs, PrefsOp } from './prefs';
 import { devApi } from './http';
@@ -69,11 +70,11 @@ export const inboxState = reactive<{
 });
 
 const src = reactive<{
-  setup: Json; credential: Json; live: Json; asks: Json[]; sessionAsks: Json[]; vpnStatus: Json; signinStatus: Json; pin: string; connections: Json;
+  setup: Json; credential: Json; live: Json; asks: Json[]; sessionAsks: Json[]; vpnStatus: Json; signinStatus: Json; pin: string; connections: Json; ends: Json;
   owner: string; local: Record<string, Mark>; prefs: Record<string, Mark> | null; asked: Record<string, { at: string; reason: string }>; now: number;
   releaseNews: Json[];
 }>({
-  setup: null, credential: null, live: null, asks: [], sessionAsks: [], vpnStatus: null, signinStatus: null, pin: '', connections: null, owner: '', local: {}, prefs: null, asked: {}, now: Date.now(), releaseNews: [],
+  setup: null, credential: null, live: null, asks: [], sessionAsks: [], vpnStatus: null, signinStatus: null, pin: '', connections: null, ends: null, owner: '', local: {}, prefs: null, asked: {}, now: Date.now(), releaseNews: [],
 });
 
 const listeners = new Set<(view: Json) => void>();
@@ -163,6 +164,7 @@ function recompute(): void {
     update:        { ours: OUR_VERSION, installed: releaseNotice.installed, release: releaseNotice.release },
     credential:    src.credential,
     connections:   src.connections,
+    ends:          src.ends,
     asks:          src.asks.filter((a: Json) => (src.setup?.steps || []).find((s: Json) => s.id === a.service)?.state !== 'done'),
     sessionAsks:   src.sessionAsks,
     vpn:           vpnAsk && src.vpnStatus?.phase !== 'connected' ? vpnAsk : null,
@@ -351,6 +353,10 @@ function follow(): void {
       return;
     }
     watchingSessionAsks = true;
+    // When each saved token ends (dev-api's token-ends.mjs): each person's own, so everyone's bell has theirs.
+    watchApi('/me/token-ends', (value: Json) => {
+      src.ends = value?.tokens || null;
+    }, { every: 60_000 });
     watchApi('/me/session-asks', (value: Json) => {
       src.sessionAsks = Array.isArray(value?.asks) ? value.asks : [];
     }, { every: 30_000 });
@@ -591,6 +597,17 @@ export async function runInboxAction(item: Json): Promise<boolean> {
     }
 
     return askConnect(action.service, { mode: 'replace' });
+  case 'connection-open': {
+    const url = connectionOf(action.service, connectContext())?.base;
+
+    // Before anything is waited for: a browser opens a tab only while it still counts the press.
+    if (url) {
+      window.open(url, '_blank', 'noopener');
+    }
+    await closeInbox();
+
+    return false;
+  }
   case 'signin': {
     await closeInbox();
     // Claude Code's sign-in is its own sheet (agent-signin.ts); Antigravity's is still its conversation's, in the drawer.

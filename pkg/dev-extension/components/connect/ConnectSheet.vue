@@ -16,7 +16,7 @@ import { NarrowMixin } from '../../design/narrow';
 import ask from '../ask';
 import {
   connectionOf, connectionWrongKind, connectionEmptyLine, connectionHint, connectionRemoveText,
-  connectionAuthorSentence, connectionAuthorWhy, connectionAuthorErrors, connectionOwnRepo, connectionSuccess, CONNECTIONS, CONNECTION_SECRET_KINDS,
+  connectionAuthorSentence, connectionAuthorWhy, connectionAuthorErrors, connectionOwnRepo, connectionSuccess, connectionFieldType, connectionDayTime, CONNECTIONS, CONNECTION_SECRET_KINDS,
   CONNECTION_ATTRIBUTION, CONNECTION_AWS_POLICY, CONNECTION_VPN_CODE, connectionAwsChoices,
   CONNECTION_AWS_REGIONS, connectionAwsRegionValid, connectionAwsReuseChoices, connectionRancherOauthOutcome, connectionCertEmailOutcome,
 } from '../../connections.mjs';
@@ -439,6 +439,8 @@ export default {
   },
 
   methods: {
+    fieldType: connectionFieldType,
+
     secret(field) {
       return CONNECTION_SECRET_KINDS.includes(field.kind);
     },
@@ -522,7 +524,7 @@ export default {
       if (this.aws?.credential && this.aws.made && !this.saved) {
         forgetAwsCredential(this.aws.credential);
       }
-      closeAsk(false);
+      closeAsk(this.saved);
     },
 
     /**
@@ -615,7 +617,7 @@ export default {
     /** A step's fields are filled: the first empty one is named, and focus goes to it. */
     missing() {
       for (const field of this.shownFields) {
-        if (field.kind === 'file' ? !this.profile : !String(this.values[field.key] || '').trim()) {
+        if (!field.optional && (field.kind === 'file' ? !this.profile : !String(this.values[field.key] || '').trim())) {
           return field;
         }
       }
@@ -911,6 +913,7 @@ export default {
       this.checking = true;
       try {
         if (!outcome.signedIn) {
+          outcome.expiresAt ||= id === 'figma' ? connectionDayTime(this.values.FIGMA_EXPIRES) : '';
           await saveConnection(id, outcome.keepStored ? {} : values, outcome, secretField ? values[secretField.key] : 'x');
         }
       } catch {
@@ -924,8 +927,10 @@ export default {
       // The field goes, and with it every value: what remains is the hint (S-4).
       this.values = {};
       this.saved = true;
-      this.outcome = { ...outcome, tone: 'done' };
-      this.timer = setTimeout(() => closeAsk(true), SAVED_HOLD_MS);
+      this.outcome = { ...outcome, tone: outcome.copiesLeft ? 'attention' : 'done' };
+      if (!outcome.copiesLeft) {
+        this.timer = setTimeout(() => closeAsk(true), SAVED_HOLD_MS);
+      }
     },
 
     async remove() {
@@ -1377,7 +1382,7 @@ function connectionCheckRefused(id) {
               v-else
               :ref="(el) => setRef(field, el)"
               :model-value="values[field.key] || ''"
-              :type="field.kind === 'email' ? 'email' : (field.kind === 'url' ? 'url' : 'text')"
+              :type="fieldType(field)"
               :aria-label="field.label"
               autocomplete="off"
               :disabled="checking"

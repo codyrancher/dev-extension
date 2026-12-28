@@ -147,6 +147,7 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
     'GET \\/me\\/private-workspaces',
     'GET \\/me\\/ranchers\\/ec2',
     'GET \\/me\\/session-asks',
+    'GET \\/me\\/token-ends',
     'GET \\/settings',
     'GET \\/tools\\/me',
     'GET \\/tools\\/me\\/([a-z0-9-]+)',
@@ -204,7 +205,8 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
   // `/me/session-asks*`, and `/tools/me*` routes (+10 = 70), and hooks private repo sync added 4 `/me/hooks/repo*` routes (+4 = 74).
   // Machines (step B1) added 11 `/me/machines*` and `/me/machine-workspaces/:name` routes (+11 = 85), and step B2 a
   // machine workspace's four terminal-tab routes (+4 = 89). Open a folder reads a machine's folders (+1 = 90).
-  assert.equal((server.match(/'p:me'/g) || []).length, 90, 'and no other');
+  // When a person's saved tokens end (2026-12-27): their own list alone (+1 = 91).
+  assert.equal((server.match(/'p:me'/g) || []).length, 91, 'and no other');
 });
 
 /** personHere as server.mjs has it: `person` with no record yet, `caller` as the guard classified them. */
