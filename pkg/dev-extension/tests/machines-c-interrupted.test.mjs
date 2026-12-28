@@ -229,6 +229,13 @@ for (const skin of Object.keys(SKINS)) {
     turn.view.unmount();
   });
 
+  test(`${ skin }: so is one cut off before its first word, thought or tool`, async() => {
+    const turn = await drawn(skin, { ...CUT, text: '' });
+
+    assert.deepEqual([turn.said, turn.line, !!turn.button], ['', 'Interrupted before replying.', true]);
+    turn.view.unmount();
+  });
+
   test(`${ skin }: a Stop the person pressed (cancelled) and a finished turn end with nothing`, async() => {
     for (const status of ['cancelled', 'completed']) {
       const turn = await drawn(skin, { ...CUT, status });

@@ -645,7 +645,8 @@ export function projectAdapterState(
 
         return turn;
       })
-      .filter((m: ChatMessage) => (m.role !== 'assistant' && m.role !== 'note') || Boolean(m.text || m.thinking || (m.tools && m.tools.length)))
+      // One cut off before it said anything stays: its line, with Continue, is all there is to say so.
+      .filter((m: ChatMessage) => (m.role !== 'assistant' && m.role !== 'note') || Boolean(m.text || m.thinking || m.interrupted || (m.tools && m.tools.length)))
     : null;
 
   return { state, pane, turns };

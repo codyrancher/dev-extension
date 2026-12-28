@@ -274,6 +274,25 @@ async function makeAdapterRig() {
   ]);
 }
 
+test('a reply cut off before its first word stays in the chat, so that it can say so; an empty one that runs or was stopped does not', async() => {
+  const mod = await makeAdapterRig();
+  const shown = (status) => {
+    mod.heard(JSON.stringify({
+      kind:    'adapter_state',
+      adapter: 'stream-json',
+      state:   {
+        phase: 'idle', activeRequests: [], turns: [{ id: 'q', role: 'user', text: 'hello' }, { id: `q-${ status }`, role: 'assistant', text: '', toolCalls: [], status }],
+      },
+    }));
+
+    return mod.messages.value.map((m) => [m.role, !!m.interrupted]);
+  };
+
+  assert.deepEqual(shown('interrupted'), [['user', false], ['assistant', true]]);
+  assert.deepEqual(shown('running'), [['user', false]]);
+  assert.deepEqual(shown('cancelled'), [['user', false]]);
+});
+
 test('canonical adapter_state projection bypasses screen scraping and emits zero phantom dialogs', async() => {
   const mod = await makeAdapterRig();
 
