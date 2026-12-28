@@ -257,7 +257,7 @@ test('N5: the empty drawer asks for the sign-in while Claude Code is signed out,
   assert.match(panel, /Pick a prompt to start a conversation with it, then change it or send it\./);
   assert.match(panel, /return signinNeeded\(this\.cliHealth, \{ cli: this\.defaultCli \|\| 'claude', signedInAt: agentSignedInAt\(\) \}\);/);
   assert.match(panel, /this\.cliHealth = setupHealth\(\);/);
-  assert.match(panel, /<Row\n\s+v-if="signedOut"[\s\S]{0,200}data-testid="agent-panel-signin"/);
+  assert.match(panel, /<Box\n\s+v-if="signedOut"\n\s+pad="4"\n\s+>\n\s+<Row\n[\s\S]{0,200}data-testid="agent-panel-signin"/);
   assert.match(panel, /if \(askHosted\(\)\) \{\n\s+await askAgentSignin\(\);/);
   assert.match(panel, /hash: '#connections\/agent'/, 'over a Rancher page, Settings\' row for it');
   assert.equal(SIGNIN_DRAWER.line, 'Sign in to Claude Code to talk to your agent.');

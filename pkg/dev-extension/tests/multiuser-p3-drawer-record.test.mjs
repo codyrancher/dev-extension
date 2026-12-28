@@ -158,7 +158,7 @@ test('N=43: the start line\'s quote of the pod\'s own words stays an administrat
   assert.equal((script.match(/this\.admin\b/g) || []).length, 1, 'the quote is its only use');
   const frame = read('components/home/HomeFrame.vue');
 
-  assert.match(frame, /suggests\(\) \{\n\s+return this\.connected && this\.widget\.type === 'next-up' && !!meNow\.record\?\.owner;\n\s+\},/);
+  assert.match(frame, /suggests\(\) \{\n\s+return this\.widget\.type === 'next-up' && !!meNow\.record\?\.owner;\n\s+\},/);
   assert.doesNotMatch(frame, /isAdminUser/);
   assert.match(read('overlay.ts'), /return !!\(await readMe\(\)\.catch\(\(\) => null\)\)\?\.owner;/, 'the same signal the chord asks');
 });
