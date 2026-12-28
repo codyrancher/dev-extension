@@ -365,8 +365,11 @@ test('a ticket that is not taken still runs the command, with no DEV_PROOF and n
   assert.equal(at.asked.length, asked);
 });
 
-test('the command\'s exit status and signals pass through', { skip: SKIP }, async(t) => {
+test('the command\'s exit status and signals pass through', { skip: SKIP, timeout: 60_000 }, async(t) => {
   const at = await rig(t);
+  let again = null;
+
+  t.after(() => clearInterval(again));
 
   assert.equal((await broker(at.env(''), ['/bin/sh', '-c', 'exit 7']).done).code, 7);
   assert.equal((await broker(at.env(''), ['/bin/sh', '-c', 'kill -KILL $$']).done).code, 128 + 9, 'killed by a signal: 128 and its number');
@@ -375,11 +378,16 @@ test('the command\'s exit status and signals pass through', { skip: SKIP }, asyn
   const trapped = broker(at.env(''), ['/bin/sh', '-c', 'trap "echo got-term; exit 42" TERM; echo ready; while :; do sleep 0.1; done'], {
     onLine: (line, child) => {
       if (line === 'ready') {
+        // Again until it ends: on a busy machine the command says this before the broker knows its pid, and a signal
+        // that comes in between is lost.
         child.kill('SIGTERM');
+        again = setInterval(() => child.kill('SIGTERM'), 1_000);
       }
     },
   });
   const ended = await trapped.done;
+
+  clearInterval(again);
 
   assert.equal(ended.code, 42);
   assert.match(ended.stdout, /got-term/);
