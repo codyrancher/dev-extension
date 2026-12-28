@@ -23,6 +23,7 @@ import { writeDraft } from './page-memory.mjs';
 import { localOwnerFrom } from './local-scope.mjs';
 import { dashboardApp, dashboardStore, whenDashboardStore } from './dashboard-app';
 import { listenFirstStepsAsk } from './first-steps-ask';
+import { removalState } from './install-remove';
 import { watchPageParts } from './page-parts';
 import { readMe, meNow } from './api';
 import { requireSetup } from './setup-status';
@@ -161,7 +162,8 @@ function onKeyDown(event: KeyboardEvent): void {
     return;
   }
 
-  if (isTyping(event) || (meNow.known && !meNow.record)) {
+  // Opening mints the person's Rancher token again, which a removal has deleted or is about to: during one and after it, no.
+  if (isTyping(event) || (meNow.known && !meNow.record) || removalState.active) {
     return;
   }
 

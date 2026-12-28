@@ -158,7 +158,7 @@ test('N=43: the start line\'s quote of the pod\'s own words stays an administrat
   assert.equal((script.match(/this\.admin\b/g) || []).length, 1, 'the quote is its only use');
   const frame = read('components/home/HomeFrame.vue');
 
-  assert.match(frame, /suggests\(\) \{\n\s+return this\.widget\.type === 'next-up' && !!meNow\.record\?\.owner;\n\s+\},/);
+  assert.match(frame, /suggests\(\) \{\n\s+return this\.connected && this\.widget\.type === 'next-up' && !!meNow\.record\?\.owner;\n\s+\},/);
   assert.doesNotMatch(frame, /isAdminUser/);
   assert.match(read('overlay.ts'), /return !!\(await readMe\(\)\.catch\(\(\) => null\)\)\?\.owner;/, 'the same signal the chord asks');
 });
@@ -190,23 +190,53 @@ test('a press before setup is finished says that, not that Workbench did not ans
   assert.equal(panel.whoseCopy.line, 'The agent is waiting for Workbench\'s setup to be finished.');
 });
 
-test('the chord opens the drawer for a record that setup made after this page was first told there was none', async() => {
+/** overlay.ts's own answer to the chord: `press` answers whether it kept the key from the browser, `toggled` counts the panel's. */
+function chord({ meNow, removalState = { active: false } }) {
   const source = read('overlay.ts');
   const cut = (from) => source.slice(source.indexOf(from), source.indexOf('\n}\n', source.indexOf(from)) + 2);
-  const meNow = { record: null, known: true };
-  let toggled = 0;
-  const onKeyDown = new Function('meNow', 'readMe', 'panelInstance', 'isTyping', 'CHORD_CODE', `${ stripTypeScriptTypes(`${ cut('async function hasRecord(') }\n${ cut('function onKeyDown(') }`) }\nreturn onKeyDown;`)(
-    meNow, async() => meNow.record, () => ({ toggle: () => toggled++ }), () => false, 'Backquote',
+  const it = { toggled: 0 };
+  const onKeyDown = new Function('meNow', 'removalState', 'readMe', 'panelInstance', 'isTyping', 'CHORD_CODE', `${ stripTypeScriptTypes(`${ cut('async function hasRecord(') }\n${ cut('function onKeyDown(') }`) }\nreturn onKeyDown;`)(
+    meNow, removalState, async() => meNow.record, () => ({ toggle: () => it.toggled++ }), () => false, 'Backquote',
   );
-  const press = () => {
-    onKeyDown({ ctrlKey: true, shiftKey: true, code: 'Backquote', preventDefault() {} });
 
-    return settle();
+  it.press = async() => {
+    let taken = false;
+
+    onKeyDown({
+      ctrlKey: true, shiftKey: true, code: 'Backquote', preventDefault() {
+        taken = true;
+      }
+    });
+    await settle();
+
+    return taken;
   };
 
-  await press();
-  assert.equal(toggled, 0, 'nobody\'s: nothing');
+  return it;
+}
+
+test('the chord opens the drawer for a record that setup made after this page was first told there was none', async() => {
+  const meNow = { record: null, known: true };
+  const keys = chord({ meNow });
+
+  assert.equal(await keys.press(), false, 'nobody\'s: the key is left to the browser');
+  assert.equal(keys.toggled, 0);
   meNow.record = RECORD;
-  await press();
-  assert.equal(toggled, 1);
+  assert.equal(await keys.press(), true);
+  assert.equal(keys.toggled, 1);
+});
+
+test('the chord does nothing while Workbench is being removed, or once it was: opening mints a token the removal deleted', async() => {
+  const removalState = { active: false, done: false };
+  const keys = chord({ meNow: { record: RECORD, known: true }, removalState });
+
+  assert.equal(await keys.press(), true);
+  assert.equal(keys.toggled, 1);
+  for (const done of [false, true]) {
+    Object.assign(removalState, { active: true, done });
+    assert.equal(await keys.press(), false, 'the key is left to the browser');
+  }
+  assert.equal(keys.toggled, 1);
+  assert.match(read('install-remove.ts'), /removalState\.done = true;/);
+  assert.doesNotMatch(read('install-remove.ts'), /removalState\.active = false/, 'one that has ended is still `active`');
 });

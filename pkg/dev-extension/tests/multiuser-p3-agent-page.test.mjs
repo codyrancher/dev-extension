@@ -219,7 +219,6 @@ test('review 5.1: the chord, the restored drawer and the phone\'s Conversations 
 
   assert.doesNotMatch(overlay, /isAdminUser|isAdmin\(\)/);
   assert.match(overlay, /return !!\(await readMe\(\)\.catch\(\(\) => null\)\)\?\.owner;/, 'api.ts keeps the answer, and asks again after a failure that is none');
-  assert.match(overlay, /if \(isTyping\(event\) \|\| \(meNow\.known && !meNow\.record\)\) \{\n\s+return;\n\s+\}/, 'no record: the chord does nothing');
   assert.match(overlay, /hasRecord\(\)\.then\(\(ok\) => \{\n\s+if \(ok\) \{\n\s+panelInstance\(\)\.toggle\(\);/);
   assert.match(overlay, /hasRecord\(\)\.then\(\(ok\) => \{\n\s+if \(ok\) \{\n\s+panelInstance\(\);\n/, 'restoring waits for GET /me, not the schemas');
   const nav = read('components/DevDestinations.vue');
