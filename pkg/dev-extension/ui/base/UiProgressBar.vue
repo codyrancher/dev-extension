@@ -38,6 +38,12 @@ export default {
       default: '',
     },
 
+    /** The label column's width, for a label longer than the default 32px holds (e.g. '72px'). */
+    labelWidth: {
+      type:    String,
+      default: '',
+    },
+
     /** The value column's width, for a value longer than the default 54px holds (e.g. '96px'). */
     valueWidth: {
       type:    String,
@@ -70,6 +76,7 @@ export default {
     <span
       v-if="label"
       class="ui-progress-row__label"
+      :style="labelWidth ? { width: labelWidth } : undefined"
     >{{ label }}</span>
     <div
       class="ui-progress"

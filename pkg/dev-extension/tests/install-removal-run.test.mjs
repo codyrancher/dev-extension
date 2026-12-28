@@ -10,6 +10,7 @@ import {
   removalEc2, removalForeign, removalGroups, removalKeepTypes, removalStays, removalTokenIsDev,
 } from '../install-removal.mjs';
 import { INSTALL_APPS } from '../install-objects.mjs';
+import { installRowMessage, installRowWords } from '../install-messages.mjs';
 
 const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOCAL = '/k8s/clusters/local';
@@ -228,6 +229,7 @@ const holding = (items, more = {}) => {
   };
 };
 const record = (kind, namespace, name, data = {}, labels = {}) => ({ metadata: { namespace, name, labels: { 'dev.rancher.io/kind': kind, ...labels } }, data });
+const volume = (name, storageClassName = 'workbench-tree') => ({ metadata: { name }, spec: { storageClassName } });
 const ec2Record = (namespace, names) => record('rancher-ec2', namespace, 'rancher-ec2', { 'instances.json': JSON.stringify({ instances: names.map((name) => ({ name, instanceId: `i-${ name }` })) }) });
 const person = (id, displayName) => record('person-record', `dev-u-${ id }`, 'person', { 'person.json': JSON.stringify({ displayName }) }, { 'dev.rancher.io/owner': `local---${ id }` });
 
@@ -264,14 +266,14 @@ test('the review names each person, the projects and volumes left behind, and th
       '/apis/management.cattle.io/v3/namespaces/local/projects': [
         { metadata: { name: 'p-1', labels: { 'dev.rancher.io/kind': 'person-project' } }, spec: { displayName: 'Workbench: First Person' } }, { metadata: { name: 'p-2' }, spec: { displayName: 'Default' } },
       ],
-      '/api/v1/persistentvolumes': [{ metadata: { name: 'ws-a' }, spec: { storageClassName: 'workbench-tree' } }, { metadata: { name: 'ws-b' }, spec: { storageClassName: 'local-path' } }],
+      '/api/v1/persistentvolumes': [volume('ws-a'), volume('ws-b', 'local-path')],
     }, { instances: [{ ...instance('lte-issue-1', 'lte-workspace'), metadata: { name: 'lte-issue-1', ...mine } }] }),
     listMachines: async() => [{ id: '1', name: 'home-server', publicKey: 'ssh-ed25519 AAAA workbench-1' }],
   });
   const facts = await r.readRemovalFacts();
   const stays = removalStays(facts).join('\n');
 
-  assert.deepEqual(facts.perPerson, [{ name: 'First Person', workspaces: 1, machines: 1 }, { name: 'dev-u-user-b', workspaces: 0, machines: 1 }]);
+  assert.deepEqual(facts.perPerson, [{ name: 'First Person', workspaces: 1, machines: 1 }, { name: 'Someone without a name here', workspaces: 0, machines: 1 }]);
   assert.equal(facts.people, 2);
   assert.deepEqual([facts.projects, facts.volumes], [['Workbench: First Person'], 1], 'only what Workbench made');
   assert.equal(removalGroups(facts).find((g) => g.id === 'machines').text, 'home-server and 1 of other people\'s. The 1 workspace on them leaves Workbench. No file on a machine is deleted.');
@@ -282,6 +284,120 @@ test('the review names each person, the projects and volumes left behind, and th
   assert.match(stays, /^Rancher API tokens Workbench made for other people, /m);
   // One person with nothing of these hears none of it.
   assert.equal(removalStays({ people: 1 }).length, 4);
+});
+
+test('a person who never opened Workbench has the name Rancher has, and a machine never signed in to is not said to hold a key', async() => {
+  const people = [person('user-a', 'First Person'), person('user-b', ''), person('user-c', '')];
+  const cluster = holding({ '/api/v1/configmaps': [...people, record('machine', 'dev-u-user-a', 'machine-1', { id: '1' }), record('machine', 'dev-u-user-a', 'machine-2', { id: '2', adding: 'true' })] });
+  const users = [{ id: 'user-a', name: 'Rancher Name' }, { id: 'user-b', name: 'Second Person' }, { id: 'user-c', username: 'third' }];
+  const machines = ['1', '2'].map((id) => ({ id, name: `server-${ id }`, publicKey: `ssh-ed25519 AAAA workbench-${ id }` }));
+  const r = await removal({
+    ...cluster, devFetch: async(url, init) => (url.startsWith('/v3/users') ? { data: users } : cluster.devFetch(url, init)), listMachines: async() => machines,
+  });
+  const facts = await r.readRemovalFacts();
+  const stays = removalStays(facts).join('\n');
+
+  assert.deepEqual(facts.perPerson.map((p) => p.name), ['First Person', 'Second Person', 'third']);
+  assert.match(stays, /ends in workbench-1 on server-1\.$/m);
+  assert.doesNotMatch(stays, /workbench-2/);
+  assert.deepEqual(facts.ownMachines.map((m) => m.id), ['1', '2'], 'its record is still removed');
+});
+
+/** The pod that deletes the folders: `phases` is what it is in, by how long after its start (ms), and `log` what it wrote. */
+async function deleting(t, phases, { log = '', there = null, waiting } = {}) {
+  let pod = there;
+  const cluster = fakeCluster();
+  const seen = { made: 0, deleted: [] };
+  const at = '/api/v1/namespaces/default/pods';
+  const now = () => globalThis.removalRig.now;
+  const phase = () => phases.filter(([from]) => now() - pod.since >= from).pop()[1];
+  const r = await removal({
+    ...cluster,
+    devFetch: async(url, init = {}) => {
+      const where = url.replace(LOCAL, '');
+
+      if (where === at && init.method === 'POST') {
+        pod = { since: now() };
+        seen.made++;
+
+        return {};
+      }
+      if (where !== `${ at }/dev-remove-folders`) {
+        return cluster.devFetch(url, init);
+      }
+      if (!pod) {
+        throw Object.assign(new Error('HTTP 404'), { status: 404 });
+      }
+      if (init.method === 'DELETE') {
+        seen.deleted.push(phase());
+        pod = null;
+
+        return {};
+      }
+
+      return { status: { phase: phase(), startTime: new Date(pod.since).toISOString(), containerStatuses: waiting ? [{ state: { waiting } }] : [] } };
+    },
+  });
+
+  t.mock.method(globalThis, 'fetch', async() => ({ ok: true, text: async() => log }));
+
+  const row = { id: 'folders', startedAt: now() };
+
+  return { r, seen, row, start: now() };
+}
+
+test('folders that take longer than three minutes to delete are waited for, and one still deleting is taken up, not started over', async(t) => {
+  const phases = [[0, 'Pending'], [20_000, 'Running'], [25 * 60_000, 'Succeeded']];
+  const long = await deleting(t, phases, { log: 'freed 2048\n' });
+
+  assert.equal(await long.r.STEPS.folders(long.row), '');
+  assert.equal(long.r.removalState.facts.folderBytes, 2048);
+  assert.deepEqual(long.seen, { made: 1, deleted: ['Succeeded'] });
+
+  const since = 1_000_000 - 10 * 60_000;
+  const again = await deleting(t, phases, { there: { since } });
+
+  assert.equal(await again.r.STEPS.folders(again.row), '');
+  assert.deepEqual(again.seen, { made: 0, deleted: ['Succeeded'] });
+  assert.equal(again.row.startedAt, since, 'timed from when it began, not from the reload');
+});
+
+test('a pod that never starts, and one that ends before it is done, each say so in their own words', async(t) => {
+  const stuck = await deleting(t, [[0, 'Pending']], { waiting: { reason: 'ErrImagePull', message: 'registry.example.com: no such host' } });
+
+  await assert.rejects(stuck.r.STEPS.folders(stuck.row), ({ failure }) => /couldn't start the pod/.test(failure.what) && /no such host/.test(failure.quote));
+  assert.ok(globalThis.removalRig.now - stuck.start < 4 * 60_000, 'after three minutes');
+
+  const failed = await deleting(t, [[0, 'Running'], [5_000, 'Failed']], { log: 'rm: cannot remove one: Device or resource busy' });
+
+  await assert.rejects(failed.r.STEPS.folders(failed.row), ({ failure }) => /are not all deleted/.test(failure.what) && /resource busy/.test(failure.quote));
+});
+
+test('a slow removal row says how long it has been, and asks for nothing', () => {
+  const row = { id: 'folders', label: 'Folders on the node', status: 'running', startedAt: 1, typicalMs: 40_000 };
+
+  assert.equal(installRowMessage(row, 300_001, { removal: true }), null);
+  assert.equal(installRowWords({ state: 'slow', elapsedMs: 300_000, removal: true }), 'Removing · 5 min so far');
+  assert.match(installRowMessage({ ...row, resourceLabel: 'the pod' }, 300_001).fix, /Retry setup/, 'setup\'s own still does');
+});
+
+test('the volumes left are counted when the removal ends, not when its sheet was opened', async() => {
+  const volumes = [volume('ws-a')];
+  const r = await removal(holding({ '/api/v1/persistentvolumes': volumes }));
+  const facts = await r.readRemovalFacts();
+
+  for (const id of Object.keys(r.STEPS)) {
+    r.STEPS[id] = async() => '';
+  }
+  r.STEPS.namespaces = async() => {
+    volumes.push(volume('ws-b'), volume('ws-c'));
+
+    return '';
+  };
+  assert.equal(facts.volumes, 1);
+  await r.startRemoval({ keepFolders: true, cloudsChoice: '', reinstall: false }, facts);
+  assert.equal(r.removalState.done, true);
+  assert.match(r.removalState.stays.join('\n'), /^3 PersistentVolumes with the storage class workbench-tree\./m);
 });
 
 test('work that is not on GitHub is asked of each workspace, and one that cannot answer is named, not passed over', async() => {

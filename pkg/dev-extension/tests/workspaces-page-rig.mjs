@@ -11,9 +11,10 @@ import { FIRST_RUN_EMPTY } from '../first-run-copy.mjs';
 import * as inventory from '../workspace-inventory.mjs';
 import * as workspaceFilter from '../workspace-filter.mjs';
 import { attentionRank } from '../stage-derive.mjs';
+import { identityQuoted } from '../workspace-identity.mjs';
 
 const UI = [
-  'Box', 'Page', 'Row', 'Stack', 'UiActionSheet', 'UiBanner', 'UiChip', 'UiDialog', 'UiDot', 'UiEmptyState', 'UiHeading',
+  'Box', 'Page', 'Row', 'Spacer', 'Stack', 'UiActionSheet', 'UiBanner', 'UiChip', 'UiDialog', 'UiDot', 'UiEmptyState', 'UiHeading',
   'UiInput', 'UiLink', 'UiLinkAction', 'UiSkeleton', 'UiTabBar', 'UiText',
 ];
 
@@ -94,6 +95,7 @@ export function page({ start, list = [], room = roomModule(), started = {}, narr
     attentionTone:       () => '',
     attentionReason:     () => '',
     workspaceTitle:      (w) => w.title || w.name,
+    identityQuoted,
     unread:              () => false,
     loadSeen:            async() => {},
     agentLabel:          () => '',
@@ -123,15 +125,16 @@ export function mounted(Page, query = {}) {
   const host = document.createElement('div');
 
   document.body.appendChild(host);
-  const app = Vue.createApp({ render: () => Vue.h(Page) });
+  const app = Vue.createApp({ render: () => Vue.h(Page, { ref: 'page' }) });
 
   app.config.globalProperties.$route = { query };
   app.config.globalProperties.$store = {};
   app.directive('clean-tooltip', {});
-  app.mount(host);
+  const root = app.mount(host);
 
   return {
     host,
+    view:   root.$refs.page,
     button: () => host.querySelector('[data-testid="dev-workspaces-create"]'),
     unmount() {
       app.unmount();

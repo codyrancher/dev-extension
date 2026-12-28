@@ -137,7 +137,14 @@ appsPlus:
     provision: Provision a new cluster for this installation
     provisionHint: Instead of deploying to a cluster that already exists, create one and deploy to that.
     provisionWarning: This installation owns its cluster. Deleting the installation deletes the cluster and everything running on it.
-    provisionKept: 'The cluster {name} keeps running, and is still this installation''s. Deleting the installation deletes the cluster and everything running on it.'
+    provisionKept: The cluster {name} keeps running and still belongs to this installation. Deleting the installation deletes the cluster and everything running on it.
+    removesCluster: |-
+      {count, plural,
+      =1 {This also deletes the cluster {names} and everything running on it, including anything deployed there by someone else.}
+      other {This also deletes the clusters {names} and everything running on them, including anything deployed there by someone else.}
+      }
+    clustersReading: Checking whether this also deletes a cluster…
+    clustersUnread: Workbench could not check whether this also deletes a cluster. If it does, everything running on that cluster goes too.
     clusterName: Cluster Name
     clusterNameHint: Defaults to the installation name.
     clusterNamePlaceholder: same as the installation

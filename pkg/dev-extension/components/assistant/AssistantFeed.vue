@@ -277,7 +277,7 @@ export default {
       const button = this.cardOf(ref);
       const busy = (m?.alongside || []).find((a) => alongsideSay(a).running);
 
-      return button ? `${ button.label } on ${ shortRef(ref) }? It ${ button.does }.${ busy ? ` ${ alongsideSay(busy).words } already.` : '' }` : '';
+      return button ? `${ button.label } on ${ shortRef(ref) }? It ${ button.does }.${ busy ? ` ${ alongsideSay(busy).words }${ busy.line ? '' : ' already' }.` : '' }` : '';
     },
     /** A held message's row: its state glyph says how its card stands, where the message's own says nothing. */
     rowState(m) {

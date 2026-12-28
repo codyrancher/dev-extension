@@ -97,6 +97,8 @@ export interface WorkspaceSetup {
   retryAt: string | null;
   done: Record<string, string>;
   requestedAt: string;
+  /** When it was let go on, for one that waited in line: its clock starts here. */
+  begunAt?: string;
   updatedAt: string;
   finishedAt: string | null;
   rev: number;

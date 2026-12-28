@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { capacityServiceFor } from '../dev-api/capacity-service.mjs';
-import { newSetup } from '../dev-api/workspace-setup.mjs';
+import { newSetup, setupSummary } from '../dev-api/workspace-setup.mjs';
 import { ANN, DANA, rig } from './capacity-rig.mjs';
 
 const failure = (status, message) => Object.assign(new Error(message), { status });
@@ -104,6 +104,7 @@ test('a new workspace is held with its place as its note, goes on by itself, and
   assert.deepEqual([line.kind, line.about, line.from, line.for], ['workspace', 'Menu stays open after Escape', 'page', 'room']);
   assert.equal(record.inLine, line.id);
   assert.match(record.note, /next in line/i);
+  assert.equal('begunAt' in setupSummary(record), false, 'it has not begun');
   assert.equal(s.capacity.setupAnswer(record, await s.as('ann', () => s.capacity.who('ann'))).line.id, line.id);
   await s.as('ann', () => s.capacity.act({ do: 'take-out', ids: [line.id] }, { names: new Set([ANN]) }));
   assert.deepEqual([record.state, record.error, record.takenOut, record.inLine], ['failed', 'Taken out of line.', 'workspace', undefined]);
@@ -115,6 +116,26 @@ test('a new workspace is held with its place as its note, goes on by itself, and
   s.room();
   await s.pass(150_000);
   assert.deepEqual([record.inLine, record.turn, s.calls.at(-1)], [undefined, true, 'kick lte-p1']);
+  const { begunAt, requestedAt, gen } = setupSummary(record);
+
+  assert.ok(Date.parse(begunAt) >= s.world.now - 150_000 && Date.parse(begunAt) <= s.world.now, `it is timed from when it began: ${ begunAt }`);
+  assert.deepEqual([requestedAt, gen], [record.requestedAt, record.requestedAt]);
+});
+
+test('a setup is timed from when it began only where it had to wait: with room at once, from when it was asked for', async() => {
+  const s = await service({ wants: 0.05 });
+  const setup = async(name, more = {}) => {
+    const record = Object.assign(setupOf(name), more);
+
+    s.instance(name);
+    s.api.wsSetup.records.set(name, record);
+    assert.equal(await s.as('ann', () => s.capacity.setup(record, 'workspace', { owner: ANN })), null);
+
+    return record.begunAt;
+  };
+
+  assert.equal(await setup('lte-p1'), undefined);
+  assert.equal(await setup('lte-p2', { takenOut: 'workspace' }), new Date(s.world.now).toISOString());
 });
 
 test('a setup in line whose entry was lost can still be taken out', async() => {
@@ -160,12 +181,12 @@ test('a tool waits as one on its way, a running one is only renewed, and a perso
   const tool = (kind, namespace = `dev-lte-a-${ kind }`) => s.as('agent', () => s.capacity.tool('lte-a', kind, { minutes: 30 }, namespace, kind === 'u-notes' ? 'Notes' : ''));
   const waits = await tool('dev-server');
 
-  assert.deepEqual([waits.running, waits.ready, waits.line.from, waits.line.what], [true, false, 'agent', 'Dev server for lte-a']);
+  assert.deepEqual([waits.running, waits.ready, waits.line.from, waits.line.what], [true, false, 'agent', 'Dev server for “a”']);
   assert.match(waits.detail, /^Waiting for room/);
   assert.equal((await s.capacity.toolWaits('lte-a', 'dev-server')).line.id, waits.line.id);
   assert.equal(await s.capacity.toolWaits('lte-a', 'u-notes'), null);
   assert.equal(await tool('browser'), null);
-  assert.equal((await tool('u-notes')).line.what, 'Notes for lte-a');
+  assert.equal((await tool('u-notes')).line.what, 'Notes for “a”');
   s.tools.push({ metadata: { name: 'dev-lte-b-dev-server', labels: { 'dev.rancher.io/tool': 'dev-server', 'dev.rancher.io/tool-of': 'lte-b' } } });
   assert.equal(await s.as('agent', () => s.capacity.tool('lte-b', 'dev-server', {}, 'dev-lte-b-dev-server')), null);
   s.api.kube.get = () => undefined;

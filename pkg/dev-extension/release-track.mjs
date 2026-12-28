@@ -137,6 +137,11 @@ export function releaseTrackPodReason(pods) {
   return { reason: '', message: '' };
 }
 
+/** What a held restart of agents-api waits for (`{ busy }`, null when its replies cannot be counted), as a person reads it. */
+export function releaseTrackHeldWords({ busy }) {
+  return `Waiting for ${ busy === null ? 'any running replies' : `${ busy } ${ busy === 1 ? 'reply' : 'replies' }` } to finish before the chat service restarts`;
+}
+
 /**
  * Each row's check for `version` from release-verify.mjs's facts (`labels`, `devApi`, `aggregator`, `seed`) and the
  * pods' reasons (`reasons`, by row id), with when each first passed (`before`, the rows as last written).
@@ -168,6 +173,11 @@ export function releaseTrackRows(version, facts, before = {}, now = Date.now()) 
     rows[row.id] = {
       ok: ok[row.id], said: said[row.id], reason: ok[row.id] ? '' : reason.reason, message: ok[row.id] ? '' : reason.message, doneAt: ok[row.id] ? (was.doneAt || at) : '',
     };
+  }
+
+  // Its page says what the row waits for, rather than that it is late.
+  if (!ok.agent && f.seed?.held) {
+    rows.agent.waits = releaseTrackHeldWords(f.seed.held);
   }
 
   return rows;

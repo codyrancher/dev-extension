@@ -85,6 +85,8 @@ server's one scope. So:
 
 `node --test pkg/dev-extension/tests/*.test.mjs` (`yarn test` is the same): 1,851 tests at live dev's Phase 5c,
 about a minute and a half. Run the affected file first: `node --test pkg/dev-extension/tests/<name>.test.mjs`.
+`node scripts/release-suite.mjs [file…]` runs them as the release Job does (its environment, from the root, six
+files at a time): a test that passes here and fails a release fails there.
 
 The size budgets, as the page's PUT carries each source through Rancher's proxy, which refuses a body
 over 1 MiB and leaves the service on its old source:
@@ -477,6 +479,7 @@ Since Phase 5c the rest is the owner's open admin page, not yours and not dev-ap
 as the person (`release-install.ts`, install-local.sh's loop in the page, its claim in `dev-system/dev-release` so
 that one tab of several does it), and the runner checks that every piece took it (the three source labels, dev-api's
 GET /, the aggregator's `/status.release`, agents-api's seed). Checks still failing ten minutes after the first page
-of the release loaded pin the last good release, an admin page upgrades back to it, and that release's pages put it
+of the release loaded (25 when only the seed's is left and agents-api's restart was held for running replies) pin the
+last good release, an admin page upgrades back to it, and that release's pages put it
 back. `/live`'s `release` says each step, and the Dev dropdown's Live section draws it, with the pin and its Clear. A
 release you shipped that is rolled back is still in `charts`; the next Ship goes above it.

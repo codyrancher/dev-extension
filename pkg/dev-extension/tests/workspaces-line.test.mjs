@@ -12,6 +12,8 @@ const AT = Date.now();
 const settle = () => flush(12);
 
 async function shown(t, options) {
+  // Whether the sheet was opened in this spell is kept for the tab.
+  window.sessionStorage.clear();
   const { Page, calls } = page(options);
   const it = mounted(Page);
 
@@ -46,8 +48,10 @@ test('thirteen in line: in place order, each saying its place, and counted in th
 });
 
 test('one taken out before it was made says so, with nothing to start or pause', async(t) => {
-  const it = await shown(t, { list: [{ name: 'lte-a', state: 'creating', title: 'Menu stays open', takenOut: true }] });
+  const it = await shown(t, { list: [{ name: 'lte-a', state: 'creating', title: 'Menu stays open', takenOut: true }, { name: 'lte-b', state: 'stopped' }] });
   const row = it.row('lte-a');
+
+  assert.equal(it.host.querySelector('[data-stub="Page"]').getAttribute('lede'), '2 workspaces · 1 paused · 1 not made');
 
   assert.equal(it.group(), null);
   assert.equal(row.querySelector('[data-testid="dev-workspaces-run-lte-a"]').textContent.trim(), 'Not made');
@@ -65,6 +69,45 @@ test('on a phone three of them, and a press for the rest', async(t) => {
   click(more);
   await settle();
   assert.equal(it.rows().length, 13);
+});
+
+test('Make room is in the group\'s heading, at full width on a phone, while something may be paused', async(t) => {
+  for (const narrow of [false, true]) {
+    const room = roomModule();
+    const capacity = roomPreviewCapacity('line-13', AT);
+    const it = await shown(t, { list: capacity.line.map((line) => ({ name: line.workspace, state: 'stopped', line })), room, narrow });
+    const button = () => it.group().querySelector('[data-testid="dev-workspaces-make-room"]');
+
+    assert.equal(button(), null, 'not before the reading is here');
+    room.push(capacity);
+    await settle();
+    assert.equal(button().textContent.trim(), 'Make room');
+    assert.deepEqual([button().getAttribute('variant'), button().hasAttribute('block'), !!button().closest('[data-stub="Row"]')], ['secondary', narrow, !narrow]);
+    click(button());
+    await settle();
+    assert.equal(room.room.sheet.open, true);
+    assert.ok(!room.asked.some((call) => call.startsWith('POST')), 'and nothing is paused by it');
+
+    room.push({ ...capacity, users: capacity.users.map((user) => ({ ...user, mayPause: false })) });
+    await settle();
+    assert.equal(button(), null, 'nothing here is this person\'s to pause');
+  }
+});
+
+test('a title inside a sentence is in quotes: what an administrator is asked, and what went wrong with it', async(t) => {
+  const { calls, Page } = page({ list: [{ name: 'lte-a', state: 'stopped', title: 'Menu stays open' }] });
+  const it = mounted(Page);
+
+  t.after(() => it.unmount());
+  await settle();
+  const row = { name: 'lte-a', title: 'Menu stays open', ownerName: 'Alex' };
+
+  for (const [id, said] of [['admin-start', /^“Menu stays open” starts again\./], ['admin-delete', /^“Menu stays open” is deleted;/]]) {
+    await it.view.adminAct(row, id);
+    assert.match(calls.asked.message, said);
+  }
+  await it.view.run(row, async() => { throw new Error('It did not answer.'); });
+  assert.equal(it.view.error, '“Menu stays open”: It did not answer.');
 });
 
 test('Pause asks when its agent has begun to work, and a no pauses nothing; Start waits for room and opens the sheet', async(t) => {

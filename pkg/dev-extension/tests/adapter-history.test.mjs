@@ -186,7 +186,7 @@ test('hydrateClaudeTurns keeps every block of a message claude wrote a line at a
       ]),
       { type: 'user', uuid: 'u-2', message: { role: 'user', content: 'Once more' } },
       // claude's own message (`<synthetic>`) names no model that ran.
-      ...blockLines('msg_d', '<synthetic>', [{ type: 'text', text: 'No response requested.' }]),
+      ...blockLines('msg_d', '<synthetic>', [{ type: 'text', text: 'API Error: 500' }]),
     ]);
 
     const turns = hydrateClaudeTurns('unused', { filePath });
@@ -195,7 +195,7 @@ test('hydrateClaudeTurns keeps every block of a message claude wrote a line at a
       ['user', 'Run the steps'],
       ['assistant', 'Done 1.\n\nDone 2.\n\nAll done.'],
       ['user', 'Once more'],
-      ['assistant', 'No response requested.'],
+      ['assistant', 'API Error: 500'],
     ]);
     assert.equal(turns[1].thought, 'Step one first.\n\nWrap up.');
     assert.deepEqual(turns[1].toolCalls.map((c) => [c.toolCallId, c.rawOutput]), [['toolu_1', 'one'], ['toolu_2', 'two'], ['toolu_3', 'three']]);

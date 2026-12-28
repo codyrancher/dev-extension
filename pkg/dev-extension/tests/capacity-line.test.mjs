@@ -379,6 +379,70 @@ test('the largest users: with their tools, of the whole the level uses, and what
   assert.equal(dev.capacity.pauseLook('lte-b', who(DANA)).mayPause, false);
 });
 
+test('added up, the shares are never more than the bar, whatever is short and however far over it is', async() => {
+  const parts = (answer) => [...answer.users, answer.others, answer.rest].reduce((sum, part) => sum + (part?.share || 0), 0);
+  const near = (answer, bar, least) => assert.ok(parts(answer) <= bar && parts(answer) >= bar - least, `${ parts(answer) } of ${ bar }`);
+  const { world, dev } = await full();
+  const processor = await dev.capacity.answer(who(ANN));
+
+  // Eleven cores in use of the ten there are for work: of the ten, 34% three times and 8% for the rest are 110%.
+  assert.deepEqual([processor.reason, processor.processor.share, processor.users.map((u) => u.share)], ['processor', 100, [30, 30, 30]]);
+  near(processor, 100, 4);
+  world.pods.forEach((p) => {
+    p.owner = DANA;
+  });
+  near(await dev.capacity.answer(who(ANN)), 100, 2);
+
+  // Eight alike, whose halves would all be rounded up.
+  const eight = rig();
+  const dev8 = eight.process();
+
+  Array.from({ length: 8 }, (_, i) => eight.pod(`lte-${ i }`, 1.15));
+  await eight.run(dev8, 30_000);
+  const alike = await dev8.capacity.answer(who(ANN));
+
+  assert.deepEqual([alike.processor.share, new Set(alike.users.map((u) => u.share))], [100, new Set([11])]);
+  near(alike, 100, 12);
+
+  // Memory, where the pods are measured to hold more than the machine says is in use.
+  const short = rig({ nodes: [{ name: 'node-1', cores: 12, memoryUsed: 60 }] });
+  const devM = short.process();
+
+  ['lte-a', 'lte-b'].forEach((name) => short.pod(name, 0.1, { memory: 35 }));
+  await short.run(devM, 30_000);
+  const memory = await devM.capacity.answer(who(ANN));
+
+  assert.deepEqual([memory.reason, memory.rest.share], ['memory', 0]);
+  near(memory, memory.memory.share, 2);
+});
+
+test('a workspace has one name everywhere: its title, else its pull request\'s or issue\'s, else its own without `lte-`', async() => {
+  const { world, dev } = await full();
+  const wait = (entry) => dev.capacity.admit({ owner: ANN, ...entry }, who(ANN));
+
+  world.titles['lte-a'] = { title: 'Fix #1', about: 'Menu stays open' };
+  world.titles['lte-b'] = { about: 'Menu stays open' };
+  const users = (await dev.capacity.answer(who(ANN))).users;
+
+  assert.deepEqual(['lte-a', 'lte-b', 'lte-c'].map((name) => users.find((u) => u.workspace === name).what), ['Fix #1', 'Menu stays open', 'c']);
+  assert.deepEqual(['lte-a', 'lte-b', 'lte-c'].map((name) => dev.capacity.pauseLook(name, who(ANN)).what), ['Fix #1', 'Menu stays open', 'c']);
+  // An entry kept with the bare name, as 0.3.1070 did too, and what is about it is not said twice.
+  const said = async(entry) => {
+    const { what, about } = await wait(entry);
+
+    return [what, about];
+  };
+
+  assert.deepEqual(await said({ kind: 'start', workspace: 'lte-p1', what: 'lte-p1' }), ['p1', '']);
+  assert.deepEqual(await said({ kind: 'start', workspace: 'lte-b', what: 'lte-b' }), ['Menu stays open', '']);
+  assert.deepEqual(await said({ kind: 'agent', workspace: 'lte-b', conversation: 'mc-1', what: 'Second look' }), ['Second look', 'Menu stays open']);
+  assert.deepEqual(await said({ kind: 'tool', workspace: 'lte-a', tool: 'dev-server', what: 'Dev server for lte-a' }), ['Dev server for “Fix #1”', 'Menu stays open']);
+  assert.deepEqual(await said({ kind: 'tool', workspace: 'lte-b', tool: 'storybook', what: 'Storybook for lte-b' }), ['Storybook for “Menu stays open”', '']);
+  assert.deepEqual(await said({ kind: 'tool', workspace: '', tool: 'u-notes', namespace: 'dev-u-notes', what: 'Notes for lte-a' }), ['Notes for lte-a', '']);
+  await dev.capacity.act({ do: 'take-out', ids: (await dev.capacity.answer(who(ANN))).line.map((l) => l.id) }, who(ANN));
+  assert.deepEqual((await dev.capacity.answer(who(ANN))).ended.map((e) => e.what), ['p1', 'Menu stays open', 'Second look', 'Dev server for “Fix #1”', 'Storybook for “Menu stays open”', 'Notes for lte-a']);
+});
+
 test('short of pods, the idle ones are listed too, the longest idle first; short of anything else, only what uses it', async() => {
   const world = rig({ nodes: [{ name: 'node-1', cores: 12, podsOf: 8 }] });
   const dev = world.process();

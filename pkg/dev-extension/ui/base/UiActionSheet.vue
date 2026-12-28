@@ -468,7 +468,7 @@ export default {
 }
 
 .ui-action-sheet__row--danger,
-.ui-action-sheet__row--danger .ui-action-sheet__icon { color: var(--error); }
+.ui-action-sheet__row--danger .ui-action-sheet__icon { color: var(--status-error); }
 
 // The current choice (`current`): its label bold and a tick in the accent; the other rows keep the tick's room,
 // so every label and badge lines up.

@@ -383,7 +383,7 @@ export function installDownloadWords(download) {
 }
 
 /** The words after a row's label, by state: "Starting", "Taking longer than usual", "Ready"; a download's are installDownloadWords. */
-export function installRowWords({ state, removal = false }) {
+export function installRowWords({ state, elapsedMs = 0, removal = false }) {
   if (state === 'ready') {
     return removal ? 'Removed' : 'Ready';
   }
@@ -391,7 +391,8 @@ export function installRowWords({ state, removal = false }) {
     return 'Failed';
   }
   if (state === 'slow') {
-    return 'Taking longer than usual';
+    // A removal takes as long as there is to remove, which says nothing is wrong (V37): so far, and no more.
+    return removal ? `Removing · ${ installDuration(elapsedMs) } so far` : 'Taking longer than usual';
   }
   if (state === 'running') {
     return removal ? 'Removing' : 'Starting';
@@ -445,7 +446,7 @@ export function installRowMessage(row, now, { removal = false } = {}) {
     message = row.failure?.fix ? row.failure : { ...installMessage('stuck', { object: row.resourceLabel }, row.failure?.quote || row.reason || row.detail || ''), what: row.failure?.what || '' };
   } else if (installRowRetrying(row)) {
     message = installMessage('pull-interrupted', { image: row.downloading.image, size: row.downloading.size }, row.downloading.interrupted);
-  } else if (installRowIsSlow(row, now)) {
+  } else if (installRowIsSlow(row, now) && !removal) {
     message = installMessage('stuck', { object: row.resourceLabel }, row.reason || '');
   }
 

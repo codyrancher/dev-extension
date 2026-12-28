@@ -1,1 +1,1 @@
-0.3.1070	19c4e946b44b0aed	When this Rancher is nearly full, Workbench says so, puts new work in line and lets you pause a workspace to make room. Chats, notes, machines and updates have many fixes.
+0.3.1071	19c4e946b44b0aed	Deleting an installation now says when its cluster goes too. A reply cut off by an update keeps its words, with Continue. Reload Workbench tabs that were open before this update.

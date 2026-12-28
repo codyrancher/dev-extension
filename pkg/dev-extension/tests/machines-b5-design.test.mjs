@@ -73,7 +73,7 @@ test('an action sheet draws a danger row in the error color, as a desktop menu d
 
   assert.ok(row('remove').classList.contains('ui-action-sheet__row--danger'));
   assert.ok(!row('check').classList.contains('ui-action-sheet__row--danger'));
-  assert.match(style('ui/base/UiActionSheet.vue'), /\.ui-action-sheet__row--danger, \.ui-action-sheet__row--danger \.ui-action-sheet__icon \{ color: var\(--error\); \}/);
+  assert.match(style('ui/base/UiActionSheet.vue'), /\.ui-action-sheet__row--danger, \.ui-action-sheet__row--danger \.ui-action-sheet__icon \{ color: var\(--status-error\); \}/);
 });
 
 // ── The 0.3.10042 review (reviews/p1a-10042-designer.md) ───────────────────────────────────────────────────────────

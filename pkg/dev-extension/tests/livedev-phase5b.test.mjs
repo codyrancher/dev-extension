@@ -687,9 +687,10 @@ test('the Job: in the experiment\'s namespace as dev-workspace, no token in it, 
   assert.equal(RELEASE_RUNNER_YARN_CACHE, '/var/lib/rancher/dev-workspaces/.shared/yarn');
   assert.deepEqual(build.command, ['/bin/bash', '-c', RELEASE_RUNNER_BUILD]);
   assert.match(RELEASE_RUNNER_BUILD, /RUN="nice -n 19"\ncommand -v ionice >\/dev\/null 2>&1 && RUN="\$RUN ionice -c 3"/);
-  for (const step of ['yarn install --frozen-lockfile', 'node --test pkg/$PKG/tests/*.test.mjs', 'yarn build-pkg "$PKG"']) {
+  for (const step of ['yarn install --frozen-lockfile', 'node --test --test-timeout=300000 pkg/$PKG/tests/*.test.mjs', 'yarn build-pkg "$PKG"']) {
     assert.ok(RELEASE_RUNNER_BUILD.includes(`$RUN ${ step }`), `${ step }, niced`);
   }
+  assert.doesNotMatch(RELEASE_RUNNER_BUILD, /\$RUN node --test (?!--test-timeout=300000 )/, 'no test hangs a release for longer than five minutes');
   assert.ok(RELEASE_RUNNER_BUILD.includes(`\n${ NODE_BUSY_SH }\n`), 'what busy means is node-busy.mjs\'s');
   assert.ok(RELEASE_RUNNER_BUILD.indexOf('while cpu_busy; do') < RELEASE_RUNNER_BUILD.indexOf('$RUN yarn install'), 'the wait first');
   assert.equal(build.env.find((e) => e.name === 'GATE_SECONDS').value, '600');
@@ -720,6 +721,8 @@ function stepRepos() {
   fs.mkdirSync(path.join(work, 'scripts'), { recursive: true });
   fs.mkdirSync(bin);
   fs.copyFileSync(path.join(ROOT, 'scripts', 'release-site.sh'), path.join(work, 'scripts', 'release-site.sh'));
+  // The publish guard's stand-in: it says what it was given, and finds what GUARD_HIT names.
+  fs.writeFileSync(path.join(work, 'scripts', 'publish-guard.mjs'), 'console.log(process.argv.slice(2).join(" "));\nif (process.env.GUARD_HIT) {\n  console.log(process.env.GUARD_HIT);\n  process.exitCode = 1;\n}\n');
   must(top, `cp -R ${ JSON.stringify(path.join(ROOT, 'scripts', 'chart-template')) } ${ JSON.stringify(path.join(work, 'scripts', 'chart-template')) }`);
   const version = (v) => fs.writeFileSync(path.join(work, 'pkg', 'dev-extension', 'package.json'), `{\n  "name": "dev-extension",\n  "version": "${ v }"\n}\n`);
   // The stand-in helm (livedev-p5b-site.mjs's), for the site step; and a yarn and node --test for the build.
@@ -815,6 +818,7 @@ test('the Job\'s steps, run: fetch the exact sha and charts, build it niced, lay
     '[release] tests: node --test pkg/dev-extension/tests/*.test.mjs',
     '[release] build: yarn build-pkg dev-extension',
     '[release] built dist-pkg/dev-extension-0.3.812: 2 files',
+    '[release] guard: the public site would take this page',
   ]);
   assert.match(build.stdout, /^ℹ tests 1\nℹ pass 1\nℹ fail 0$/m);
   const ours = os.getPriority();
@@ -885,10 +889,12 @@ test('the Job\'s steps, run: a sha not on main, a failing test, a moved charts, 
   fs.writeFileSync(path.join(repos.top, 'stat'), 'cpu  0 0 0 0 0 0 0 0 0 0\n');
   repos.busy();
   for (const script of [RELEASE_RUNNER_FETCH, RELEASE_RUNNER_BUILD, RELEASE_RUNNER_SITE]) {
-    const step = repos.run(script, moved);
+    const step = repos.run(script, { ...moved, GUARD_HIT: 'dist: a.js:1: an address', WORKSPACE_IMAGE_REF: `ghcr.io/octo-org/dev-workspace@sha256:${ 'a'.repeat(64) }` });
 
     assert.equal(step.status, 0);
     if (script === RELEASE_RUNNER_BUILD) {
+      // V39: what the public site would refuse is said by the release that builds it, and does not stop it.
+      assert.match(step.stdout, /^\[release\] guard: the public site would refuse this page; this release goes on\n--dist dist-pkg\/dev-extension-0\.3\.812 --allow-image ghcr\.io\/octo-org\/dev-workspace\ndist: a\.js:1: an address$/m);
       assert.match(step.stdout, /^\[release\] the node is busy \(97% of its processors' time is in use\): waiting up to 10 minutes\n\[release\] install: /m, 'and on as soon as it is not');
     }
   }

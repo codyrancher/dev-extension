@@ -284,6 +284,7 @@ defineExpose({ focus, autoGrow });
             ref="box"
             borderless
             data-testid="chat-bar-input"
+            data-draft-kept
             :rows="1"
             :model-value="modelValue"
             :placeholder="placeholder || (busy ? 'Queue the next message…' : 'Message Claude — / for commands')"

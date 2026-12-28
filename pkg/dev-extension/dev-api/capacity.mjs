@@ -20,6 +20,7 @@ import {
   capacityAsk, capacityAsksFirst, capacityComing, capacityCores, capacityDoing, capacityEffective, capacityGovern, capacityHealth, capacityLevel, capacityLine,
   capacityMayStart, capacityNodeForNew, capacityOrder, capacityQuantity, capacityReserve, capacitySettingsFrom, capacitySetupNote, capacityStillComing, capacityText,
 } from '../capacity.mjs';
+import { identityQuoted, identityTitle } from '../workspace-identity.mjs';
 
 /** Where the line is kept, in dev-api's namespace. */
 export const CAPACITY_MAP = 'dev-capacity';
@@ -471,6 +472,23 @@ export function capacityFor({
     return run;
   }
 
+  // -- What it is called
+
+  const titleOf = (workspace) => {
+    const { title, about } = titles(workspace);
+
+    return identityTitle({ name: workspace, title }, about);
+  };
+
+  /** What an entry says it is, a bare workspace name in it as the pages call it: in quotes in a tool's "Dev server for “…”". */
+  function called({ kind, what, workspace }) {
+    if (kind === 'tool' && what.endsWith(` for ${ workspace }`)) {
+      return `${ what.slice(0, -workspace.length) }${ identityQuoted(titleOf(workspace)) }`;
+    }
+
+    return what === workspace ? titleOf(workspace) : what;
+  }
+
   // -- What there is
 
   function podsIn(reading, namespace) {
@@ -577,12 +595,14 @@ export function capacityFor({
     const here = judge(entry.kind === 'workspace' || entry.kind === 'run' ? '' : `dev-${ entry.workspace }`);
     const mine = !!who.names?.has(entry.owner);
     const words = { level: entry.level || here.effective, most: settings().setupsAtOnce };
+    const what = called(entry);
+    const about = (entry.workspace && titles(entry.workspace).about) || '';
 
     return {
       id:           entry.id,
       kind:         entry.kind,
-      what:         entry.what,
-      about:        (entry.workspace && titles(entry.workspace).about) || '',
+      what,
+      about:        [about, identityQuoted(about)].some((said) => what.endsWith(said)) ? '' : about,
       workspace:    entry.workspace,
       tool:         entry.tool,
       conversation: entry.conversation,
@@ -1153,8 +1173,8 @@ export function capacityFor({
     return { line: seen.map((at) => view(at, who)), ahead: all.length - seen.length };
   }
 
-  /** The cores workspaces may use: what every share is of, so that a full Rancher reads as full. */
-  const roomOf = (node) => node.cores - capacityReserve(node.cores, settings());
+  /** How much is in use of the cores workspaces may use, 1 at most, so that a full Rancher reads as full. */
+  const roomShare = (node) => Math.min(1, node.used / (node.cores - capacityReserve(node.cores, settings())));
   const iso = (ms) => (ms ? new Date(ms).toISOString() : '');
 
   /** What a workspace is doing, with its tools; `unread` when its pods could not be measured. */
@@ -1197,13 +1217,13 @@ export function capacityFor({
     const { unread, ...said } = doingOf(workspace, reader.last(), own);
 
     return {
-      name: workspace, ...said, ask: unread || said.ask, ...(unread ? { unread: true } : {}), mayPause: mayPause(owner, workspace, who), needsReason: !!who.admin && !who.names?.has(owner) && !!owner,
+      name: workspace, what: titleOf(workspace), ...said, ask: unread || said.ask, ...(unread ? { unread: true } : {}), mayPause: mayPause(owner, workspace, who), needsReason: !!who.admin && !who.names?.has(owner) && !!owner,
     };
   }
 
   function usersFor(who, here, reading) {
     const byMemory = here.reason === 'memory';
-    const total = byMemory ? here.node.memory : roomOf(here.node);
+    const by = (use) => (byMemory ? use.memory : use.cores);
     const rows = new Map();
 
     for (const place of places()) {
@@ -1218,7 +1238,11 @@ export function capacityFor({
         rows.set(key, { ...row, cores: row.cores + use.cores, memory: row.memory + use.memory });
       }
     }
-    const share = (use) => Math.round(100 * (byMemory ? use.memory : use.cores) / total);
+    const ours = [...rows.values()].reduce((sum, row) => sum + by(row), 0);
+    const used = byMemory ? here.node.memoryUsed : here.node.used;
+    const bar = byMemory ? here.node.memoryUsed / here.node.memory : roomShare(here.node);
+    // A part of the bar over them, cut as it is at a full Rancher, and rounded down: added up they are never more than it.
+    const share = (amount) => Math.floor(100 * bar * amount / (Math.max(used, ours) || 1));
     const seen = [];
     const others = { count: 0, cores: 0, memory: 0 };
 
@@ -1233,23 +1257,22 @@ export function capacityFor({
         others.memory += row.memory;
       }
     }
-    const ours = [...rows.values()].reduce((sum, row) => sum + (byMemory ? row.memory : row.cores), 0);
     const all = places();
     const doingIn = ({ workspace, tool, label, since }) => (workspace ? doingOf(workspace, reading, all.filter((p) => p.workspace === workspace)) : {
       doing: [{ kind: 'own-tool', since: since || '', what: label || tool, tool }], ask: true, idleSince: '',
     });
-    const largest = (a, b) => (byMemory ? b.memory - a.memory : b.cores - a.cores);
+    const largest = (a, b) => by(b) - by(a);
     const idleFrom = (row) => (row.doing.length ? Infinity : Date.parse(row.idleSince) || Number.MAX_SAFE_INTEGER);
     // Short of pods, what uses nothing is the best to pause: it is kept in, and the longest idle comes first.
     const listed = here.reason === 'pods' ?
       seen.map((row) => ({ ...row, ...doingIn(row) })).sort((a, b) => idleFrom(a) - idleFrom(b) || largest(a, b)).slice(0, CAPACITY_USERS) :
-      seen.filter((row) => share(row) > 0).sort(largest).slice(0, CAPACITY_USERS).map((row) => ({ ...row, ...doingIn(row) }));
+      seen.filter((row) => share(by(row)) > 0).sort(largest).slice(0, CAPACITY_USERS).map((row) => ({ ...row, ...doingIn(row) }));
 
     return {
       users: listed.map(({ mine, owner, label, since, unread, doing, ask, idleSince, ...row }) => ({
         ...row,
-        what:        (row.workspace ? titles(row.workspace).title : label) || row.workspace || row.tool,
-        share:       share(row),
+        what:        row.workspace ? titleOf(row.workspace) : label || row.tool,
+        share:       share(by(row)),
         cores:       Math.round(row.cores * 10) / 10,
         ask,
         doing,
@@ -1259,8 +1282,8 @@ export function capacityFor({
         mayPause:    mayPause(owner, row.workspace, who),
         needsReason: !mine && !!who.admin && !!owner && !!row.workspace,
       })),
-      others: others.count ? { count: others.count, share: share(others) } : null,
-      rest:   { share: Math.max(0, Math.round(100 * ((byMemory ? here.node.memoryUsed : here.node.used) - ours) / total)) },
+      others: others.count ? { count: others.count, share: share(by(others)) } : null,
+      rest:   { share: share(Math.max(0, used - ours)) },
     };
   }
 
@@ -1276,7 +1299,7 @@ export function capacityFor({
       level:     level.effective || level.level,
       reason:    level.reason,
       processor: {
-        used: Math.round(node.used * 10) / 10, of: node.cores, reserve: Math.round(10 * capacityReserve(node.cores, settings())) / 10, share: Math.min(100, Math.round(100 * node.used / roomOf(node))), coming: Math.round(coming.cores * 10) / 10,
+        used: Math.round(node.used * 10) / 10, of: node.cores, reserve: Math.round(10 * capacityReserve(node.cores, settings())) / 10, share: Math.round(100 * roomShare(node)), coming: Math.round(coming.cores * 10) / 10,
       },
       memory: {
         used: node.memoryUsed, of: node.memory, share: node.memory ? Math.round(100 * node.memoryUsed / node.memory) : 0, coming: Math.round(coming.memory),
@@ -1293,7 +1316,7 @@ export function capacityFor({
       line,
       ahead,
       settingUp: { now: settingUp(), most: settings().setupsAtOnce },
-      ended:     doc.ended.filter((e) => toldStill(e) && (who.admin || who.names?.has(e.owner))).map(({ owner, asked, ...e }) => ({ ...e, mine: !!who.names?.has(owner), at: iso(e.at), waited: Math.round((e.at - asked) / 1000) })),
+      ended:     doc.ended.filter((e) => toldStill(e) && (who.admin || who.names?.has(e.owner))).map(({ owner, asked, ...e }) => ({ ...e, what: called(e), mine: !!who.names?.has(owner), at: iso(e.at), waited: Math.round((e.at - asked) / 1000) })),
       slowed:    places().filter((place) => slowed.has(place.namespace) && (who.admin || who.names?.has(place.owner) || (place.workspace && who.role?.(place.workspace) && who.role(place.workspace) !== 'none')))
         .map((place) => ({ workspace: place.workspace, tool: place.tool, since: iso(slowed.get(place.namespace).since) })),
       people:    who.many ? 'many' : 'one',

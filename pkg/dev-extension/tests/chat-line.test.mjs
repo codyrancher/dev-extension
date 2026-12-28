@@ -4,6 +4,7 @@
 // message id once, and the start that hands the queue over as one turn.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 
 import {
   calls, kept, openChat, rig, settle,
@@ -12,6 +13,9 @@ import { roomChatAction, roomChatWords } from '../room-words.mjs';
 
 /** What it was is in the message, which is the line a run of many files shows. */
 const is = (was, wanted, why = '') => assert.deepEqual(was, wanted, `${ why } ${ JSON.stringify(was) }`);
+
+/** What sessions.sh's `queue` writes between two messages. */
+const QUEUED_BETWEEN = `\n\n${ /^QUEUE_SEPARATOR='(.*)'$/m.exec(fs.readFileSync(new URL('../seed/agent/sessions.sh', import.meta.url), 'utf8'))[1] }\n\n`;
 
 let n = 0;
 let open = null;
@@ -24,7 +28,7 @@ afterEach(async() => {
 });
 
 /** A dev-api with one new conversation, in line unless `room`; `lose` is how many answers never arrive. */
-function devApi({ room = false, state = 'none', reading = true, lose = 0 } = {}) {
+function devApi({ room = false, state = 'none', reading = true, lose = 0, old = false } = {}) {
   n += 1;
   const ws = `fake${ n }`;
   const id = `p-${ ws }-1`;
@@ -66,6 +70,14 @@ function devApi({ room = false, state = 'none', reading = true, lose = 0 } = {})
   };
 
   api.on = {
+    readConversationPlace: async(_, what) => {
+      assert.equal(what, 'queued');
+      if (old) {
+        throw Object.assign(new Error('"what" is one of screen.'), { status: 400 });
+      }
+
+      return { text: api.queue.join(QUEUED_BETWEEN) };
+    },
     startInLine: async(...args) => {
       const answer = api.start(...args);
 
@@ -177,6 +189,50 @@ test('a reload, and a tab closed before its answer came: the message is still th
   api.say();
   await connect(api);
   is([api.turns, kept(api.id).pending], [['half sent'], []]);
+});
+
+test('another browser shows what was typed in the first, once, and leaves it to be heard once (V30)', async() => {
+  const api = await newChat();
+
+  api.say();
+  await type(open.chat, 'first', 'second');
+  // Another browser: nothing of this one's is kept there.
+  open.leave();
+  localStorage.clear();
+  second = await view(api);
+  await settle();
+  is(drawn(second.chat), [['first', 'queued', false], ['second', 'queued', false]]);
+  await type(second.chat, 'third');
+  await settle();
+  is([drawn(second.chat).map(([text]) => text), api.queue], [['first', 'second', 'third'], ['first', 'second', 'third']], 'its own beside them, and none twice');
+  api.begin();
+  api.say();
+  await connect(api);
+  is([api.turns.length, kept(api.id).pending], [1, []], 'off the log once it has been heard');
+});
+
+test('what another browser typed, taken out of line there: Send again here starts it with what is kept, not with it twice', async() => {
+  const api = await newChat();
+
+  api.queue.push('first');
+  api.say();
+  await settle();
+  Object.assign(api, { waits: false, ended: [{ id: api.line.id, conversation: api.id, how: 'taken-out' }] });
+  api.say();
+  await settle();
+  is(drawn(open.chat), [['first', 'queued', true]]);
+  await open.chat.resend(open.chat.pending.value[0]);
+  await settle();
+  is(api.turns, ['first']);
+});
+
+test('services from before the queue could be read change nothing', async() => {
+  const api = await newChat({ old: true });
+
+  api.queue.push('first');
+  api.say();
+  await type(open.chat, 'mine');
+  is(drawn(open.chat), [['mine', 'queued', false]]);
 });
 
 test('it started between the typing and the send: the message goes on the socket, by the same id', async() => {

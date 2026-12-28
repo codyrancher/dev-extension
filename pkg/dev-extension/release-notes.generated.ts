@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1071",
+    "date": "2026-12-28",
+    "summary": "Deleting an installation now says when its cluster goes too. A reply cut off by an update keeps its words, with Continue. Reload Workbench tabs that were open before this update."
+  },
+  {
     "version": "0.3.1070",
     "date": "2026-12-28",
     "summary": "When this Rancher is nearly full, Workbench says so, puts new work in line and lets you pause a workspace to make room. Chats, notes, machines and updates have many fixes."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1042",
     "date": "2026-12-21",
     "summary": "A structured chat waiting on your answer, including Antigravity chats and chats on a machine, shows in the Assistant as asking you again, with its choices."
-  },
-  {
-    "version": "0.3.1041",
-    "date": "2026-12-21",
-    "summary": "A discussion started as a structured Antigravity chat gets its finding again: the comment, file and line go to the agent with your first message, without showing in the chat."
   }
 ];
 

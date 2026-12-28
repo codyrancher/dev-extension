@@ -10,6 +10,7 @@
  * tests/assistant-feed.test.mjs.
  */
 
+import { ROOM_RUN, roomInLine } from './room-words.mjs';
 import { agoSpaced } from './time-format.mjs';
 
 const DAY = 86_400_000;
@@ -339,7 +340,7 @@ export function feedOf(messages = [], marks = {}, now = Date.now(), {
 
     if (host && host !== m) {
       host.alongside = [...(host.alongside || []), {
-        key: m.key, automation: m.source?.name || '', state: m.state || '', conversation: m.conversation || '', workspace: m.workspace || '',
+        key: m.key, automation: m.source?.name || '', state: m.state || '', conversation: m.conversation || '', workspace: m.workspace || '', ...(m.line ? { line: m.line } : {}),
       }];
       folded.add(m.key);
     }
@@ -450,6 +451,9 @@ export const RUN_SAY = {
   requested: 'about to start', starting: 'starting', running: 'running', waiting: 'waiting on you', done: 'finished', failed: 'failed',
 };
 
+/** Where a run that waits in line stands (`line`, room-words.mjs), inside a sentence: "waiting for room, 2nd in line". */
+const runWaits = (line) => `${ ROOM_RUN.toLowerCase() }, ${ roomInLine(line, { inside: true }) }`;
+
 /**
  * A message as the feed draws it (design round 1, 2026-12-02): the words the person knows it by first - the pull
  * request's or the issue's title, the agent's question, their own ask - and the rest in one muted line:
@@ -488,7 +492,7 @@ export function faceOf(m = {}) {
     return {
       ...face,
       title:      m.text || m.title || '',
-      lead:       asking ? 'asking you' : (RUN_SAY[m.state] || m.state || ''),
+      lead:       asking ? 'asking you' : m.line ? runWaits(m.line) : (RUN_SAY[m.state] || m.state || ''),
       automation: m.source?.name || '',
       note:       asking ? m.why || '' : m.result || '',
     };
@@ -518,7 +522,8 @@ export function pressedSay(label) {
 
 /**
  * An automation's run said on the item it is about (feedOf `alongside`), by how it stands: on it and Watch while it
- * runs, finished or failed and Read the run after (round 3: a finished run read "is on it · finished").
+ * runs, its place while it waits for room, finished or failed and Read the run after (round 3: a finished run read "is
+ * on it · finished"). `running` is one that is on the item or will be: a start beside it asks first.
  */
 export function alongsideSay(a = {}) {
   const name = a.automation ? `Your ${ a.automation } automation` : 'Your automation';
@@ -534,7 +539,7 @@ export function alongsideSay(a = {}) {
     return { words: `${ name } failed`, action: 'Read the run' };
   }
 
-  return { words: `${ name } is on it`, action: 'Watch', running: true };
+  return { words: `${ name } is ${ a.line ? runWaits(a.line) : 'on it' }`, action: 'Watch', running: true };
 }
 
 /** A message done elsewhere, in its line: "done, you reviewed it". */
@@ -544,13 +549,17 @@ export function resolvedSay(m = {}) {
   return `done, ${ why[0].toLowerCase() }${ why.slice(1) }`;
 }
 
-/** A row's state glyph (UiListRow `state`) for Today and Earlier: done, failed, running, or none. */
+/** A row's state glyph (UiListRow `state`) for Today and Earlier: done, failed, running, in line, or none. */
 export function rowStateOf(m = {}) {
   if (m.resolvedAt || m.state === 'done') {
     return 'ok';
   }
   if (m.state === 'failed') {
     return 'error';
+  }
+
+  if (m.line) {
+    return 'idle';
   }
 
   return ['requested', 'starting', 'running'].includes(m.state) ? 'running' : '';

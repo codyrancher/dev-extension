@@ -18,7 +18,7 @@ import { agentsListingKey } from '../dev-api/agents-listing.mjs';
 import { personScopeFor, PERSON_SCOPE_AGENT_POD } from '../dev-api/person-scope.mjs';
 import { personIdOf } from '../person-id.mjs';
 import {
-  assistantDoc, upsertMessage, resolveMessages, trimMessages, reviewRequestMessage, reviewRequestDone, runMessage, assistantCapVerdict, assistantAnswer, ASSISTANT_CAP,
+  assistantDoc, upsertMessage, resolveMessages, dropMessage, trimMessages, reviewRequestMessage, reviewRequestDone, runMessage, assistantCapVerdict, assistantAnswer, ASSISTANT_CAP,
 } from '../dev-api/assistant-messages.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -69,7 +69,8 @@ const recordC = {
   v: 1, userId: 'u-c', owner: C, paths: { artifacts: `${ NODE }/users/u-c/artifacts` }, agentPod: '', moved: [], state: 'active', adoptedBy: '',
 };
 
-function rig({ conversations = {} } = {}) {
+/** `runs` are the automations' runs on the disk, by name; `line` is what waits for room, by run. */
+function rig({ conversations = {}, runs = {}, line: waits = {} } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-p2-assistant-'));
   const workspaces = path.join(root, 'dev-workspaces');
   const users = path.join(root, 'dev-users');
@@ -87,6 +88,8 @@ function rig({ conversations = {} } = {}) {
     people,
     personIdOf,
     conversationDoc:    async() => ({ items: conversations }),
+    autoRuns:           (name) => runs[name] || [],
+    capacity:           { runSaid: (run) => (run?.inLine && waits[run.id] ? { ...run, line: waits[run.id] } : run) },
     agentsListingKey,
     // C's conversations run in C's own agent pod, A's in the first one.
     agentPodNamespaceOf: (person) => (person?.userId === 'u-c' ? 'dev-u-c' : ''),
@@ -96,6 +99,7 @@ function rig({ conversations = {} } = {}) {
     assistantDoc,
     upsertMessage,
     resolveMessages,
+    dropMessage,
     trimMessages,
     reviewRequestMessage,
     reviewRequestDone,
@@ -142,6 +146,47 @@ test('a review asked of A by A\'s poll is in A\'s feed, as A\'s, and not in C\'s
   // C's pull request merging takes back nothing of A's.
   await r.loop(recordC, () => r.assistantFromEvents([{ ...asked, id: 'gh-000000000002', name: 'pr.merged' }]));
   assert.equal((await r.as(recordA, () => r.feed())).messages[0].resolvedAt, undefined);
+});
+
+test('a run taken out of line leaves the feed, where it was about to start; one that never waited says nothing', async() => {
+  const r = rig();
+  const run = { id: 'r1', automation: 'triage', trigger: 'manual', state: 'requested', note: '1st in line' };
+  const say = (more) => r.loop(recordA, () => r.assistantRunMoved({ ...run, ...more }));
+  const feed = async() => (await r.as(recordA, () => r.feed())).messages.map((m) => [m.key, m.state]);
+
+  await say({});
+  await say({ id: 'r2' });
+  await say({ state: 'skipped', note: 'Taken out of line.' });
+  assert.deepEqual(await feed(), [['run:triage:r2', 'requested']]);
+  const { published } = r.said;
+
+  await say({ id: 'r3', state: 'skipped', note: 'No agent of their own.' });
+  assert.deepEqual([await feed(), r.said.published], [[['run:triage:r2', 'requested']], published], 'nothing to take back, nothing pushed');
+});
+
+test('a run that waits for room says so while it waits, then that it is about to start; what 0.3.1070 kept reads the same', async() => {
+  const run = {
+    id: 'r1', automation: 'triage', trigger: 'manual', state: 'requested', inLine: 'q-1', note: '6th in line',
+  };
+  const runs = { triage: [run, { ...run, id: 'r2', event: { subject: 'o/r#7' } }, { ...run, id: 'r3', state: 'skipped', inLine: '' }] };
+  const waits = { r1: { id: 'q-1', place: 2 }, r2: { id: 'q-2', place: 3 } };
+  const r = rig({ runs, line: waits });
+  const feed = async() => (await r.as(recordA, () => r.feed())).messages.map((m) => [m.source.run, m.title, m.line?.place]).sort();
+
+  // Kept with the run's state alone, by this release as by 0.3.1070, which kept r3's after it was taken out of line.
+  for (const kept of [run, runs.triage[1], { ...run, id: 'r3' }]) {
+    await r.loop(recordA, () => r.assistantRunMoved(kept));
+  }
+  const file = fs.readFileSync(path.join(r.workspaces, '.artifacts', '.assistant', 'messages.json'), 'utf8');
+
+  assert.doesNotMatch(file, /waiting for room|"line"/);
+  assert.deepEqual(await feed(), [['r1', 'triage is waiting for room', 2], ['r2', 'triage on o/r#7 is waiting for room', 3]]);
+  waits.r1.place = 1;
+  assert.equal((await feed())[0][2], 1, 'its place now');
+  assert.ok((await r.as(recordA, () => r.feed())).messages.every((m) => m.fp === 'requested'), 'and a place that moves is not news');
+  delete waits.r1;
+  assert.deepEqual((await feed())[0], ['r1', 'triage is about to start', undefined], 'its wait is over');
+  assert.equal(fs.readFileSync(path.join(r.workspaces, '.artifacts', '.assistant', 'messages.json'), 'utf8'), file, 'a read writes nothing');
 });
 
 test('the cap on asks is each person\'s: C\'s day of asks stops C and leaves A free', async() => {

@@ -27,6 +27,7 @@ import { machineKeyComment } from './machine-words.mjs';
 import { FLEET_TLS_SETTING, FLEET_TLS_SYSTEM_STORE } from './fleet-tls.mjs';
 import { readDrawerState, writeDrawerState } from './drawer';
 import { identityOf } from './workspace-identity.mjs';
+import { meRecordNamespace } from './me-record.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -99,14 +100,22 @@ async function deleteInstance(i: Json): Promise<void> {
   await del(`${ INSTANCES }/${ i.metadata.name }${ isCloud(i) && removalState.choices.cloudsChoice !== 'delete' ? '?propagationPolicy=Orphan' : '' }`);
 }
 
-/** What a person's record says they are called, '' for one that cannot be read. */
-function personNamed(record: Json): string {
+/** What a person is called: by their record, else (they never opened Workbench) by Rancher. */
+function personNamed(record: Json, users: Json[]): string {
+  const user = users.find((u) => meRecordNamespace(u.id) === record.metadata.namespace);
+  let named = '';
+
   try {
-    return String(JSON.parse(record.data['person.json']).displayName || '');
+    named = JSON.parse(record.data['person.json']).displayName;
   } catch {
-    return '';
+    // A record that cannot be read names nobody.
   }
+
+  return String(named || user?.name || user?.username || 'Someone without a name here');
 }
+
+/** How many volumes Workbench made for its trees. */
+const treeVolumes = async(): Promise<number> => (await list('/api/v1/persistentvolumes')).filter((v) => v.spec?.storageClassName === 'workbench-tree').length;
 
 /**
  * What the review sheet lists, read from the cluster when it opens (R25). Nothing is written. The counts are of what
@@ -114,14 +123,15 @@ function personNamed(record: Json): string {
  */
 export async function readRemovalFacts(): Promise<Json> {
   const unread: string[] = [];
-  const count = (items: Promise<Json[]>, what = ''): Promise<Json[]> => items.catch(() => {
+  const orElse = <T>(read: Promise<T>, none: T, what = ''): Promise<T> => read.catch(() => {
     if (what) {
       unread.push(what);
     }
 
-    return [];
+    return none;
   });
-  const [instances, apps, secrets, tokens, repo, devDeployments, agentDeployments, configMaps, clusterRoles, clusterBindings, records, mine, projects, volumes, tls, apiService, types] = await Promise.all([
+  const count = (items: Promise<Json[]>, what = ''): Promise<Json[]> => orElse(items, [], what);
+  const [instances, apps, secrets, tokens, repo, devDeployments, agentDeployments, configMaps, clusterRoles, clusterBindings, records, users, mine, projects, volumes, tls, apiService, types] = await Promise.all([
     count(list(INSTANCES), 'the workspaces'),
     count(list('/apis/appsplus.io/v1alpha1/apps')),
     // The stores are only counted, by name: their metadata, never their data (multi-user P1.13).
@@ -134,10 +144,11 @@ export async function readRemovalFacts(): Promise<Json> {
     count(list('/apis/rbac.authorization.k8s.io/v1/clusterroles')),
     count(list('/apis/rbac.authorization.k8s.io/v1/clusterrolebindings')),
     count(list(`/api/v1/configmaps?labelSelector=${ encodeURIComponent('dev.rancher.io/kind in (rancher-ec2,person-record,machine,machine-workspace)') }`), 'the machines and the Ranchers made on EC2'),
+    count(devFetch('/v3/users?limit=-1', { timeoutMs: 10_000 }).then((r: Json) => r?.data || [])),
     // The administrator's own, by name; another person's are only counted, as dev-api tells an administrator nothing of them.
     listMachines().catch(() => null),
     count(list('/apis/management.cattle.io/v3/namespaces/local/projects?labelSelector=dev.rancher.io%2Fkind%3Dperson-project'), 'the projects'),
-    count(list('/api/v1/persistentvolumes'), 'the volumes'),
+    orElse(treeVolumes(), 0, 'the volumes'),
     get(`/apis/management.cattle.io/v3/settings/${ FLEET_TLS_SETTING }`).catch(() => null),
     get(`/apis/apiregistration.k8s.io/v1/apiservices/${ UI_AGG_APISERVICE }`).catch(() => undefined),
     get('/apis/apiextensions.k8s.io/v1/customresourcedefinitions/apps.appsplus.io').catch(() => undefined),
@@ -155,8 +166,10 @@ export async function readRemovalFacts(): Promise<Json> {
   if (!mine && kind('machine').length) {
     unread.push('which machines are yours');
   }
+  // Added and never signed in to: Workbench's key was never seen to be on it.
+  const adding = new Set(kind('machine').filter((c) => c.data?.adding).map((c) => c.data.id));
   const people = kind('person-record').map((c) => ({
-    name:       personNamed(c) || c.metadata.namespace,
+    name:       personNamed(c, users),
     workspaces: workspaces.filter((i) => i.metadata?.labels?.['dev.rancher.io/owner'] && i.metadata.labels['dev.rancher.io/owner'] === c.metadata.labels?.['dev.rancher.io/owner']).length,
     machines:   kind('machine').filter((m) => m.metadata.namespace === c.metadata.namespace).length,
   }));
@@ -181,9 +194,9 @@ export async function readRemovalFacts(): Promise<Json> {
     perPerson:         people,
     machines:          Math.max(kind('machine').length, ownMachines.length),
     machineWorkspaces: kind('machine-workspace').length,
-    ownMachines:       ownMachines.map((m: Json) => ({ id: m.id, name: m.name, line: machineKeyComment(m) })),
+    ownMachines:       ownMachines.map((m: Json) => ({ id: m.id, name: m.name, line: adding.has(m.id) ? '' : machineKeyComment(m) })),
     projects:          projects.filter((p: Json) => p.metadata?.labels?.['dev.rancher.io/kind'] === 'person-project').map((p: Json) => p.spec?.displayName || p.metadata.name),
-    volumes:           volumes.filter((v: Json) => v.spec?.storageClassName === 'workbench-tree').length,
+    volumes,
     tlsSystemStore:    tls?.value === FLEET_TLS_SYSTEM_STORE,
     unread,
     roles,
@@ -330,7 +343,7 @@ async function removeAdmissionPolicies(): Promise<void> {
 }
 
 /** Each row's work. Throws a Stall with a person's words when it cannot finish. */
-const STEPS: Record<string, () => Promise<string>> = {
+const STEPS: Record<string, (row: Json) => Promise<string>> = {
   async clouds() {
     if (removalState.choices.cloudsChoice !== 'delete') {
       return '';
@@ -487,7 +500,7 @@ const STEPS: Record<string, () => Promise<string>> = {
     return '';
   },
 
-  async folders() {
+  async folders(row) {
     const nodes = await list('/api/v1/nodes');
     const node = nodes[0]?.metadata?.name;
 
@@ -505,41 +518,61 @@ const STEPS: Record<string, () => Promise<string>> = {
     const name = 'dev-remove-folders';
     const path = `/api/v1/namespaces/default/pods/${ name }`;
 
-    await del(path);
-    await until(async() => !(await get(path)), 30_000);
+    // One still deleting, from before a reload or a Retry, is waited for rather than started over.
     try {
-      await devFetch(`${ LOCAL }/api/v1/namespaces/default/pods`, {
-        method: 'POST',
-        body:   JSON.stringify({
-          apiVersion: 'v1',
-          kind:       'Pod',
-          metadata:   { name, namespace: 'default', labels: { app: name } },
-          spec:       {
-            restartPolicy: 'Never',
-            ...(node ? { nodeName: node } : {}),
-            containers:    [{
-              name: 'remove', image: 'alpine:3.20', command: ['/bin/sh', '-c', removalCleanupScript()], volumeMounts: [{ name: 'host', mountPath: '/host/var/lib/rancher' }],
-            }],
-            volumes: [{ name: 'host', hostPath: { path: '/var/lib/rancher', type: 'Directory' } }],
-          },
-        }),
-      });
+      const found = await get(path);
+
+      if (found?.status?.phase === 'Running') {
+        row.startedAt = Date.parse(found.status.startTime) || row.startedAt;
+      } else {
+        await del(path);
+        await until(async() => !(await get(path)), 30_000);
+        await devFetch(`${ LOCAL }/api/v1/namespaces/default/pods`, {
+          method: 'POST',
+          body:   JSON.stringify({
+            apiVersion: 'v1',
+            kind:       'Pod',
+            metadata:   { name, namespace: 'default', labels: { app: name } },
+            spec:       {
+              restartPolicy: 'Never',
+              ...(node ? { nodeName: node } : {}),
+              containers:    [{
+                name: 'remove', image: 'alpine:3.20', command: ['/bin/sh', '-c', removalCleanupScript()], volumeMounts: [{ name: 'host', mountPath: '/host/var/lib/rancher' }],
+              }],
+              volumes: [{ name: 'host', hostPath: { path: '/var/lib/rancher', type: 'Directory' } }],
+            },
+          }),
+        });
+      }
     } catch (e: Json) {
       throw new Stall({
         id: 'cleanup', what: 'Workbench couldn\'t start the pod that deletes the folders on the node.', quote: installQuote(e?.message || e), fix: 'Press Retry removal, or choose Finish without deleting the folders. They are under /var/lib/rancher.',
       });
     }
-    const finished = await until(async() => ['Succeeded', 'Failed'].includes((await get(path))?.status?.phase), 3 * 60_000);
-    const pod = await get(path).catch(() => null);
+    // Three minutes to start. Once it runs it is given what it needs: a node much used took longer than three (V37).
+    const startBy = Date.now() + 3 * 60_000;
+    let pod: Json = null;
+
+    await until(async() => {
+      pod = await get(path);
+
+      return !pod || ['Succeeded', 'Failed'].includes(pod.status?.phase) || (pod.status?.phase !== 'Running' && Date.now() >= startBy);
+    }, 60 * 60_000);
     // The log is text, not JSON, so it is read with fetch itself (devFetch parses JSON), and with no Accept: Kubernetes answers
     // 406 to one that asks for text/plain.
     const log = await fetch(`${ LOCAL }${ path }/log`).then((r) => (r.ok ? r.text() : '')).catch(() => '');
     const freed = Number((/freed (\d+)/.exec(String(log || '')) || [])[1] || 0);
+    const phase = pod?.status?.phase;
 
     await del(path);
-    if (!finished || pod?.status?.phase !== 'Succeeded') {
+    if (phase !== 'Succeeded') {
+      const waits = pod?.status?.containerStatuses?.[0]?.state?.waiting;
+
       throw new Stall({
-        id: 'cleanup', what: 'Workbench couldn\'t start the pod that deletes the folders on the node.', quote: installQuote(pod?.status?.message || pod?.status?.phase || 'It did not finish in three minutes.'), fix: 'Press Retry removal, or choose Finish without deleting the folders. They are under /var/lib/rancher.',
+        id:    'cleanup',
+        what:  phase === 'Pending' ? 'Workbench couldn\'t start the pod that deletes the folders on the node.' : 'The folders on the node are not all deleted.',
+        quote: installQuote(waits?.message || waits?.reason || pod?.status?.message || String(log).trim().split('\n').pop() || (phase === 'Running' ? 'Still deleting after an hour.' : 'The pod that deletes them ended early.')),
+        fix:   'Press Retry removal, or choose Finish without deleting the folders. They are under /var/lib/rancher.',
       });
     }
     removalState.facts.folderBytes = freed;
@@ -611,7 +644,7 @@ async function run(): Promise<void> {
         await record();
       }
       try {
-        await STEPS[row.id]();
+        await STEPS[row.id](row);
         row.tookMs = Date.now() - row.startedAt;
         row.status = 'ready';
         row.words = removalDoneWords(row, { ...removalState.facts, cloudsChoice: removalState.choices.cloudsChoice, namespaces: [AGENT_NS, DEV_SYSTEM_NAMESPACE], clouds: (removalState.facts.clouds || []).length });
@@ -628,6 +661,8 @@ async function run(): Promise<void> {
         return;
       }
     }
+    // Counted again: what stays is what is there now, and more can have been made since the sheet was opened.
+    removalState.facts.volumes = await treeVolumes().catch(() => removalState.facts.volumes);
     removalState.finishedAt = Date.now();
     removalState.done = true;
     // A later install is a first install (R33): this browser shows the "Dev is installed" notice again, and the agent's

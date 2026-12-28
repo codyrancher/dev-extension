@@ -25,6 +25,9 @@ export const AGENT_START_REASONS = {
 /** The muted line under the drawer's composer while the agent starts, restarts or waits for room (review 4.2). */
 export const AGENT_START_COMPOSER = 'What you send goes once your agent is up.';
 
+/** The list of conversations was not answered, and nothing above says why: the drawer and the phone's list read it again. */
+export const AGENT_LIST_UNREAD = 'Your conversations can\'t be read just now. Workbench tries again by itself.';
+
 /** How many busy items the waiting body's caret opens (review 3.2): the description still counts all of them. */
 export const AGENT_START_CARET_MAX = 5;
 

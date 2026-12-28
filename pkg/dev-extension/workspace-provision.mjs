@@ -90,6 +90,11 @@ export function baseScript() {
     '  find /tmp/.dev-apt -mmin +15 -delete 2>/dev/null || true',
     `  if [ ! -f /tmp/.dev-apt ]; then touch /tmp/.dev-apt; setsid sh -c 'apt-get -o DPkg::Lock::Timeout=300 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq ffmpeg jq lsof iproute2 >/dev/null 2>&1; rm -f /tmp/.dev-apt' >$WS/.apt.log 2>&1 </dev/null & fi`,
     'fi',
+    // tmux and kubectl, which the pod's own boot installs only when its /seed was there first (V21). The kubelet can
+    // take minutes to bring a ConfigMap made after the pod. The installer runs once, whoever else asks for it.
+    'if [ "$(id -u)" = 0 ] && { ! command -v tmux >/dev/null 2>&1 || ! command -v kubectl >/dev/null 2>&1; }; then',
+    `  setsid env TOOLS_NO_CLAUDE=1 HOME_DIR=$WS/.home sh -c 'for i in $(seq 60); do [ ! -f /seed/terminal-tools.sh ] || exec /bin/sh /seed/terminal-tools.sh; sleep 5; done' >>$WS/.terminal-tools.log 2>&1 </dev/null &`,
+    'fi',
     'HOME=$WS/.home git config --global --add safe.directory $WS/dashboard 2>/dev/null || true',
     `if [ "$(id -u)" = 0 ]; then chown -R node:node ${ BIN } $WS/.claude $WS/artifacts $WS/.kube $WS/.queue $WS/.home/.local $WS/.home/.config 2>/dev/null || true; fi`,
     'echo BASE-OK',

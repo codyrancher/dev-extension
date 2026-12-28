@@ -97,6 +97,20 @@ test('each message reads by the words the person knows it by; the rest in one li
   assert.equal(resolvedSay({ resolvedWhy: 'You reviewed it' }), 'done, you reviewed it');
 });
 
+test('a run that waits for room says its place, in its row and under the item it is about; only then is it about to start', () => {
+  const waits = {
+    ...run, state: 'requested', fp: 'requested', conversation: '', line: { place: 2 },
+  };
+  const { line, ...free } = waits;
+
+  assert.deepEqual([faceOf(waits).lead, faceOf({ ...waits, line: { place: 1 } }).lead, faceOf(free).lead], ['waiting for room, 2nd in line', 'waiting for room, next in line', 'about to start']);
+  assert.deepEqual([rowStateOf(waits), rowStateOf(free)], ['idle', 'running'], 'nothing of it runs');
+  const about = { subject: { ref: 'rancher/dashboard#16021', type: 'pr' } };
+  const [beside] = feedOf([{ ...review, ...about }, { ...waits, ...about }], {}, NOW).sections[0].items[0].alongside;
+
+  assert.deepEqual([alongsideSay(beside).words, alongsideSay(beside).running], ['Your automation is waiting for room, 2nd in line', true]);
+});
+
 test('an automation\'s run on what a Needs you item is about is said on that item, not as a row of its own', () => {
   const rr = { ...review, subject: { ref: 'rancher/dashboard#16021', type: 'pr' } };
   const running = {

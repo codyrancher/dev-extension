@@ -22,6 +22,7 @@ import { ROLES, roleOf } from '../workspace-roles.mjs';
 import { ago } from '../chat-state.mjs';
 import { FIRST_RUN_EMPTY } from '../first-run-copy.mjs';
 import { attentionRank } from '../stage-derive.mjs';
+import { identityQuoted } from '../workspace-identity.mjs';
 import { machineConversationRoute } from './machines-b-rig.mjs';
 import { machineNotice, showMachineNotice, closeMachineNotice } from '../machine-notice.mjs';
 
@@ -1516,7 +1517,7 @@ function workspacesPage({ start = null, answer = true, removedAnswer = { removed
     watched: {}, stops: [], prompts: [], nudged: [], asked: [], removed: [], pushed: [], notices: [],
   };
   const deps = {
-    ...Object.fromEntries(['Box', 'Row', 'Stack', 'UiBanner', 'UiChip', 'UiDialog', 'UiDot', 'UiEmptyState', 'UiHeading', 'UiInput', 'UiLink', 'UiRowTable', 'UiSkeleton', 'UiTabBar', 'UiText', 'TitleWords'].map((n) => [n, stub(n)])),
+    ...Object.fromEntries(['Box', 'Row', 'Spacer', 'Stack', 'UiBanner', 'UiChip', 'UiDialog', 'UiDot', 'UiEmptyState', 'UiHeading', 'UiInput', 'UiLink', 'UiRowTable', 'UiSkeleton', 'UiTabBar', 'UiText', 'TitleWords'].map((n) => [n, stub(n)])),
     Page:                 stub('Page', { slots: ['actions'] }),
     UiButton:             stub('UiButton', { tag: 'button' }),
     UiSplitButton:        SplitButton,
@@ -1597,6 +1598,7 @@ function workspacesPage({ start = null, answer = true, removedAnswer = { removed
     attentionTone:        () => '',
     attentionReason:      () => '',
     workspaceTitle:       (w) => w.name,
+    identityQuoted,
     unread:               () => false,
     loadSeen:             async() => {},
     agentLabel:           (state) => `agent ${ state }`,

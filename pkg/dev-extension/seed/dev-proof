@@ -297,11 +297,16 @@ def holder(inode):
         if not entry.isdigit() or int(entry) == me or not descends(int(entry)):
             continue
         try:
-            for fd in os.listdir('/proc/%s/fd' % entry):
-                if os.readlink('/proc/%s/fd/%s' % (entry, fd)) == target:
-                    return int(entry)
+            fds = os.listdir('/proc/%s/fd' % entry)
         except OSError:
             continue
+        for fd in fds:
+            # One closed since it was listed says nothing of the rest. Asked again once found: a pid can change hands.
+            try:
+                if os.readlink('/proc/%s/fd/%s' % (entry, fd)) == target and descends(int(entry)):
+                    return int(entry)
+            except OSError:
+                continue
     return 0
 
 
@@ -437,6 +442,8 @@ def run(argv):
         else:
             say('%s is not http://, so the command reaches dev-api without its proof.' % DEV_API)
 
+    # A signal that comes before the command's pid is known waits here until it is: it would reach nobody.
+    held = signal.pthread_sigmask(signal.SIG_BLOCK, FORWARDED)
     child = {'pid': 0}
 
     def forward(signum, _frame):
@@ -453,11 +460,13 @@ def run(argv):
         try:
             for signum in FORWARDED:
                 signal.signal(signum, signal.SIG_DFL)
+            signal.pthread_sigmask(signal.SIG_SETMASK, held)
             os.execvpe(argv[0], argv, env)
         except OSError as e:
             os.write(2, ('dev-proof: %s: %s\n' % (argv[0], e.strerror)).encode())
         os._exit(127)
     child['pid'] = pid
+    signal.pthread_sigmask(signal.SIG_SETMASK, held)
     if listener is not None:
         threading.Thread(target=serve, args=(listener, session), daemon=True).start()
     if loopback is not None:

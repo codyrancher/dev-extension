@@ -1716,7 +1716,7 @@ test('the nav waiting for a Back on its way opens nothing if the person\'s own B
   await page.unload();
 });
 
-test('a phone\'s open nav is drawn over every dialog up: the shell lifted, the dialogs under it inert, Escape the nav\'s, and one opened from the nav over it', async() => {
+test('a phone\'s open nav is drawn over every dialog up: the shell lifted, the dialogs under it inert, Escape the nav\'s, and one opened from the nav closes it', async() => {
   reset();
   const tab = tabHistory();
   const page = await openPage(tab);
@@ -1764,16 +1764,7 @@ test('a phone\'s open nav is drawn over every dialog up: the shell lifted, the d
     window.dispatchEvent(tab1);
     assert.equal(tab1.defaultPrevented, false, 'Tab is the page\'s while the nav is open');
 
-    // One opened from the nav is over it, and live.
-    await page.open('two');
-    assert.equal(inert('two'), false);
-    // Over the lifted shell (the modal band + 50).
-    assert.ok(Number(page.panel('two').style.zIndex.match(/calc\(var\(--dev-z-modal\) \+ (\d+)\)/)?.[1]) > 50);
-
-    // Escape is the top layer's: the dialog opened over the nav first, then the nav, then the dialog under it.
-    window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    await tab.settle();
-    assert.deepEqual(page.up(), ['one']);
+    // Escape is the nav's first, then the dialog's under it.
     window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await tick();
     assert.equal(nav.open, false, 'Escape closes the nav');
@@ -1784,6 +1775,23 @@ test('a phone\'s open nav is drawn over every dialog up: the shell lifted, the d
     assert.equal(root.classList.contains('ui-shell--lifted'), true, 'still over it while the nav slides away');
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.equal(root.classList.contains('ui-shell--lifted'), false);
+
+    // One opened from the nav closes it, and is live with the focus in it. One that closes under the nav leaves it open.
+    await page.open('two');
+    nav.open = true;
+    await tick();
+    page.take('two');
+    await tab.settle();
+    assert.equal(nav.open, true, 'one that closes under it leaves it open');
+    el.querySelector('.nav-row').focus();
+    await page.open('three');
+    assert.equal(nav.open, false, 'nothing of the nav is left under it');
+    assert.equal(inert('three'), false, 'live at once');
+    assert.ok(page.panel('three').contains(document.activeElement));
+    page.take('three');
+    await tab.settle();
+    assert.equal(nav.open, false, 'and closing it lands on the page');
+    await new Promise((resolve) => setTimeout(resolve, 300));
 
     // At a desktop's width the nav is a column, never over a dialog.
     screen.narrow = false;
@@ -1816,6 +1824,69 @@ test('a phone\'s open nav is drawn over every dialog up: the shell lifted, the d
   assert.match(phone, /\.ui-shell--lifted \{\n {4}z-index: calc\(var\(--dev-z-modal, 1200\) \+ 50\);\n {2}\}/);
   assert.match(source('design/tokens.css'), /--dev-z-modal:\s+1200;[\s\S]*--dev-z-toast:\s+2500;/);
   await page.unload();
+});
+
+test('a dialog opened from a phone\'s nav: the nav goes with its entry, and Back or × lands on the page, not in the nav', async() => {
+  const { drawerHistory } = drawerHistoryModule;
+  const Shell = sfc('ui/layout/AppShell.vue', (name) => ({
+    pageKeysScroller: () => null, pageKeysTop: () => 0, adoptNativeTitles: () => () => undefined, calmAppTooltips: () => undefined, isNarrow: () => screen.narrow, openLayer: layers.openLayer, modalStack: modalStackModule.modalStack,
+  }[name]) ?? assert.fail(`AppShell imports ${ name }, which this test does not hand in`));
+  const shell = sfc('pages/DevShell.vue', (name) => ({ dismissLayers: layers.dismissLayers }[name] || (() => undefined)), { template: false });
+
+  // `slow`: the Back that takes the nav's entry lands after the dialog's own wait is over (a busy phone).
+  for (const slow of [0, 3]) {
+    for (const out of ['back', 'button']) {
+      reset();
+      const what = `${ out }, slow ${ slow }`;
+      const tab = tabHistory({ slow });
+      const page = await openPage(tab);
+      const el = document.createElement('div');
+      const app = createApp({
+        data:    () => ({ drawer: false }),
+        watch:   { drawer: shell.watch.drawer },
+        methods: { drawerMoved: shell.methods.drawerMoved, openDrawer: shell.methods.openDrawer, menuShown: () => undefined },
+        render() {
+          return h(Shell, { drawerOpen: this.drawer, onCloseDrawer: () => { this.drawer = false; } }, { nav: () => h('button', 'Add a machine') });
+        },
+      });
+
+      document.body.appendChild(el);
+      const vm = app.mount(el);
+
+      vm.drawerEntry = drawerHistory({ shut: () => { vm.drawer = false; } });
+      window.addEventListener('popstate', vm.drawerEntry.onPop);
+      try {
+        vm.openDrawer();
+        await tab.settle();
+        assert.equal(vm.drawer, true);
+        assert.equal(tab.above, 1, 'the nav, on its entry');
+
+        await page.open('sheet');
+        await tab.settle();
+        assert.equal(vm.drawer, false, `${ what }: the nav went as the sheet came`);
+        assert.deepEqual(page.up(), ['sheet']);
+        dialogOver(tab, 1, `${ what }: the sheet's entry, and none of the nav's under it`);
+
+        if (out === 'back') {
+          tab.gesture();
+        } else {
+          page.panel('sheet').querySelector('[data-testid="sheet-close"]').click();
+        }
+        await tab.settle();
+        await tab.settle();
+        assert.deepEqual(page.up(), [], what);
+        assert.equal(vm.drawer, false, `${ what }: on the page, not in the nav`);
+        assert.equal(tab.above, 0, `${ what }: on the page's own entry`);
+        heldPage(tab, what);
+      } finally {
+        window.removeEventListener('popstate', vm.drawerEntry.onPop);
+        vm.drawerEntry.off();
+        app.unmount();
+        el.remove();
+      }
+      await page.unload();
+    }
+  }
 });
 
 test('what waits for the closed dialogs\' entries runs once every one of them has been taken, not after the first', async() => {
@@ -2213,7 +2284,7 @@ test('ConnectSheet drawn again on the next page (☰, then a page) has what was 
 
   const text = source('components/connect/ConnectSheet.vue');
 
-  assert.match(text, /const REDRAWN_KEEPS = \['step', 'githubCheck', 'values', 'outcome', 'hint', 'carried', 'profile', 'fileName', 'author', 'attribution', 'aws', 'awsNetwork', 'awsReuse'\];/);
+  assert.match(text, /const REDRAWN_KEEPS = \['step', 'githubCheck', 'values', 'outcome', 'hint', 'carried', 'profile', 'fileName', 'signin', 'author', 'attribution', 'aws', 'awsNetwork', 'awsReuse'\];/);
   // Why it is drawn again: the shell's blank template keys its router-view by path.
   const blank = fs.readFileSync(path.join(PKG, '../../node_modules/@rancher/shell/components/templates/blank.vue'), 'utf8');
 

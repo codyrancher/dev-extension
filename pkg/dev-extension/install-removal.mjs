@@ -96,7 +96,7 @@ export function removalGroups(facts = {}) {
       id:    'unchecked',
       warn:  true,
       title: `${ plural(f.unchecked.length, 'workspace', 'workspaces') } couldn't be checked for work that isn't on GitHub: ${ listed(f.unchecked) }.`,
-      text:  'One that is stopped can\'t be read. Start it and look first if it may hold something you want to keep.',
+      text:  'One that is paused can\'t be read. Start it and look first if it may hold something you want to keep.',
     });
   }
   if (f.machines) {
@@ -189,7 +189,7 @@ export function removalStays({
   ];
 
   if (keepFolders) {
-    lines.push(`The folders on the node${ folderBytes ? ` (${ removalBytes(folderBytes) })` : '' }. A later setup brings the conversations back.`);
+    lines.push(`Everyone's notes, conversations and checkouts${ folderBytes ? ` (${ removalBytes(folderBytes) })` : '' }. A later setup brings the notes and conversations back.`);
   }
   if (clouds.length && cloudsChoice === 'leave') {
     lines.push(`The ${ plural(clouds.length, 'Rancher') } in AWS, as you chose: ${ listed(clouds.map((c) => c.name)) }. They keep costing money until you delete them on Rancher's Cluster Management page.`);

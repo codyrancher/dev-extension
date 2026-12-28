@@ -27,6 +27,7 @@ import {
 } from '../../connect';
 import { setSecretKeys, saveSecrets, readSecretStore } from '../../api';
 import { githubSigninLogin, githubSigninOtp } from '../../github-signin';
+import { startPersonBrowser } from '../../browser-start';
 import { vpnLogin } from '../../vpn';
 import { homeRepo } from '../../home/home-data';
 
@@ -39,7 +40,7 @@ const SAVED_HOLD_MS = 1000;
  * in the same render: a page picked under it (☰, then the nav) keeps what was typed. Not taken by then (Workbench
  * left), it is dropped. A check running is not carried; it is pressed again.
  */
-const REDRAWN_KEEPS = ['step', 'githubCheck', 'values', 'outcome', 'hint', 'carried', 'profile', 'fileName', 'author', 'attribution', 'aws', 'awsNetwork', 'awsReuse'];
+const REDRAWN_KEEPS = ['step', 'githubCheck', 'values', 'outcome', 'hint', 'carried', 'profile', 'fileName', 'signin', 'author', 'attribution', 'aws', 'awsNetwork', 'awsReuse'];
 let redrawn = null;
 
 export default {
@@ -78,8 +79,10 @@ export default {
       /** The VPN profile chosen, parsed (never drawn), and its file's name. */
       profile:   null,
       fileName:  '',
-      /** The github.com sign-in in progress (dev-api's id), and a GitHub Mobile number to match. */
-      signin:    { id: '', number: '' },
+      /** The github.com sign-in in progress (dev-api's id), and whether it waits for GitHub Mobile rather than a code. */
+      signin:    { id: '', mobile: false },
+      /** The browser that sign-in is typed into is still on its way up. */
+      browserStarting: false,
       /** The first-fix confirmation. */
       author:    null,
       authorErr: { name: '', email: '' },
@@ -149,8 +152,11 @@ export default {
       return this.steps[this.step] || { id: '', fields: [] };
     },
 
-    /** The step's fields as drawn: AWS's key fields go while a credential Rancher already holds is chosen. */
+    /** The step's fields as drawn: AWS's key fields go while a credential Rancher already holds is chosen, and GitHub Mobile takes no code. */
     shownFields() {
+      if (this.current.id === 'otp' && this.signin.mobile) {
+        return [];
+      }
       if (this.connection === 'aws' && this.current.id === 'key' && this.awsReuse) {
         return this.current.fields.filter((f) => f.kind === 'region');
       }
@@ -264,6 +270,9 @@ export default {
     checkingText() {
       if (this.authoring) {
         return this.author && this.author.fork === false ? `Creating ${ this.author.login }/${ this.repoName } on GitHub…` : 'Saving…';
+      }
+      if (this.browserStarting) {
+        return 'Starting your agents\' browser… This takes about a minute.';
       }
 
       return `Checking with ${ this.def.provider }…`;
@@ -849,29 +858,58 @@ export default {
       return String(this.options?.current || '');
     },
 
-    /** The github.com sign-in, through dev-api's form filler: the password and code are typed there and not kept. */
+    /**
+     * The github.com sign-in, through dev-api's form filler: the password and code are typed there and not kept. The
+     * browser they are typed into is started first. What went wrong is said in the words it was answered with, since
+     * only github.com can say a password is wrong.
+     */
     async signInStep(value) {
-      const step = this.current.id === 'otp'
-        ? await githubSigninOtp(this.signin.id, value).catch(() => ({ state: 'error' }))
-        : await githubSigninLogin(String(this.values.GITHUB_USERNAME || '').trim(), value).catch(() => ({ state: 'error' }));
+      const username = String(this.values.GITHUB_USERNAME || '').trim();
+      const second = this.current.id === 'otp';
+      let step;
 
-      if (step.state === 'done') {
-        const who = step.user || String(this.values.GITHUB_USERNAME || '').trim();
+      try {
+        if (!second) {
+          const { why } = await startPersonBrowser({
+            onWait: () => {
+              this.browserStarting = true;
+            },
+            gone: () => this.closed,
+          });
 
+          if (why || this.closed) {
+            return connectionNotSignedIn(why, 'attention');
+          }
+          this.browserStarting = false;
+        }
+        step = second ? await githubSigninOtp(this.signin.id, value) : await githubSigninLogin(username, value);
+      } catch {
+        return connectionNotSignedIn('Your agents\' browser did not answer, so you are not signed in yet. Try again.', 'attention');
+      } finally {
+        this.browserStarting = false;
+      }
+      if (step?.state === 'done') {
         this.values = {};
 
         return {
-          state: 'ok', tone: 'done', canSave: false, signedIn: true, sentence: connectionSuccess('browser', { identity: who }),
+          state: 'ok', tone: 'done', canSave: false, signedIn: true, sentence: connectionSuccess('browser', { identity: step.user || username }),
         };
       }
-      if (step.state === 'otp' || step.state === 'mobile') {
-        this.signin = { id: step.id || '', number: step.number || '' };
+      if (step?.state === 'otp' || step?.state === 'mobile') {
+        const mobile = step.state === 'mobile';
+        const approve = `Approve the sign-in in GitHub Mobile${ step.number ? `: ${ step.number }` : '' }, then press Sign in.`;
+
+        this.signin = { id: step.id || '', mobile };
+        // Asked on the second step already: that code was not taken, or the approval has not come.
+        if (second) {
+          return connectionNotSignedIn(mobile ? `Not approved yet. ${ approve }` : step.error || 'GitHub did not take that code.', mobile ? 'attention' : 'error');
+        }
         this.values = { ...this.values, GITHUB_PASSWORD: '' };
 
-        return { state: 'ok', advance: true, sentence: step.state === 'mobile' ? `Approve the sign-in in GitHub Mobile: ${ step.number || '' }.` : '' };
+        return { state: 'ok', advance: true, sentence: mobile ? approve : '' };
       }
 
-      return connectionCheckRefused('browser');
+      return connectionNotSignedIn(step?.error || 'The sign-in did not finish, and GitHub gave no reason.', 'error');
     },
 
     /** The VPN: the profile and login saved, then the code tried; a refusal puts back what was there. */
@@ -1012,12 +1050,18 @@ export default {
   },
 };
 
+/** A github.com sign-in that did not sign in, and why. What was typed stays, to try again with. */
+function connectionNotSignedIn(sentence, tone) {
+  return {
+    state: tone === 'error' ? 'refused' : 'unreachable', tone, sentence, canSave: false, saveAnyway: false, link: null,
+  };
+}
+
 /** The refusal of a step whose provider said no, in its fixed words (connections.mjs). */
 function connectionCheckRefused(id) {
   const sentences = {
-    agent:   'That code was not accepted. Codes are single use; open the sign-in page again.',
-    browser: 'github.com did not accept this username, password or code.',
-    vpn:     'The VPN rejected the username, password or code.',
+    agent: 'That code was not accepted. Codes are single use; open the sign-in page again.',
+    vpn:   'The VPN rejected the username, password or code.',
   };
 
   return {

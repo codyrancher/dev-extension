@@ -7,6 +7,8 @@
  * each block as an `assistant` message of its own.
  *
  *   STEPS <n> <ms>   n steps "Done <i>." with a Bash call each, <ms> apart, then "All <n> done."
+ *   WORDS <ms>       a message that never ends, a word each <ms>: claude writes one to its transcript only once it is
+ *                    complete, so none of it is there
  *   anything else    "Reply: <text>"
  *
  * As claude does: `system/init` with each turn (and only then: its answer to `initialize` names no model), the message
@@ -60,7 +62,8 @@ async function message(blocks) {
     const line = { type: 'assistant', message: { id, role: 'assistant', model: MODEL, content: [block] } };
 
     send(line);
-    record(line);
+    // How the message ended, on each of its lines: claude writes them when it has.
+    record({ ...line, message: { ...line.message, stop_reason: blocks.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end_turn' } });
   });
 }
 
@@ -81,8 +84,16 @@ async function turn(msg) {
   }
   record({ type: 'user', message: { role: 'user', content } });
   const m = /STEPS\s+(\d+)\s+(\d+)/.exec(text);
+  const words = /WORDS (\d+)/.exec(text);
   let said;
 
+  if (words) {
+    stream({ type: 'message_start', message: { id: 'msg_rig_words', role: 'assistant', model: MODEL, content: [] } });
+    for (let i = 1; ; i++) {
+      stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: `word${ i } ` } });
+      await sleep(Number(words[1]));
+    }
+  }
   if (m) {
     const n = Number(m[1]);
 

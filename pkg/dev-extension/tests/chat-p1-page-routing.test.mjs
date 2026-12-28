@@ -163,8 +163,8 @@ function adapterErrors() {
     const words = (lit) => lit.slice(1, -1).replace(/\$\{[^}]*\}/g, '1').replace(/\\(.)/g, '$1');
 
     for (const line of src.split('\n').filter((l) => /new Error\(/.test(l))) {
-      // The words of a comparison are no part of the message.
-      for (const m of line.replace(/[!=]== '[^']*'/g, '').matchAll(/`(?:[^`\\]|\\.)*`|'(?:[^'\\]|\\.)*'/g)) {
+      // The words of a comparison, and an error's code, are no part of the message.
+      for (const m of line.replace(/[!=]== '[^']*'|\bcode: '[^']*'/g, '').matchAll(/`(?:[^`\\]|\\.)*`|'(?:[^'\\]|\\.)*'/g)) {
         found.push({ file, text: words(m[0]) });
       }
     }
@@ -1025,7 +1025,16 @@ function terminalMethod(signature, globals = {}) {
 }
 
 const stored = {};
+/** The terminal's own code (a file of its own): there, unless a test says it went. */
+let codeGone = false;
 const setView = terminalMethod('async setView(view)', {
+  terminalCode: async() => {
+    if (codeGone) {
+      throw new Error('gone');
+    }
+
+    return {};
+  },
   VIEW_KEY:     (session) => `agents.view.${ session }`,
   localStorage: { setItem: (k, v) => { stored[k] = v; } },
 });
@@ -1096,6 +1105,16 @@ test('ER-5: a switch to the terminal that did not open leaves the person in the 
   await moving;
   assert.equal(ok.pane.view, 'terminal', 'handed over: the terminal');
   assert.equal(ok.pane.attached, true);
+});
+
+test('a terminal whose code went with an update is not handed the conversation: the chat stays as it is (V25)', async() => {
+  const { pane, calls } = paneOn('chat');
+
+  codeGone = true;
+  setView.call(pane, 'terminal');
+  await flush();
+  codeGone = false;
+  assert.deepEqual([calls, pane.view, pane.switching], [[], 'chat', '']);
 });
 
 test('ER-5: a switch to the chat that did not open leaves the person in the terminal, which says why', async() => {

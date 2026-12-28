@@ -144,3 +144,16 @@ test('one being opened again after a restart keeps the time of its last hook', (
   r.manager.restoring.add('agent-1');
   assert.deepEqual([r.read().alive, r.read().hookAt], [true, '2026-01-02T09:00:00.000Z']);
 });
+
+test('one coming back after a restart is not at work, whatever its last hook said, nor is one that did not come back (V34)', (t) => {
+  for (const event of ['SessionStart', 'Stop', 'UserPromptSubmit']) {
+    const r = rig(t, { base: { alive: false, wroteAgo: 20, mainAgo: 20, event, at: '2026-01-02T09:59:40.000Z' } });
+
+    r.manager.sessions.clear();
+    r.manager.restoring.add('agent-1');
+    assert.deepEqual([r.read().alive, r.read().state], [true, 'idle'], event);
+    r.manager.restoring.clear();
+    assert.notEqual(r.read().state, 'working', event);
+    t.mock.timers.reset();
+  }
+});

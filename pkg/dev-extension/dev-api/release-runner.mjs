@@ -408,12 +408,13 @@ export const RELEASE_RUNNER_BUILD = [
   'fi',
   'tail -n 1 "$L/install.log"',
   'say "tests: node --test pkg/$PKG/tests/*.test.mjs"',
+  // Five minutes a test: one that hung stood until the Job's own limit, and nothing was released for 25 minutes.
   'if [ -n "$FAST_JOB" ] && [ -f "/yarn-cache/.release-cache/tested-$SHA" ]; then',
-  '  $RUN node --test pkg/$PKG/tests/*-size.test.mjs > "$L/tests.log" 2>&1',
+  '  $RUN node --test --test-timeout=300000 pkg/$PKG/tests/*-size.test.mjs > "$L/tests.log" 2>&1',
   'elif [ -n "$FAST_JOB" ]; then',
-  '  $RUN node --test --test-concurrency=6 pkg/$PKG/tests/*.test.mjs > "$L/tests.log" 2>&1',
+  '  $RUN node --test --test-timeout=300000 --test-concurrency=6 pkg/$PKG/tests/*.test.mjs > "$L/tests.log" 2>&1',
   'else',
-  '  $RUN node --test pkg/$PKG/tests/*.test.mjs > "$L/tests.log" 2>&1',
+  '  $RUN node --test --test-timeout=300000 pkg/$PKG/tests/*.test.mjs > "$L/tests.log" 2>&1',
   'fi',
   'rc=$?',
   'grep -E "^ℹ (tests|pass|fail|cancelled|skipped|todo|duration_ms) " "$L/tests.log"',
@@ -441,6 +442,16 @@ export const RELEASE_RUNNER_BUILD = [
   'tail -n 2 "$L/build.log"',
   '[ -f "dist-pkg/$PKG-$VERSION/$PKG-$VERSION.umd.min.js" ] || fail "the build left no dist-pkg/$PKG-$VERSION/$PKG-$VERSION.umd.min.js"',
   'say "built dist-pkg/$PKG-$VERSION: $(find "dist-pkg/$PKG-$VERSION" -type f | wc -l) files"',
+  // The publish guard over the built page, reported and no more: this site is this Rancher's own, and only the public
+  // promotion refuses a hit. The tests hold the tree to it, and the page can still fail it (V39, found by hand).
+  'if [ -f scripts/publish-guard.mjs ]; then',
+  '  if node scripts/publish-guard.mjs --dist "dist-pkg/$PKG-$VERSION" ${WORKSPACE_IMAGE_REF:+--allow-image "${WORKSPACE_IMAGE_REF%@*}"} > "$L/guard.log" 2>&1; then',
+  '    say "guard: the public site would take this page"',
+  '  else',
+  '    say "guard: the public site would refuse this page; this release goes on"',
+  '    head -n 20 "$L/guard.log"',
+  '  fi',
+  'fi',
 ].join('\n');
 
 /** `site` (alpine/helm): the commit's own scripts/release-site.sh, which the workstation's publish-local.sh runs too. */

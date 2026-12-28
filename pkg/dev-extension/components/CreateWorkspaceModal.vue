@@ -22,7 +22,7 @@ import { defaultRancher } from '../ranchers';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, DEFAULT_APP, LTE_APP, APP
 } from '../config/constants';
-import { identityLeasedName } from '../workspace-identity.mjs';
+import { identityLeasedName, identityQuoted, identityTitle } from '../workspace-identity.mjs';
 import { requireSetup } from '../setup-status';
 import { workspaceLine } from '../room';
 import { roomToolNotice } from '../room-words.mjs';
@@ -197,7 +197,9 @@ export default {
     madeWords() {
       const line = workspaceLine(this.made, workspaceSetups.byName[this.made]?.line);
 
-      return line ? roomToolNotice(this.made, line) : `${ this.made } is starting.`;
+      const title = identityTitle({ name: this.made });
+
+      return line ? roomToolNotice(title, line) : `${ identityQuoted(title) } is starting.`;
     },
 
     /** The workspace this dialog just made, for the banner's button. */

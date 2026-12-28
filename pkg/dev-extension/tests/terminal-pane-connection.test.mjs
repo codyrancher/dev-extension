@@ -83,3 +83,35 @@ test('a terminal is made when one is wanted: not for a chat', async(t) => {
   await flush();
   assert.deepEqual([chat.calls.made, terminal.calls.made], [0, 1]);
 });
+
+test('a terminal whose code did not load says why in its own place, asks the pod for nothing, and offers what helps (V25)', async(t) => {
+  const p = pane(t);
+  const button = () => p.host.querySelector('[data-testid="terminal-part-again"]');
+
+  p.vm().view = 'terminal';
+  p.calls.partWords = { words: 'Workbench was updated. Reload this page.', gone: true };
+  await p.vm().attachTerminal();
+  await flush();
+  assert.match(p.host.textContent, /Workbench was updated\. Reload this page\./);
+  p.find();
+  await flush();
+  assert.equal(p.calls.sockets.length, 0);
+  button().click();
+  assert.equal(p.calls.reloads, 1);
+
+  // Lost on the way: only the code is asked for again.
+  const off = pane(t);
+  let asked = 0;
+
+  off.vm().view = 'terminal';
+  off.calls.partWords = { words: 'This part of Workbench did not load.', gone: false };
+  off.calls.terminalPart = async() => {
+    asked++;
+    throw new Error('lost');
+  };
+  await off.vm().attachTerminal();
+  await flush();
+  off.host.querySelector('[data-testid="terminal-part-again"]').click();
+  await flush();
+  assert.deepEqual([asked, off.calls.reloads], [6, 0], 'its three parts, twice');
+});

@@ -21,8 +21,8 @@ import {
   STATIC_SHARE_COPY, SHARE_PROMPTS, sharePromptSent, staticSites,
 } from '../static-shares.mjs';
 import { watch } from '../events';
-import { lineLeft, lineNow, startAnswered } from '../room';
-import { roomInLine, roomToolNotice } from '../room-words.mjs';
+import { canMakeRoom, lineLeft, lineNow, openRoom, startAnswered } from '../room';
+import { ROOM_NONE, roomInLine, roomToolNotice } from '../room-words.mjs';
 import RoomAction from './room/RoomAction.vue';
 import { pageVisit } from '../visit-gate.mjs';
 
@@ -287,11 +287,17 @@ export default {
 
     toolHref,
     toolState,
-    roomInLine,
 
     /** Its place in line while it waits for room, else null: dev-api answers it as running and not ready. */
     lineOf(tool) {
       return tool?.line && !lineLeft(tool.line) ? lineNow(tool.line) : null;
+    },
+
+    /** Why it is not up when that is for want of room: its place in line, or that nothing here has room for it. */
+    roomOf(tool) {
+      const line = this.lineOf(tool);
+
+      return line ? { text: roomInLine(line), tone: 'waiting' } : tool?.noRoom ? { text: ROOM_NONE, tone: 'attention' } : null;
     },
 
     memberToolOwner(ut) {
@@ -315,6 +321,10 @@ export default {
       const stop = { id: 'stop', label: 'Stop' };
       const rest = [{ id: 'renew', label: `Add ${ DEFAULT_LEASE_MINUTES } minutes` }, ...(own ? [{ id: 'logs', label: 'Logs' }] : [])];
 
+      if (tool.noRoom && canMakeRoom()) {
+        return [{ id: 'make-room', label: 'Make room' }, stop, ...rest];
+      }
+
       // While it is starting there is nothing to open yet.
       return tool.ready && toolHref(tool) ? [{ id: 'open', label: 'Open' }, ...rest, { id: 'stop-line', divider: true }, stop] : [stop, ...rest];
     },
@@ -326,6 +336,8 @@ export default {
         window.open(toolHref(tool), '_blank', 'noopener');
       } else if (actionId === 'logs') {
         window.open(toolLogsHref(this.workspace, kind), '_blank', 'noopener');
+      } else if (actionId === 'make-room') {
+        openRoom();
       } else if (actionId === 'edit') {
         const id = String(tool.hookId || kind.replace(/^u-/, ''));
         const spec = hookPromptHelp({ kind: 'tool', mode: 'edit', hookId: id });
@@ -545,12 +557,12 @@ export default {
           </template>
           <template #meta>
             <UiText
-              v-if="lineOf(row.tool)"
+              v-if="roomOf(row.tool)"
               size="sm"
-              tone="waiting"
+              :tone="roomOf(row.tool).tone"
               :data-testid="`workspace-tools-line-${ row.kind }`"
             >
-              {{ roomInLine(lineOf(row.tool)) }}
+              {{ roomOf(row.tool).text }}
             </UiText>
             <template v-else>
               {{ row.state }}
@@ -589,12 +601,12 @@ export default {
           </template>
           <template #meta>
             <UiText
-              v-if="lineOf(ut)"
+              v-if="roomOf(ut)"
               size="sm"
-              tone="waiting"
+              :tone="roomOf(ut).tone"
               :data-testid="`workspace-tools-line-${ ut.kind }`"
             >
-              {{ roomInLine(lineOf(ut)) }}
+              {{ roomOf(ut).text }}
             </UiText>
             <template v-else>
               {{ isAdminOnly || ut.memberOpenOnly || role === 'collaborator'

@@ -29,7 +29,7 @@ test('one item for all of them, its count changing in place, and nothing for bus
   assert.deepEqual(bell(doc([])), []);
   assert.deepEqual(bell(doc([waits(1, 10)])), [], 'not long yet');
   assert.deepEqual(inboxItems({ now: NOW, room: null }), [], 'an older dev-api, or a reading that failed');
-  assert.deepEqual(bell(doc([waits(101, 40), waits(2, 5)])), [['needs', 'Fix #101 has waited over 30 minutes for room on this Rancher.', 'See the line']]);
+  assert.deepEqual(bell(doc([waits(101, 40), waits(2, 5)])), [['needs', '“Fix #101” has waited over 30 minutes for room on this Rancher.', 'See the line']]);
   const mayPause = { users: [{ workspace: 'lte-x', mayPause: true, doing: [] }] };
 
   assert.deepEqual(bell(doc(Array.from({ length: 13 }, (_, i) => waits(i, 40)), [], mayPause)), [['needs', '13 things have waited over 30 minutes for room on this Rancher.', 'Make room']]);
@@ -37,16 +37,22 @@ test('one item for all of them, its count changing in place, and nothing for bus
 });
 
 test('what started when there was room again is news; what waited for its turn or was started by hand is not', () => {
-  assert.deepEqual(bell(doc([], [over(1, 5)])), [['fyi', 'There was room again: Fix #1 started.', 'Open']]);
+  assert.deepEqual(bell(doc([], [over(1, 5)])), [['fyi', 'There was room again: “Fix #1” started.', 'Open']]);
   assert.deepEqual(bell(doc([], [over(1, 5), over(2, 4)])), [['fyi', 'There was room again: 2 things started.', 'Open']]);
   assert.deepEqual(bell(doc([], [over(1, 5, 'started', { by: 'turn' }), over(2, 4, 'started', { by: 'person' }), over(3, 4, 'taken-out'), over(4, 4, 'started', { mine: false })])), []);
-  assert.deepEqual(bell(doc([], [over(1, 5), over(2, 4)]), { watched: { 'q-2': 1 } }), [['fyi', 'There was room again: Fix #1 started.', 'Open']], 'the other was seen to start');
+  assert.deepEqual(bell(doc([], [over(1, 5), over(2, 4)]), { watched: { 'q-2': 1 } }), [['fyi', 'There was room again: “Fix #1” started.', 'Open']], 'the other was seen to start');
+});
+
+test('a tool\'s workspace stays in its quotes when the bell cuts it short', () => {
+  const what = 'Dev server for “The menu stays open after a choice is made in it”';
+
+  assert.equal(bell(doc([], [over(1, 5, 'started', { kind: 'tool', what })]))[0][1], 'There was room again: Dev server for “The menu stays open after a cho…” started.');
 });
 
 test('what could not start says why, each on its own, and Open goes to its page', () => {
   const failed = (kind, workspace) => inboxItems({ now: NOW, room: { capacity: doc([], [over(7, 5, 'failed', { kind, workspace, why: 'the node is gone.' })]), from: 1 } })[0];
 
-  assert.deepEqual(bell(doc([], [over(7, 5, 'failed', { why: 'the node is gone.' }), over(8, 5, 'failed')])).map((i) => i[1]), ['Fix #7 did not start: the node is gone.', 'Fix #8 did not start: no reason given.']);
+  assert.deepEqual(bell(doc([], [over(7, 5, 'failed', { why: 'the node is gone.' }), over(8, 5, 'failed')])).map((i) => i[1]), ['“Fix #7” did not start: the node is gone.', '“Fix #8” did not start: no reason given.']);
   assert.deepEqual([['workspace', 'lte-issue-7'], ['run', ''], ['tool', 'me'], ['tool', 'lte-issue-7']].map(([kind, ws]) => failed(kind, ws).action).map((a) => [a.page, a.workspace]), [['workspace', 'lte-issue-7'], ['automations', ''], ['tools', ''], ['workspace', 'lte-issue-7']]);
 });
 
@@ -140,13 +146,13 @@ test('the page says it once: seen as it happened it is no news, away it is, and 
   const one = startedNow(1);
 
   await read(doc([waits(2, 40)], [one]));
-  assert.deepEqual(said(), ['Fix #2 has waited over 30 minutes for room on this Rancher.']);
+  assert.deepEqual(said(), ['“Fix #2” has waited over 30 minutes for room on this Rancher.']);
   globalThis.document.visibilityState = 'hidden';
   listeners.visibilitychange();
   const two = startedNow(2);
 
   await read(doc([], [one, two]));
-  assert.deepEqual(said(), ['There was room again: Fix #2 started.']);
+  assert.deepEqual(said(), ['There was room again: “Fix #2” started.']);
   await mod.runInboxAction(mod.inboxState.view.shown[0]);
   assert.deepEqual(went.splice(0), [{ name: 'workspace', params: { product: 'dev', cluster: '_', workspace: 'lte-issue-2' } }]);
   // A reading that failed says nothing new and nothing of what it does not know.

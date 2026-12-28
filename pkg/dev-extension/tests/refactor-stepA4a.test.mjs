@@ -533,8 +533,16 @@ test('rename, context, origin, queue, unqueue and end: each its sessions.sh verb
   assert.equal((await post('/conversations/origin', { id, by: 'api' })).status, 200);
   assert.equal(fs.readFileSync(inW(`sessions/${ id }.by`), 'utf8'), 'api');
 
+  // What any other browser reads of it (V30).
+  const waiting = async(of) => (await call(`/conversations/read?id=${ of }&what=queued`)).answer;
+
+  assert.equal((await waiting(id)).text, '');
   assert.equal((await post('/conversations/queue', { id, text: 'Fix it.' })).answer.queued, 'Fix it.');
   assert.equal((await post('/conversations/queue', { id, text: 'With a test.' })).answer.queued, `Fix it.${ SEPARATOR }With a test.`);
+  const { ok, text } = await waiting(id);
+
+  assert.deepEqual([ok, text], [true, `Fix it.${ SEPARATOR }With a test.`]);
+  assert.equal((await waiting('../two')).ok, false);
   assert.deepEqual((await post('/conversations/unqueue', { id, text: 'Fix it.' })).answer, {
     version: AGENTS_API_VERSION, ok: true, error: '', id, left: true,
   });

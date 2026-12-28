@@ -165,6 +165,26 @@ test('every start asks first in its place, on a Needs-you card, on a held row an
   feed.unmount();
 });
 
+test('a run that waits for room says its place in its row, under a card, and beside a start, never that it is on it', async() => {
+  const waits = (n, extra = {}) => message(n, {
+    key: `run:triage:r${ n }`, fp: 'requested', kind: 'automation-run', level: 'fyi', state: 'requested', title: 'triage is waiting for room', text: '', url: '', source: { type: 'automation', name: 'triage' }, line: { place: 2 }, ...extra,
+  });
+  const feed = mountFeed({ messages: [message(1), waits(1), waits(2, { subject: null })], cards: { [ref(1)]: card() } });
+  const words = (el) => el.textContent.replace(/\s+/g, ' ').trim();
+  const row = () => feed.block('triage is');
+
+  assert.match(words(row()), /Your triage automation · waiting for room, 2nd in line · /);
+  assert.deepEqual(feed.all('assistant-message-alongside').map(words), ['Your triage automation is waiting for room, 2nd in line']);
+  await click(inside(feed.block('Pull request 1'), 'assistant-message-card'));
+  assert.match(words(feed.block('Pull request 1')), /It starts a review agent in its workspace\. Your triage automation is waiting for room, 2nd in line\./);
+  // Its wait over, dev-api sends no `line`.
+  feed.state.messages = [message(1), waits(1, { line: undefined }), waits(2, { subject: null, line: undefined, title: 'triage is about to start' })];
+  await nextTick();
+  assert.match(words(row()), /Your triage automation · about to start · /);
+  assert.match(words(feed.block('Pull request 1')), /Your triage automation is on it already\./);
+  feed.unmount();
+});
+
 test('a face that starts nothing goes at once; a face whose start is under way does nothing', async() => {
   const feed = mountFeed({
     messages: [message(1), message(2)],

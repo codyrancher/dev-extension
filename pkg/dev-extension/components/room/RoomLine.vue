@@ -2,7 +2,7 @@
 // What waits in line, one thin row each: its place, what it is and how long it has waited, with its one button on a
 // desktop. On a phone a row is one press, which opens its actions: thirteen buttons at full width would be a page of them.
 import {
-  Row, Stack, UiActionSheet, UiBanner, UiDialog, UiLink, UiLinkAction, UiList, UiListRow, UiNavItem, UiText,
+  Row, Stack, UiActionSheet, UiBanner, UiDialog, UiIcon, UiLink, UiLinkAction, UiList, UiListRow, UiNavItem, UiText,
 } from '../../ui';
 import ask from '../ask';
 import RoomAction from './RoomAction.vue';
@@ -10,7 +10,7 @@ import { NarrowMixin } from '../../design/narrow';
 import { subscribeNow } from '../../now';
 import { lineNow, room, roomAct } from '../../room';
 import {
-  roomEntryAction, roomPlace, roomPlaceHint, roomSince, roomWhose,
+  roomEntryAction, roomNamed, roomPlace, roomPlaceHint, roomSince, roomWhose,
 } from '../../room-words.mjs';
 import { BLANK_CLUSTER, DEV_PRODUCT, WORKSPACE_ROUTE } from '../../config/constants';
 
@@ -18,7 +18,7 @@ export default {
   name: 'RoomLine',
 
   components: {
-    RoomAction, Row, Stack, UiActionSheet, UiBanner, UiDialog, UiLink, UiLinkAction, UiList, UiListRow, UiNavItem, UiText,
+    RoomAction, Row, Stack, UiActionSheet, UiBanner, UiDialog, UiIcon, UiLink, UiLinkAction, UiList, UiListRow, UiNavItem, UiText,
   },
 
   mixins: [ask, NarrowMixin],
@@ -98,7 +98,7 @@ export default {
       try {
         await roomAct(id, line, (question) => this.askText(question));
       } catch (e) {
-        this.error = `${ line.what }: ${ e?.message || e }`;
+        this.error = `${ roomNamed(line) }: ${ e?.message || e }`;
       }
     },
   },
@@ -126,6 +126,7 @@ export default {
         :key="row.line.id"
         as="button"
         tall
+        aria-haspopup="dialog"
         data-testid="dev-room-line-row"
         @click="picked = row"
       >
@@ -146,6 +147,13 @@ export default {
           #detail
         >
           {{ row.waited }}
+        </template>
+        <template #trail>
+          <UiIcon
+            name="icon-chevron-right"
+            size="sm"
+            tone="muted"
+          />
         </template>
       </UiNavItem>
     </Stack>

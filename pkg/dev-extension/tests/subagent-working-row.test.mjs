@@ -176,7 +176,7 @@ test('design 6, D4: an error is a closable banner at the top of the conversation
   assert.doesNotMatch(extras, /\{\{ error \}\}/);
   // The box at the top of the open conversation also holds the drawer's "Reopen this panel to continue." line
   // (onboarding P3, sign-off F), so it shows for either; the banner in it is the error's, as it was.
-  assert.match(panel, /v-if="\(error \|\| tokenEnded\) && session\.id === active"[\s\S]{0,500}<UiBanner\n\s*v-if="error"\n\s*color="error"\n\s*:label="error"\n\s*closable/);
+  assert.match(panel, /v-if="\(error \|\| quietLine\) && session\.id === active"[\s\S]{0,500}<UiBanner\n\s*v-if="error"\n\s*color="error"\n\s*:label="error"\n\s*closable/);
 });
 
 test('workspace spec 8, 26: the status line is one control row (24) and its links are xs; nothing under 24; the terminal\'s state is not hung over the chat', () => {
@@ -250,7 +250,8 @@ test('the status row is one line on a phone: its words truncate rather than wrap
   // the controls (StatusBar), read whole: beside them on a phone they were a column of a word or two a line (2026-12-03).
   const pane = source('components/ChatPane.vue');
 
-  assert.match(pane, /<StatusBar>\n\s*<Box\n\s*v-if="statusLeft"\n\s*fill\n\s*>/);
+  assert.match(pane, /<StatusBar :stack-narrow="!!lineWords">\n\s*<Box\n\s*v-if="statusLeft"\n\s*fill\n\s*>/, 'the place in line alone has a line of its own there (R9)');
+  assert.match(pane, /:truncate="!narrow"\n\s*:title="lineWords \|\| wakeWords"/, 'and is read whole: a phone has no hover');
   assert.doesNotMatch(pane, /:wrap="!!error"|:min-width="error \? '50%' : ''"/);
   assert.match(pane, /<template #controls>[\s\S]*?My messages\n[\s\S]*?&#8593;[\s\S]*?<\/template>/);
   assert.match(pane, /<template\n\s*v-if="error \|\| stale \|\| notice \|\| mineNote(?: \|\| heldNote \|\| answering)?"\n\s*#note\n\s*>/);

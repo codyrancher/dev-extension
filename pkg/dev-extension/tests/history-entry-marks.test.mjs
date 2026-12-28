@@ -297,6 +297,7 @@ async function openPage(tab, { sessions = [{ id: 'one', title: 'One' }, { id: 't
     readPrefs:       () => Promise.resolve({}),
     panelSessions:   () => Promise.resolve(sessions),
     agentSessions:   () => Promise.resolve(sessions),
+    whenAgentUp:     (make) => make(),
     conversationLabel: (id) => id,
     arrange:         (list) => list,
     readDrawerState: () => ({ order: [] }),

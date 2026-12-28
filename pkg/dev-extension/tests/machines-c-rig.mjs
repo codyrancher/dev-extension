@@ -474,7 +474,11 @@ export const b64 = (text) => Buffer.from(text, 'utf8').toString('base64');
 
 export function podTerminal() {
   const calls = {
-    located: 0, sockets: [], probes: 0, heard: 0, attached: 0, made: 0,
+    located: 0, sockets: [], probes: 0, heard: 0, attached: 0, made: 0, reloads: 0, partWords: null,
+    // A module of xterm's, which jsdom cannot run; a test that wants the terminal answers it.
+    terminalPart: async() => {
+      throw new Error('no terminal here');
+    },
   };
 
   class Socket {
@@ -538,16 +542,18 @@ export function podTerminal() {
     CONVERSATION_VIEWS:       [],
     isConversationId:         () => true,
     conversationMachine,
-    allHash:                  async(o) => o,
+    terminalPart:             (name) => calls.terminalPart(name),
+    partWords:                () => calls.partWords,
+    reloadPart:               () => calls.reloads++,
   };
-  const source = read('components/PodTerminal.vue').replace("import '@xterm/xterm/css/xterm.css';", '');
+  const source = read('components/PodTerminal.vue').replace("import '@xterm/xterm/css/xterm.css';", '').replace(/\bimport\(\/\*.*?\*\/ ('@xterm\/[^']+')\)/g, 'terminalPart($1)');
   const names = [...source.matchAll(/^import[\s\S]*?from '[^']+';$/gm)].flatMap(([line]) => {
     const inner = /\{([\s\S]*)\}/.exec(line);
     const head = /^import\s+(\w+)/.exec(line);
 
     return [...(head ? [head[1]] : []), ...(inner ? inner[1].split(',').map((n) => n.trim()).filter(Boolean) : [])];
   });
-  const deps = Object.fromEntries(names.map((n) => [n, n in named ? named[n] : /^[A-Z]/.test(n) ? stub(n) : () => null]));
+  const deps = { ...Object.fromEntries(names.map((n) => [n, n in named ? named[n] : /^[A-Z]/.test(n) ? stub(n) : () => null])), terminalPart: named.terminalPart };
   const Pod = compile('components/PodTerminal.vue', deps, source);
   // No xterm in jsdom: the pane is mounted without its terminal, which none of this needs.
   const Bare = {

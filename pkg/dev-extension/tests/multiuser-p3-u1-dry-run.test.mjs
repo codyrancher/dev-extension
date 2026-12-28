@@ -408,6 +408,46 @@ test('whenAgentUp: a stopped or failed agent is started first (New conversation 
   assert.equal(await Promise.race([slow, sleep(2_000).then(() => 'still waiting')]), 'Your agent didn\'t start: it took longer than 5 minutes.');
 });
 
+test('whenAgentUp: the list waits for the press that opening the drawer made, starts an agent gone to rest since, and leaves a failed one alone', { timeout: 20_000 }, async(t) => {
+  stopAgentWaits(t);
+  const list = async() => ['one'];
+  let it = {
+    states: [agentIs('stopped'), agentIs('running')], pressed: agentIs('starting'), presses: [], reads: 0,
+  };
+  let rig = await agentRig('list-wake', it);
+  let asked = 0;
+
+  rig.agentWake();
+  assert.deepEqual(await rig.whenAgentUp(async() => {
+    asked++;
+
+    return list();
+  }, { everyMs: 5, again: false }), ['one']);
+  assert.deepEqual([it.presses.length, asked], [1, 1], 'one press, and nothing asked of a pod that was only starting');
+
+  // Known to run, and stopped since: the pod answers nothing, and GET /me/agent says why.
+  it = {
+    states: [agentIs('running'), agentIs('stopped'), agentIs('running')], pressed: agentIs('starting'), presses: [], reads: 0,
+  };
+  rig = await agentRig('list-rested', it);
+  await rig.readAgent();
+  asked = 0;
+  assert.deepEqual(await rig.whenAgentUp(async() => {
+    if (!asked++) {
+      throw refused(502);
+    }
+
+    return list();
+  }, { everyMs: 5, again: false }), ['one']);
+  assert.equal(it.presses.length, 1);
+
+  it = { states: [agentIs('failed', { reason: 'crashed' }), agentIs('running')], presses: [], reads: 0 };
+  rig = await agentRig('list-failed', it);
+  await assert.rejects(rig.whenAgentUp(list, { everyMs: 5, again: false }));
+  assert.deepEqual(it.presses, [], 'its Try again is the person\'s');
+  assert.deepEqual(await rig.whenAgentUp(list, { everyMs: 5, again: false }), ['one'], 'come up since');
+});
+
 test('whenAgentUp: every New conversation and ask in the drawer and the phone\'s list waits through it', { timeout: 20_000 }, () => {
   const panel = read('components/AgentPanel.vue');
   const phone = read('components/GlobalConversations.vue');

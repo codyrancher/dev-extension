@@ -26,7 +26,8 @@ import AgentStateBody from './agent/AgentStateBody.vue';
 import {
   agentNow, agentPress, agentWake, readAgent, whenAgentUp,
 } from '../agent-now';
-import { agentStartView, agentStartBody } from '../agent-start.mjs';
+import { agentStartView, agentStartBody, AGENT_LIST_UNREAD } from '../agent-start.mjs';
+import { note as devNote } from '../dev-log.mjs';
 import PodTerminal from './PodTerminal';
 import ConversationModal from './ConversationModal.vue';
 import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
@@ -82,6 +83,8 @@ export default {
       agentNow,
       sessions:   [],
       loading:    true,
+      /** The list was not answered: read again on the states' beat, until it is. */
+      unread:     false,
       /** How many rows the list had last time (page-memory.mjs): the rows held while it is read, so New conversation stays put. */
       lastCount:  Math.min(8, Number(readKept('conversations-count')) || 3),
       error:      '',
@@ -124,6 +127,7 @@ export default {
   computed: {
     CLI_CHOICES:              () => CLI_CHOICES,
     NEW_CONVERSATION_CHOICES: () => NEW_CONVERSATION_CHOICES,
+    AGENT_LIST_UNREAD:        () => AGENT_LIST_UNREAD,
 
     /** What a row offers: the same set the drawer's tab and the workspace card carry. */
     ACTIONS: () => [
@@ -319,14 +323,23 @@ export default {
 
     async refresh() {
       this.loading = true;
-      this.error = '';
+      if (!this.unread) {
+        this.error = '';
+      }
+      const had = new Set(this.sessions.map((s) => s.id));
+
       try {
         // Before the list, for the reason AgentPanel gives: a pane started before the pod has
         // this person's kubeconfig runs as nobody. Not fatal, and said rather than refused.
         await ensureAgentCredential().catch((e) => {
           this.error = `The agent has no Rancher identity: ${ e?.message || e }`;
         });
-        this.sessions = arrange(await panelSessions(), readDrawerState().order || []);
+        const fetched = await whenAgentUp(panelSessions, { again: false });
+        const listed = new Set(fetched.map((s) => s.id));
+
+        // One started here while the list was read, which can take the minute the agent needs, may not be in it.
+        this.sessions = [...arrange(fetched, readDrawerState().order || []), ...this.sessions.filter((s) => !had.has(s.id) && !listed.has(s.id))];
+        this.unread = false;
         this.recoverIdentity();
         writeKept('conversations-count', String(this.sessions.length));
         // The conversation open over the list before this tab was reloaded, opened again while it lasts.
@@ -353,7 +366,8 @@ export default {
           }
         }
       } catch (e) {
-        this.error = e?.message || String(e);
+        this.unread = true;
+        devNote('drawer', 'the conversations could not be read', e);
       } finally {
         this.loading = false;
       }
@@ -363,6 +377,11 @@ export default {
     async pollStates() {
       // Nothing read while the tab is hidden, as the drawer's own beat (AgentPanel.vue).
       if (this.loading || document.visibilityState === 'hidden') {
+        return;
+      }
+      if (this.unread) {
+        await this.refresh();
+
         return;
       }
       let fresh;
@@ -592,9 +611,18 @@ export default {
         >
           {{ error }}
         </UiText>
+        <UiText
+          v-if="unread && !agentLine"
+          as="p"
+          size="sm"
+          tone="muted"
+          data-testid="conversations-unread"
+        >
+          {{ AGENT_LIST_UNREAD }}
+        </UiText>
         <!-- The rows' places while the agent pod is read, as many as last time, so the list lands where they stood. -->
         <Stack
-          v-if="loading && !sessions.length"
+          v-if="(loading || unread) && !sessions.length"
           gap="3"
           aria-busy="true"
           data-testid="conversations-loading"

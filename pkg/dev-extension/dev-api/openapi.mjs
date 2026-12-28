@@ -320,7 +320,7 @@ export const OPENAPI = {
       get: {
         operationId: 'getWorkspacePause',
         summary:     'What pausing it would lose: `doing`, what it is at now, largest loss first, and `ask`, whether a person should be asked first. `idleSince` when it is at nothing.',
-        responses:   { 200: { description: '{name, doing: [{kind, since, what, tool}], ask, idleSince, mayPause, needsReason}.' } },
+        responses:   { 200: { description: '{name, what, doing: [{kind, since, what, tool}], ask, idleSince, mayPause, needsReason}. `what` is what the pages call it.' } },
       },
     },
     '/workspaces/me/pause': {
@@ -341,7 +341,7 @@ export const OPENAPI = {
       get: {
         operationId: 'getCapacity',
         summary:     'How much of this Rancher is in use and what waits for room: `level` ok, busy or full, the line in the order it starts, what uses the most, and which workspaces are slowed.',
-        description: 'Other people\'s work is a count and a share, never a name, except to an administrator. A reading that failed is `ok` with a `note`. On the event stream: pushed when the line moves, and with each reading.',
+        description: 'Other people\'s work is a count and a share, never a name, except to an administrator. A reading that failed is `ok` with a `note`. Every `share` of `users`, `others` and `rest` is a part of the one of what is short, and together they are never more. On the event stream: pushed when the line moves, and with each reading.',
         responses:   { 200: { description: '{level, since, reason, note, line, ahead, settingUp, ended, slowed, people, processor, memory, nodes, users, others, rest, checkedAt}.' } },
       },
     },
@@ -465,7 +465,7 @@ export const OPENAPI = {
     '/tools/{workspace}/{kind}': {
       get: {
         operationId: 'toolState',
-        summary:     'One tool: whether it is there, whether it answers, and when its lease ends.',
+        summary:     'One tool: whether it is there, whether it answers, and when its lease ends. `noRoom` when no node has room for its pod yet.',
         responses:   { 200: { description: 'The tool.' } },
       },
       post: {
@@ -1349,9 +1349,10 @@ export const OPENAPI = {
           'Each message is about one thing (`key`), with why: a review asked of the person by name (the events poll),',
           'an automation\'s run as it moves, an agent stopped on a question (read live from the conversations document).',
           'Written by dev-api\'s own code, so none of it costs an agent run. Levels: asking, needs, fyi, idea; the most',
-          'pressing first, then the newest. `resolvedAt` marks one done elsewhere. Watchable: pushed when it moves.',
+          'pressing first, then the newest. `resolvedAt` marks one done elsewhere. `line` is a run\'s place while it waits',
+          'for room (GET /capacity). Watchable: pushed when it moves.',
         ].join('\n'),
-        responses:   { 200: { description: '`{ messages: [{ id, key, fp, kind, level, title, text, why, url, subject, source, conversation, workspace, state, result, at, updatedAt, resolvedAt? }], at }`.' } },
+        responses:   { 200: { description: '`{ messages: [{ id, key, fp, kind, level, title, text, why, url, subject, source, conversation, workspace, state, line?, result, at, updatedAt, resolvedAt? }], at }`.' } },
       },
     },
     '/system/usage': {
@@ -1644,7 +1645,7 @@ export const OPENAPI = {
       }],
       get: {
         operationId: 'readConversationPlace',
-        summary:     'One of the chat\'s reads in its pane\'s place, as the pane\'s user: `?what=` screen, mcp, files, command, ready or models (`agy models`).',
+        summary:     'One of the chat\'s reads in its pane\'s place, as the pane\'s user: `?what=` screen, mcp, files, command, ready, models (`agy models`) or queued (what waits for its start).',
         description: [
           '`screen`: its pane as it is, the last 60 lines, box drawing and all. `mcp`: `claude mcp list` in its',
           'directory (seconds: it checks each server). `files`: its checkout\'s files, 4000 at most. `command`:',

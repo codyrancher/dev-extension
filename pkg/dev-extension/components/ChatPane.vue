@@ -30,6 +30,7 @@ import { appLinkPressed, linkPaths, renderMarkdown, thumbInto } from '../chat';
 import { hasWorkbenchFence, parseChatBlocks } from '../chat-blocks.mjs';
 import { hasActiveChatHooks } from '../hooks/loader';
 import { readLook } from '../look';
+import { NarrowMixin } from '../design/narrow';
 import { alike, heldBadge, queuedTitle, toolGroup, updateWords } from '../chat-state.mjs';
 import { startHeldOf, releaseStart } from '../start-holds.mjs';
 import { room, roomAct } from '../room';
@@ -92,7 +93,7 @@ export default {
     OneTurn, Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, UiWorking, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, ChatAskRecord, ChatHookBlock, ChatHookModalHost, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait, ChatToolRow, ToolTime, TurnTime
   },
 
-  mixins: [ask],
+  mixins: [ask, NarrowMixin],
 
   /** Inside a discussion, when the person last saw its answer (CodeDiscussion): what is newer is under "New". */
   inject: { devTurnsNewSince: { default: null } },
@@ -2625,9 +2626,10 @@ export default {
         One line at every width: the left takes what the controls leave, and its words truncate before Show
         moves. A sentence - what a press did not do, reads that keep failing, what the "My messages" buttons found - is
         a note on a row of its own under the controls (StatusBar), read whole: beside them on a phone it was a
-        column of one or two words a line (2026-12-03).
+        column of one or two words a line (2026-12-03). The place in line is a sentence too, and a phone has no hover
+        for the rest of it: there it is read whole, on its own line above the controls.
       -->
-      <StatusBar>
+      <StatusBar :stack-narrow="!!lineWords">
         <Box
           v-if="statusLeft"
           fill
@@ -2749,7 +2751,7 @@ export default {
                   <Row
                     v-else-if="lineWords || wakeWords"
                     gap="2"
-                    align="center"
+                    :align="narrow ? 'baseline' : 'center'"
                     :data-testid="chatLine ? 'chat-in-line' : (lineWords ? 'chat-out-of-line' : 'chat-workspace-starts')"
                   >
                     <UiDot
@@ -2760,7 +2762,7 @@ export default {
                     <UiText
                       size="sm"
                       :tone="chatOut ? 'muted' : 'waiting'"
-                      truncate
+                      :truncate="!narrow"
                       :title="lineWords || wakeWords"
                     >
                       {{ lineWords || wakeWords }}
@@ -2890,6 +2892,8 @@ export default {
           <Row
             gap="1"
             align="center"
+            justify="end"
+            fill
           >
             <template v-if="coarse && focused">
               <UiChip
@@ -3435,6 +3439,7 @@ export default {
                 v-model="draft"
                 borderless
                 data-testid="chat-input"
+                data-draft-kept
                 :rows="1"
                 :placeholder="view !== 'main' ? 'Messages go to the main conversation' : working ? 'Queue the next message…' : `Message ${ agentName } — / for commands`"
                 @keydown="onKeydown"

@@ -8,7 +8,7 @@
 //     `/status.release`, and agents-api running the seed now mounted. All passing is `verified`. They fail only once a
 //     page of the release has finished its installers (`ranAt`), or RELEASE_VERIFY_RAN_MS after it loaded, and
 //     RELEASE_VERIFY_MS has gone by since: no tab reloads by itself (decision 6), so a release no page has loaded is
-//     waiting, not broken.
+//     waiting, not broken. A held restart of agents-api adds RELEASE_VERIFY_HELD_MS.
 //   - **The rollback**, when they fail: the pin is written to the last good release (the newest the runner verified,
 //     else the release whose tab installed this one, which carries the hand-off and so honours the pin), with the
 //     reason; an admin tab upgrades the UIPlugin back to it as the person (dev-api gains no catalog rights); the
@@ -24,6 +24,7 @@
 // `RELEASE_VERIFY_`, and nothing is imported but local modules.
 import { RELEASE_COPY_SERVICES, RELEASE_COPY_VERSION, releaseCopyCompare } from './release-copies.mjs';
 import { releasePhase1Floor, releasePhase1Keep } from '../release-floor.mjs';
+import { releaseTrackHeldWords } from '../release-track.mjs';
 
 /** How long after a page of a release ran its installers its checks may take before the release is called failed. */
 export const RELEASE_VERIFY_MS = 10 * 60_000;
@@ -32,6 +33,12 @@ export const RELEASE_VERIFY_MS = 10 * 60_000;
  * broke never does, and the ten minutes start without it. Longer than an open page's own limit (release-install.ts).
  */
 export const RELEASE_VERIFY_RAN_MS = 20 * 60_000;
+/**
+ * How much longer the checks may take when only the seed's is left and agents-api's restart is held for replies it would
+ * cut: the hold's ten minutes (agents-api.mjs AGENTS_API_RESTART_HOLD_MS) and the restart after it. The two clocks start
+ * within a minute of each other, so one reply that ran for ten minutes took a healthy release back (V45).
+ */
+export const RELEASE_VERIFY_HELD_MS = 15 * 60_000;
 /** How often the runner looks while a release is being installed, checked or rolled back. */
 export const RELEASE_VERIFY_LOOK_MS = 5_000;
 export const RELEASE_VERIFY_CHECK_MS = 15_000;
@@ -191,11 +198,17 @@ export function releaseVerifyNext({
   // record without `ranAt` is an older page's, which said `loadedAt` alone.
   const loaded = Date.parse(ours.loadedAt) || 0;
   const start = Date.parse(ours.ranAt ?? ours.loadedAt) || (loaded && loaded + RELEASE_VERIFY_RAN_MS);
-  const deadline = start ? new Date(start + RELEASE_VERIFY_MS).toISOString() : '';
+  const passing = verdict ? verdict.checks.filter((c) => c.ok).length : 0;
+  const failing = verdict ? verdict.checks.filter((c) => !c.ok).map((c) => c.name) : [];
+  // Kept once seen: between the hold's end and the new process's first answer nothing is held, and the seed still fails.
+  const heldNow = facts?.seed?.held || null;
+  const held = !!r.held || (!!heldNow && failing.every((name) => name === 'seed'));
+  const allowed = RELEASE_VERIFY_MS + (held ? RELEASE_VERIFY_HELD_MS : 0);
+  const deadline = start ? new Date(start + allowed).toISOString() : '';
   // When the checks last said something new: a look that found the same keeps the time, so it pushes nothing.
   const moved = verdict && (JSON.stringify(verdict.checks) !== JSON.stringify(r.checks || []) || !r.checkedAt);
   const base = {
-    install, checks: verdict ? verdict.checks : (r.checks || []), checkedAt: moved ? at : String(r.checkedAt || ''), deadline,
+    install, checks: verdict ? verdict.checks : (r.checks || []), checkedAt: moved ? at : String(r.checkedAt || ''), deadline, held,
   };
 
   if (target.purpose === 'release' && verdict?.superseded) {
@@ -214,17 +227,15 @@ export function releaseVerifyNext({
         ...base, state: 'rolled-back', why: `Rolled back to ${ target.version }: every check passed. The pin stays until the next release is installed, or you clear it.`, finishedAt: at,
       }, { good: target.version, said: `rolled back to ${ target.version }` });
   }
-  const passing = verdict ? verdict.checks.filter((c) => c.ok).length : 0;
-  const failing = verdict ? verdict.checks.filter((c) => !c.ok).map((c) => c.name) : [];
 
   if (!deadline || now < Date.parse(deadline)) {
     const why = !start || (!ours.ranAt && now < start)
       ? `${ target.version } is installed. ${ ours.loadedAt ? 'The page that loaded it has not finished its installers: leave it open, or' : 'No page has loaded it yet:' } reload one, and its installers roll the services.`
-      : `Checking ${ target.version }: ${ passing } of ${ RELEASE_VERIFY_CHECKS.length } pass${ failing.length ? ` (${ failing.join(', ') } not yet)` : '' }, until ${ deadline }.`;
+      : `${ heldNow ? `${ releaseTrackHeldWords(heldNow) }. ` : '' }Checking ${ target.version }: ${ passing } of ${ RELEASE_VERIFY_CHECKS.length } pass${ failing.length ? ` (${ failing.join(', ') } not yet)` : '' }, until ${ deadline }.`;
 
     return out({ ...base, ...(target.purpose === 'release' ? { state: 'verifying' } : {}), why }, { again: RELEASE_VERIFY_CHECK_MS });
   }
-  const reason = `${ target.version } failed its checks within ${ RELEASE_VERIFY_MS / 60_000 } minutes: ${ (verdict?.checks || []).filter((c) => !c.ok).map((c) => `${ c.name } (${ c.said })`).join('; ') || 'they could not be read' }${ ours.why ? `; its page said: ${ ours.why }` : '' }`;
+  const reason = `${ target.version } failed its checks within ${ allowed / 60_000 } minutes: ${ (verdict?.checks || []).filter((c) => !c.ok).map((c) => `${ c.name } (${ c.said })`).join('; ') || 'they could not be read' }${ ours.why ? `; its page said: ${ ours.why }` : '' }`;
 
   if (target.purpose === 'rollback') {
     const again = r.state === 'rollback-failed';
@@ -244,7 +255,7 @@ export function releaseVerifyNext({
   }
 
   return out({
-    ...base, state: 'rolling-back', rollback: { to, reason, at }, why: `${ reason }. Pinned to ${ to }: an admin page upgrades back to it as you.`,
+    ...base, held: false, state: 'rolling-back', rollback: { to, reason, at }, why: `${ reason }. Pinned to ${ to }: an admin page upgrades back to it as you.`,
   }, { pin: { pin: to, reason, at }, again: RELEASE_VERIFY_LOOK_MS, said: `${ target.version } failed its checks: pinned to ${ to }` });
 }
 

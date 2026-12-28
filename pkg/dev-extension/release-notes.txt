@@ -1,3 +1,4 @@
+0.3.1071 2026-12-28 Deleting an installation now says when its cluster goes too. A reply cut off by an update keeps its words, with Continue. Reload Workbench tabs that were open before this update.
 0.3.1070 2026-12-28 When this Rancher is nearly full, Workbench says so, puts new work in line and lets you pause a workspace to make room. Chats, notes, machines and updates have many fixes.
 0.3.1069 2026-12-28 Saved tokens are checked daily: Settings shows when each one expires, and the bell warns a week before, or at once when one stops working. Workspaces keep their Rancher sign-in.
 0.3.1068 2026-12-27 Workbench keeps answering when the machine is full: it reserves processor and memory for itself, and listing your chats no longer starts thousands of processes.

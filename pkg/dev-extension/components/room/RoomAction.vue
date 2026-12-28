@@ -5,7 +5,7 @@ import { UiDialog } from '../../ui';
 import ask from '../ask';
 import SetupAction from '../setup/SetupAction.vue';
 import { lineNow, roomAct } from '../../room';
-import { roomEntryAction } from '../../room-words.mjs';
+import { roomEntryAction, roomNamed } from '../../room-words.mjs';
 
 export default {
   name: 'RoomAction',
@@ -54,7 +54,7 @@ export default {
           this.$emit('done', id);
         }
       } catch (e) {
-        this.$emit('failed', `${ this.now.what }: ${ e?.message || e }`);
+        this.$emit('failed', `${ roomNamed(this.now) }: ${ e?.message || e }`);
       } finally {
         this.busy = false;
       }

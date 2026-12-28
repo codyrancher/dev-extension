@@ -20,8 +20,8 @@ import {
 import {
   githubSigninDismiss, githubSigninLogin, githubSigninOtp, githubSigninCancel, notifyGithubSigninDone, notifyGithubSigninCancelled
 } from '../github-signin';
-import { globalBrowserUrl, devFetch, DEV_API, meNow } from '../api';
-import { meRecordAdopted } from '../me-record.mjs';
+import { globalBrowserUrl } from '../api';
+import { startPersonBrowser } from '../browser-start';
 import { stamp } from '../automations';
 import { CONNECTIONS } from '../connections.mjs';
 
@@ -66,10 +66,9 @@ export default {
       error:    '',
       /** Signed in, as whom: the button says so for a moment before the prompt closes. */
       signedInAs: '',
-      /** Non-adopted person's browser pod scaling 0→1 via POST /me/browser/start (F21, design review note #3). */
+      /** The person's own browser is on its way up (browser-start.ts; F21, design review note #3). */
       browserStarting:   false,
       browserDesktopUrl: '',
-      browserPoll:       null,
       poll:     null,
       /** Closed: an approval asked after while it closed schedules nothing more. */
       gone:     false,
@@ -121,81 +120,31 @@ export default {
   beforeUnmount() {
     this.gone = true;
     clearTimeout(this.poll);
-    clearTimeout(this.browserPoll);
   },
 
   methods: {
     stamp,
 
-    /** For a non-adopted person whose dev-u-<id>/browser scales 0→1, start it and show the starting spinner until ready. */
+    /** A person's own browser, started where it is not up; the form waits for it, since a sign-in without it only fails. */
     async ensureBrowserReady() {
-      if (meRecordAdopted(meNow.record, meNow.known) === true) {
+      const { why, desktopUrl } = await startPersonBrowser({
+        onWait: (url) => {
+          this.browserStarting = true;
+          this.browserDesktopUrl = url;
+        },
+        gone: () => this.gone,
+      }).catch((e) => ({ why: e?.message || String(e), desktopUrl: this.browserDesktopUrl }));
+
+      if (this.gone) {
         return;
       }
-      try {
-        const current = await devFetch(`${ DEV_API }/me/browser`);
-
-        if (this.gone) {
-          return;
-        }
-        if (current?.desktopUrl) {
-          this.browserDesktopUrl = current.desktopUrl;
-        }
-        if (current?.adopted || current?.state === 'running' || current?.ready) {
-          this.browserStarting = false;
-
-          return;
-        }
-        this.browserStarting = true;
-        const started = await devFetch(`${ DEV_API }/me/browser/start`, { method: 'POST', body: '{}' });
-
-        if (this.gone) {
-          return;
-        }
-        if (started?.desktopUrl) {
-          this.browserDesktopUrl = started.desktopUrl;
-        }
-        if (started?.state === 'running' || started?.ready) {
-          this.browserStarting = false;
-          this.focusFirst();
-
-          return;
-        }
-        this.pollBrowserReady();
-      } catch (e) {
-        if (!this.gone) {
-          this.browserStarting = false;
-          this.error = e?.message || String(e);
-        }
+      this.browserDesktopUrl = desktopUrl;
+      this.error = why || this.error;
+      // Only where the form was not there: somebody may be typing in it.
+      if (this.browserStarting) {
+        this.browserStarting = false;
+        this.focusFirst();
       }
-    },
-
-    pollBrowserReady() {
-      clearTimeout(this.browserPoll);
-      if (this.gone || !this.browserStarting) {
-        return;
-      }
-      this.browserPoll = setTimeout(async() => {
-        try {
-          const next = await devFetch(`${ DEV_API }/me/browser`);
-
-          if (this.gone) {
-            return;
-          }
-          if (next?.desktopUrl) {
-            this.browserDesktopUrl = next.desktopUrl;
-          }
-          if (next?.adopted || next?.state === 'running' || next?.ready) {
-            this.browserStarting = false;
-            this.focusFirst();
-
-            return;
-          }
-        } catch {
-          // Keep polling while the pod comes up.
-        }
-        this.pollBrowserReady();
-      }, MOBILE_POLL_MS);
     },
 
     /** The form's first field. Through a ref: the modal is teleported, so this component's own element holds none of it. */

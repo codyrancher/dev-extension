@@ -79,11 +79,11 @@ export function roomPieces(module, { narrow = false } = {}) {
       },
     },
   };
-  const ui = Object.fromEntries(['Row', 'Spacer', 'Stack', 'UiActionSheet', 'UiBanner', 'UiLink', 'UiLinkAction', 'UiList', 'UiProgressBar', 'UiSkeleton', 'UiStatusLine', 'UiText', 'UiWorking'].map((name) => [name, stub(name)]));
+  const ui = Object.fromEntries(['Divider', 'Row', 'Spacer', 'Stack', 'UiActionSheet', 'UiBanner', 'UiIcon', 'UiLink', 'UiLinkAction', 'UiList', 'UiProgressBar', 'UiSkeleton', 'UiStatusLine', 'UiText', 'UiWorking'].map((name) => [name, stub(name)]));
   const shared = {
     ...ui, ...words, ...module, SetupAction, UiDialog, UiButton, UiDisclosure, UiModal, ask,
     UiListRow:    stub('UiListRow', { slots: ['lead', 'title', 'meta', 'actions', 'detail'] }),
-    UiNavItem:    stub('UiNavItem', { tag: 'button', slots: ['name', 'detail'] }),
+    UiNavItem:    stub('UiNavItem', { tag: 'button', slots: ['name', 'detail', 'trail'] }),
     NarrowMixin:  { computed: { narrow: () => narrow } },
     subscribeNow: () => () => {},
     BLANK_CLUSTER: '_', DEV_PRODUCT: 'dev', WORKSPACE_ROUTE: 'ws',

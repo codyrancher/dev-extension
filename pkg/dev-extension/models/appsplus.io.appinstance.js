@@ -190,6 +190,16 @@ export default class AppInstance extends SteveModel {
     return !!this.ownedCluster || (this.provisionsCluster && !this.provisionedCluster);
   }
 
+  /** The name of the cluster that goes with it, or '': what its delete dialog says (promptRemove/). */
+  get takenCluster() {
+    return this.takesCluster ? this.ownedCluster?.metadata?.name || this.clusterName : '';
+  }
+
+  /** Whether the list of clusters is here: without it nobody can say that no cluster goes with this. */
+  get clustersRead() {
+    return !!this.$rootGetters['management/haveAll']?.(PROVISIONING_CLUSTER);
+  }
+
   get clusterReady() {
     return !!this.provisionedCluster?.status?.ready;
   }
@@ -475,13 +485,19 @@ export default class AppInstance extends SteveModel {
    * targets it - though the Bundle does not wait for it, see syncBundle.
    */
   async save(opt) {
-    this.ensureFinalizer();
-
+    const held = this.metadata?.finalizers || [];
     const saved = await super.save(opt);
 
+    await this.hold(held);
     await this.reconcile();
 
     return saved;
+  }
+
+  /** The same for one made or changed as YAML, which Rancher saves another way. */
+  async saveYaml(yaml, initialYaml) {
+    await super.saveYaml(yaml, initialYaml);
+    await this.hold();
   }
 
   /**
@@ -496,12 +512,23 @@ export default class AppInstance extends SteveModel {
    * With the finalizer, a delete sets `deletionTimestamp` and the object stays, so `state`
    * reads `removing` and the row says Terminating - see releaseWhenEmpty for what takes it off
    * again.
+   *
+   * Put on with a patch, after the object is there: Rancher takes `finalizers` out of whatever it saves (steve-class.js,
+   * cleanForSave), so a save never writes one and takes off every one there was. `held` is those from before the save,
+   * which go back with it. Not worth failing a save or a delete over: what it owns goes by its owner either way.
    */
-  ensureFinalizer() {
-    const existing = this.metadata?.finalizers || [];
+  async hold(held = []) {
+    try {
+      const { metadata = {} } = await this.$dispatch('find', { type: this.type, id: this.id, opt: { force: true } });
+      const now = metadata.finalizers || [];
+      const missing = [...new Set([...held, FINALIZER])].filter((f) => !now.includes(f) && f !== FOREGROUND && f !== ORPHAN);
 
-    if (!existing.includes(FINALIZER)) {
-      this.metadata.finalizers = [...existing, FINALIZER];
+      // Kubernetes takes no new finalizer on something already on its way out.
+      if (missing.length && !metadata.deletionTimestamp) {
+        await this.patch([{ op: 'add', path: '/metadata/finalizers', value: [...now, ...missing] }]);
+      }
+    } catch (e) {
+      console.warn(`apps-plus: could not hold ${ this.metadata?.name } until what it made is gone`, e); // eslint-disable-line no-console
     }
   }
 
@@ -509,8 +536,12 @@ export default class AppInstance extends SteveModel {
    * Deleting an installation that brought a cluster is a foreground delete: Kubernetes then deletes what the
    * installation owns first. A plain delete collects it only once the installation is gone, which the finalizer above
    * holds until the cluster is, so neither ever went and its machine kept running.
+   *
+   * One saved in its form before `hold` was a patch has lost its finalizer, and gets it back here.
    */
   async remove(opt = {}) {
+    await this.hold();
+
     const url = opt.url || this.linkFor('self');
 
     return super.remove(this.takesCluster ? { ...opt, url: `${ url }?propagationPolicy=Foreground` } : opt);
@@ -1052,17 +1083,13 @@ export default class AppInstance extends SteveModel {
     }
   }
 
-  /** Deleting this takes a cluster with it, so make Rancher ask for the name to be typed. */
+  /**
+   * Whether Rancher asks for a name to be typed: a cluster goes too, or nobody can say that none does. Rancher asks this
+   * of the first row selected alone, so it answers for all of them. What goes is said by promptRemove/.
+   */
   get confirmRemove() {
-    return this.takesCluster;
-  }
+    const selected = this.$rootState?.['action-menu']?.toRemove || [];
 
-  get warnDeletionMessage() {
-    if (!this.takesCluster) {
-      return null;
-    }
-
-    return `This also deletes the cluster ${ this.ownedCluster?.metadata?.name || this.clusterName } and everything running on it, ` +
-      'including anything deployed there by someone else.';
+    return !this.clustersRead || [this, ...selected].some((one) => one.takesCluster);
   }
 }

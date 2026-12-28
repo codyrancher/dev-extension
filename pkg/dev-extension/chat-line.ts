@@ -3,8 +3,9 @@
 //
 // While it waits the chat opens no socket, as agents-api starts the agent for the first one that opens. Each message goes
 // to dev-api with its own id (startConversationPane), which keeps it in the agent pod with the first and takes an id once:
-// one whose answer was lost, or that a reload finds here, is asked for again. Who starts the conversation, and when, is
-// dev-api's; with a dev-api from before the line, or none of this read, a chat is as it always was.
+// one whose answer was lost, or that a reload finds here, is asked for again. What waits there is read back, so that
+// another browser shows what was typed in the first. Who starts the conversation, and when, is dev-api's; with a dev-api
+// from before the line, or none of this read, a chat is as it always was.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import type { ComputedRef, Ref } from 'vue';
 
@@ -137,12 +138,20 @@ export interface ChatLineOf {
   pending: Ref<Json[]>;
   /** startConversationPane: its answer. */
   start: (id: string, ask: { text?: string; messageId?: string }) => Promise<Json>;
+  /** What waits for the conversation in the agent pod, QUEUED_BETWEEN one message and the next. */
+  queued: (id: string) => Promise<string>;
   /** A message dev-api does not have, of a conversation that runs: sent as any other. */
   send: (copy: Json) => Promise<void> | void;
   refused: (error: Json) => string;
 }
 
-export function useChatLine({ id, row, own, pending, start, send, refused }: ChatLineOf) {
+/** Between two messages in the queue: sessions.sh's QUEUE_SEPARATOR, as its `queue` writes it. */
+export const QUEUED_BETWEEN = '\n\n--- Another message, sent before this conversation started: ---\n\n';
+const sameWords = (text: Json) => String(text || '').replace(/\s+/g, ' ').trim();
+
+export function useChatLine({
+  id, row, own, pending, start, queued, send, refused,
+}: ChatLineOf) {
   /** It has run, whatever else is said of it: it is never held back again. */
   const ran = computed(() => !!row.value && (!!row.value.alive || !!row.value.resting || RAN.includes(row.value.state)));
   const place = computed(() => (own.value && !ran.value ? chatPlace(id.value, row.value?.state === 'none') : NOWHERE));
@@ -153,6 +162,7 @@ export function useChatLine({ id, row, own, pending, start, send, refused }: Cha
 
   let gone = false;
   let handing = false;
+  let recalling = false;
   let again: ReturnType<typeof setTimeout> | null = null;
 
   const change = (key: string, what: Json) => {
@@ -177,7 +187,7 @@ export function useChatLine({ id, row, own, pending, start, send, refused }: Cha
         let answer: Json = null;
 
         try {
-          answer = await start(at, { text: copy.text, messageId: copy.key });
+          answer = await start(at, copy.elsewhere ? {} : { text: copy.text, messageId: copy.key });
         } catch (e) {
           if (gone || id.value !== at) {
             return;
@@ -194,15 +204,15 @@ export function useChatLine({ id, row, own, pending, start, send, refused }: Cha
         if (gone || id.value !== at) {
           return;
         }
-        if (waits.value && !answer?.line && !answer?.taken) {
+        if (waits.value && !answer?.line && !answer?.taken && !copy.elsewhere) {
           // Not in line by this answer and in line by the reading: asked again once that has caught up.
           again = setTimeout(hand, AGAIN_MS);
 
           return;
         }
-        if (answer?.line || answer?.taken) {
+        if (answer?.line || answer?.taken || copy.elsewhere) {
           // Behind its workspace's own place, whose setup starts the conversation with what was kept for it.
-          change(copy.key, { lined: 'kept', behind: !!answer.line && !answer.line.conversation });
+          change(copy.key, { lined: 'kept', behind: !!answer?.line && !answer.line.conversation });
         } else {
           await send(copy);
         }
@@ -225,6 +235,38 @@ export function useChatLine({ id, row, own, pending, start, send, refused }: Cha
   function settle(messages: Json[]): void {
     if (!waits.value && pending.value.some((p) => p.lined === 'kept') && messages.some((m) => m?.role === 'user' || m?.role === 'assistant')) {
       pending.value = pending.value.filter((p) => p.lined !== 'kept');
+    }
+  }
+
+  /**
+   * What waits for it in the agent pod, drawn as this browser's own messages are: typed in another browser, it is nowhere
+   * else to be seen until the conversation starts. In the queue's order, each of this browser's own found by its words.
+   */
+  async function recall(): Promise<void> {
+    const at = id.value;
+
+    if (recalling || !waits.value || place.value.unread || document.visibilityState === 'hidden') {
+      return;
+    }
+    recalling = true;
+    // A dev-api or an agents-api from before this read refuses it, and the chat is as it was.
+    const text = await queued(at).catch(() => '');
+
+    recalling = false;
+    if (gone || id.value !== at || !waits.value) {
+      return;
+    }
+    const mine = [...pending.value];
+    const waiting = text.split(QUEUED_BETWEEN).filter((words) => words.trim()).map((words, i) => {
+      const found = mine.findIndex((p) => p.lined && sameWords(p.text) === sameWords(words));
+
+      return found >= 0 ? mine.splice(found, 1)[0] : {
+        key: `queued-${ at }-${ i }-${ Date.now().toString(36) }`, role: 'user', text: words.trim(), tools: [], thinking: '', images: [], at: '', queued: true, structured: true, lined: 'kept', elsewhere: true, behind: !!line.value && !line.value.conversation,
+      };
+    });
+
+    if (waiting.some((p) => !pending.value.includes(p))) {
+      pending.value = [...waiting, ...mine];
     }
   }
 
@@ -270,8 +312,12 @@ export function useChatLine({ id, row, own, pending, start, send, refused }: Cha
     id, own, ran, () => place.value.unread, () => line.value?.id || '', () => !!out.value,
     () => pending.value.filter((p) => p.lined && !p.failed).length,
   ], look, { immediate: true, flush: 'post' });
+  // Its place, first known or changed, and the tab come back to: something may have been typed in another meanwhile.
+  watch([id, () => line.value?.id || '', () => !!out.value], recall, { immediate: true, flush: 'post' });
+  document.addEventListener('visibilitychange', recall);
   onBeforeUnmount(() => {
     gone = true;
+    document.removeEventListener('visibilitychange', recall);
     clearTimeout(again as ReturnType<typeof setTimeout>);
     stopRoom?.();
   });

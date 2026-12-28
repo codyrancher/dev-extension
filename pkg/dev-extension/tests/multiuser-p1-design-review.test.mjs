@@ -158,7 +158,7 @@ test('the workspace page draws "can\'t open" with the review\'s words, one prima
   assert.equal(cantOpenWhen(null, true, { kind: 'waiting', name: 'lte-x', since: 1 }), false, 'no answer waits, as F');
   // Multi-user phase 2 (P2.13 part 2): someone else's is the same state, whatever else the page holds.
   assert.equal(cantOpenWhen({ name: 'lte-x' }, true, { kind: 'waiting', name: 'lte-x', since: 1 }, true), true, 'someone else\'s');
-  assert.match(sliceOf(source, '    startInput() {', '\n    },\n'), /if \(this\.restarting && \(!this\.workspace \|\| this\.notReady\)\) \{\n\s+return \{ kind: 'waiting', name, since: this\.restartingSince \};/);
+  assert.match(sliceOf(source, '    startInput() {', '\n    },\n'), /if \(this\.restarting && \(!this\.workspace \|\| this\.notReady\)\) \{\n\s+return \{ kind: 'waiting', \.\.\.it, since: this\.restartingSince \};/);
   assert.doesNotMatch(source, /is restarting`/);
   const cantOpen = sliceOf(state, '<UiEmptyState\n', '</UiEmptyState>');
 

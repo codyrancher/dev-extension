@@ -25,6 +25,7 @@ import {
 } from '../dev-api/informer.mjs';
 import { terminalsToRepair, terminalRepairOutcome } from '../dev-api/workspace-setup.mjs';
 import { singleFlight } from '../dev-api/housekeeping.mjs';
+import { personPodUnplaced } from '../dev-api/person-pod.mjs';
 import { treeVolumesBaselineFixes } from '../dev-api/tree-volumes.mjs';
 import { automationWriteNameOk } from '../dev-api/automation-writes.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
@@ -912,6 +913,27 @@ test('podTool answers a tool that is not running from the copy, and asks the api
   assert.deepEqual(calls, ['/api/v1/namespaces/a-storybook'], 'no copy to vouch: asked');
   await build(null)('a', 'storybook', true);
   assert.equal(calls.length, 2, 'just started: asked, whatever the copy says');
+  // One that runs: why it does not answer yet, and `noRoom` when the scheduler found no node with enough left.
+  const running = (status, readyReplicas = 0) => new Function('kube', 'k8s', 'toolNs', 'personPodUnplaced', `
+    const TOOL_PORTS = {}, TOOL_SCHEMES = {}, TOOL_DRIVE_PORTS = {}, LEASE_ANNOTATION = 'lease', LEASE_MINUTES_ANNOTATION = 'minutes';
+    const USER_TOOL_PORT_ANNOTATION = 'port', USER_TOOL_SCHEME_ANNOTATION = 'scheme', USER_TOOL_LABEL = 'user-tool', TOOL_EXEC_CONTAINERS = {}, FAILED_REASONS = [];
+    const userToolIsKind = () => false, userToolIsPersonalNamespace = () => false;
+    ${ fnOf(server, 'function podTrouble(') }
+    ${ fnOf(server, 'async function podTool(workspace, kind, fresh = false, nsOverride = \'\') {') }
+    return podTool('a', 'storybook');
+  `)(
+    { get: () => ({ metadata: {} }) }, async(p) => (p.endsWith('/pods') ? { items: [{ status }] } : { status: { readyReplicas } }), (ws, kind) => `${ ws }-${ kind }`, personPodUnplaced,
+  ).then(({ detail, noRoom }) => [detail, noRoom]);
+  const refused = (message) => ({ phase: 'Pending', conditions: [{ type: 'PodScheduled', status: 'False', reason: 'Unschedulable', message }] });
+  const cpu = refused('0/1 nodes are available: 1 Insufficient cpu.');
+
+  assert.deepEqual(await running(cpu), ['waiting for room on the node', true]);
+  assert.deepEqual(await running(refused('0/1 nodes are available: 1 Too many pods.')), ['waiting for room on the node', true]);
+  assert.deepEqual(await running(cpu, 1), ['', undefined], 'an older pod still answers');
+  assert.deepEqual(await running(refused('1 node(s) had untolerated taint')), ['cannot be placed: 1 node(s) had untolerated taint', undefined]);
+  assert.deepEqual(await running({ phase: 'Pending' }), ['starting', undefined]);
+  assert.deepEqual(await running({ phase: 'Running' }), ['starting up', undefined]);
+  assert.deepEqual(await running({ phase: 'Failed' }), ['Failed', undefined]);
   assert.match(fnOf(server, 'async function renderTool('), /podTool\(workspace, kind, true\)/);
   assert.match(fnOf(server, 'async function renewTool('), /podTool\(workspace, kind, true\)/);
 });

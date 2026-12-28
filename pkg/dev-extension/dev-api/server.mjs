@@ -181,7 +181,7 @@ import {
   tokenEndsFor, tokenEndsClaude, tokenEndsCopiesFollow, tokenEndsCopiesOf, TOKEN_ENDS_MAP, TOKEN_ENDS_KEY, TOKEN_ENDS_TICK_MS,
 } from './token-ends.mjs';
 import {
-  personPodObjects, personPodActions, personPodState, personPodUp, personPodBusy, personPodIdle, personPodRestart, personPodNamespace,
+  personPodObjects, personPodActions, personPodState, personPodUnplaced, personPodUp, personPodBusy, personPodIdle, personPodRestart, personPodNamespace,
   personPodWaitingParse, personPodWaitingBody, personPodWaitingAdd, personPodWaitingDrop, personPodWaitingDue, personPodWaits,
   PERSON_POD_NAME, PERSON_POD_ANNOTATIONS, PERSON_POD_WAITING, PERSON_POD_KIND,
 } from './person-pod.mjs';
@@ -261,7 +261,7 @@ import {
 } from './shared-browser.mjs';
 import { CREDENTIAL_ASK_MISSING, credentialAskAdd, credentialAskList } from './credential-asks.mjs';
 import {
-  assistantDoc, upsertMessage, resolveMessages, trimMessages, reviewRequestMessage, reviewRequestDone, runMessage, assistantAnswer,
+  assistantDoc, upsertMessage, resolveMessages, dropMessage, trimMessages, reviewRequestMessage, reviewRequestDone, runMessage, assistantAnswer,
   suggestionMessage, assistantCapVerdict,
 } from './assistant-messages.mjs';
 import { stageWriterFor, stageWriteNewer, stageWriteRouteFor } from './stage-writes.mjs';
@@ -3210,12 +3210,13 @@ function assistantAskMade(id) {
 
 /** An automation's run as it moves, said in the Assistant: started, waiting on the person, finished, failed. */
 function assistantRunMoved(run) {
-  // A suggestion's run (step 2b) says its own picks. A run that did not run says nothing (design review W4): its Last run
-  // cell says it, and someone without an agent of their own has no feed to read it in.
-  if (!run || run.state === AUTO_SKIPPED || /^suggest-/.test(String(run.automation || ''))) {
+  // A suggestion's run (step 2b) says its own picks.
+  if (!run || /^suggest-/.test(String(run.automation || ''))) {
     return;
   }
-  assistantChange((doc) => upsertMessage(doc, { ...runMessage(run), owner: partsOwner() }));
+  // A run that did not run says nothing (design review W4): its Last run cell says it, and someone without an agent of
+  // their own has no feed to read it in. What was said while it waited in line goes too.
+  assistantChange((doc) => (run.state === AUTO_SKIPPED ? dropMessage(doc, runMessage(run).key) : upsertMessage(doc, { ...runMessage(run), owner: partsOwner() })));
 }
 
 /**
@@ -5538,6 +5539,7 @@ async function podTool(workspace, kind, fresh = false, nsOverride = '') {
     removing: !!ns.metadata?.deletionTimestamp,
     namespace,
     detail:   podTrouble(pod, deployment, ready),
+    ...(!ready && personPodUnplaced(pod)?.room ? { noRoom: true } : {}),
   };
 
   if (TOOL_EXEC_CONTAINERS[kind]) {
@@ -5586,6 +5588,11 @@ function podTrouble(pod, deployment, ready) {
   if (!pod) {
     return deployment ? 'no pod yet' : 'starting';
   }
+  const unplaced = personPodUnplaced(pod);
+
+  if (unplaced) {
+    return unplaced.room ? 'waiting for room on the node' : `cannot be placed: ${ unplaced.message }`;
+  }
   for (const status of pod.status?.containerStatuses || []) {
     const waiting = status.state?.waiting;
 
@@ -5597,7 +5604,9 @@ function podTrouble(pod, deployment, ready) {
     }
   }
 
-  return pod.status?.phase === 'Running' ? 'starting up' : (pod.status?.phase || 'starting');
+  const phase = pod.status?.phase || 'Pending';
+
+  return { Running: 'starting up', Pending: 'starting' }[phase] || phase;
 }
 
 /**
@@ -6977,7 +6986,7 @@ async function releaseVerifyFacts() {
     devApi,
     aggregator,
     seed: {
-      ok: !!agents?.ok, seed: String(agents?.seed || ''), error: String(agents?.lastError || '').slice(0, 160), label: await labelOf(`/api/v1/namespaces/${ AGENT_NAMESPACE }/configmaps/agent`),
+      ok: !!agents?.ok, seed: String(agents?.seed || ''), held: agents?.restartHeld || null, error: String(agents?.lastError || '').slice(0, 160), label: await labelOf(`/api/v1/namespaces/${ AGENT_NAMESPACE }/configmaps/agent`),
     },
   };
 }
@@ -11755,7 +11764,7 @@ const routes = [
   ['GET', /^\/conversations$/, async(m, url, body, req) => conversationsAnswer(url, req), 'p:me'],
   // The Assistant's feed (assistant-messages.mjs): what dev-api said to the person, and the agents asking them now.
   // The caller's own (P2.9): their messages, and the conversations of theirs asking them.
-  ['GET', /^\/assistant$/, async() => assistantAnswer(readStoreDoc(assistantFile()), Object.values((await conversationDoc()).items || {}).filter((c) => autoTakes(c.owner))), 'p:me'],
+  ['GET', /^\/assistant$/, async() => assistantAnswer(readStoreDoc(assistantFile()), Object.values((await conversationDoc()).items || {}).filter((c) => autoTakes(c.owner)), Date.now(), ({ source }) => capacity.runSaid(autoRuns(source.name).find((run) => run.id === source.run))), 'p:me'],
   // An ask's picks, posted by its agent from the agent pod (step 2b): checked, kept as one Idea per ask, pushed.
   ['POST', /^\/assistant\/messages$/, async(m, url, body) => {
     const { message, error } = suggestionMessage(body || {}, url.searchParams.get('conversation') || '');
@@ -19670,7 +19679,7 @@ async function conversationKeys(id, body) {
 }
 
 /** What `GET /conversations/{id}/read` passes on to agents-api (its PANE_READS), and the bound it waits for one. */
-const CONVERSATION_READS = ['screen', 'mcp', 'files', 'command', 'ready', 'models'];
+const CONVERSATION_READS = ['screen', 'mcp', 'files', 'command', 'ready', 'models', 'queued'];
 const CONVERSATION_READ_MS = 65_000;
 
 /**

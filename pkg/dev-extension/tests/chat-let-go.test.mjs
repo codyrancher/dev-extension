@@ -278,6 +278,15 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   if (m.request?.subtype === 'initialize') say({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id } });
   if (m.message?.content[0].text.startsWith('later')) return;
+  if (m.message?.content[0].text.startsWith('slow')) {
+    say({ type: 'user', uuid: m.uuid, isReplay: true, message: m.message });
+    const at = setInterval(() => {
+      if (!fs.existsSync(process.argv[2] + '.go')) return;
+      clearInterval(at);
+      say({ type: 'assistant', message: { id: 'm-slow', role: 'assistant', content: [{ type: 'text', text: 'All of it.' }] } }, { type: 'result', subtype: 'success', stop_reason: 'end_turn' });
+    }, 20);
+    return;
+  }
   if (m.type === 'user') say({ type: 'command_lifecycle', command_uuid: m.uuid, state: 'started' }, { type: 'user', uuid: m.uuid, isReplay: true, message: m.message });
   if (m.type === 'user') say({ type: 'control_request', request_id: 'ask-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' } } });
 });
@@ -285,7 +294,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 
 /**
  * A chat of `Adapter`'s on a machine: `drop()` ends its connection, `leave()` is agents-api stopping, `next()` the one
- * after it, and `restart()` the two with the machine back between them. `gone()` ends the CLI there.
+ * after it, and `restart()` the two with the machine back between them. `gone()` ends the CLI there, `killed()` is an
+ * agents-api that had no moment to keep the chat, and `go()` lets the CLI answer a message that begins `slow`.
  */
 async function onMachine(Adapter, name) {
   const dir = folder();
@@ -321,12 +331,14 @@ async function onMachine(Adapter, name) {
     await until(() => !kids.size, 'the drop');
   };
   it.gone = () => process.kill(Number(fs.readFileSync(`${ dir }/.workbench/m-1/agent-1/pid`, 'utf8')), 'SIGKILL');
+  it.killed = () => fs.writeFileSync(offsetFile, fs.readFileSync(offsetFile, 'utf8').split('\n')[0]);
+  it.go = () => fs.writeFileSync(`${ log }.go`, '');
   let nth = 0;
 
   it.next = async(opts = {}) => {
     nth++;
     const { machineChat, machinesDetachChats } = await import(`../seed/agent/machine-transport.mjs?${ name }${ nth }`);
-    const had = fs.existsSync(offsetFile) ? JSON.parse(fs.readFileSync(offsetFile, 'utf8').split('\n')[1]) : undefined;
+    const had = fs.existsSync(offsetFile) ? JSON.parse(fs.readFileSync(offsetFile, 'utf8').split('\n')[1] || 'null') || undefined : undefined;
 
     it.chat = new Adapter({
       ...optsOf(dir, () => machineChat({ service, machine: 'm-1', conv: 'agent-1', spawn }, {
@@ -437,6 +449,62 @@ test('machine claude: one that ended while no agents-api had it leaves its turn 
     assert.equal(at.chat.state.phase, read ? 'idle' : 'working');
     await at.chat.close();
   }
+});
+
+for (const killed of [false, true]) {
+  for (const begun of [false, true]) {
+    test(`machine claude: a turn ${ begun ? 'at its first command' : 'with nothing written yet' } as agents-api ${ killed ? 'is killed' : 'restarts' } is not said cut off while claude is at it, and is once claude has ended (V28)`, async() => {
+      const texts = (chat) => chat.state.turns.map((turn) => [turn.text, turn.status]);
+      const asked = ['slow', undefined];
+
+      for (const ended of [false, true]) {
+        const at = await onMachine(ClaudeStreamAdapter, `at-it-${ killed }-${ begun }-${ ended }`);
+        const file = claudeTranscriptPath('s-1', { home: at.dir, cwd: at.dir });
+
+        at.chat.sendTurn('slow').catch(() => {});
+        await until(() => at.chat._activeTurn?.handed, 'claude to have it');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, [
+          { type: 'user', uuid: 'u-1', timestamp: new Date().toISOString(), message: { role: 'user', content: 'slow' } },
+          { type: 'assistant', uuid: 'a-1', timestamp: new Date().toISOString(), message: { id: 'm-1', role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'text', text: 'First.' }] } },
+        ].slice(0, begun ? 2 : 1).map((line) => `${ JSON.stringify(line) }\n`).join(''));
+        await at.leave();
+        killed && at.killed();
+        ended && at.gone();
+        await at.next();
+        if (ended) {
+          assert.deepEqual([texts(at.chat), at.chat.state.phase, at.chat.state.turnId], [[asked, [begun ? 'First.' : '', 'interrupted']], 'idle', null]);
+        } else {
+          assert.ok(!texts(at.chat).some(([, status]) => status === 'interrupted'), JSON.stringify(texts(at.chat)));
+          at.go();
+          await until(() => at.chat.state.turns.at(-1).text === 'All of it.' && at.chat.state.phase === 'idle', 'the rest of it');
+          assert.deepEqual(texts(at.chat), [asked, ...(killed && begun ? [['First.', 'completed']] : []), ['All of it.', 'completed']]);
+        }
+        assert.equal(at.got().split('slow').length - 1, 1, 'asked once');
+        await at.chat.close();
+      }
+    });
+  }
+}
+
+test('machine claude: a message sent while a start finds that claude ended keeps its turn', async() => {
+  const at = await onMachine(ClaudeStreamAdapter, 'sent-in-start');
+  const file = claudeTranscriptPath('s-1', { home: at.dir, cwd: at.dir });
+
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${ JSON.stringify({ type: 'user', uuid: 'u-1', message: { role: 'user', content: 'slow' } }) }\n`);
+  const before = at.chat;
+
+  await at.leave();
+  at.killed();
+  at.gone();
+  const up = at.next();
+
+  await until(() => at.chat !== before && at.chat.started, 'the start');
+  at.chat.sendTurn('later').catch(() => {});
+  await up;
+  assert.deepEqual(at.chat.state.turns.map((turn) => turn.text || turn.status), ['slow', 'interrupted', 'later', 'working']);
+  await at.chat.close();
 });
 
 test('an idle chat spoken to while its rest copies its transcript is left open; one a person rests is closed', async() => {

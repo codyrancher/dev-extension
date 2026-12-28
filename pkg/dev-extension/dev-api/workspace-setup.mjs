@@ -959,6 +959,8 @@ export function setupSummary(record) {
     retryAt:      record.retryAt ? new Date(record.retryAt).toISOString() : null,
     done:         record.done || {},
     requestedAt:  record.requestedAt,
+    // When one that waited in line began: later than an agent's `done` steps, whose workspace was there already.
+    ...(record.begunAt ? { begunAt: record.begunAt } : {}),
     updatedAt:    record.updatedAt,
     finishedAt:   record.finishedAt || null,
     rev:          record.rev || 0,

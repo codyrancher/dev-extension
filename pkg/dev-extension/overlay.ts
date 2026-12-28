@@ -23,6 +23,7 @@ import { writeDraft } from './page-memory.mjs';
 import { localOwnerFrom } from './local-scope.mjs';
 import { dashboardApp, dashboardStore, whenDashboardStore } from './dashboard-app';
 import { listenFirstStepsAsk } from './first-steps-ask';
+import { watchPageParts } from './page-parts';
 import { readMe, meNow } from './api';
 import { requireSetup } from './setup-status';
 
@@ -257,6 +258,8 @@ export function registerAgentOverlay(): () => void {
   }
 
   listening = true;
+  // Before any part of the page is read: this runs on every page Workbench loads on.
+  watchPageParts();
   // Before anything reads what this browser kept: whose it is, which two people sharing a browser must not share.
   localOwnerFrom(() => dashboardStore()?.getters?.['auth/principalId'] || '');
   window.addEventListener('keydown', onKeyDown);

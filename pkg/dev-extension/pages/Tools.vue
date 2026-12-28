@@ -15,8 +15,9 @@ import HooksPage from './HooksPage.vue';
 import { readKept, writeKept } from '../page-memory.mjs';
 import { inject } from 'vue';
 import {
-  TOOLS, TOOL_ORDER, WORKSPACE_TOOL, toolHref, toolLogsHref, startTool, renewTool, isUserToolKind,
+  TOOLS, TOOL_ORDER, WORKSPACE_TOOL, toolComing, toolHref, toolLogsHref, startTool, renewTool, isUserToolKind,
 } from '../tools';
+import { knownStatus, workspaceTitle } from '../workspace-status';
 import { lineLeft, lineNow, startAnswered, watchRoom } from '../room';
 import { roomInLine } from '../room-words.mjs';
 import RoomAction from '../components/room/RoomAction.vue';
@@ -702,15 +703,20 @@ export default {
     },
 
     roomInLine,
+    toolComing,
+
+    /** What a workspace is called, as the sidebar calls it. */
+    workspaceTitleOf(name) {
+      return workspaceTitle({ name }, knownStatus(name)?.title || '');
+    },
 
     /** A running instance's state, only when it is not simply ready. */
     instanceState(row) {
       if (row.removing) {
-        return 'stopping';
+        return 'Stopping…';
       }
 
-      // What dev-api said of its place is over with the line.
-      return row.ready ? '' : ((!row.line && row.detail) || 'starting');
+      return row.ready ? '' : toolComing(row);
     },
 
     /** When its lease ends, as `in 42 min`. */
@@ -1693,7 +1699,7 @@ export default {
               wrap
             >
               <UiText weight="semibold">
-                {{ row.workspace }}
+                {{ workspaceTitleOf(row.workspace) }}
               </UiText>
               <UiText
                 v-if="toolLine(row)"
@@ -1704,7 +1710,7 @@ export default {
               </UiText>
               <UiText
                 v-else-if="instanceState(row)"
-                tone="muted"
+                :tone="row.noRoom && !row.removing ? 'attention' : 'muted'"
               >
                 {{ instanceState(row) }}
               </UiText>
@@ -1849,7 +1855,7 @@ export default {
                 {{ latestAdminStopFor(hook).by }} stopped it{{ formatStopTime(latestAdminStopFor(hook).at) }}: “{{ latestAdminStopFor(hook).reason }}”
               </template>
               <template v-else>
-                {{ latestAdminStopFor(hook).by }} stopped the one running for {{ latestAdminStopFor(hook).workspace }}{{ formatStopTime(latestAdminStopFor(hook).at) }}: “{{ latestAdminStopFor(hook).reason }}”
+                {{ latestAdminStopFor(hook).by }} stopped the one running for {{ workspaceTitleOf(latestAdminStopFor(hook).workspace) }}{{ formatStopTime(latestAdminStopFor(hook).at) }}: “{{ latestAdminStopFor(hook).reason }}”
               </template>
             </UiStatusLine>
 
@@ -1860,7 +1866,7 @@ export default {
             >
               <template #cell:workspace="{ row }">
                 <UiText weight="semibold">
-                  {{ row.workspace }}
+                  {{ workspaceTitleOf(row.workspace) }}
                 </UiText>
               </template>
               <template #cell:state="{ row }">
@@ -1870,11 +1876,17 @@ export default {
                 >
                   {{ roomInLine(toolLine(row)) }}
                 </UiText>
+                <UiText
+                  v-else-if="row.noRoom"
+                  tone="attention"
+                >
+                  {{ toolComing(row) }}
+                </UiText>
                 <UiBadge
                   v-else
                   :tone="row.ready ? 'done' : 'muted'"
                 >
-                  {{ row.ready ? 'Running' : ((!row.line && row.detail) || 'Starting') }}
+                  {{ row.ready ? 'Running' : toolComing(row) }}
                 </UiBadge>
               </template>
               <template #cell:lease="{ row }">

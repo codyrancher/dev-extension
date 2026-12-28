@@ -11,7 +11,7 @@
 // stage-derive.mjs); the layout's rules are workspace-inventory.mjs. One that waits in line for room on this Rancher
 // (designs/capacity) is in a group of its own, and `?room-preview=line-13` draws thirteen that are not there.
 import {
-  Page, Row, Stack, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading,
+  Page, Row, Spacer, Stack, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading,
   UiLink, UiLinkAction, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText,
 } from '../ui';
 import ask from '../components/ask';
@@ -29,10 +29,11 @@ import {
   listAllWorkspaces, listWorkspacesAll, listSharedWorkspaces, markWorkspaceSeen,
   takeRegistrar, registrarState, deleteWorkspace, meNow, readMe,
 } from '../api';
-import { pause, room, ROOM_PREVIEW, startAnswered, watchRoom, workspaceLine } from '../room';
+import { canMakeRoom, openRoom, pause, room, ROOM_PREVIEW, startAnswered, watchRoom, workspaceLine } from '../room';
 import {
   ROOM_PAUSE, ROOM_TAKEN_OUT, ROOM_UNPAUSE, roomEntryAction, roomInLine, roomPlaceHint,
 } from '../room-words.mjs';
+import { identityQuoted } from '../workspace-identity.mjs';
 import { startWorkspaceVia } from '../workspace-service';
 import { installState } from '../install-state';
 import { meRecordKeeps } from '../me-record.mjs';
@@ -99,7 +100,7 @@ export default {
   name: 'DevWorkspacesPage',
 
   components: {
-    MembersSheet, OpenFolderSheet, Page, RoomAction, Row, Stack, TitleWords, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading,
+    MembersSheet, OpenFolderSheet, Page, RoomAction, Row, Spacer, Stack, TitleWords, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading,
     UiLink, UiLinkAction, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText, WorkspacesFilterBar,
   },
 
@@ -208,7 +209,7 @@ export default {
     /** `?room-preview=`'s waiting workspaces, which no list has. */
     previewRows() {
       return ROOM_PREVIEW ? (room.capacity?.line || []).filter((line) => line.kind === 'workspace').map((line) => ({
-        name: line.workspace, title: line.about || line.what, state: 'stopped', createdAt: line.since, owner: meNow.record?.owner || '', line,
+        name: line.workspace, title: line.what, state: 'stopped', createdAt: line.since, owner: meNow.record?.owner || '', line,
       })) : [];
     },
 
@@ -294,6 +295,11 @@ export default {
         .filter((group) => group.rows.length);
     },
 
+    /** Make room, over what waits in line: every row there has only the way out of it. */
+    makesRoom() {
+      return canMakeRoom();
+    },
+
     /** The line under the heading: how many there are and what they hold on the node. */
     lede() {
       if (this.loading || !this.rows.length) {
@@ -306,7 +312,8 @@ export default {
         return running ? `${ base } · ${ running } running` : base;
       }
       const count = `${ this.rows.length } workspace${ this.rows.length === 1 ? '' : 's' }`;
-      const held = runSummary(this.rows.map((row) => row.run.state));
+      const unmade = this.rows.filter((row) => row.unmade).length;
+      const held = [runSummary(this.rows.map((row) => (row.unmade ? '' : row.run.state))), unmade ? `${ unmade } not made` : ''].filter(Boolean).join(' · ');
 
       if (this.isAdmin && this.scope === 'all') {
         const owners = new Set(this.rows.map((r) => (r.isMine ? '__you__' : String(r.workspace.owner || r.ownerName || '')))).size;
@@ -393,6 +400,8 @@ export default {
   },
 
   methods: {
+    openRoom,
+
     /** A /registrar frame: the rows, and their statuses asked for behind them. */
     takeList(doc) {
       const rows = takeRegistrar(doc);
@@ -625,6 +634,7 @@ export default {
         status,
         title,
         line,
+        unmade,
         stage:        line || unmade ? '' : stage,
         isMine,
         inSharedScope,
@@ -710,13 +720,13 @@ export default {
       const question = {
         'admin-start': {
           title:        `Start ${ owner }'s workspace?`,
-          message:      `${ row.title } starts again. ${ first } sees that you started it, and why.`,
+          message:      `${ identityQuoted(row.title) } starts again. ${ first } sees that you started it, and why.`,
           confirmLabel: 'Start it',
           work:         async(r) => startAnswered(await startWorkspaceVia(row.name, 'wait', r)),
         },
         'admin-delete': {
           title:        `Delete ${ owner }'s workspace?`,
-          message:      `${ row.title } is deleted; its pull request and ${ first }'s transcripts stay. ${ first } sees that you deleted it, and why.`,
+          message:      `${ identityQuoted(row.title) } is deleted; its pull request and ${ first }'s transcripts stay. ${ first } sees that you deleted it, and why.`,
           confirmLabel: 'Delete',
           danger:       true,
           work:         (r) => deleteWorkspace(this.$store, row.name, r),
@@ -737,7 +747,7 @@ export default {
         }
         await this.read();
       } catch (e) {
-        this.error = `${ row.title }: ${ e?.message || e }`;
+        this.error = `${ identityQuoted(row.title) }: ${ e?.message || e }`;
       }
     },
 
@@ -748,7 +758,7 @@ export default {
         await action();
         await this.read();
       } catch (e) {
-        this.error = `${ row.title }: ${ e?.message || e }`;
+        this.error = `${ identityQuoted(row.title) }: ${ e?.message || e }`;
       } finally {
         this.busy = Object.fromEntries(Object.entries(this.busy).filter(([name]) => name !== row.name));
       }
@@ -1001,7 +1011,27 @@ export default {
             >
               {{ group.rows.length }}
             </UiText>
+            <template v-if="group.id === 'in-line' && makesRoom && !narrow">
+              <Spacer />
+              <UiButton
+                variant="secondary"
+                size="small"
+                data-testid="dev-workspaces-make-room"
+                @click="openRoom"
+              >
+                Make room
+              </UiButton>
+            </template>
           </Row>
+          <UiButton
+            v-if="group.id === 'in-line' && makesRoom && narrow"
+            variant="secondary"
+            block
+            data-testid="dev-workspaces-make-room"
+            @click="openRoom"
+          >
+            Make room
+          </UiButton>
           <UiRowTable
             :columns="columns"
             :head="i === 0 ? head : []"

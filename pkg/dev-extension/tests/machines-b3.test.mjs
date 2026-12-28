@@ -556,7 +556,7 @@ test('GET /assistant: a machine chat stopped on a question is an Asking row, wit
 
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const item = documented(dir);
-  const route = /\['GET', \/\^\\\/assistant\$\/, (async\(\) => [^\n]+), 'p:me'\],/.exec(server);
+  const route = /\['GET', \/\^\\\/assistant\$\/, (async\(\) => [\s\S]+?), 'p:me'\],/.exec(server);
 
   assert.ok(route, 'GET /assistant in server.mjs\'s table');
   // eslint-disable-next-line no-new-func

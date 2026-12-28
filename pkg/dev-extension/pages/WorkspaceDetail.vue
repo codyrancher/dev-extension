@@ -31,9 +31,9 @@ import WorkspaceRail from '../components/WorkspaceRail.vue';
 import WorkspaceStart from '../components/WorkspaceStart.vue';
 import PrViewLoading from '../components/pr/PrViewLoading.vue';
 import {
-  levelNow, openRoom, pause, readRoomAgain, room, ROOM_PREVIEW, roomAct, roomPreviewOf, startAnswered, watchRoom, workspaceLine
+  canMakeRoom, levelNow, openRoom, pause, readRoomAgain, room, ROOM_PREVIEW, roomAct, roomPreviewOf, startAnswered, watchRoom, workspaceLine
 } from '../room';
-import { ROOM_SLOWED, roomCanMake } from '../room-words.mjs';
+import { ROOM_SLOWED } from '../room-words.mjs';
 import { subscribeNow } from '../now';
 import { linkOf } from '../workspace-link.mjs';
 import { readKept, writeKept } from '../page-memory.mjs';
@@ -50,8 +50,8 @@ import { rememberWorkspace } from '../recent';
 import {
   BLANK_CLUSTER, DEV_PRODUCT, LABEL_CLUSTER, LABEL_OWNER, LABEL_ROLE, WORKSPACES_ROUTE
 } from '../config/constants';
-import { identityOf } from '../workspace-identity.mjs';
-import { noteRole } from '../workspace-status';
+import { identityOf, identityQuoted } from '../workspace-identity.mjs';
+import { knownStatus, noteRole, workspaceTitle } from '../workspace-status';
 import {
   retrySetup, setupActive, workspaceSetups, setWorkspaceRunningVia, startWorkspaceVia, workspaceStart
 } from '../workspace-service';
@@ -328,7 +328,7 @@ export default {
       const query = this.$route?.query?.['start-preview'];
       const asked = (typeof query === 'string' && query) || (typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('start-preview') || '');
 
-      return START_PREVIEWS.includes(asked) ? startPreviewInput(asked, { name: this.wsName, at: this.previewAt }) : null;
+      return START_PREVIEWS.includes(asked) ? { ...startPreviewInput(asked, { name: this.wsName, at: this.previewAt }), title: this.title } : null;
     },
 
     /** `?room-preview=<state>`: what a made-up reading says of this workspace, or null. */
@@ -338,6 +338,18 @@ export default {
 
     setup() {
       return workspaceSetups.byName[this.wsName] || null;
+    },
+
+    /** What it is called, here as on Workspaces and over the rail. */
+    title() {
+      const own = [this.workspace, this.listed, this.setup].find((it) => it?.title)?.title;
+
+      return workspaceTitle({ name: this.wsName, title: own }, knownStatus(this.wsName)?.title || '');
+    },
+
+    /** Its cluster is not in this Rancher any more. */
+    clusterGoneWords() {
+      return `${ identityQuoted(this.title) } was made on cluster ${ this.workspace?.cluster }, which is not registered in this Rancher any more. It has no pod and cannot get one; its conversations are in the agent pod and still open. Make it again on a cluster that is here, or delete it.`;
     },
 
     /** Its row in the list, once that is read. */
@@ -366,7 +378,7 @@ export default {
 
     /** H: in line, not started for want of room, or taken out before it was made (room-words.mjs roomWorkspaceView). */
     roomInput() {
-      const of = { kind: 'room', name: this.wsName, canMake: this.canMakeRoom };
+      const of = { kind: 'room', name: this.wsName, title: this.title, canMake: this.canMakeRoom };
 
       if (this.roomPreview) {
         return { ...of, ...this.roomPreview };
@@ -383,7 +395,7 @@ export default {
     },
 
     canMakeRoom() {
-      return this.room.state === 'read' && roomCanMake(this.room.capacity);
+      return canMakeRoom();
     },
 
     /** Its entry among the workspaces held below their usual speed. */
@@ -400,7 +412,7 @@ export default {
      * it, a refused start, a paused workspace, one the page can't read, or one with no running pod yet.
      */
     startInput() {
-      const name = this.wsName;
+      const it = { name: this.wsName, title: this.title };
 
       if (this.startPreview) {
         return this.startPreview.kind === 'server' ? null : this.startPreview;
@@ -409,17 +421,17 @@ export default {
         return this.roomInput;
       }
       if (this.refused) {
-        return { kind: 'start', name, refused: this.refused };
+        return { kind: 'start', ...it, refused: this.refused };
       }
       if (this.stopped) {
-        return { kind: 'stopped', name };
+        return { kind: 'stopped', ...it };
       }
       if (this.restarting && (!this.workspace || this.notReady)) {
-        return { kind: 'waiting', name, since: this.restartingSince };
+        return { kind: 'waiting', ...it, since: this.restartingSince };
       }
       if (this.notReady) {
         return {
-          kind: 'start', name, verdict: this.start, autoStarted: this.autoStarted, createdAt: this.workspace.createdAt, canMake: this.canMakeRoom,
+          kind: 'start', ...it, verdict: this.start, autoStarted: this.autoStarted, createdAt: this.workspace.createdAt, canMake: this.canMakeRoom,
         };
       }
 
@@ -436,7 +448,7 @@ export default {
       }
 
       return {
-        kind: 'server', name: this.wsName, leased: !this.fromBeforeLeasing, since: (this.start?.state === 'running' && this.start.runningSince) || this.podSeenAt, logLine: this.logTail, logSince: this.logSince,
+        kind: 'server', name: this.wsName, title: this.title, leased: !this.fromBeforeLeasing, since: (this.start?.state === 'running' && this.start.runningSince) || this.podSeenAt, logLine: this.logTail, logSince: this.logSince,
       };
     },
 
@@ -1000,7 +1012,7 @@ export default {
 
     /** D's Pause it, asked first when something of it would be lost: this open does not start it again on its own. */
     pauseWorkspace() {
-      return this.run(() => pause({ workspace: this.wsName, what: this.wsName }, (question) => this.askText(question), () => {
+      return this.run(() => pause({ workspace: this.wsName, what: this.title }, (question) => this.askText(question), () => {
         this.heldStopped = true;
       }), () => {});
     },
@@ -1113,7 +1125,7 @@ export default {
     <UiBanner
       v-if="clusterGone"
       color="warning"
-      :label="`${ wsName } was made on cluster ${ workspace.cluster }, which is not registered in this Rancher any more. It has no pod and cannot get one; its conversations are in the agent pod and still open. Make it again on a cluster that is here, or delete it.`"
+      :label="clusterGoneWords"
     />
     <!--
       No banner here for a workspace that is restarting: the start's card below says it, in place

@@ -173,7 +173,7 @@ test('agent-now.ts: one reader of GET /me/agent, read again only while the state
   assert.match(now, /devFetch\(`\$\{ DEV_API \}\/me\/agent\/\$\{ kind \}`, \{ method: 'POST'/);
   assert.match(now, /const AGENT_NOW_MOVING = \['starting', 'restarting', 'no-room'\];/);
   assert.match(now, /return !!agent && \(AGENT_NOW_MOVING\.includes\(agent\.state\) \|\| !!agent\.restart\?\.pending\);/);
-  assert.match(now, /if \(agentNow\.preview \|\| agentNow\.pressing\) \{\n\s+return;/, 'a press in a preview does nothing');
+  assert.match(now, /if \(!agentNow\.preview\) \{\n\s+press \|\|= \(async\(\) => \{/, 'a press in a preview does nothing, and one on its way is the only one');
   assert.match(now, /agentNow\.agent \|\|= agentStartPreview\(agentNow\.preview\)/, 'a preview answers its own');
   // Never the adopted person's agent, which is never stopped.
   assert.match(now, /if \(agent && agent\.state === 'stopped' && !agent\.adopted\) \{\n\s+await agentPress\('start'\);/);

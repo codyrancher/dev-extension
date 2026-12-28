@@ -648,7 +648,7 @@ test('the daily check and the week\'s warning: when each is due, and what a refu
 test('the drawer says its token ended there, once, and the inbox does not (sign-off F)', () => {
   const panel = read('components/AgentPanel.vue');
 
-  assert.match(panel, /message="Reopen this panel to continue\."/);
+  assert.match(panel, /if \(this\.tokenEnded\) \{\n\s+return 'Reopen this panel to continue\.';/);
   assert.match(panel, /if \(await agentCredentialGone\(\)\.catch\(\(\) => false\)\) \{\n\s+this\.tokenEnded = true;/);
   assert.match(panel, /this\.tokenFirst = setTimeout\(look, 30_000\);/, 'looked at soon after opening, not only five minutes in');
   // The Secret missing altogether is the token gone too (the PM's pre-release fix); another failed read is not.

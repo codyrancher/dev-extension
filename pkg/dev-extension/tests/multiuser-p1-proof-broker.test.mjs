@@ -54,9 +54,10 @@ async function listen(handler) {
 
 /**
  * A fake apiserver and external-services-api, a ServiceAccount directory, and the two helpers and the gh wrapper laid
- * out. `slow` holds each credential's answer that long, so a test can look at a helper while it waits.
+ * out. `slow` holds each credential's answer that long, so a test can look at a helper while it waits; `pause` is
+ * between the two pieces of dev-api's.
  */
-async function rig(t, { slow = 0 } = {}) {
+async function rig(t, { slow = 0, pause = 300 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-p16-broker-'));
   const sa = path.join(dir, 'sa');
   const bin = path.join(dir, 'bin');
@@ -122,7 +123,7 @@ async function rig(t, { slow = 0 } = {}) {
       });
       res.writeHead(200, { 'content-type': 'text/plain' });
       res.write('first ');
-      setTimeout(() => res.end('second\n'), 300);
+      setTimeout(() => res.end('second\n'), pause);
     });
   });
 
@@ -150,9 +151,12 @@ async function rig(t, { slow = 0 } = {}) {
   };
 }
 
-/** The broker running `argv`, awaited; `onLine` sees each line the command prints as it prints it. */
-function broker(env, argv, { onLine = () => {} } = {}) {
-  const child = spawn('python3', [BROKER, 'run', '--', ...argv], { env });
+/**
+ * The broker running `argv`, awaited; `onLine` sees each line the command prints as it prints it. `under` is a python
+ * program that runs the broker itself.
+ */
+function broker(env, argv, { onLine = () => {}, under = '' } = {}) {
+  const child = spawn('python3', [...(under ? ['-c', under] : []), BROKER, 'run', '--', ...argv], { env });
   let stdout = '';
   let stderr = '';
   let pending = '';
@@ -230,6 +234,9 @@ function sibling(pid) {
 
   return { environ: said(environ), fd: said(fd), ghToken: environ.stdout.includes('GH_TOKEN=') };
 }
+
+/** A command that says it is ready, ends 42 on a TERM, and 1 by itself after ten seconds without one. */
+const TRAPS = 'trap "echo got-term; exit 42" TERM; echo ready; i=0; while [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; exit 1';
 
 const comm = (pid) => {
   try {
@@ -367,27 +374,12 @@ test('a ticket that is not taken still runs the command, with no DEV_PROOF and n
 
 test('the command\'s exit status and signals pass through', { skip: SKIP, timeout: 60_000 }, async(t) => {
   const at = await rig(t);
-  let again = null;
-
-  t.after(() => clearInterval(again));
 
   assert.equal((await broker(at.env(''), ['/bin/sh', '-c', 'exit 7']).done).code, 7);
   assert.equal((await broker(at.env(''), ['/bin/sh', '-c', 'kill -KILL $$']).done).code, 128 + 9, 'killed by a signal: 128 and its number');
   assert.equal((await broker(at.env(''), ['/no/such/command']).done).code, 127);
   // A signal sent to the broker reaches the command, which decides how it ends.
-  const trapped = broker(at.env(''), ['/bin/sh', '-c', 'trap "echo got-term; exit 42" TERM; echo ready; while :; do sleep 0.1; done'], {
-    onLine: (line, child) => {
-      if (line === 'ready') {
-        // Again until it ends: on a busy machine the command says this before the broker knows its pid, and a signal
-        // that comes in between is lost.
-        child.kill('SIGTERM');
-        again = setInterval(() => child.kill('SIGTERM'), 1_000);
-      }
-    },
-  });
-  const ended = await trapped.done;
-
-  clearInterval(again);
+  const ended = await broker(at.env(''), ['/bin/sh', '-c', TRAPS], { onLine: (line, child) => line === 'ready' && child.kill('SIGTERM') }).done;
 
   assert.equal(ended.code, 42);
   assert.match(ended.stdout, /got-term/);
@@ -396,6 +388,39 @@ test('the command\'s exit status and signals pass through', { skip: SKIP, timeou
 
   assert.equal((await broker(at.env(''), ['/bin/sh', '-c', '(sleep 0.2 &); exit 3']).done).code, 3);
   assert.ok(Date.now() - started < 5_000);
+});
+
+// V44 (2026-12-28): on a busy machine the command could say it was ready before the broker had noted its pid, and a
+// signal that came then reached nobody. Here the moment is held open where it was lost: before the fork, in the broker
+// after it, and in the child before it is the command.
+test('a signal that comes while the command is being started waits for it', { skip: SKIP, timeout: 60_000 }, async(t) => {
+  const at = await rig(t);
+  const slowFork = (where) => [
+    'import os, runpy, sys, time',
+    'fork = os.fork',
+    'def hold():',
+    '    print("held", flush=True)',
+    '    time.sleep(1.5)',
+    'def slow():',
+    ...(where === 'before' ? ['    hold()'] : []),
+    '    pid = fork()',
+    ...(where === 'before' ? [] : [`    if ${ where === 'broker' ? 'pid' : 'not pid' }: hold()`]),
+    '    return pid',
+    'os.fork = slow',
+    'sys.argv = sys.argv[1:]',
+    'runpy.run_path(sys.argv[0], run_name="__main__")',
+  ].join('\n');
+
+  // Ended by the signal itself, or by the command's own trap where it was up already; 1 is a signal that got lost.
+  for (const [where, on, codes] of [['before', 'held', [128 + 15, 42]], ['broker', 'ready', [42]], ['child', 'held', [128 + 15]]]) {
+    const ended = await broker(at.env(''), ['/bin/sh', '-c', TRAPS], { under: slowFork(where), onLine: (line, child) => line === on && child.kill('SIGTERM') }).done;
+
+    assert.ok(codes.includes(ended.code), `${ where }: ${ ended.code } ${ ended.stdout }${ ended.stderr }`);
+  }
+  // What the command starts with is what the broker was started with: nothing stays blocked in it.
+  const { stdout } = await broker(at.env(''), ['/bin/sh', '-c', 'grep SigBlk /proc/self/status']).done;
+
+  assert.match(stdout, /SigBlk:\s+0+$/m);
 });
 
 test('a helper holds the token in no process a sibling can read: its environment and descriptors are refused mid-call', { skip: SKIP }, async(t) => {
@@ -530,4 +555,54 @@ test('dev-api through the loopback port: a connection from outside the command i
   assert.equal(ran.code, 0, ran.stderr);
   assert.deepEqual(outsider, [403, 'This proof answers the command it was made for, and that command\'s own processes only.']);
   assert.deepEqual(at.devApiSeen, []);
+});
+
+/**
+ * Asks dev-api over and over while a thread of its own opens and closes descriptors the whole time, and counts the
+ * answers. Node, not python3: a workspace's is execute-only, so no broker sees the descriptors of a command that is one.
+ */
+const BUSY = `
+const { Worker } = require('node:worker_threads');
+const http = require('node:http');
+const churn = new Worker(\`const fs = require('node:fs');
+for (;;) { Array.from({ length: 16 }, () => fs.openSync('/dev/null')).forEach((fd) => fs.closeSync(fd)); }\`, { eval: true });
+const said = {};
+const ask = () => new Promise((resolve, reject) => http.get(process.env.DEV_PROOF_API + '/prefs/alice', { agent: false }, (res) => {
+  said[res.statusCode] = (said[res.statusCode] || 0) + 1;
+  res.resume().on('end', resolve);
+}).on('error', reject));
+churn.on('online', async() => {
+  for (let i = 0; i < 200; i++) {
+    await ask();
+  }
+  console.log(JSON.stringify(said));
+  process.exit(0);
+});
+`;
+
+test('a command that opens and closes descriptors the whole time is answered every time', { skip: SKIP, timeout: 120_000 }, async(t) => {
+  const at = await rig(t, { pause: 0 });
+  const ran = await broker(at.env(), [process.execPath, '-e', BUSY]).done;
+
+  assert.equal(ran.code, 0, ran.stderr);
+  assert.equal(ran.stdout.trim(), '{"200":200}', 'none refused for a descriptor that closed while the socket was looked for');
+  assert.equal(at.devApiSeen.length, 200);
+});
+
+test('a process id that has gone to somebody else by the time the socket is found is refused', { skip: SKIP }, () => {
+  const asked = spawnSync('python3', ['-c', `
+import importlib.machinery, importlib.util, os, sys
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader('dev_proof', sys.argv[1])
+proof = importlib.util.module_from_spec(importlib.util.spec_from_loader('dev_proof', loader))
+loader.exec_module(proof)
+os.listdir = lambda path: ['7'] if path == '/proc' else ['3', '4']
+os.readlink = lambda path: 'socket:[42]' if path.endswith('/4') else 'pipe:[1]'
+for later in (True, False):
+    said = [later, True]
+    proof.descends = lambda pid: said.pop()
+    print(proof.holder(42))
+`, BROKER], { encoding: 'utf8' });
+
+  assert.equal(asked.stdout, '7\n0\n', asked.stderr);
 });

@@ -1429,8 +1429,9 @@ function adapterFactOverlay(id, baseFact) {
       return baseFact || null;
     }
 
+    // Coming back: as it will be then, up with no turn running. What the last CLI's hooks said is over with it.
     return fact({
-      wroteAgo: 0, event: baseFact?.event || 'SessionStart', notification: '', at: baseFact?.at || new Date().toISOString(), stamp: Date.now(),
+      wroteAgo: baseFact?.wroteAgo ?? -1, mainAgo: Infinity, event: 'SessionStart', notification: '', at: baseFact?.at || new Date().toISOString(), stamp: Date.now(),
     });
   }
   const st = typeof adapter.getState === 'function' ? adapter.getState() : (adapter.state || null);
@@ -2529,7 +2530,7 @@ const WRITES = [
       // After the close, so nothing writes it back; a reused id must not inherit it. A machine chat's records here go
       // too: where it ran, the byte it had (left when the machine could not be reached) and its history's copy.
       try {
-        for (const f of [`sessions/${ id }.adapter`, `sessions/${ id }.machine`, `sessions/${ id }.machine-offset`, `.machine-cache/${ id }`]) {
+        for (const f of [`sessions/${ id }.adapter`, `sessions/${ id }.cut`, `sessions/${ id }.machine`, `sessions/${ id }.machine-offset`, `.machine-cache/${ id }`]) {
           fs.rmSync(`${ AGENT_ROOT }/${ f }`, { recursive: true, force: true });
         }
       } catch (e) {
@@ -3240,8 +3241,10 @@ function commandFile(asked) {
  *   command  the first 40 lines of a command's or skill's file, `?path=` as the commands read named it
  *   ready    whether a pane just started can take a message: its footer drawn, `?wait=` seconds at most
  *   models   `agy models`: Antigravity's models, one `<id>\t<name>` a line, for the chat's picker (agy-model.mjs)
+ *   queued   what waits for it to start, whole, for a browser it was not typed in (chat-line.ts): read, not run
  */
 const PANE_READS = {
+  queued: (id) => queueRead(id),
   screen: async(id) => ({ ms: 10_000, argv: ['/bin/sh', '-c', 'tmux capture-pane -p -t "=mc-$1:" 2>/dev/null | tail -n 60', 'screen', id] }),
   mcp:    async(id) => ({ ms: 50_000, argv: ['/bin/sh', '-c', 'cd "$1" 2>/dev/null || cd /; claude mcp list 2>&1', 'mcp', await paneWorkdir(id)] }),
   models: async() => ({ ms: 40_000, argv: ['/bin/sh', '-c', 'PATH="$HOME/.local/bin:$PATH" agy models 2>&1'] }),
@@ -3283,8 +3286,11 @@ async function paneRead(url) {
   }
   const asked = await PANE_READS[what](id, url);
 
-  if (asked.error || asked.argv.includes('')) {
+  if (asked.error || asked.argv?.includes('')) {
     return refused(asked.error || 'This pod cannot tell where that conversation runs.');
+  }
+  if (!asked.argv) {
+    return { status: 200, ok: true, id, what, text: asked.text };
   }
   const run = await runOnce(asPaneUser(asked.argv), asked.ms);
 
@@ -4498,10 +4504,15 @@ async function machineOpts(id, place, { cli, home, sessionId, sessionsDir }) {
   };
 }
 
+const RESTORE_MS = 10 * 60_000;
+
 /**
  * Auto-reattach previously active structured sessions recorded in `.structured-active.json`
  * on `state-api.mjs` startup. Marks eligible ids in `adapterManager.restoring` immediately
  * so `/conversations` reports `alive: true, resting: false` during the brief reattach window.
+ *
+ * One whose connection cannot be read is tried again for RESTORE_MS, still marked: agents-api is up seconds after its
+ * pod, before kubectl is laid out there or the cluster answers it (V34).
  */
 async function restoreStructuredSessions() {
   const reg = readStructuredActiveFile(SESSIONS_DIR);
@@ -4556,36 +4567,47 @@ async function restoreStructuredSessions() {
   }
 
   const CONCURRENCY = 3;
-  let cursor = 0;
-  const worker = async() => {
-    while (cursor < eligible.length) {
-      const entry = eligible[cursor++];
+  const until = Date.now() + RESTORE_MS;
 
-      // Not marked: its kind is not served here, or it was ended, or opened by its page, before its turn came.
-      if (!mgr.isRestoring(entry.id)) {
-        continue;
-      }
-      try {
-        await mgr.attach(entry.id, {
-          adapter: entry.adapter,
-          prepare: () => buildStructuredAttachOpts(entry.id, {
+  for (let left = eligible, wait = 2_000; left.length; wait = Math.min(wait * 2, 30_000)) {
+    const again = [];
+    let cursor = 0;
+    const worker = async() => {
+      while (cursor < left.length) {
+        const entry = left[cursor++];
+
+        // Not marked: its kind is not served here, or it was ended, or opened by its page, before its turn came.
+        if (!mgr.isRestoring(entry.id)) {
+          continue;
+        }
+        try {
+          await mgr.attach(entry.id, {
             adapter: entry.adapter,
-            cli:     entry.cli,
-            home:    entry.home || PANE_HOME,
-            cwd:     entry.cwd || undefined,
-          }),
-        });
-        say(`restored structured session ${ entry.id } (${ entry.adapter })`);
-      } catch (e) {
-        mgr.clearRestoring(entry.id);
-        say(`restore structured ${ entry.id } failed: ${ e?.message || e }`);
-      }
-    }
-  };
+            prepare: () => buildStructuredAttachOpts(entry.id, {
+              adapter: entry.adapter,
+              cli:     entry.cli,
+              home:    entry.home || PANE_HOME,
+              cwd:     entry.cwd || undefined,
+            }),
+          });
+          say(`restored structured session ${ entry.id } (${ entry.adapter })`);
+        } catch (e) {
+          // Not one ended or rested meanwhile, which has left the registry.
+          const retry = e?.code === 'not-connected' && Date.now() < until && Boolean(mgr.readActiveRegistry().sessions[entry.id]);
 
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, eligible.length) }, () => worker()));
-  cache.delete('states-all');
-  conversationFold.factsAt = 0;
+          retry ? mgr.markRestoring(entry.id) : mgr.clearRestoring(entry.id);
+          retry && again.push(entry);
+          (left === eligible || !retry) && say(`restore structured ${ entry.id } failed${ retry ? ', and is tried again' : '' }: ${ e?.message || e }`);
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, left.length) }, () => worker()));
+    cache.delete('states-all');
+    conversationFold.factsAt = 0;
+    left = again;
+    left.length && await new Promise((resolve) => setTimeout(resolve, wait));
+  }
 }
 
 async function getAdapterManager() {
@@ -4897,12 +4919,12 @@ function openAdapterChat(socket, head, {
     const lib = await seedModule('adapter-history.mjs');
     const place = machinePlace(id, sessions);
     const session = readSessionId(id, sessions);
-    const at = { home: place ? machineCache(id) : home, cwd: place ? place.folder : await paneWorkdir(id), maxTurns: 200 };
+    const at = { home: place ? machineCache(id) : home, cwd: place ? place.folder : await paneWorkdir(id), maxTurns: 200, cut: `${ sessions }/${ id }.cut` };
     const file = activeMode === 'stream-json' ? lib?.claudeTranscriptPath(session, at) : '';
 
     return {
       tail:  lib?.hydrateAdapterHistory(activeMode, session, at) || [],
-      whole: async() => (file ? lib.claudeHistory(file, { upTo: lib.beyondTail(file), maxTurns: 200 }) : []),
+      whole: async() => (file ? lib.claudeHistory(file, { ...at, upTo: lib.beyondTail(file) }) : []),
     };
   };
   const restState = (turns) => shared.chatSocketAdapterState(id, {
@@ -5717,26 +5739,19 @@ server.on('error', (e) => {
 process.on('uncaughtException', (e) => say(`uncaught: ${ e?.stack || e }`));
 process.on('unhandledRejection', (e) => say(`unhandled rejection: ${ e?.stack || e }`));
 
-// SIGTERM is the supervisor or the kubelet asking; stop taking work and let what is in flight
-// finish. SIGINT likewise, for anyone running this by hand.
+// SIGTERM is state-api.sh's `stop`, which its CLIs are sent too, and which kills what is left of them all once this has
+// gone. What a chat has to keep is on disk before closeAll first waits, so this waits for none of them: the next
+// agents-api brings them back. SIGINT likewise, for anyone running this by hand.
 for (const signal of ['SIGTERM', 'SIGINT']) {
   process.on(signal, () => {
     say(`${ signal }: closing`);
     // Before the adapters close: a machine's CLI goes on there, for the next agents-api to attach to (C9).
     machineChats?.machinesDetachChats();
-    const closeAdapters = adapterManager?.closeAll
-      ? adapterManager.closeAll({ preserveRegistry: true }).catch(() => {})
-      : Promise.resolve();
-
+    adapterManager?.closeAll?.({ preserveRegistry: true }).catch(() => {});
     closeTerminals();
     closeChats();
-    const serverClosed = new Promise((resolve) => server.close(() => resolve()));
-
-    Promise.all([
-      serverClosed,
-      Promise.race([closeAdapters, new Promise((resolve) => setTimeout(resolve, 3_000))]),
-    ]).finally(() => process.exit(0));
-    setTimeout(() => process.exit(0), 5_000).unref?.();
+    server.close();
+    setTimeout(() => process.exit(0), 100);
   });
 }
 

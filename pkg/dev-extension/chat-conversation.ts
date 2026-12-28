@@ -184,6 +184,8 @@ export interface ConversationTurn extends ChatMessage {
   held?: boolean;
   /** Typed while the conversation waits in line for room: to be handed to dev-api, or kept there (chat-line.ts). */
   lined?: 'ask' | 'kept';
+  /** Of those, one read back from the agent pod: typed in another browser. */
+  elsewhere?: boolean;
   /** Why its ack refused it, said on its bubble under "not sent" (adapterErrorOf), or '' when that says nothing. */
   refused?: string;
   /** Sent, and the agent rests or wakes: its badge says it goes once the agent is ready (BD-1w). */
@@ -1327,6 +1329,7 @@ export function useConversation(source: () => ConversationSource) {
     own:     computed(() => inAgentPod.value && !typedBy.value),
     pending,
     start:   (id, ask) => startInLine(id, { ...ask, cli: cli.value === 'agy' ? 'agy' : '', room: 'wait' }),
+    queued:  (id) => readConversationPlace(id, 'queued').then((read) => read.text),
     send:    (copy) => sendLined(copy),
     refused: (e) => e?.message || String(e),
   });

@@ -275,7 +275,7 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'GET /github/signin', now: 'p:me', where: 'Settings and setup; the bell; every page: DevShell; Tools and Ranchers; My Work, Next up and a workspace\'s PR tabs', decision: 'own',
-    from: ['components/connect/ConnectionsSection.vue:load', 'components/connect/ConnectionsSection.vue:readBrowserSession', 'inbox.ts:follow (hub)', 'pages/DevShell.vue:mounted (hub)', 'pages/Tools.vue:browserPhase', 'pages/Tools.vue:browserStarting', 'pages/Tools.vue:mounted (hub)', 'pages/Tools.vue:signInBrowser', 'reviews.ts:api'],
+    from: ['browser-start.ts:startPersonBrowser', 'components/connect/ConnectionsSection.vue:load', 'components/connect/ConnectionsSection.vue:readBrowserSession', 'inbox.ts:follow (hub)', 'pages/DevShell.vue:mounted (hub)', 'pages/Tools.vue:browserPhase', 'pages/Tools.vue:browserStarting', 'pages/Tools.vue:mounted (hub)', 'pages/Tools.vue:signInBrowser', 'reviews.ts:api'],
   },
   {
     call: 'POST /github/signin/cancel', now: 'p:me', where: 'Settings and setup', decision: 'own',
@@ -722,11 +722,11 @@ export const MU_P3_USER_ROUTES = [
   // Phase 4 routes: per-person browser (P4.1), per-person EC2 ranchers (P4.5), shared settings read (P4.7), admin-only fs (P4.8).
   {
     call: 'GET /me/browser', now: 'p:me', where: 'Settings and setup; Tools and Ranchers', decision: 'own',
-    from: ['components/GithubSignin.vue:ensureBrowserReady', 'components/GithubSignin.vue:pollBrowserReady'],
+    from: ['browser-start.ts:startPersonBrowser'],
   },
   {
     call: 'POST /me/browser/start', now: 'p:me', where: 'Settings and setup; Tools and Ranchers', decision: 'own',
-    from: ['components/GithubSignin.vue:ensureBrowserReady'],
+    from: ['browser-start.ts:startPersonBrowser'],
   },
   {
     call: 'GET /me/ranchers/ec2', now: 'p:me', where: 'Tools and Ranchers', decision: 'own',

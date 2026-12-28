@@ -172,35 +172,42 @@ export async function resolveAgentPodName(): Promise<string | null> {
   return null;
 }
 
+/** The press on its way, which a second one waits for: opening the drawer starts a stopped agent, and so does what is asked of it. */
+let press: Promise<void> | null = null;
+
 /**
  * "Try again" (`start`) or "Restart now" (`restart`). A call that does not answer at all is the page's own failure,
  * "Workbench's services aren't answering"; any other refusal is read again rather than guessed at.
  */
-export async function agentPress(kind: 'start' | 'restart'): Promise<void> {
-  if (agentNow.preview || agentNow.pressing) {
-    return;
-  }
-  agentNow.pressing = kind;
-  try {
-    const got = await devFetch(`${ DEV_API }/me/agent/${ kind }`, { method: 'POST', timeoutMs: 15_000 });
+export function agentPress(kind: 'start' | 'restart'): Promise<void> {
+  if (!agentNow.preview) {
+    press ||= (async() => {
+      agentNow.pressing = kind;
+      try {
+        const got = await devFetch(`${ DEV_API }/me/agent/${ kind }`, { method: 'POST', timeoutMs: 15_000 });
 
-    if (got && typeof got === 'object' && got.state) {
-      agentNow.agent = got as AgentAnswer;
-    }
-  } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
-    if (!e?.status || e.status >= 500) {
-      agentNow.agent = {
-        ...(agentNow.agent || {} as AgentAnswer), state: 'failed', reason: 'unreachable', message: String(e?.message || ''), since: new Date().toISOString(),
-      };
-    } else {
-      await readAgent(true);
-    }
-  } finally {
-    agentNow.pressed = kind;
-    agentNow.pressing = '';
-    agentNow.now = Date.now();
-    agentNowTick();
+        if (got && typeof got === 'object' && got.state) {
+          agentNow.agent = got as AgentAnswer;
+        }
+      } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
+        if (!e?.status || e.status >= 500) {
+          agentNow.agent = {
+            ...(agentNow.agent || {} as AgentAnswer), state: 'failed', reason: 'unreachable', message: String(e?.message || ''), since: new Date().toISOString(),
+          };
+        } else {
+          await readAgent(true);
+        }
+      } finally {
+        press = null;
+        agentNow.pressed = kind;
+        agentNow.pressing = '';
+        agentNow.now = Date.now();
+        agentNowTick();
+      }
+    })();
   }
+
+  return press || Promise.resolve();
 }
 
 /**
@@ -241,19 +248,22 @@ const AGENT_UP_EVERY_MS = 3_000;
  * asked again every few seconds; a stopped or failed agent is started first, since New conversation is another way to
  * try (design review of phase 3, 4.2). It gives up with words a person can read when the start fails, when it takes
  * longer than AGENT_START_LATE_MS, and with the call's own when the pod does not answer and GET /me/agent says it runs.
+ * `again: false` is a read nobody pressed for: it leaves a failed agent to its Try again.
  */
-export async function whenAgentUp<T>(make: () => Promise<T>, { everyMs = AGENT_UP_EVERY_MS, maxMs = AGENT_START_LATE_MS } = {}): Promise<T> {
+export async function whenAgentUp<T>(make: () => Promise<T>, { everyMs = AGENT_UP_EVERY_MS, maxMs = AGENT_START_LATE_MS, again = true } = {}): Promise<T> {
   const until = Date.now() + maxMs;
   const moving = (agent: AgentAnswer | null) => !!agent && AGENT_NOW_MOVING.includes(agent.state);
   let pressed = false;
+  const down = (agent: AgentAnswer | null) => !!agent && !agent.adopted && !pressed && (agent.state === 'stopped' || (again && agent.state === 'failed'));
 
   if (agentNow.preview) {
     return make();
   }
   for (;;) {
-    let agent = await readAgent(moving(agentNow.agent));
+    // A failed one is asked about again too: it may have come up since.
+    let agent = await readAgent(moving(agentNow.agent) || agentNow.agent?.state === 'failed');
 
-    if (agent && !agent.adopted && (agent.state === 'stopped' || agent.state === 'failed') && !pressed) {
+    if (down(agent)) {
       pressed = true;
       await agentPress('start');
       agent = agentNow.agent;
@@ -265,7 +275,13 @@ export async function whenAgentUp<T>(make: () => Promise<T>, { everyMs = AGENT_U
       try {
         return await make();
       } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
-        if (!agentNotAnswering(e) || !moving(await readAgent(true))) {
+        const now = agentNotAnswering(e) ? await readAgent(true) : null;
+
+        // Gone to rest since this page read it: started, as one that was known to be stopped.
+        if (down(now)) {
+          continue;
+        }
+        if (!moving(now)) {
           throw e;
         }
       }

@@ -8,7 +8,7 @@
 import { devApi, devApiUrl } from './http';
 import { DEFAULT_LEASE_MINUTES, TOOL_KINDS, ToolKind } from './config/constants';
 import { SHARED_BROWSER_USE } from './browser-session.mjs';
-import { roomInLine } from './room-words.mjs';
+import { ROOM_NONE, roomInLine } from './room-words.mjs';
 import type { RoomLine } from './room';
 import type { WorkspaceRequest } from './workspace-service';
 
@@ -32,6 +32,8 @@ export interface Tool {
   ready?: boolean;
   /** It waits in line and starts by itself (room.ts), while it says `running` and not `ready`: read this one first. */
   line?: RoomLine | null;
+  /** It is started, and no node has room for it. */
+  noRoom?: boolean;
   /** When the lease runs out (ISO), and what it was granted for. */
   expires?: string;
   minutes?: number;
@@ -212,6 +214,15 @@ export function leaseLeft(tool: Tool): string {
   return minutes < 60 ? `${ minutes }m left` : `${ Math.round(minutes / 60) }h left`;
 }
 
+/** What a tool that is not up yet is waiting for, to a person: `detail` is written for agents too. After its line it is dev-api's words of its old place. */
+export function toolComing(tool: Tool): string {
+  if (tool.noRoom) {
+    return ROOM_NONE;
+  }
+
+  return tool.line || !tool.detail || /^(starting( up)?|no pod yet|Pending|ContainerCreating|PodInitializing)$/.test(tool.detail) ? 'Starting…' : tool.detail;
+}
+
 /** What a tool's row says it is doing, in a few words. */
 export function toolState(tool: Tool): string {
   if (tool.error) {
@@ -221,16 +232,16 @@ export function toolState(tool: Tool): string {
     return roomInLine(tool.line);
   }
   if (!tool.running) {
-    return 'not running';
+    return 'Not running';
   }
   if (tool.removing) {
-    return 'being released';
+    return 'Being released';
   }
   if (tool.shared) {
-    return tool.detail || 'shared, always available';
+    return tool.detail || 'Shared, always available';
   }
 
-  return tool.ready ? (leaseLeft(tool) || 'running') : (tool.detail || 'starting');
+  return tool.ready ? (leaseLeft(tool) || 'Running') : toolComing(tool);
 }
 
 /*

@@ -115,7 +115,7 @@ export default {
     >
       <Stack>
         <UiButton
-          :variant="row.press === 'pause' ? 'secondary' : 'tertiary'"
+          variant="secondary"
           block
           :busy="at === 'pausing'"
           :aria-label="`${ row.label } ${ row.title }`"

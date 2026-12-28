@@ -10,6 +10,7 @@ import {
 } from './sfc-mount-rig.mjs';
 import { roomModule, roomPieces } from './room-rig.mjs';
 import * as words from '../room-words.mjs';
+import { identityTitle } from '../workspace-identity.mjs';
 import * as inLine from '../home/work-in-line.mjs';
 
 const line = (over = {}) => ({
@@ -107,13 +108,26 @@ test('every start of a row answers its line, and announces its place with no wor
 
     if (result.ok) {
       assert.equal(result.line?.id, 'q-1', `${ kind } ${ id }`);
-      assert.deepEqual([home.notice.text.startsWith('Fix #1 is 3rd in line and starts by itself.'), home.notice.workspace], [true, ''], `${ kind } ${ id }`);
+      assert.deepEqual([home.notice.text.startsWith('“Fix #1” is 3rd in line and starts by itself.'), home.notice.workspace], [true, ''], `${ kind } ${ id }`);
     } else {
       assert.fail(`${ kind } ${ id }: ${ JSON.stringify(result) }`);
     }
   }
   assert.deepEqual(noted, ['in-line'], 'the one made with no agent');
 });
+
+/** tools.ts with its real words, and a dev-api that notes in `bodies` what it is sent. */
+function toolsModule(bodies = []) {
+  const code = ts.transpileModule(read('tools.ts'), { compilerOptions: { module: 'commonjs', target: 'es2022' } }).outputText;
+  const exports = {};
+  const given = {
+    './http': { devApi: async(_path, init) => { bodies.push(JSON.parse(init.body)); return {}; }, devApiUrl: (p) => p }, './config/constants': { DEFAULT_LEASE_MINUTES: 90, TOOL_KINDS: [] }, './browser-session.mjs': { SHARED_BROWSER_USE: '' }, './room-words.mjs': words,
+  };
+
+  new Function('require', 'exports', code)((name) => given[name], exports);
+
+  return exports;
+}
 
 test('the start sheet of a tool asks to wait, closes as it always does, and hands the answer to the one sheet; the row says its place', async() => {
   const room = roomModule();
@@ -131,31 +145,41 @@ test('the start sheet of a tool asks to wait, closes as it always does, and hand
   page.unmount();
 
   const names = [...read('pages/Tools.vue').matchAll(/^import ([\s\S]*?) from '[^']+';$/gm)].flatMap((m) => m[1].match(/\w+/g));
-  const { methods, computed } = compile('pages/Tools.vue', { ...Object.fromEntries(names.map((name) => [name, {}])), ...room, ...words, RoomAction });
+  const { methods, computed } = compile('pages/Tools.vue', { ...Object.fromEntries(names.map((name) => [name, {}])), ...room, ...words, RoomAction, toolComing: toolsModule().toolComing,
+    knownStatus: (name) => (name === 'lte-issue-1' ? { title: 'Menu stays open' } : null), workspaceTitle: identityTitle,
+  });
 
+  assert.deepEqual(['lte-issue-1', 'lte-issue-2'].map(methods.workspaceTitleOf), ['Menu stays open', 'issue-2'], 'never the name with its mark');
   assert.equal(words.roomInLine(methods.toolLine(tool)), '2nd in line');
   assert.equal(computed.lineOver.call({ running: [tool, { running: true }] }), 0);
   room.watchRoom();
   room.push({ ...doc([]), ended: [{ id: 'q-1', how: 'started' }] });
   assert.equal(methods.toolLine(tool), null);
-  assert.equal(methods.instanceState(tool), 'starting', 'not its old place');
+  assert.equal(methods.instanceState(tool), 'Starting…', 'not its old place');
   assert.equal(computed.lineOver.call({ running: [tool, { running: true }] }), 1, 'the list is read again');
   assert.equal(methods.toolLine({ running: true, ready: true }), null);
 });
 
 test('startTool says a person\'s press may wait, and says nothing for a hook\'s; a waiting tool\'s state is its place', async() => {
-  const code = ts.transpileModule(read('tools.ts'), { compilerOptions: { module: 'commonjs', target: 'es2022' } }).outputText;
-  const exports = {};
   const bodies = [];
-  const given = {
-    './http': { devApi: async(_path, init) => { bodies.push(JSON.parse(init.body)); return {}; }, devApiUrl: (p) => p }, './config/constants': { DEFAULT_LEASE_MINUTES: 90, TOOL_KINDS: [] }, './browser-session.mjs': { SHARED_BROWSER_USE: '' }, './room-words.mjs': words,
-  };
+  const { startTool, toolState } = toolsModule(bodies);
 
-  new Function('require', 'exports', code)((name) => given[name], exports);
-  await exports.startTool('lte-x', 'storybook');
-  await exports.startTool('lte-x', 'storybook', 30, { a: 1 }, '');
+  await startTool('lte-x', 'storybook');
+  await startTool('lte-x', 'storybook', 30, { a: 1 }, '');
   assert.deepEqual(bodies, [{ minutes: 90, values: {}, room: 'wait' }, { minutes: 30, values: { a: 1 } }]);
-  assert.equal(exports.toolState({ running: true, ready: false, detail: 'text for a command line', line: line({ place: 2 }) }), '2nd in line');
+  assert.equal(toolState({ running: true, ready: false, detail: 'text for a command line', line: line({ place: 2 }) }), '2nd in line');
+});
+
+test('one that is started and not up yet says so to a person: no room, that it is starting, or what is wrong', () => {
+  const { toolState } = toolsModule();
+  const said = (over) => toolState({ running: true, ready: false, ...over });
+
+  assert.equal(said({ noRoom: true, detail: 'waiting for room on the node' }), words.ROOM_NONE);
+  // An older dev-api answers "Pending".
+  assert.deepEqual([...new Set(['', 'starting', 'starting up', 'no pod yet', 'Pending', 'ContainerCreating', 'PodInitializing'].map((detail) => said({ detail })))], ['Starting…']);
+  assert.equal(said({ detail: 'ImagePullBackOff: no such image' }), 'ImagePullBackOff: no such image');
+  assert.deepEqual([said({ ready: true }), said({ running: false })], ['Running', 'Not running']);
+  assert.match(read('pages/Tools.vue'), /v-else-if="row\.noRoom"\n\s+tone="attention"\n\s+>\n\s+\{\{ toolComing\(row\) \}\}/, 'and the Tools page says it as a sentence, not in a badge');
 });
 
 test('First steps and a pasted link: the step says its place with the line\'s button, and no modal opens', async() => {

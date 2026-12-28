@@ -73,7 +73,8 @@ test('mutation: a rollback that reads the versions as handed in goes back before
 
   fs.writeFileSync(file, source.replace(from, '&& versions.includes(candidate)')
     .replace("'./release-copies.mjs'", `'${ pathToFileURL(path.join(here, '..', 'dev-api', 'release-copies.mjs')).href }'`)
-    .replace("'../release-floor.mjs'", `'${ pathToFileURL(path.join(here, '..', 'release-floor.mjs')).href }'`));
+    .replace("'../release-floor.mjs'", `'${ pathToFileURL(path.join(here, '..', 'release-floor.mjs')).href }'`)
+    .replace("'../release-track.mjs'", `'${ pathToFileURL(path.join(here, '..', 'release-track.mjs')).href }'`));
   const mutant = await import(pathToFileURL(file).href);
 
   assert.equal(mutant.releaseVerifyRollbackTo({ version: R1, good: BEFORE, from: BEFORE, versions: [R1, BEFORE] }), BEFORE, 'what the first test refuses');

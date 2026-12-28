@@ -46,8 +46,18 @@ export default {
       return this.from === 'failed' ? 'Remove what was created' : this.reinstall ? 'Remove everything' : 'Remove Workbench';
     },
 
+    /** What this takes away and for whom, before anything else is asked. */
+    what() {
+      return this.from === 'failed' ? 'This takes what setup created off this Rancher.' : this.reinstall ? 'This removes everything Workbench made on this Rancher, for everyone who uses it, so you can set it up again.' : 'This takes Workbench off this Rancher, for everyone who uses it.';
+    },
+
     groups() {
       return this.facts ? removalGroups({ ...this.facts, reinstall: this.reinstall }) : [];
+    },
+
+    /** Work that may be nowhere else, said at the choice it goes with (the designer's N2). */
+    lost() {
+      return this.groups.filter((g) => ['unpushed', 'unchecked'].includes(g.id));
     },
 
     /** Who else loses their Workbench: a row each once there is more than the administrator (design.md §7.5, F2.3). */
@@ -128,7 +138,7 @@ export default {
   >
     <Stack gap="4">
       <UiText as="p">
-        Nothing is deleted until you press {{ faceLabel }}. Workbench does it in a safe order and shows each step.
+        {{ what }}
       </UiText>
       <UiStatusLine
         v-if="error"
@@ -152,18 +162,16 @@ export default {
       </Stack>
       <template v-else>
         <Stack
+          v-if="perPersonRows.length"
           gap="3"
-          data-testid="remove-dev-groups"
         >
           <UiText
-            v-if="perPersonRows.length"
             as="p"
             weight="medium"
           >
             Removes Workbench for {{ perPersonRows.length }} people.
           </UiText>
           <UiRowTable
-            v-if="perPersonRows.length"
             :columns="['minmax(0, 1fr)']"
             :rows="perPersonRows"
             label="What is removed for each person"
@@ -175,19 +183,32 @@ export default {
               </UiText>
             </template>
           </UiRowTable>
+        </Stack>
+        <Stack gap="3">
           <UiText
             size="sm"
             weight="semibold"
             tone="muted"
           >
-            What is removed
+            Your choices
           </UiText>
+          <Stack gap="1">
+            <UiCheckbox
+              v-model="deleteFolders"
+              label="Delete everyone's notes, conversations and checkouts"
+              data-testid="remove-dev-folders"
+            />
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              The shared browser's GitHub sign-in goes with them. Turn this off to keep them for a later setup.
+            </UiText>
+          </Stack>
           <UiStatusLine
-            v-for="g in groups"
+            v-for="g in lost"
             :key="g.id"
-            :state="g.warn ? 'warn' : 'info'"
-            :spoken="''"
-            :strong="!g.warn"
+            state="warn"
             :data-group="g.id"
           >
             {{ g.title }}
@@ -202,28 +223,6 @@ export default {
           >
             Checking {{ checking }} {{ checking === 1 ? 'workspace' : 'workspaces' }} for work that isn't on GitHub.
           </UiStatusLine>
-        </Stack>
-        <Stack gap="3">
-          <UiText
-            size="sm"
-            weight="semibold"
-            tone="muted"
-          >
-            Your choices
-          </UiText>
-          <Stack gap="1">
-            <UiCheckbox
-              v-model="deleteFolders"
-              label="Delete the folders on the node"
-              data-testid="remove-dev-folders"
-            />
-            <UiText
-              size="sm"
-              tone="muted"
-            >
-              Conversations, notes, checkouts and the shared browser's GitHub session are lost. Turn this off to keep them for a later setup.
-            </UiText>
-          </Stack>
           <Stack
             v-if="cloudLine"
             gap="2"
@@ -237,6 +236,31 @@ export default {
               :options="[{ value: 'delete', label: 'Delete them as part of removal' }, { value: 'leave', label: 'Leave them running. I\'ll remove them myself.' }]"
             />
           </Stack>
+        </Stack>
+        <Stack
+          gap="3"
+          data-testid="remove-dev-groups"
+        >
+          <UiText
+            size="sm"
+            weight="semibold"
+            tone="muted"
+          >
+            What is removed
+          </UiText>
+          <UiStatusLine
+            v-for="g in groups.filter((x) => !lost.includes(x))"
+            :key="g.id"
+            :state="g.warn ? 'warn' : 'info'"
+            :spoken="''"
+            :strong="!g.warn"
+            :data-group="g.id"
+          >
+            {{ g.title }}
+            <template #fix>
+              {{ g.text }}
+            </template>
+          </UiStatusLine>
         </Stack>
         <Stack gap="2">
           <UiText
@@ -288,6 +312,7 @@ export default {
         <UiButton
           variant="danger"
           :size="narrow ? 'large' : 'medium'"
+          :block="narrow"
           :busy="!facts || !!checking || starting"
           :aria-label="`${ faceLabel } from ${ host }`"
           data-testid="remove-dev-face"

@@ -584,6 +584,15 @@ test('Version history says "Being checked" for the version being checked, never 
   assert.match(running.history.find((r) => r.version === '0.3.871').mark, /Running now$/);
 });
 
+test('the bell counts a finished update, which this tab reloads for, and no other news of a version', () => {
+  const quiet = (id) => releaseUpdatesView(releaseUpdatesPreviewFacts(id, { now: NOW })).inbox.quiet;
+
+  assert.equal(quiet('installed'), false);
+  for (const id of ['available', 'installing', 'rolling', 'rolling-slow']) {
+    assert.equal(quiet(id), true, id);
+  }
+});
+
 test('a late service is said in the inbox and the section, with why and the fix last; a roll that is merely slow is not', () => {
   const late = releaseUpdatesView(releaseUpdatesPreviewFacts('rolling-slow', { now: NOW }));
 

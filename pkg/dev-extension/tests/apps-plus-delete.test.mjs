@@ -28,7 +28,7 @@ function installation({
     async remove(opt) { asked.push(opt); }
     async patch(ops) { patched.push(ops[0].value); }
     get $getters() { return { schemaFor: (type) => (unseen.includes(type) ? null : { id: type }) }; }
-    get $rootGetters() { return { 'management/all': (type) => (type === 'cluster' ? clusters : []) }; }
+    get $rootGetters() { return { 'management/haveAll': () => true, 'management/all': (type) => (type === 'cluster' ? clusters : []) }; }
     async $dispatch(action, { type, id }) {
       return action === 'findAll' ? [] : find(type, id);
     }
@@ -116,7 +116,7 @@ test('a cluster of that name that was there before is neither deleted, waited fo
 
     assert.equal(await it.releaseWhenEmpty(), true);
     assert.equal(other.deletes, 0);
-    assert.equal(it.warnDeletionMessage, null);
+    assert.equal(it.takenCluster, '');
     assert.equal(it.confirmRemove, false);
   }
 });
@@ -126,7 +126,7 @@ test('provision turned off, or another name given, after its cluster was made: d
   const it = installation({ provisions: false, clusters: [cluster({ owner: '' }), own], find: (type, id) => (id === own.id ? own : notFound()) });
 
   assert.equal(it.confirmRemove, true, 'its name is asked for');
-  assert.match(it.warnDeletionMessage, /^This also deletes the cluster first-name and everything running on it/);
+  assert.equal(it.takenCluster, 'first-name', 'and the dialog names it (apps-plus-delete-dialog)');
   await it.remove();
   assert.match(it.asked[0].url, /\?propagationPolicy=Foreground$/);
   assert.equal(await it.releaseWhenEmpty(), false, 'and it stays in the list until that one is gone');

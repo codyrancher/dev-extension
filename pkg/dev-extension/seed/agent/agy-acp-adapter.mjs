@@ -499,6 +499,7 @@ export class AgyAcpAdapter extends CliAdapter {
           home:       opts.home || this.opts.home,
           geminiDir:  opts.geminiDir || this.opts.geminiDir,
           appDataDir: opts.appDataDir || this.opts.appDataDir,
+          cut:        this._cutFile(),
         });
       }
 
@@ -870,6 +871,7 @@ export class AgyAcpAdapter extends CliAdapter {
     if (err?.code === -32800 || /cancel/i.test(error)) {
       return this._promptEnded(active, { stopReason: 'cancelled' });
     }
+    this._exited && this._keepCut(active);
     // agy gone mid-turn (its exit rejects the prompt, _handleProcessExit) is interrupted, not an error agy answered.
     endTurn(active.assistantTurn, !this._exited ? 'error' : (active.stop ? 'cancelled' : 'interrupted'));
     this._activePrompt = this._currentTurn = null;
@@ -1020,6 +1022,7 @@ export class AgyAcpAdapter extends CliAdapter {
   /** With the presence lock's release waited for: `agy --conversation <id>` refuses a session another agy has open. */
   async _shutdown({ pause }) {
     this._shuttingDown = true;
+    this._keepCut(this._activePrompt);
     const sessionId = this.state.sessionId;
 
     // 1. Best-effort session/close RPC so agy releases its session & presence lock cleanly.

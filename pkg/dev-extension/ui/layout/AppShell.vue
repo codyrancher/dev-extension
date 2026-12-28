@@ -33,9 +33,22 @@ export default {
     return { lifted: false };
   },
 
+  computed: {
+    navOpen() {
+      return modalStack.navOpen;
+    },
+  },
+
   watch: {
     drawerOpen(open) {
       this.lift(open);
+    },
+
+    /** A dialog opened from a phone's nav takes its place (DevModal), or closing the dialog would land in the nav. */
+    navOpen(open) {
+      if (!open && this.closeLayer) {
+        this.$emit('close-drawer');
+      }
     },
   },
 

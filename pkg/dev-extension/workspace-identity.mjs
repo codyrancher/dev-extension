@@ -114,6 +114,19 @@ export function identityLeasedName(name, app = IDENTITY_LEASED_APP) {
 }
 
 /**
+ * What a workspace is called in front of a person, on every page and in what dev-api says: its own title, else its
+ * issue's or pull request's (`resolved`), else its name without the leased mark, which says how it is run.
+ */
+export function identityTitle({ name = '', title = '' } = {}, resolved = '') {
+  return title || resolved || (name.startsWith(IDENTITY_LEASED_PREFIX) ? name.slice(IDENTITY_LEASED_PREFIX.length) : name);
+}
+
+/** That title inside a sentence, always in quotes: it is often a sentence itself. A row or a heading of its own has it bare. */
+export function identityQuoted(title) {
+  return `“${ title }”`;
+}
+
+/**
  * An identity from its numbers: the kind is the first of a bug, a pull request or an issue, and only
  * that kind's own number is kept. A review of a pull request that closes an issue is a review; the issue
  * is the setup's context, not what the workspace is for.

@@ -256,15 +256,13 @@ export default {
       vpTimers: [],
       /** Opened over another dialog on a phone, whose sheet already covers the screen: in place at once (`instant`). */
       overSheet: false,
-      /** Opened while a phone's nav was open (from it): drawn over the nav, where the others are under it. */
-      overNav:   false,
     };
   },
 
   computed: {
     /** Under a phone's nav, which ☰ opened over it: inert until the nav closes (modalStack.navOpen). */
     covered() {
-      return modalStack.navOpen && !this.overNav;
+      return modalStack.navOpen;
     },
 
     /** The latest claimant that has a title, subtitle, head or footer: each slot has its own. */
@@ -295,11 +293,6 @@ export default {
      * the next Escape anywhere threw on it.
      */
     layerStyle() {
-      // Opened from a phone's nav: over it (AppShell lifts it to the modal band + 50).
-      if (this.overNav) {
-        return { zIndex: `calc(var(--dev-z-modal) + ${ 51 + this.depth })` };
-      }
-
       return this.depth ? { zIndex: `calc(var(--dev-z-modal) + ${ this.depth })` } : null;
     },
 
@@ -336,6 +329,11 @@ export default {
         this.focusUnder = null;
       }
     },
+  },
+
+  created() {
+    // Before it is mounted, so the nav's history entry is on its way out before this dialog asks for its own.
+    modalStack.navOpen = false;
   },
 
   mounted() {
@@ -387,7 +385,6 @@ export default {
     // Another dialog is already open (counted before this one is): on a phone its sheet is the whole screen.
     this.overSheet = modalStack.dialogs > 0 && isNarrow();
     modalStack.dialogs += 1;
-    this.overNav = modalStack.navOpen;
     if (this.size === 'page') {
       modalStack.pages += 1;
     } else if (modalStack.pages > 0 && this.depth > 0) {

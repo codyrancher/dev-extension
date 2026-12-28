@@ -12,6 +12,7 @@ import {
 } from '../seed/agent/rest-idle.mjs';
 import { activityBucket } from '../agent-activity.mjs';
 import { paneReadyScript } from '../pane-send.mjs';
+import { identityTitle } from '../workspace-identity.mjs';
 
 const NOW = Date.parse('2026-11-02T12:00:00Z');
 const IDLE = NOW - IDLE_MS - 60_000;
@@ -252,9 +253,12 @@ test('a tab: rename and close are in its menu on every strip, and the middle but
 
 test('a workspace is called by its work, and never by how it is run', () => {
   const status = fs.readFileSync(new URL('../workspace-status.ts', import.meta.url), 'utf8');
-  const body = status.slice(status.indexOf('export function workspaceTitle'), status.indexOf('// The agent\'s state is shown'));
 
-  assert.match(body, /workspace\.title \|\| resolved \|\| \(isLte\(workspace\.name\) \? workspace\.name\.slice\(LTE_PREFIX\.length\) : workspace\.name\)/);
+  assert.match(status, /export function workspaceTitle\([^\n]*\{\n  return identityTitle\(workspace, resolved\);\n\}/);
+  assert.equal(identityTitle({ name: 'lte-issue-101', title: 'Menu stays open' }, 'Another'), 'Menu stays open');
+  assert.equal(identityTitle({ name: 'lte-issue-101' }, 'Menu stays open'), 'Menu stays open');
+  assert.equal(identityTitle({ name: 'lte-issue-101' }), 'issue-101');
+  assert.equal(identityTitle({ name: 'render-lte-test' }), 'render-lte-test');
 });
 
 test('it runs through a symlink, which is what every file in /seed is', (t) => {
@@ -279,7 +283,7 @@ test('the drawer: closing the last conversation leaves it empty rather than star
   // None left: the Assistant's tab, pinned first (2026-12-02), and nothing started.
   assert.match(panel, /if \(!this\.sessions\.length\) \{\s+this\.select\(ASSISTANT_TAB\);\s+return;\s+\}/);
   // Under the Assistant's ask, the panel's other starters fill a new conversation's box without sending (onboarding P4, R16).
-  assert.match(panel, /v-if="!loading"\n\s+pad="4"\n\s+data-testid="agent-panel-start"[\s\S]*?@click="pickPrompt\(prompt\)"/);
+  assert.match(panel, /pad="4"\n\s+data-testid="agent-panel-start"[\s\S]*?@click="pickPrompt\(prompt\)"/);
 });
 
 /* ── Antigravity (agy-session.sh) ─────────────────────────────────────────────────────────────── */

@@ -39,6 +39,7 @@ test('thirteen presses open it once, about all of them; the next press of the sa
   assert.equal(it.title(), 'This Rancher is busy');
   assert.match(it.text(), /13 of yours are in line\./);
   assert.match(it.at('footer').textContent, /Take all 13 out of line/);
+  assert.ok(it.at('footer').querySelector('[data-stub="Stack"]').hasAttribute('fill'), 'on a phone the one action has the footer\'s width');
   click(it.at('footer [data-id="wait"]'));
   await flush();
   assert.equal(it.title(), '');
@@ -123,7 +124,7 @@ test('one press pauses what is idle, and asks when it has begun to work since th
   loses = { ask: true, doing: [{ kind: 'working' }] };
   click(idle.querySelector('button'));
   await flush(8);
-  assert.match(it.at('[role="alertdialog"]').textContent, /Pause Fix #88\?Its agent stops half way\./);
+  assert.match(it.at('[role="alertdialog"]').textContent, /Pause “Fix #88”\?Its agent stops half way\./);
   click(it.at('[data-id="no"]'));
   await flush(8);
   assert.ok(!it.module.asked.some((call) => call.startsWith('POST')), 'no is no');
@@ -180,6 +181,90 @@ test('room again while it is open: it says so and asks nothing', async() => {
   mock.timers.reset();
 });
 
+test('a row that turns from in use to idle keeps its place, and neither caption is drawn until the sheet is opened again', async() => {
+  const it = sheet();
+  const busy = roomPreviewCapacity('busy', AT);
+  const rows = () => [...it.page.host.querySelectorAll('[data-testid^="dev-room-user-w"]')].map((el) => el.dataset.testid);
+  // A row says "Idle" of itself too: only what stands over the rows is a caption.
+  const captions = () => [...it.page.host.querySelectorAll('[data-stub="UiText"]')].filter((el) => !el.closest('[data-testid^="dev-room-user-w"]')).map((el) => el.textContent.trim()).filter((text) => ['Idle', 'In use'].includes(text));
+  const lists = () => [...it.page.host.querySelectorAll('[data-stub="UiList"]')].map((el) => el.getAttribute('label'));
+
+  it.module.push(clone(busy));
+  it.module.openRoom();
+  await flush();
+  const before = rows();
+
+  assert.deepEqual(captions(), ['Idle', 'In use']);
+  assert.equal(it.at('[data-stub="Divider"]'), null);
+  const turned = { ...clone(busy), users: clone(busy).users.map((user) => ({ ...user, ask: false, doing: [], idleSince: new Date(AT).toISOString() })) };
+
+  it.module.push(turned);
+  await flush();
+  assert.deepEqual([captions(), rows()], [[], before]);
+  assert.ok(lists().every((label) => /^Using the most/.test(label)), 'nor heard');
+  assert.ok(it.at('[data-stub="Divider"]'), 'and the two lists are drawn as one');
+  // And not again when it goes back: what they said has already been untrue once.
+  it.module.push(clone(busy));
+  await flush();
+  assert.deepEqual(captions(), []);
+
+  it.module.closeRoom();
+  await flush();
+  it.module.openRoom();
+  await flush();
+  assert.deepEqual(captions(), ['Idle', 'In use']);
+  it.page.unmount();
+});
+
+test('what was paused here is neither idle nor in use: with nothing else idle that is said, and the captions stay', async() => {
+  const it = sheet((path) => (path.endsWith('/pause') ? { ask: path.includes('lte-b'), doing: [] } : {}));
+  const base = roomPreviewCapacity('busy', AT);
+  const [idle, used] = [base.users.find((user) => !user.ask), base.users.find((user) => user.ask)];
+  const a = { ...clone(idle), workspace: 'lte-a' };
+  const [b, c] = ['lte-b', 'lte-c'].map((workspace) => ({ ...clone(used), workspace }));
+  const note = () => /Nothing idle is using much/.test(it.text());
+  const captioned = () => [...it.page.host.querySelectorAll('[data-stub="UiList"]')].some((el) => el.getAttribute('label') === 'In use');
+
+  it.module.push({ ...base, users: [a, b, c] });
+  it.module.openRoom();
+  await flush();
+  assert.equal(note(), false);
+  click(it.row('lte-a').querySelector('button'));
+  await flush(8);
+  assert.match(it.row('lte-a').textContent, /Paused/);
+  assert.equal(note(), true);
+
+  // Its last reading before it is down has nothing running in it: it did not go idle, it was paused.
+  click(it.row('lte-b').querySelector('button'));
+  await flush(8);
+  click(it.at('[data-id="yes"]'));
+  await flush(8);
+  assert.match(it.row('lte-b').textContent, /Paused/);
+  it.module.push({ ...base, users: [{ ...b, ask: false, doing: [] }, c] });
+  await flush();
+  assert.equal(captioned(), true);
+  it.page.unmount();
+});
+
+test('on a phone every Pause is the same button, one press or asked', async() => {
+  const variants = (it) => [...it.page.host.querySelectorAll('[data-testid^="dev-room-user-w"] button')].map((el) => `${ el.textContent.trim() } ${ el.dataset.variant }`);
+  const drawn = async(options) => {
+    const it = sheet(() => ({}), options);
+
+    it.module.push(roomPreviewCapacity('busy', AT));
+    it.module.openRoom();
+    await flush();
+    const seen = [...new Set(variants(it))].sort();
+
+    it.page.unmount();
+
+    return seen;
+  };
+
+  assert.deepEqual(await drawn({ narrow: true }), ['Pause secondary', 'Pause… secondary']);
+  assert.deepEqual(await drawn({}), ['Pause secondary', 'Pause… tertiary']);
+});
+
 test('on a phone the line\'s rows are one press each, and every pause has a line of its own', async() => {
   const it = sheet(() => ({}), { narrow: true });
 
@@ -189,6 +274,26 @@ test('on a phone the line\'s rows are one press each, and every pause has a line
   click(it.at('[data-id="disclose"]'));
   await flush();
   assert.equal(it.page.host.querySelectorAll('[data-testid="dev-room-line-row"]').length, 13);
+  assert.equal(it.page.host.querySelectorAll('[data-testid="dev-room-line-row"][aria-haspopup="dialog"] [name="icon-chevron-right"]').length, 13, 'each with the mark that it opens something');
   assert.equal(it.page.host.querySelectorAll('[data-action]').length, 0, 'no button per row');
   it.page.unmount();
+});
+
+test('a press on the line that is refused says what it was about, its title in quotes', async() => {
+  const module = roomModule(() => {
+    throw new Error('It did not answer.');
+  });
+  const { RoomAction, RoomLine } = roomPieces(module, { narrow: true });
+  const [line] = roomPreviewCapacity('busy', AT).line;
+  const said = [];
+  const list = Vue.ref(null);
+  const page = mount(() => [Vue.h(RoomAction, { line, onFailed: (words) => said.push(words) }), Vue.h(RoomLine, { lines: [line], ref: list })]);
+
+  click(page.host.querySelector('[data-id="take-out"]'));
+  await flush(8);
+  list.value.picked = { line, to: null };
+  await list.value.act('take-out');
+  said.push(list.value.error);
+  assert.deepEqual(said, ['“Fix #103”: It did not answer.', '“Fix #103”: It did not answer.']);
+  page.unmount();
 });

@@ -340,7 +340,7 @@
     "UiProgressBar": {
       "source": "ui/base/UiProgressBar.vue",
       "purpose": "Linear progress bar or labeled compact resource meter on accent/status tokens",
-      "props": ["value", "max", "tone", "label", "valueText", "valueWidth", "compact"],
+      "props": ["value", "max", "tone", "label", "labelWidth", "valueText", "valueWidth", "compact"],
       "replaces": ["progress", "div.progress", "div.meter"]
     },
     "UiRichText": {

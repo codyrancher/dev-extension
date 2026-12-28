@@ -184,8 +184,9 @@ setsid /bin/sh -c '
   SEED='"$SEED"'; PORT='"$PORT"'; MAX_LOG='"$MAX_LOG"'
   echo $$ > "$PIDFILE"
   # Take the server down with the supervisor. Without this a stopped supervisor left its node
-  # child holding the port, which is the orphan `stop` above now has to sweep for.
-  trap "kill \$child 2>/dev/null; rm -rf \"$LOCK\" \"$PIDFILE\"; exit 0" TERM INT
+  # child holding the port, which is the orphan `stop` above now has to sweep for. And waited for: `stop` kills what
+  # is left of the group once this has gone, which cut the server off in the middle of keeping what its chats had said.
+  trap "kill \$child 2>/dev/null; wait \$child; rm -rf \"$LOCK\" \"$PIDFILE\"; exit 0" TERM INT
 
   # Backs off so a server that cannot start - a syntax error in a half-written ConfigMap, a port
   # taken by something else - does not become a fork bomb in a pod somebody is working in.

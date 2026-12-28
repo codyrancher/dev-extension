@@ -182,7 +182,7 @@ test('P4.9 GithubSignin.vue shows starting state for scaling browser pod and upd
 
   assert.match(src, /Your agents' browser is signed out of GitHub\./);
   assert.doesNotMatch(src, /The shared browser is signed out of GitHub\./);
-  assert.match(src, /\/me\/browser\/start/);
+  assert.match(src, /await startPersonBrowser\(/);
   assert.match(src, /Starting your agents' browser…/);
   assert.match(src, /This takes about a minute\./);
 });

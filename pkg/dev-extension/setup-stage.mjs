@@ -1,7 +1,8 @@
 // A workspace's setup stage (onboarding P4, design 4.3, R21): its steps in a person's words, the one being done, a
 // measured estimate for the whole, and that the person can close it; a step past twice its usual time says so. From
 // dev-api's setup record (dev-api/workspace-setup.mjs: `step`, `state`, `done` step -> ISO, `requestedAt`,
-// `finishedAt`, `said`). Pure, for node tests; components/WorkspaceSetupStage.vue draws it.
+// `begunAt` for one that waited in line, `finishedAt`, `said`). Pure, for node tests; components/WorkspaceSetupStage.vue
+// draws it.
 
 import { formatSpacedDuration } from './time-format.mjs';
 import { updateWords } from './chat-state.mjs';
@@ -96,9 +97,19 @@ export function setupStageDuration(seconds) {
   return formatSpacedDuration((Number(seconds) || 0) * 1000, { capMinutes: Infinity });
 }
 
+/** When a setup's clock starts: once it was let go on, for one that waited in line (`begunAt`), else when it was asked for. */
+function setupStageBegan(record) {
+  return Date.parse(record?.begunAt || '') || Date.parse(record?.requestedAt || '');
+}
+
+/** The end of a row, for its time: 0 for one that was done before the setup waited in line, which has none. */
+function setupStageTimed(record, end) {
+  return end < (Date.parse(record?.begunAt || '') || 0) ? 0 : end;
+}
+
 /** When each row ended in a finished setup, in seconds from its start, or null for a row it has no time for. */
 function setupStageRowTimes(record) {
-  const t0 = Date.parse(record?.requestedAt || '');
+  const t0 = setupStageBegan(record);
   const done = record?.done || {};
 
   if (!Number.isFinite(t0)) {
@@ -107,7 +118,7 @@ function setupStageRowTimes(record) {
   let from = t0;
 
   return SETUP_STAGE_ROWS.map((row) => {
-    const end = Math.max(...row.steps.map((s) => Date.parse(done[s] || '') || 0));
+    const end = setupStageTimed(record, Math.max(...row.steps.map((s) => Date.parse(done[s] || '') || 0)));
 
     if (!end) {
       return null;
@@ -173,7 +184,7 @@ export function setupStageView(record, {
     return null;
   }
   const usual = setupStageUsual(history, repo || record.repo);
-  const t0 = Date.parse(record.requestedAt || '') || Number(now);
+  const t0 = setupStageBegan(record) || Number(now);
   const done = record.done || {};
   const current = SETUP_STAGE_ROWS.findIndex((row) => row.steps.includes(record.step));
   const failed = record.state === 'failed';
@@ -198,12 +209,13 @@ export function setupStageView(record, {
     const label = setupStageLabel(row.id, repo || record.repo);
 
     if (i < current || (end && i !== current)) {
-      const took = end ? (end - from) / 1000 : 0;
+      const timed = setupStageTimed(record, end);
+      const took = timed ? (timed - from) / 1000 : 0;
 
-      from = end || from;
+      from = timed || from;
 
       return {
-        id: row.id, label, state: 'ok', time: end ? setupStageDuration(took) : '',
+        id: row.id, label, state: 'ok', time: timed ? setupStageDuration(took) : '',
       };
     }
     if (i === current) {

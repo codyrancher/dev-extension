@@ -1,17 +1,12 @@
 <script>
 // Generic browser sign-in modal launched from a `session-ask` notification (`design.md` §2.2).
-// Ensures the person's browser pod is running (`GET /me/browser` -> `POST /me/browser/start`
-// for non-adopted users), then embeds the desktop in `<UiFrame>` with an "Open in new tab"
-// header action. Uses `ui/` primitives exclusively.
+// Starts the person's browser where it is not up (browser-start.ts), then embeds the desktop in `<UiFrame>` with an
+// "Open in new tab" header action. Uses `ui/` primitives exclusively.
 import {
   Box, Stack, UiButton, UiFrame, UiLoading, UiModal, UiStatusLine,
 } from '../ui';
-import {
-  DEV_API, devFetch, globalBrowserUrl, meNow,
-} from '../api';
-import { meRecordAdopted } from '../me-record.mjs';
-
-const POLL_MS = 3000;
+import { globalBrowserUrl } from '../api';
+import { startPersonBrowser } from '../browser-start';
 
 function withTargetUrl(baseUrl, targetUrl) {
   const base = String(baseUrl || '').trim();
@@ -54,7 +49,6 @@ export default {
       starting:   false,
       desktopUrl: '',
       error:      '',
-      pollTimer:  null,
       gone:       false,
     };
   },
@@ -81,78 +75,23 @@ export default {
 
   beforeUnmount() {
     this.gone = true;
-    clearTimeout(this.pollTimer);
   },
 
   methods: {
     async ensureBrowserReady() {
-      if (meRecordAdopted(meNow.record, meNow.known) === true) {
+      const { why, desktopUrl } = await startPersonBrowser({
+        onWait: (url) => {
+          this.starting = true;
+          this.desktopUrl = url;
+        },
+        gone: () => this.gone,
+      }).catch((e) => ({ why: e?.message || String(e), desktopUrl: this.desktopUrl }));
+
+      if (!this.gone) {
         this.starting = false;
-
-        return;
+        this.desktopUrl = desktopUrl;
+        this.error = why;
       }
-      try {
-        const current = await devFetch(`${ DEV_API }/me/browser`);
-
-        if (this.gone) {
-          return;
-        }
-        if (current?.desktopUrl) {
-          this.desktopUrl = current.desktopUrl;
-        }
-        if (current?.adopted || current?.state === 'running' || current?.ready) {
-          this.starting = false;
-
-          return;
-        }
-        this.starting = true;
-        const started = await devFetch(`${ DEV_API }/me/browser/start`, { method: 'POST', body: '{}' });
-
-        if (this.gone) {
-          return;
-        }
-        if (started?.desktopUrl) {
-          this.desktopUrl = started.desktopUrl;
-        }
-        if (started?.state === 'running' || started?.ready) {
-          this.starting = false;
-
-          return;
-        }
-        this.pollBrowserReady();
-      } catch (e) {
-        if (!this.gone) {
-          this.starting = false;
-          this.error = e?.message || String(e);
-        }
-      }
-    },
-
-    pollBrowserReady() {
-      clearTimeout(this.pollTimer);
-      if (this.gone || !this.starting) {
-        return;
-      }
-      this.pollTimer = setTimeout(async() => {
-        try {
-          const next = await devFetch(`${ DEV_API }/me/browser`);
-
-          if (this.gone) {
-            return;
-          }
-          if (next?.desktopUrl) {
-            this.desktopUrl = next.desktopUrl;
-          }
-          if (next?.adopted || next?.state === 'running' || next?.ready) {
-            this.starting = false;
-
-            return;
-          }
-        } catch {
-          // Keep polling while the browser pod starts.
-        }
-        this.pollBrowserReady();
-      }, POLL_MS);
     },
 
     openInNewTab() {

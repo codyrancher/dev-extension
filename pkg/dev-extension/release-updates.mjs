@@ -921,6 +921,9 @@ export function releaseUpdatesRollBlock({
         ...row, status: 'ready', words: `Updated · took ${ releaseUpdatesDuration((Date.parse(r.doneAt) || now) - start) }`,
       };
     }
+    if (r.waits) {
+      return { ...row, status: 'running', words: `${ r.waits } · ${ releaseUpdatesDuration(running) }` };
+    }
     if (slow || running > Math.max(typical * 2, RELEASE_UPDATES_LATE_MIN_MS)) {
       return {
         ...row, status: 'slow', words: `Taking longer than usual · ${ releaseUpdatesDuration(running) }, usually ${ releaseUpdatesDuration(typical) }`, under: `It may still finish. Open ${ row.object } to see what it is waiting for.`, reason: r.reason || '', message: r.message || '',
@@ -1070,7 +1073,8 @@ export function releaseUpdatesInbox(view, ctx) {
   const {
     admin, owner, newest, installed, ours, verify, track, record, lastRan, notesFor, agentLine, firstFailure,
   } = ctx;
-  // News about the version pulses the bell but is never counted on it; only a failure that needs a press is (U38).
+  // News about the version pulses the bell but is not counted on it. Counted are a failure that needs a press (U38) and a
+  // finished update, since what this tab has not opened yet is gone until it reloads (V25).
   const item = (o) => ({
     id: 'dev-version', group: 'fyi', dismissible: true, declineInCaret: true, at: '', details: '', notes: '', menu: [], quiet: true, ...o,
   });
@@ -1103,7 +1107,7 @@ export function releaseUpdatesInbox(view, ctx) {
     }) : null;
   case 'installed':
     return item({
-      title: `Workbench ${ installed } is installed. Reload this page to use it.`, strong: `Workbench ${ installed } is installed.`, action: { id: 'reload', label: 'Reload page' }, menu: [{ id: 'changed', label: 'What changed' }, DIVIDER, { id: 'dismiss', label: 'Dismiss' }], fp: `reload:${ installed }`,
+      quiet: false, title: `Workbench ${ installed } is installed. Reload this page to use it.`, strong: `Workbench ${ installed } is installed.`, action: { id: 'reload', label: 'Reload page' }, menu: [{ id: 'changed', label: 'What changed' }, DIVIDER, { id: 'dismiss', label: 'Dismiss' }], fp: `reload:${ installed }`,
     });
   case 'rolling':
     // A late service is news of its own: the item says what and why, with the way out as its face, and its new

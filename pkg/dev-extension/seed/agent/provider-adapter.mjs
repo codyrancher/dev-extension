@@ -788,6 +788,17 @@ export function saidSince(had, back) {
   return at < 0 ? null : back.slice(at + 1).filter((t) => t.role === 'user').map((t) => t.text);
 }
 
+/** The turns a chat's CLI was cut off in, `[{ from, at, text, thought }]`, as CliAdapter `_keepCut` wrote them to `file`. */
+export function cutTurnsIn(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return [];
+  }
+}
+/** How many of them are kept, the newest. */
+const CUT_TURNS_KEPT = 20;
+
 /** How long a message kept through a restart is still sent after it. */
 const FOLLOW_UP_KEPT_MS = 24 * 60 * 60_000;
 /** What a start fails with when its chat is closed meanwhile, in words the page knows (chat-conversation.ts ADAPTER_EXIT_WORDS). */
@@ -1020,8 +1031,37 @@ export class CliAdapter extends ProviderAdapter {
     }
   }
 
+  /**
+   * `active`, a turn its CLI is cut off in, kept as far as it had got (`<id>.cut`): the CLI writes a message to its
+   * transcript only once it is complete, so the next start, which reads the chat back from there, would have nothing of
+   * one it was in the middle of (adapter-history.mjs withCutTurns). Not a machine's: its CLI outlives agents-api.
+   */
+  _keepCut(active) {
+    const file = this._cutFile();
+
+    if (!file || !active?.handed || active.stopping || active.stop || this.opts.machine) {
+      return;
+    }
+    const { createdAt: from, text, thought } = active.assistantTurn;
+    const kept = [...cutTurnsIn(file).filter((c) => c.from !== from), { from, at: Date.now(), text, thought }];
+
+    try {
+      writeFileAtomic(file, JSON.stringify(kept.slice(-CUT_TURNS_KEPT)), 0o600);
+    } catch {
+      // The transcript has what it has.
+    }
+  }
+
+  _cutFile() {
+    return this._fileOf('cut');
+  }
+
   _followUpsFile() {
-    return this.sessionsDir && this.id ? path.join(this.sessionsDir, `${ this.id }.followups`) : '';
+    return this._fileOf('followups');
+  }
+
+  _fileOf(kind) {
+    return this.sessionsDir && this.id ? path.join(this.sessionsDir, `${ this.id }.${ kind }`) : '';
   }
 
   /**

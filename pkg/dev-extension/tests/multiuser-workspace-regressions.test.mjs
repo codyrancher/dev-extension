@@ -240,6 +240,44 @@ test('baseScript gates apt-get and chown on uid 0, sets HOME=$WS/.home for git c
   assert.ok(fs.existsSync(path.join(ws, '.home', '.gitconfig')));
 });
 
+test('a pod that was up before its /seed gets tmux and kubectl once /seed is there, and one that has them installs nothing', async(t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-reg-tools-'));
+  const bin = path.join(dir, 'bin');
+  const asked = path.join(dir, 'asked');
+  const stub = (name, body = 'exit 0') => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${ body }\n`, { mode: 0o755 });
+
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const made of [bin, path.join(dir, 'seed'), path.join(dir, 'ws')]) {
+    fs.mkdirSync(made);
+  }
+  // Root in a pod with neither, and nothing of the machine this runs on: its own /seed holds the real installer.
+  for (const name of ['mkdir', 'rm', 'git', 'setsid', 'env', 'seq', 'sh']) {
+    fs.symlinkSync(execFileSync('sh', ['-c', `command -v ${ name }`], { encoding: 'utf8' }).trim(), path.join(bin, name));
+  }
+  stub('id', 'echo 0');
+  stub('sleep', `exec ${ execFileSync('sh', ['-c', 'command -v sleep'], { encoding: 'utf8' }).trim() } 0.05`);
+  ['chown', 'ffmpeg', 'lsof'].forEach((name) => stub(name));
+  const script = rootScript(path.join(dir, 'ws'), baseScript().replaceAll('/seed/', `${ dir }/seed/`));
+  const prepare = () => assert.match(execFileSync('/bin/bash', ['-c', script], { encoding: 'utf8', env: { PATH: bin } }), /BASE-OK/);
+  const until = async(what) => {
+    for (let i = 0; i < 100 && !what(); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  };
+
+  prepare();
+  const installer = path.join(dir, 'seed', 'terminal-tools.sh');
+
+  fs.writeFileSync(`${ installer }.tmp`, `echo "$TOOLS_NO_CLAUDE $HOME_DIR" >> ${ asked }\n`);
+  fs.renameSync(`${ installer }.tmp`, installer);
+  await until(() => fs.existsSync(asked));
+  assert.equal(fs.readFileSync(asked, 'utf8'), `1 ${ dir }/ws/.home\n`, 'the pod\'s own way of installing them, once');
+  ['tmux', 'kubectl'].forEach((name) => stub(name));
+  prepare();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(fs.readFileSync(asked, 'utf8').split('\n').length, 2);
+});
+
 test('startBuilder Job in workspace-tools.ts uses PVCs via treeVolumes with zero hostPath and automountServiceAccountToken: false', () => {
   const src = fs.readFileSync(path.join(PKG, 'workspace-tools.ts'), 'utf8');
   const start = src.indexOf('async function startBuilder(');

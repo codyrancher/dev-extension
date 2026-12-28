@@ -201,7 +201,7 @@ export function claudeStreamConnected(Base, deps = {}) {
         // What it said so far stays in view beside the reason, read back as the adapter's own start reads it.
         if (begun && !this.state.turns.length) {
           try {
-            const turns = hydrateClaudeTurns(begun, { home: opts.home || this.opts?.home, cwd: opts.cwd || this.cwd });
+            const turns = hydrateClaudeTurns(begun, { home: opts.home || this.opts?.home, cwd: opts.cwd || this.cwd, cut: path.join(sessionsDir, `${ this.id }.cut`) });
 
             if (turns.length) {
               this.state.turns = turns;
@@ -213,7 +213,8 @@ export function claudeStreamConnected(Base, deps = {}) {
           phase: 'gone', error: why, activeRequests: [], turnId: null,
         });
         this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { error: why });
-        throw new Error(why);
+        // The code is what a restore asks again on (state-api.mjs restoreStructuredSessions).
+        throw Object.assign(new Error(why), { code: 'not-connected' });
       }
       delete this.state.status;
 

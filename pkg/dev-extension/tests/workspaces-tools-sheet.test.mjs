@@ -7,7 +7,8 @@ import {
   compile, flush, mount, stub, Vue,
 } from './sfc-mount-rig.mjs';
 import { roomModule, roomPieces } from './room-rig.mjs';
-import { roomInLine, roomToolNotice } from '../room-words.mjs';
+import { ROOM_NONE, roomInLine, roomToolNotice } from '../room-words.mjs';
+import { roomPreviewCapacity } from '../room-previews.mjs';
 
 const calls = [];
 const opened = [];
@@ -48,7 +49,7 @@ const Tools = compile('components/WorkspaceTools.vue', {
   UiLinkAction: stub('UiLinkAction', { tag: 'a' }),
   UiListRow,
   UiSplitButton,
-  RoomAction, roomInLine, roomToolNotice, lineLeft: room.lineLeft, lineNow: room.lineNow, startAnswered: room.startAnswered,
+  RoomAction, ROOM_NONE, roomInLine, roomToolNotice, canMakeRoom: room.canMakeRoom, openRoom: room.openRoom, lineLeft: room.lineLeft, lineNow: room.lineNow, startAnswered: room.startAnswered,
   workspaceTools:        async() => [],
   startTool:             act('start', (workspace, kind) => ({ kind, workspace, running: true, ready: false, detail: 'starting', ...(inLine ? { line: inLine } : {}) })),
   stopTool:              act('stop'),
@@ -57,7 +58,7 @@ const Tools = compile('components/WorkspaceTools.vue', {
   isUserToolKind:        (kind) => kind.startsWith('u-'),
   toolHref:              (tool) => (tool.proxy ? `https://here.example${ tool.proxy }` : ''),
   toolLogsHref:          (workspace, kind) => `https://here.example/${ workspace }/${ kind }/logs`,
-  toolState:             (tool) => (!tool.running ? 'not running' : tool.ready ? 'running' : 'starting'),
+  toolState:             (tool) => (!tool.running ? 'Not running' : tool.ready ? 'Running' : 'Starting…'),
   TOOLS:                 { storybook: { label: 'Storybook' }, rancher: { label: 'Rancher' } },
   TOOLS_SHOWN:           ['storybook', 'rancher'],
   DEFAULT_LEASE_MINUTES: 90,
@@ -134,6 +135,26 @@ test('one that waits for room says its place where its state is, with its place\
   page.host.querySelector('[data-id="take-out"]').click();
   await flush(8);
   assert.deepEqual(calls.at(-1), ['line', 'take-out']);
+  page.unmount();
+});
+
+test('one that no machine here has room for says that, and offers Make room where that can help', async() => {
+  const stop = room.watchRoom();
+  const refused = { running: true, ready: false, noRoom: true, detail: 'waiting for room on the node' };
+  const page = await sheet([BROWSER, { kind: 'storybook', ...refused }, { kind: 'u-registry', label: 'Registry', ...refused }]);
+  const said = (kind) => page.host.querySelector(`[data-testid="workspace-tools-line-${ kind }"]`)?.textContent.trim();
+
+  assert.deepEqual([said('storybook'), said('u-registry')], ['There is no room for it right now.', 'There is no room for it right now.']);
+  assert.deepEqual(page.words('action-storybook'), ['Stop', 'Add 90 minutes'], 'this Rancher is not busy: there is nothing to make room with');
+  room.push(roomPreviewCapacity('full'));
+  await flush();
+  assert.deepEqual(page.words('action-storybook'), ['Make room', 'Stop', 'Add 90 minutes']);
+  await page.press('action-storybook', 'Make room');
+  assert.equal(room.room.sheet.open, true);
+  assert.deepEqual(calls.filter(([name]) => name !== 'line'), []);
+  room.closeRoom();
+  room.push({ level: 'ok', note: '' });
+  stop?.();
   page.unmount();
 });
 

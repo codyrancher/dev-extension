@@ -375,7 +375,7 @@ export default {
 
   &:hover:not(&--disabled) { background: var(--accent-btn); }
 
-  &--danger { color: var(--error); }
+  &--danger { color: var(--status-error); }
   &--on { font-weight: 700; }
 
   &--disabled {
@@ -403,7 +403,7 @@ export default {
 }
 
 .s-menu__item:hover .s-menu__glyph { color: var(--body-text); }
-.s-menu__item--danger .s-menu__glyph { color: var(--error); }
+.s-menu__item--danger .s-menu__glyph { color: var(--status-error); }
 
 .s-menu__item-label {
   flex:          1 1 auto;

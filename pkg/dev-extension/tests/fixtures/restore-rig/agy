@@ -6,6 +6,7 @@
  * PLANNER_RESPONSE with its text and tool_calls, then the command's GENERIC output, per step).
  *
  *   STEPS <n> <ms>   n steps "Done <i>." with a command each, <ms> apart, then "All <n> done."
+ *   WORDS <ms>       a message that never ends, a word each <ms>, none of it in the transcript
  *   anything else    "Reply: <text>"
  *
  * As agy 1.6.1 answers: `session/resume` (which it offers, so the adapter takes it over `load`) of a session it has a
@@ -68,6 +69,12 @@ async function prompt(msg) {
 
   record({ source: 'USER_EXPLICIT', type: 'USER_INPUT', content: `<USER_REQUEST>\n${ text }\n</USER_REQUEST>` });
   const cut = new Promise((resolve) => (running = { cut: () => resolve(true) }));
+  const words = /WORDS (\d+)/.exec(text);
+
+  for (let i = 1; words; i++) {
+    say(`word${ i } `);
+    await sleep(Number(words[1]));
+  }
 
   if (m) {
     const n = Number(m[1]);

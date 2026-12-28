@@ -209,6 +209,9 @@ export class ClaudeStreamAdapter extends CliAdapter {
     this._startFailure = '';
     // claude's init with no turn of ours going: it is starting one by itself (a background subagent's notification).
     this._ownTurnNext = false;
+    // How many turns a start read back of a chat on a machine, whose claude goes on without agents-api and may be at the
+    // last of them still: known once it is attached to.
+    this._unsure = 0;
     // Whether this claude says what it does with each message it is sent (command_lifecycle), and so can be given one
     // while its turn runs: said with its first message. One that does not is given the next only once its turn ends.
     this._saysTaken = false;
@@ -317,6 +320,7 @@ export class ClaudeStreamAdapter extends CliAdapter {
     const cwd = opts.cwd || this.cwd;
     const resumeSessionId = opts.sessionId || this.state.sessionId || this.opts.sessionId || '';
     const transcript = resumeSessionId && claudeTranscriptPath(resumeSessionId, { home: opts.home || this.opts.home, cwd });
+    const cut = this._cutFile();
     const readBack = (turns) => {
       this.state.turns = [...turns];
       this._hydrateAgents(transcript);
@@ -325,9 +329,10 @@ export class ClaudeStreamAdapter extends CliAdapter {
     let ran;
 
     if (resumeSessionId && this.state.turns.length === 0) {
-      const hydrated = hydrateClaudeTurns(resumeSessionId, { filePath: transcript });
+      const hydrated = hydrateClaudeTurns(resumeSessionId, { filePath: transcript, cut, running: this.opts.machine });
 
       readBack(hydrated);
+      this._unsure = this.opts.machine ? hydrated.length : 0;
       ran = hydrated.findLast((t) => t.model)?.model;
     }
     this._keptFollowUps();
@@ -361,11 +366,14 @@ export class ClaudeStreamAdapter extends CliAdapter {
       return this._startFailed(err, opts);
     }
     // What the last agents-api left its claude on a machine with, and that claude has ended since: this is another.
-    if ((this._activeTurn?.own || this.state.queuedFollowUps.some((q) => q.given)) && await this.proc?.live === false) {
-      const turns = hydrateClaudeTurns(resumeSessionId, { filePath: transcript });
+    const had = this._activeTurn?.own || this.state.queuedFollowUps.some((q) => q.given);
 
-      this._endedThere(turns) && readBack(turns);
+    if ((had || this._unsure) && await this.proc?.live === false) {
+      const turns = hydrateClaudeTurns(resumeSessionId, { filePath: transcript, cut });
+
+      had ? this._endedThere(turns) && readBack(turns) : this.state.turns.splice(0, this._unsure, ...turns);
     }
+    this._unsure = 0;
     this.updateState({
       sessionId: opts.sessionId || this.state.sessionId || '',
       phase:     this._activeTurn?.own ? this.state.phase : 'idle',
@@ -385,7 +393,7 @@ export class ClaudeStreamAdapter extends CliAdapter {
    * The turns since are kept after them. Nothing waits for it: a day's transcript takes about a second.
    */
   async _readHistory(transcript, tail) {
-    const whole = await claudeHistory(transcript, { upTo: beyondTail(transcript) });
+    const whole = await claudeHistory(transcript, { upTo: beyondTail(transcript), cut: this._cutFile() });
 
     if (whole.length > tail.length && !this.closed) {
       const had = new Set(tail);
@@ -1451,6 +1459,8 @@ export class ClaudeStreamAdapter extends CliAdapter {
 
   async _shutdown() {
     this._shuttingDown = true;
+    // Before it is told to go: agents-api can be ended before its claude has gone.
+    this._keepCut(this._activeTurn);
     // Its turn, and what it was given, are its own until it has gone (_handleProcessExit): it can still read a message as
     // it goes, which is then not kept for the next claude. One that did not go is let go of all the same.
     await this._terminateProcess();
@@ -1489,6 +1499,7 @@ export class ClaudeStreamAdapter extends CliAdapter {
       const active = this._activeTurn;
 
       this._activeTurn = null;
+      this._keepCut(active);
       // Gone mid-turn without a Stop (that is _endStopped's): said as a turn claude ended itself, with Continue (10045).
       active.assistantTurn.status = 'interrupted';
       // A crash mid-tool: its tool is over too (D's `kill`), cut off and not failed: no result and no error, which the

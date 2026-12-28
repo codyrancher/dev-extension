@@ -99,6 +99,13 @@ export function resolveMessages(doc, test, why, now = Date.now()) {
   return { doc: changed ? { messages } : doc, changed };
 }
 
+/** The document without the message of this key: what it was about came to nothing. `{ doc, changed }`. */
+export function dropMessage(doc, key) {
+  const messages = doc.messages.filter((m) => m.key !== key);
+
+  return { doc: { messages }, changed: messages.length < doc.messages.length };
+}
+
 /** The document without what has lived its time, and at most ASSISTANT_KEEP, the newest. */
 export function trimMessages(doc, now = Date.now()) {
   const alive = doc.messages.filter((m) => {
@@ -212,11 +219,26 @@ export function askingMessages(conversations = []) {
 }
 
 /**
- * What GET /assistant answers: the kept messages that still live, and the agents asking now, the most pressing first
- * then the newest. A run whose own conversation is the one asking is one message, raised to Asking, not two.
+ * A kept message as it is true now. One of a run that has not started was kept with the run's state alone: while `runOf`'s
+ * run waits for room it says so, with its place in `line`. Null for one whose run then did not run, which 0.3.1070 kept.
  */
-export function assistantAnswer(doc, conversations = [], now = Date.now()) {
-  const kept = trimMessages(assistantDoc(doc), now).messages;
+function messageNow(m, runOf) {
+  const run = m.kind === 'automation-run' && ['requested', 'starting'].includes(m.state) ? runOf(m) : null;
+
+  if (run?.state === 'skipped') {
+    return null;
+  }
+
+  return run?.line ? { ...m, title: `${ m.source.name }${ m.subject?.ref ? ` on ${ m.subject.ref }` : '' } is waiting for room`, line: run.line } : m;
+}
+
+/**
+ * What GET /assistant answers: the kept messages that still live, and the agents asking now, the most pressing first
+ * then the newest. A run whose own conversation is the one asking is one message, raised to Asking, not two. `runOf` is
+ * a message's run, with its `line` while it waits.
+ */
+export function assistantAnswer(doc, conversations = [], now = Date.now(), runOf = () => null) {
+  const kept = trimMessages(assistantDoc(doc), now).messages.map((m) => messageNow(m, runOf)).filter(Boolean);
   const asking = askingMessages(conversations);
   const askingBy = new Map(asking.map((m) => [m.conversation, m]));
   const raised = kept.map((m) => (m.conversation && askingBy.has(m.conversation) && !m.resolvedAt

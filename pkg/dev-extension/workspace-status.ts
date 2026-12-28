@@ -13,7 +13,8 @@ import { devApi } from './http';
 import { jiraBase } from './jira';
 import { onConversations, heardConversations, conversationsHeard } from './conversations';
 import { installationRepos, readWorkspaceStatusDoc, workspaceIdentity } from './api';
-import { isLte, LTE_PREFIX, DEFAULT_APP } from './config/constants';
+import { DEFAULT_APP } from './config/constants';
+import { identityTitle } from './workspace-identity.mjs';
 import { listApps } from './apps';
 import { versionedStore } from './versioned-store.mjs';
 
@@ -349,10 +350,8 @@ export function agentLabel(state: AgentState): string {
 /**
  * What to call a workspace in front of a person: the piece of work, not the pod.
  *
- * One rule, in one place, because it is read in two: the sidebar row and the workspace page's
- * own heading. They disagreed - the row said "Migrate project from Webpack to Vite", the page
- * said "lte-issue-7468" - so the list and the thing the list opened looked like two different
- * workspaces.
+ * One rule, in one place (workspace-identity.mjs identityTitle, which dev-api names them by too): where
+ * two places had their own, the list and the thing the list opened looked like two different workspaces.
  *
  * The title is the name of the work: it comes from the workspace where that carries one, else
  * from the GitHub status read for it (`resolved`), because a downstream workspace has no title
@@ -364,7 +363,7 @@ export function agentLabel(state: AgentState): string {
  * Untrimmed. Where it has to fit a row, the caller trims it - see DevSidebar's `rowLabel`.
  */
 export function workspaceTitle(workspace: { name: string; title?: string }, resolved = ''): string {
-  return workspace.title || resolved || (isLte(workspace.name) ? workspace.name.slice(LTE_PREFIX.length) : workspace.name);
+  return identityTitle(workspace, resolved);
 }
 
 // The agent's state is shown by the status disc's colour (see displayTone), not by a glyph of its

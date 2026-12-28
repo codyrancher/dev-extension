@@ -174,6 +174,19 @@ test('every status is 4.5:1 on the page, a card, the current and hovered rows an
   }
 });
 
+test('no words are in Rancher\'s error color, too dark on a dark page to read: Delete and Remove in a menu are in --status-error', () => {
+  const files = fs.readdirSync(PKG, { recursive: true }).filter((file) => /\.(vue|css)$/.test(file) && !/(^|\/)(node_modules|dist|tests)\//.test(file));
+  const dark = files.filter((file) => /(?<![-\w])color:\s*var\(--error\)/.test(read(file)));
+
+  assert.ok(files.length > 300, 'every component is read');
+  assert.deepEqual(dark, []);
+  for (const t of Object.values(THEMES)) {
+    // A menu's hovered row is in Rancher's --accent-btn, its primary at 15%.
+    reaches(`${ t.name } --status-error`, t.body.token('--status-error'), { menu: t.bg, 'hovered row': over(mix(t.body.token('--primary'), 15, [0, 0, 0, 0], null), t.bg) }, 4.5);
+  }
+  assert.ok(contrast(THEMES.dark.body.token('--error'), THEMES.dark.bg) < 3);
+});
+
 test('light statuses are one family of soft mid-tones: no near-black, the same lightness', () => {
   const lightness = STATUS.map((name) => hsl(THEMES.light.body.token(name)).l);
 

@@ -6,7 +6,7 @@
 // Everything pressed is in line already, so closing it loses nothing. While it is open its rows keep their places: only
 // the numbers change, and a new row goes to the end.
 import {
-  Row, Stack, UiBanner, UiButton, UiDialog, UiDisclosure, UiLinkAction, UiList, UiListRow, UiModal, UiProgressBar, UiSkeleton, UiStatusLine, UiText,
+  Divider, Row, Stack, UiBanner, UiButton, UiDialog, UiDisclosure, UiLinkAction, UiList, UiListRow, UiModal, UiProgressBar, UiSkeleton, UiStatusLine, UiText,
 } from '../../ui';
 import ask from '../ask';
 import SetupAction from '../setup/SetupAction.vue';
@@ -17,14 +17,14 @@ import {
   closeRoom, levelNow, lineLeft, lineNow, linesNow, openRoomPreview, pause, readRoomAgain, room, startNow, takeOut, watchRoom,
 } from '../../room';
 import {
-  ROOM_USERS_UNREAD, roomBar, roomPressedWords, roomSheetAction, roomSheetWords, roomUserKey, roomUsers,
+  ROOM_USERS_UNREAD, roomBar, roomPressedWords, roomSheetAction, roomSheetWords, roomUserKey, roomUsers, roomUsersTurned,
 } from '../../room-words.mjs';
 
 export default {
   name: 'RoomSheet',
 
   components: {
-    RoomLine, RoomUser, Row, SetupAction, Stack, UiBanner, UiButton, UiDialog, UiDisclosure, UiLinkAction, UiList, UiListRow, UiModal, UiProgressBar, UiSkeleton, UiStatusLine, UiText,
+    Divider, RoomLine, RoomUser, Row, SetupAction, Stack, UiBanner, UiButton, UiDialog, UiDisclosure, UiLinkAction, UiList, UiListRow, UiModal, UiProgressBar, UiSkeleton, UiStatusLine, UiText,
   },
 
   mixins: [ask],
@@ -42,6 +42,8 @@ export default {
       /** The largest users as they were first drawn, `{ key, idle }`, and what each was when last seen. */
       order:   [],
       seen:    {},
+      /** One of them turned from idle to in use or back, so neither caption is drawn until it is opened again. */
+      turned:  false,
       /** Row key -> `{ state, why }` of its pause. */
       pausing: {},
       reading: false,
@@ -98,13 +100,20 @@ export default {
       return this.eased ? null : roomSheetAction(this.pressed, this.level);
     },
 
+    /** The keys paused here, or on their way: such a row is neither idle nor in use. */
+    paused() {
+      return Object.keys(this.pausing).filter((key) => ['pausing', 'paused'].includes(this.pausing[key]?.state));
+    },
+
     /** What uses the most, a row that has left the reading kept with nothing to its name while the sheet is open. */
     users() {
       const listed = this.known ? this.room.capacity.users || [] : [];
       const keys = new Set(listed.map(roomUserKey));
       const gone = this.order.filter(({ key }) => !keys.has(key) && this.seen[key]).map(({ key }) => ({ ...this.seen[key], share: 0 }));
 
-      return roomUsers(this.known ? { ...this.room.capacity, users: [...listed, ...gone] } : null, { order: this.order, all: this.all, now: this.now });
+      return roomUsers(this.known ? { ...this.room.capacity, users: [...listed, ...gone] } : null, {
+        order: this.order, all: this.all, paused: this.paused, now: this.now,
+      });
     },
   },
 
@@ -112,7 +121,7 @@ export default {
     open(now) {
       if (now) {
         Object.assign(this, {
-          busy: false, error: '', showing: false, all: false, order: [], seen: {}, pausing: {}, now: Date.now(),
+          busy: false, error: '', showing: false, all: false, order: [], seen: {}, turned: false, pausing: {}, now: Date.now(),
         });
         this.keepOrder();
       }
@@ -151,6 +160,7 @@ export default {
       const users = this.room.capacity.users || [];
       const have = new Set(this.order.map(({ key }) => key));
 
+      this.turned = this.turned || roomUsersTurned(this.room.capacity, { order: this.order, paused: this.paused });
       this.order = [...this.order, ...users.filter((user) => !have.has(roomUserKey(user))).map((user) => ({ key: roomUserKey(user), idle: !user.ask }))];
       this.seen = { ...this.seen, ...Object.fromEntries(users.map((user) => [roomUserKey(user), user])) };
     },
@@ -271,6 +281,7 @@ export default {
           <UiProgressBar
             v-if="bar"
             v-bind="bar"
+            label-width="72px"
             value-width="96px"
           />
         </Stack>
@@ -311,31 +322,36 @@ export default {
           >
             {{ users.note }}
           </UiText>
-          <template
-            v-for="part in [{ id: 'idle', label: 'Idle', rows: users.idle }, { id: 'busy', label: 'In use', rows: users.busy }]"
-            :key="part.id"
-          >
-            <Stack
-              v-if="part.rows.length"
-              gap="1"
+          <!-- Two lists also without their captions, so that no row is drawn anew under a press: a rule joins them. -->
+          <Stack :gap="turned ? '0' : '3'">
+            <template
+              v-for="part in [{ id: 'idle', label: 'Idle', rows: users.idle }, { id: 'busy', label: 'In use', rows: users.busy }]"
+              :key="part.id"
             >
-              <UiText
-                size="sm"
-                tone="muted"
+              <Divider v-if="turned && part.id === 'busy' && users.idle.length && users.busy.length" />
+              <Stack
+                v-if="part.rows.length"
+                gap="1"
               >
-                {{ part.label }}
-              </UiText>
-              <UiList :label="part.label">
-                <RoomUser
-                  v-for="row in part.rows"
-                  :key="row.key"
-                  :row="row"
-                  :pausing="pausing[row.key]"
-                  @pause="pauseOne(row)"
-                />
-              </UiList>
-            </Stack>
-          </template>
+                <UiText
+                  v-if="!turned"
+                  size="sm"
+                  tone="muted"
+                >
+                  {{ part.label }}
+                </UiText>
+                <UiList :label="turned ? users.heading : part.label">
+                  <RoomUser
+                    v-for="row in part.rows"
+                    :key="row.key"
+                    :row="row"
+                    :pausing="pausing[row.key]"
+                    @pause="pauseOne(row)"
+                  />
+                </UiList>
+              </Stack>
+            </template>
+          </Stack>
           <Row v-if="users.more">
             <UiLinkAction
               data-testid="dev-room-users-more"
@@ -366,15 +382,17 @@ export default {
       v-if="action"
       #footer
     >
-      <SetupAction
-        bare
-        :face="action.face"
-        :menu="action.menu"
-        :about="words.title"
-        :busy="busy"
-        testid="dev-room-sheet-action"
-        @pick="pick"
-      />
+      <Stack fill>
+        <SetupAction
+          bare
+          :face="action.face"
+          :menu="action.menu"
+          :about="words.title"
+          :busy="busy"
+          testid="dev-room-sheet-action"
+          @pick="pick"
+        />
+      </Stack>
     </template>
   </UiModal>
   <UiDialog

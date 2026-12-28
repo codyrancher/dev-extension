@@ -88,7 +88,7 @@ export default {
     },
 
     second(row) {
-      if (row.status !== 'running' || row.said || this.slow(row)) {
+      if (row.status !== 'running' || row.said || (this.slow(row) && !this.removal)) {
         return '';
       }
       const doing = installDownloadLine(row.downloading, this.now) || row.doing || '';

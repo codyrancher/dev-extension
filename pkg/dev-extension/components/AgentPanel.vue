@@ -90,7 +90,8 @@ import { signinNeeded, SIGNIN_DRAWER } from '../agent-signin.mjs';
 import {
   agentNow, readAgent, agentPress, agentWake, whenAgentUp,
 } from '../agent-now';
-import { agentStartView, agentStartBody, AGENT_START_COMPOSER } from '../agent-start.mjs';
+import { agentStartView, agentStartBody, AGENT_START_COMPOSER, AGENT_LIST_UNREAD } from '../agent-start.mjs';
+import { note as devNote } from '../dev-log.mjs';
 import AgentStateBody from './agent/AgentStateBody.vue';
 import { dashboardApp } from '../dashboard-app';
 import {
@@ -236,6 +237,8 @@ export default {
       /** Conversations just started here that agents-api's cached listing may not have caught up with yet. */
       optimisticIds: [],
       loading:       false,
+      /** The list was not answered: read again on the states' beat, until it is. */
+      unread:        false,
       error:    '',
       /** The conversation being forked, by id, while its copy is being made. */
       forking:  '',
@@ -260,6 +263,15 @@ export default {
   },
 
   computed: {
+    /** What the panel says quietly, over whatever tab is open; the agent's own start line comes before the list it holds up. */
+    quietLine() {
+      if (this.tokenEnded) {
+        return 'Reopen this panel to continue.';
+      }
+
+      return this.unread && !this.agentLine ? AGENT_LIST_UNREAD : '';
+    },
+
     /** The CLIs to offer; a module constant is not visible to a template. */
     CLI_CHOICES:              () => CLI_CHOICES,
 
@@ -682,7 +694,8 @@ export default {
 
       writeDrawerState({
         open:      this.open,
-        active:    this.active || stored.active,
+        // Nor the tab the strip took for itself while the remembered one waits for the list (onTabChanged).
+        active:    (this.restoredTab && this.active) || stored.active || this.active,
         placement: this.placement,
         geometry:  this.geometry,
         order:     this.order,
@@ -802,7 +815,9 @@ export default {
      */
     async refresh({ remint = true } = {}) {
       this.loading = true;
-      this.error = '';
+      if (!this.unread) {
+        this.error = '';
+      }
 
       try {
         // Before the conversations, because starting a pane is what reads it: the pod writes
@@ -817,7 +832,7 @@ export default {
             this.error = `The agent has no Rancher identity: ${ e?.message || e }`;
             this.identity = '';
           }),
-          panelSessions(),
+          whenAgentUp(panelSessions, { again: false }),
         ]);
         const have = new Set(fetched.map((s) => s.id));
 
@@ -825,11 +840,13 @@ export default {
         const kept = this.sessions.filter((s) => this.optimisticIds.includes(s.id) && !have.has(s.id));
 
         this.sessions = [...arrange(fetched, this.order), ...kept];
+        this.unread = false;
         this.recoverIdentity();
       } catch (e) {
         // A list that could not be read is not a pod with no conversations: the tabs stay as they
-        // were, and the panel says why they may not be current.
-        this.error = `The conversations could not be read just now: ${ e?.message || e }`;
+        // were, and the panel says so (quietLine) until it is read.
+        this.unread = true;
+        devNote('drawer', 'the conversations could not be read', e);
 
         return;
       } finally {
@@ -850,6 +867,9 @@ export default {
       // matched and the first tab was chosen - then wrote that choice back over the remembered
       // one, and a reload always came back on the first conversation.
       const stored = readDrawerState().active;
+
+      // Somebody already at work on the Assistant, in the minute a stopped agent takes, is not taken from it.
+      this.restoredTab ||= !!this.active && !!this.$refs.tabs?.$el?.contains?.(document.activeElement);
       const order = this.restoredTab ? [this.active, stored] : [stored, this.active];
       const wanted = order.find((id) => id && (id === ASSISTANT_TAB || this.sessions.some((session) => session.id === id)));
 
@@ -893,6 +913,11 @@ export default {
       // nothing (the refactor's rule 8): its dots are a few seconds stale when it is looked at again, which the next
       // beat mends.
       if (!this.open || this.loading || document.visibilityState === 'hidden') {
+        return;
+      }
+      if (this.unread) {
+        await this.refresh({ remint: false });
+
         return;
       }
 
@@ -1362,10 +1387,18 @@ export default {
       writeTabOrder('agent-panel', order);
     },
 
-    /** A tab became the active one. The strip decides which; this records it. */
+    /**
+     * A tab became the active one: pressed, or the strip's own choice. Until the list is read the Assistant is the only
+     * tab, so the strip opens that, which is no choice of the person's: kept as one, every reload left the chat it was in.
+     */
     onTabChanged({ tab }) {
-      if (tab?.name) {
+      if (!tab?.name) {
+        return;
+      }
+      if (this.restoredTab) {
         this.select(tab.name);
+      } else {
+        this.active = tab.name;
       }
     },
 
@@ -1485,7 +1518,7 @@ export default {
           align="center"
         >
           <UiText
-            v-if="loading && agentOwn"
+            v-if="loading && agentOwn && !unread && !agentLine"
             size="sm"
             tone="muted"
           >
@@ -1679,7 +1712,6 @@ export default {
               sending. "What should I work on first?" is the Assistant's own now, so it is not offered twice.
             -->
             <Box
-              v-if="!loading"
               pad="4"
               data-testid="agent-panel-start"
             >
@@ -1722,18 +1754,18 @@ export default {
             over two lines in the tab bar, which holds tabs only (design consult, section 6, D4).
           -->
           <Box
-            v-if="(error || tokenEnded) && session.id === active"
+            v-if="(error || quietLine) && session.id === active"
             gutter
             pad="1"
             compact
           >
-            <!-- The drawer's token is gone (sign-off F): said once, at the top of what the person is looking at. -->
+            <!-- Said once, at the top of what the person is looking at (sign-off F, for the drawer's token). -->
             <UiNoticeRow
-              v-if="tokenEnded"
+              v-if="quietLine"
               as="div"
               tone="muted"
-              message="Reopen this panel to continue."
-              data-testid="agent-panel-token-ended"
+              :message="quietLine"
+              data-testid="agent-panel-quiet"
             />
             <UiBanner
               v-if="error"
@@ -1765,16 +1797,16 @@ export default {
       @close="closePhoneChat"
     >
       <Box
-        v-if="error || tokenEnded"
+        v-if="error || quietLine"
         gutter
         pad="1"
         compact
       >
         <UiNoticeRow
-          v-if="tokenEnded"
+          v-if="quietLine"
           as="div"
           tone="muted"
-          message="Reopen this panel to continue."
+          :message="quietLine"
         />
         <UiBanner
           v-if="error"
@@ -1798,11 +1830,11 @@ export default {
       />
     </ConversationModal>
     <UiNoticeRow
-      v-if="tokenEnded && !byId(active)"
+      v-if="quietLine && !byId(active)"
       as="div"
       tone="muted"
-      message="Reopen this panel to continue."
-      data-testid="agent-panel-token-ended"
+      :message="quietLine"
+      data-testid="agent-panel-quiet"
     />
     <UiBanner
       v-if="error && !byId(active)"

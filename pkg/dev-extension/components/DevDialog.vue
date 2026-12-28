@@ -198,7 +198,7 @@ export default {
   // Anywhere: a long name or path in a message breaks inside the dialog rather than running past its edge.
   &__message { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
 
-  &__error { margin: 0; font-size: 13px; color: var(--error); line-height: 1.5; overflow-wrap: anywhere; }
+  &__error { margin: 0; font-size: 13px; color: var(--status-error); line-height: 1.5; overflow-wrap: anywhere; }
 
   // One box: it goes to the next line whole rather than breaking at its hyphen, and breaks inside only when it is
   // wider than the dialog (nowrap would run it past the edge instead).

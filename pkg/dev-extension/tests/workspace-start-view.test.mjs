@@ -36,7 +36,7 @@ test('A: four rows with fixed labels, the current one running with its time in t
     name: NAME, verdict: { state: 'starting', step: 'schedule', since: NOW - 2000 }, now: NOW,
   });
 
-  assert.equal(view.heading, 'Starting issue-18062');
+  assert.equal(view.heading, 'Starting “issue-18062”');
   assert.deepEqual(labels(view), ['Creating its pod', 'Finding room on a node', 'Getting images', 'Starting its containers']);
   assert.deepEqual(states(view), ['ok', 'running', 'idle', 'idle']);
   assert.equal(view.rows[1].trail, '· 2 s');
@@ -145,7 +145,7 @@ test('D: each cause, its sentence, the failed row quoting the cluster, Ask the a
     });
     const at = START_VIEW_ROWS.findIndex((r) => r.step === step);
 
-    assert.equal(view.heading, 'issue-18062 can\'t start', cause);
+    assert.equal(view.heading, '“issue-18062” can\'t start', cause);
     assert.equal(view.line, `${ sentence } The agent can find out why and fix it.`, cause);
     assert.equal(view.rows[at].state, 'error', cause);
     assert.equal(view.rows[at].quote, quote, cause);
@@ -173,7 +173,7 @@ test('D: each cause, its sentence, the failed row quoting the cluster, Ask the a
 test('D refused: the start request itself was refused; Try again, with Ask the agent in the caret', () => {
   const view = startViewOfStart({ name: NAME, refused: { message: 'deployments.apps "dev-issue-18062" is forbidden.' }, now: NOW });
 
-  assert.equal(view.heading, 'issue-18062 can\'t start');
+  assert.equal(view.heading, '“issue-18062” can\'t start');
   assert.equal(view.line, 'Workbench couldn\'t start it.');
   assert.equal(view.rows[0].state, 'error');
   assert.equal(view.rows[0].quote, 'deployments.apps "dev-issue-18062" is forbidden.');
@@ -222,7 +222,7 @@ test('E: the dev server before leasing, the dependencies leased; stuck past 10 /
 test('F: waiting for an answer, then after 5 minutes a warning that says the page catches up; nothing to press', () => {
   const early = startViewOfWaiting({ name: NAME, since: NOW - 40_000, now: NOW });
 
-  assert.equal(early.heading, 'Waiting for issue-18062 to answer');
+  assert.equal(early.heading, 'Waiting for “issue-18062” to answer');
   assert.equal(early.line, 'It isn\'t answering right now. This page keeps asking.');
   assert.deepEqual(early.rows, [{
     step: 'answer', state: 'running', label: 'Asking again', trail: '· 40 s',
@@ -239,7 +239,7 @@ test('F: waiting for an answer, then after 5 minutes a warning that says the pag
 test('G: paused, with Start it and no caret', () => {
   const view = startViewOfStopped({ name: NAME });
 
-  assert.equal(view.heading, 'issue-18062 is paused');
+  assert.equal(view.heading, '“issue-18062” is paused');
   assert.equal(view.line, 'Start it to work in it.');
   assert.deepEqual(view.action, { face: { id: 'start', label: 'Start it' }, menu: [], about: NAME });
 });
@@ -257,9 +257,25 @@ test('D and H with no room: Make room first where something can be paused, and h
   const line = { place: 3, for: 'room', level: 'full', since: new Date(NOW - 12 * 60_000).toISOString(), mayTakeOut: true };
   const view = startView({ kind: 'room', name: NAME, line }, NOW);
 
-  assert.deepEqual([view.heading, view.action.about], ['issue-18062 is 3rd in line', NAME]);
+  assert.deepEqual([view.heading, view.action.about], ['“issue-18062” is 3rd in line', NAME]);
   assert.deepEqual(view.rows, [{ step: 'room', state: 'waiting', label: 'Waiting for room', trail: '· 12 min' }]);
   assert.deepEqual(startView({ kind: 'room', name: NAME, held: { level: 'full' } }, NOW).rows, []);
+});
+
+test('with a title, every state is headed by it, and an agent is still told the name it looks it up by', () => {
+  const title = 'Menu stays open';
+
+  for (const state of START_PREVIEWS) {
+    const view = startView({ ...startPreviewInput(state, { name: NAME, at: NOW }), title }, NOW);
+
+    assert.ok(view.kind === 'server' || view.heading.includes(title), state);
+    assert.ok(!view.heading?.includes(NAME), state);
+    assert.ok(!view.action || view.action.about === title, state);
+    assert.ok(!view.prompt || (view.prompt.includes(NAME) && !view.prompt.includes(title)), state);
+  }
+  const room = startView({ kind: 'room', name: NAME, title, takenOut: true }, NOW);
+
+  assert.deepEqual([room.heading, room.action.about], ['“Menu stays open” was not made', title]);
 });
 
 test('the poll: every 2 s for the first 3 minutes of a start, then every 5 s (W1); every 10 s while it can\'t start, can\'t be read or its dev server comes up', () => {
@@ -399,7 +415,7 @@ test('?start-preview= draws every state from a fixture and writes nothing', () =
 
   // Every press is a no-op under a preview, the visit's start is never armed, and the poll does not run.
   assert.match(page, /pickStart\(id, prompt\) \{\n\s+if \(this\.startPreview \|\| this\.busy\) \{\n\s+return;/);
-  assert.match(page, /START_PREVIEWS\.includes\(asked\) \? startPreviewInput\(asked, \{ name: this\.wsName, at: this\.previewAt \}\) : null;/);
+  assert.match(page, /START_PREVIEWS\.includes\(asked\) \? \{ \.\.\.startPreviewInput\(asked, \{ name: this\.wsName, at: this\.previewAt \}\), title: this\.title \} : null;/);
 });
 
 test('UiStatusLine\'s trail: muted, right after the sentence, aria-hidden and in tabular figures; the view puts its times there', () => {

@@ -8,7 +8,7 @@ import { reactive } from 'vue';
 
 import { nudge, watch } from './events';
 import { devApi } from './http';
-import { roomLevel, roomMine, roomPauseQuestion, ROOM_START_ANYWAY } from './room-words.mjs';
+import { roomCanMake, roomLevel, roomMine, roomPauseQuestion, ROOM_START_ANYWAY } from './room-words.mjs';
 import { ROOM_PREVIEWS, roomPreviewCapacity, roomPreviewSheet, roomPreviewWorkspace } from './room-previews.mjs';
 import type { AskQuestion } from './components/ask';
 
@@ -74,6 +74,11 @@ export const room = reactive({
 /** `busy` or `full`; `ok` with room, and whenever nobody can tell. */
 export function levelNow(): 'ok' | 'busy' | 'full' {
   return room.state === 'read' ? roomLevel(room.capacity) as 'ok' | 'busy' | 'full' : 'ok';
+}
+
+/** Whether Make room is offered now: this Rancher is busy or full, and something on it may be paused. */
+export function canMakeRoom(): boolean {
+  return room.state === 'read' && roomCanMake(room.capacity);
 }
 
 // ── The reading ──

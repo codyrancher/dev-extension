@@ -674,7 +674,7 @@ export async function pressConversationKeys(id: string, keys: string[], how: { l
 }
 
 /** The reads dev-api makes in a pane's place: see GET /conversations/{id}/read in its OpenAPI document. */
-export type ConversationPlaceRead = 'screen' | 'mcp' | 'files' | 'command' | 'ready' | 'models';
+export type ConversationPlaceRead = 'screen' | 'mcp' | 'files' | 'command' | 'ready' | 'models' | 'queued';
 
 /** One of them: its text, and for `ready` whether the pane can take a message. */
 export async function readConversationPlace(id: string, what: ConversationPlaceRead, extra: Record<string, string> = {}): Promise<{ text: string; ready: boolean }> {

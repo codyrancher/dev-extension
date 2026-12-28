@@ -1010,7 +1010,7 @@ export default {
     }
 
     .conditions-alert-icon {
-      color: var(--error);
+      color: var(--status-error);
       padding-left: 4px;
       margin-left: auto;
     }
@@ -1028,7 +1028,7 @@ export default {
 
     &.error {
       & A > .icon-error {
-        color: var(--error);
+        color: var(--status-error);
       }
     }
 

@@ -8,6 +8,7 @@ import { roomModule } from './room-rig.mjs';
 import { roomPreviewCapacity } from '../room-previews.mjs';
 import * as words from '../room-words.mjs';
 import * as startView from '../workspace-start-view.mjs';
+import { identityQuoted, identityTitle } from '../workspace-identity.mjs';
 
 const NAME = 'lte-issue-101';
 const AT = Date.now();
@@ -28,7 +29,7 @@ const stubsOf = (source) => Object.fromEntries([...source.matchAll(/^import ([\s
   .map((name) => [name, /^[A-Z][a-z]/.test(name) ? stub(name, { slots: ['trail'] }) : () => {}]));
 
 /** The page open on a workspace that reads as `workspace`, its starts answered by `answers` in turn. */
-async function open({ workspace = paused, capacity = null, answers = [], setup = null, listed = null, query = {}, instance = null, server = () => ({}) } = {}) {
+async function open({ workspace = paused, capacity = null, answers = [], setup = null, listed = null, query = {}, instance = null, status = null, server = () => ({}) } = {}) {
   const module = roomModule((path, init) => (path === '/capacity' ? capacity : server(path, init)));
   const starts = [];
   const source = read('pages/WorkspaceDetail.vue').replace(/^(import .*';) \/\/.*$/gm, '$1');
@@ -54,6 +55,9 @@ async function open({ workspace = paused, capacity = null, answers = [], setup =
     setWorkspaceRunningVia:  async() => ({}),
     retrySetup:              async(...a) => { starts.push(['make', ...a]); return null; },
     readMe:                  async() => null,
+    knownStatus:             () => status,
+    workspaceTitle:          identityTitle,
+    identityQuoted,
     meRecordKeeps:           () => true,
     meNow:                   { record: null },
     registrarState:          { list: listed ? { workspaces: [{ name: NAME, ...listed }] } : null },
@@ -103,6 +107,36 @@ async function open({ workspace = paused, capacity = null, answers = [], setup =
   };
 }
 
+test('it is called what the lists call it: its own title, else its issue\'s, else its name without the lease\'s mark', async() => {
+  const held = { running: false, held: { level: 'busy', reason: 'processor' } };
+  const heading = async(of) => {
+    const it = await open({ capacity: roomPreviewCapacity('busy', AT), answers: [held], ...of });
+    const text = it.text();
+
+    it.close();
+
+    return /(.*?) is paused/.exec(text)[1].trim();
+  };
+
+  assert.equal(await heading({ workspace: { ...paused, title: 'Menu stays open' }, status: { title: 'Another' } }), '“Menu stays open”');
+  assert.equal(await heading({ status: { title: 'Menu stays open' } }), '“Menu stays open”');
+  assert.equal(await heading({}), '“issue-101”');
+  // And the question that pauses it names it as the page behind it does.
+  const up = await open({ status: { title: 'Menu stays open' }, server: (path) => (path.endsWith('/pause') ? { ask: true, doing: [{ kind: 'working' }] } : {}) });
+
+  up.page.pauseWorkspace();
+  await flush(8);
+  assert.equal(up.page.asking.question.title, 'Pause “Menu stays open”?');
+  assert.match(up.page.clusterGoneWords, /^“Menu stays open” was made on cluster /);
+  up.close();
+  // Asked for and not made yet: only its setup knows what it is about.
+  const line = { ...roomPreviewCapacity('busy', AT).line[0], workspace: NAME, kind: 'workspace', place: 2 };
+  const it = await open({ workspace: null, instance: { metadata: { name: NAME } }, setup: { state: 'working', title: 'Menu stays open', line }, capacity: { ...roomPreviewCapacity('busy', AT), line: [line] } });
+
+  assert.match(it.text(), /“Menu stays open” is 2nd in line/);
+  it.close();
+});
+
 test('with room it starts by being opened; with a level nobody can read it does too', async() => {
   for (const capacity of [{ level: 'ok', note: '' }, null]) {
     const it = await open({ capacity });
@@ -118,12 +152,12 @@ test('opened while busy it stays paused, out of line; Wait in line puts it there
   const line = { ...roomPreviewCapacity('busy', AT).line[0], workspace: NAME, kind: 'start', place: 3 };
   const it = await open({ capacity: roomPreviewCapacity('busy', AT), answers: [{ running: false, held: { level: 'busy', reason: 'processor', mayStartNow: true } }, { running: false, line }] });
 
-  assert.match(it.text(), /lte-issue-101 is paused\s*This Rancher is busy, so it did not start by itself\./);
+  assert.match(it.text(), /“issue-101” is paused\s*This Rancher is busy, so it did not start by itself\./);
   assert.deepEqual(it.buttons(), ['Wait in line', 'Start now', 'Make room']);
   assert.deepEqual(it.starts, [[NAME, 'open']]);
   await it.press('wait');
   assert.deepEqual(it.starts[1], [NAME, 'wait']);
-  assert.match(it.text(), /lte-issue-101 is 3rd in line/);
+  assert.match(it.text(), /“issue-101” is 3rd in line/);
   assert.equal(it.module.room.sheet.open, false);
   it.close();
 });
@@ -140,7 +174,7 @@ test('Start now from there does not wait; and once there is room again it is onl
 
   eased.module.push({ level: 'ok', note: '' });
   await flush();
-  assert.match(eased.text(), /lte-issue-101 is paused\s*Start it to work in it\./);
+  assert.match(eased.text(), /“issue-101” is paused\s*Start it to work in it\./);
   assert.deepEqual(eased.buttons(), ['Start it']);
   // Not held back because the page could not read: only a reading says there is room again.
   eased.close();
@@ -158,7 +192,7 @@ test('in line already: opening it asks for nothing, and Take it out leaves it pa
   await it.press('take-out');
   assert.deepEqual(it.module.asked.filter((c) => c.startsWith('POST')), [`POST /capacity/line {"do":"take-out","ids":["${ line.id }"]}`]);
   assert.deepEqual(it.starts, [], 'and it is not opened again by that');
-  assert.match(it.text(), /lte-issue-101 is paused/);
+  assert.match(it.text(), /“issue-101” is paused/);
   it.close();
 });
 
@@ -167,7 +201,7 @@ test('asked for and not made yet: only its Installation is there, and the page s
   const it = await open({ workspace: null, instance: { metadata: { name: NAME } }, setup: { state: 'working', line }, capacity: { ...roomPreviewCapacity('busy', AT), line: [line] } });
 
   assert.equal(it.at('[data-testid="workspace-cant-open"]'), null);
-  assert.match(it.text(), /lte-issue-101 is 2nd in line/);
+  assert.match(it.text(), /“issue-101” is 2nd in line/);
   assert.deepEqual(it.starts, []);
   it.close();
 });
@@ -175,7 +209,7 @@ test('asked for and not made yet: only its Installation is there, and the page s
 test('taken out before it was made: Make it now', async() => {
   const it = await open({ workspace: { ...paused }, setup: { state: 'failed', takenOut: true }, answers: [{ running: false, held: { level: 'full' } }], capacity: { level: 'ok', note: '' } });
 
-  assert.match(it.text(), /lte-issue-101 was not made\s*It was taken out of line\./);
+  assert.match(it.text(), /“issue-101” was not made\s*It was taken out of line\./);
   await it.press('make');
   assert.deepEqual(it.starts.at(-1), ['make', NAME, 'now']);
   it.close();
@@ -185,7 +219,7 @@ test('taken out before it was made, as dev-api lists it: starting, with the mark
   const listed = { state: 'starting', detail: 'not made', takenOut: true };
   const it = await open({ workspace: { ...paused, ...listed }, listed, setup: { state: 'failed', takenOut: true }, capacity: { level: 'ok', note: '' } });
 
-  assert.match(it.text(), /lte-issue-101 was not made\s*It was taken out of line\./);
+  assert.match(it.text(), /“issue-101” was not made\s*It was taken out of line\./);
   assert.doesNotMatch(it.text(), /to answer/);
   assert.deepEqual(it.starts, [], 'opening it starts nothing');
   it.close();
@@ -194,7 +228,7 @@ test('taken out before it was made, as dev-api lists it: starting, with the mark
 test('taken out of line, but made before: its setup says so and its row does not, so it is only paused', async() => {
   const it = await open({ listed: { state: 'stopped' }, setup: { state: 'failed', takenOut: true }, answers: [{ running: false, held: { level: 'full' } }], capacity: { level: 'ok', note: '' } });
 
-  assert.match(it.text(), /lte-issue-101 is paused/);
+  assert.match(it.text(), /“issue-101” is paused/);
   assert.doesNotMatch(it.text(), /was not made/);
   it.close();
 });
@@ -214,4 +248,14 @@ test('slower for now: said after a minute of it, and until a minute after it end
   assert.equal(await says(AT + 60_000), true);
   assert.equal(await says(AT + 92_000), false);
   it.close();
+});
+
+test('what Create made is called what Workspaces calls it, in quotes', () => {
+  const source = read('components/CreateWorkspaceModal.vue');
+  const line = { kind: 'workspace', place: 2 };
+  const said = (waits) => compile('components/CreateWorkspaceModal.vue', {
+    ...stubsOf(source), ...words, identityQuoted, identityTitle, workspaceSetups: { byName: {} }, workspaceLine: () => waits,
+  }).computed.madeWords.call({ made: NAME });
+
+  assert.deepEqual([said(null), said(line)], ['“issue-101” is starting.', '“issue-101” is 2nd in line and starts by itself.']);
 });

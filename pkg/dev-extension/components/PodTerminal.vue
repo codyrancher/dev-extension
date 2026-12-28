@@ -28,7 +28,7 @@
 // open that learned the aggregator is absent (afterAggregatorRefused).
 import { markRaw } from 'vue';
 import { takeConversationFocus, onConversationFocus, focusUnlessBusy } from '../chat-focus';
-import { allHash } from '@shell/utils/promise';
+import { partWords, reloadPart } from '../page-parts';
 import { base64Decode, base64Encode } from '@shell/utils/crypto';
 import Socket, {
   EVENT_CONNECTED,
@@ -57,6 +57,17 @@ import {
 } from '../ui';
 import { CONVERSATION_HEAD } from '../conversation-head';
 import { CONVERSATION_VIEWS } from '../conversation-modal.mjs';
+
+/** The terminal's own code: a part of the page in a file of its own, read when the first terminal is wanted. */
+async function terminalCode() {
+  const [{ Terminal }, { FitAddon }, { CanvasAddon }] = await Promise.all([
+    import(/* webpackChunkName: "xterm" */ '@xterm/xterm'),
+    import(/* webpackChunkName: "xterm" */ '@xterm/addon-fit'),
+    import(/* webpackChunkName: "xterm" */ '@xterm/addon-canvas'),
+  ]);
+
+  return { Terminal, FitAddon, CanvasAddon };
+}
 
 /** Which face of a pane somebody last chose, per conversation. */
 const VIEW_KEY = (session) => `agents.view.${ session }`;
@@ -347,6 +358,8 @@ export default {
       // open (ER-5), said over the terminal it left the person in.
       switching:    '',
       switchFailed: '',
+      // The terminal's own code could not be read (page-parts.ts partWords: `{ words, gone }`): nothing is connected.
+      partLost:     null,
       // The last Status the socket sent on channel 3, which says how it ended (afterTerminalClose).
       heard:        null,
       // A spell of asking again: when it began, how many asks, the next one's timer, and whether
@@ -405,7 +418,7 @@ export default {
     },
 
     statusText() {
-      return this.switchWords || {
+      return this.partLost?.words || this.switchWords || {
         waiting:    this.waitingText,
         connecting: 'Connecting',
         closed:     'Disconnected',
@@ -561,7 +574,22 @@ export default {
       }
       this.attachAsked = true;
       await this.setupTerminal();
-      this.connectWhenPodIsUp();
+      if (!this.partLost) {
+        this.connectWhenPodIsUp();
+      }
+    },
+
+    /** What the line over a terminal whose code did not load offers: the page again, or only the code. */
+    partAgain() {
+      if (this.partLost?.gone) {
+        reloadPart();
+
+        return;
+      }
+      this.partLost = null;
+      this.terminalMade = null;
+      this.attachAsked = false;
+      this.attachTerminal();
     },
 
     /** Active structured adapter (`'acp'` or `'stream-json'`) for this conversation, or `''` for tmux. */
@@ -615,6 +643,13 @@ export default {
 
         if (adapter) {
           this.switching = 'terminal';
+          // Its code before anything: a chat handed to a terminal that cannot be drawn is gone from this tab. The page
+          // says why it did not load (page-parts.ts).
+          if (!(await terminalCode().catch(() => null))) {
+            this.switching = '';
+
+            return;
+          }
           const handed = await this.$refs.chat?.handoffToTmux?.()?.catch?.(() => false);
 
           this.switching = '';
@@ -737,17 +772,18 @@ export default {
     },
 
     async makeTerminal() {
-      const xterm = await import(/* webpackChunkName: "xterm" */ '@xterm/xterm');
-      const addons = await allHash({
-        fit:    import(/* webpackChunkName: "xterm" */ '@xterm/addon-fit'),
-        canvas: import(/* webpackChunkName: "xterm" */ '@xterm/addon-canvas'),
-      });
+      let code = null;
 
-      if (this.unmounted) {
+      try {
+        code = await terminalCode();
+      } catch (e) {
+        this.partLost = partWords(e) || { words: String(e?.message || e), gone: false };
+      }
+      if (!code || this.unmounted) {
         return;
       }
       // Raw, as the addon is: through this component's proxy each chunk of output was read a property at a time.
-      const terminal = markRaw(new xterm.Terminal({
+      const terminal = markRaw(new code.Terminal({
         allowProposedApi: true,
         cursorBlink:      true,
         fontSize:         terminalFontSize(),
@@ -761,11 +797,11 @@ export default {
       // ── theme: any foreground lifted to 4.5:1 against its cell, whatever a program paints ──
       terminal.options.minimumContrastRatio = TERMINAL_MIN_CONTRAST;
 
-      this.fitAddon = markRaw(new addons.fit.FitAddon());
+      this.fitAddon = markRaw(new code.FitAddon());
       terminal.loadAddon(this.fitAddon);
       // Canvas rather than webgl: this pane sits next to an iframe running a
       // whole second dashboard, and webgl contexts are a limited resource.
-      terminal.loadAddon(new addons.canvas.CanvasAddon());
+      terminal.loadAddon(new code.CanvasAddon());
 
       // tmux emits the selection as OSC 52 when a drag ends (see pod/tmux.conf),
       // which is what makes drag-select copy to the browser clipboard. Without
@@ -1882,7 +1918,16 @@ export default {
           {{ error || notice || statusText }}
         </UiText>
         <UiButton
-          v-if="state === 'closed'"
+          v-if="partLost"
+          variant="link"
+          size="small"
+          data-testid="terminal-part-again"
+          @click="partAgain"
+        >
+          {{ partLost.gone ? 'Reload page' : 'Try again' }}
+        </UiButton>
+        <UiButton
+          v-else-if="state === 'closed'"
           variant="link"
           size="small"
           @click="reconnect"

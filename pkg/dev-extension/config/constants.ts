@@ -218,18 +218,9 @@ export const DEV_API_IN_CLUSTER = 'http://dev-api.dev-system.svc:8080';
 // (`dev.rancher.io/leased`, workspace-identity.mjs), because a name with no room for the prefix is
 // still a leased workspace. Existing workspaces are untouched: they keep the `rancher-dev` App and
 // their unprefixed names, and nothing here changes how they run.
-export const LTE_PREFIX = 'lte-';
 
 /** The slim workspace App: a checkout and a toolbelt, with no server in the pod. */
 export const LTE_APP = 'lte-workspace';
-
-/**
- * Whether a name wears the leased mark: only for showing a name without it (workspaceTitle). What a
- * workspace is - leased or not - is its identity's `leased`, never this.
- */
-export function isLte(name: string): boolean {
-  return String(name || '').startsWith(LTE_PREFIX);
-}
 
 /**
  * The tools a workspace can attach, and what each one is.

@@ -4,7 +4,7 @@
 
 /** The states a reading is made for; the last four are the workspace's own page alone. */
 export const ROOM_PREVIEWS = [
-  'busy', 'busy-many', 'full', 'full-admin', 'others', 'nothing-idle', 'unread', 'eased', 'line-13', 'turn', 'slowed',
+  'busy', 'busy-many', 'full', 'full-started', 'full-memory', 'full-admin', 'others', 'nothing-idle', 'unread', 'eased', 'line-13', 'turn', 'slowed',
   'held-busy', 'held-full', 'taken-out', 'viewer',
 ];
 
@@ -46,7 +46,7 @@ export function roomPreviewCapacity(state, at = Date.now()) {
     return null;
   }
   const u = roomPreviewUsers(at);
-  const full = ['full', 'full-admin', 'others', 'slowed', 'held-full', 'viewer'].includes(state);
+  const full = ['full', 'full-started', 'full-memory', 'full-admin', 'others', 'slowed', 'held-full', 'viewer'].includes(state);
   const level = state === 'eased' || state === 'turn' || state === 'taken-out' ? 'ok' : full ? 'full' : 'busy';
   const line = (count, over = {}) => Array.from({ length: count }, (_, i) => roomPreviewLine(i, { at, level, ...over }));
   const share = full ? 96 : 84;
@@ -73,6 +73,8 @@ export function roomPreviewCapacity(state, at = Date.now()) {
   switch (state) {
   case 'busy-many':
   case 'line-13': return { ...reading, line: line(13), ahead: 0 };
+  case 'full-started': return { ...reading, reason: 'started' };
+  case 'full-memory': return { ...reading, reason: 'memory', memory: { ...reading.memory, used: 31 * roomPreviewGb, share: 97 } };
   // An administrator may start one on a full Rancher, and pauses somebody else's only with a reason.
   case 'full-admin': return {
     ...reading, people: 'many', line: line(3, { start: true }).slice(2), users: [u.command, { ...u.working, mine: false, owner: 'Alex', needsReason: true }, { ...u.idle, mine: false, owner: 'Alex', needsReason: true }],
@@ -93,7 +95,7 @@ export function roomPreviewCapacity(state, at = Date.now()) {
 
 /** The states whose sheet opens by itself, with what was pressed; the others show their own place first. */
 export function roomPreviewSheet(state, at = Date.now()) {
-  if (!['busy', 'busy-many', 'full', 'full-admin', 'others', 'nothing-idle', 'unread', 'eased'].includes(state)) {
+  if (!['busy', 'busy-many', 'full', 'full-started', 'full-memory', 'full-admin', 'others', 'nothing-idle', 'unread', 'eased'].includes(state)) {
     return null;
   }
   const pressed = roomPreviewCapacity(state, at)?.line || [roomPreviewLine(2, { at })];

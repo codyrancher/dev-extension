@@ -311,8 +311,10 @@ function runRig({ person, missing = '' }) {
     partsOwner:      () => person.owner,
     autoRuns:        () => runs,
     autoSaveRuns:    () => {},
-    assistantChange: (change) => said.push(change({ messages: [] })),
-    upsertMessage:   (doc, m) => m,
+    assistantChange: (change) => said.push(...change({ messages: [] })),
+    upsertMessage:   (doc, m) => [m],
+    // Taking back what was never said says nothing.
+    dropMessage:     (doc) => doc.messages,
     runMessage:      (run) => ({ key: run.id, state: run.state }),
     autoPath:        (...parts) => path.join(dir, 'auto', ...parts),
     AUTO_DIR_IN_AGENT: '/workspace/.automations',

@@ -301,6 +301,17 @@ function personPodReady(pod) {
 }
 
 /**
+ * Why the scheduler has not placed a pod: `{ room, message }`, the cluster's own words, or null. `room` is no node
+ * having enough left, which frees by itself; a taint or a selector no node meets does not.
+ */
+export function personPodUnplaced(pod) {
+  const refused = (pod?.status?.conditions || []).find((c) => c.type === 'PodScheduled' && c.status === 'False' && c.reason === 'Unschedulable');
+  const message = String(refused?.message || '');
+
+  return refused ? { room: /Insufficient |Too many pods/.test(message), message } : null;
+}
+
+/**
  * `{ state, reason, message, since }` (plan 2.1 rev 1). `state` is `stopped`, `starting`, `restarting`, `running`,
  * `failed` or `no-room`: the scheduler found no node with room, which is a wait, not a failure, the start staying asked
  * for. `reason` is a failure's code (PERSON_POD_REASONS, `unschedulable`, `missing`, `refused`, `timeout`), `message`
@@ -330,11 +341,10 @@ export function personPodState({
     return out('running');
   }
   for (const pod of live) {
-    const unscheduled = (pod.status?.conditions || []).find((c) => c.type === 'PodScheduled' && c.status === 'False' && c.reason === 'Unschedulable');
+    const unplaced = personPodUnplaced(pod);
 
-    if (unscheduled) {
-      // Room is something that frees by itself; a taint or a selector no node meets is not.
-      return /Insufficient |Too many pods/.test(String(unscheduled.message || '')) ? out('no-room', '', unscheduled.message) : out('failed', 'unschedulable', unscheduled.message);
+    if (unplaced) {
+      return unplaced.room ? out('no-room', '', unplaced.message) : out('failed', 'unschedulable', unplaced.message);
     }
     const waiting = (pod.status?.containerStatuses || []).map((c) => c?.state?.waiting).find((w) => PERSON_POD_REASONS[w?.reason]);
 

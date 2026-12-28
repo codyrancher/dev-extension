@@ -121,10 +121,16 @@ export function capacityServiceFor(api) {
 
   // -- Setups
 
+  /** A setup that waited begins only now: what a page times it from, since `requestedAt` is its gen and stays. */
+  const setupBegun = (record) => {
+    record.begunAt = new Date(now()).toISOString();
+  };
+
   /** A setup let go on: from the line, or because it has no entry there any more. */
   function setupGo(record, turn) {
     delete record.inLine;
     delete record.takenOut;
+    setupBegun(record);
     record.turn = record.turn || turn;
     setupNoted(record, STEP_NOTES[record.step] || record.note);
     api.wsSetupSave(record);
@@ -145,6 +151,7 @@ export function capacityServiceFor(api) {
    */
   async function setup(record, as, { owner = '', room = '', conversation = null } = {}) {
     const already = record.inLine ? core.lineOf(record.name) : null;
+    const waited = !!(record.inLine || record.takenOut);
     const kind = already?.kind || record.takenOut || as;
     const line = await core.admit({
       kind, workspace: record.name, conversation: already?.conversation || conversation?.id || '', what: conversation?.title || record.title || record.name, owner, from: await from(), room,
@@ -159,6 +166,9 @@ export function capacityServiceFor(api) {
       setupNoted(record, core.setupNote(line));
     } else {
       delete record.inLine;
+      if (waited) {
+        setupBegun(record);
+      }
       record.turn = record.turn || kind === 'workspace';
     }
 

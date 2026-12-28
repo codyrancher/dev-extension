@@ -238,6 +238,13 @@ export default {
     overflow:    hidden;
   }
 
+  // A phone's head is 44px tall (design/mobile.css): its words stand in the middle of it, with the chevron still on
+  // their first line. `align-content` works only on a head that may wrap, and a basis of 0 keeps the words beside it.
+  @media (max-width: 760px) {
+    &__head    { flex-wrap: wrap; align-content: center; }
+    &__summary { flex-basis: 0; }
+  }
+
   &__body {
     display:        flex;
     flex-direction: column;

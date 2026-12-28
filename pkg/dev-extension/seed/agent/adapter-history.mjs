@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { lightened, truncateToolOutput } from './provider-adapter.mjs';
+import { cutTurnsIn, lightened, newTurn, truncateToolOutput } from './provider-adapter.mjs';
 
 export const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
 export const DEFAULT_MAX_TURNS = 200;
@@ -24,6 +24,8 @@ const HISTORY_OUTPUT_CHARS = 6000;
 const HISTORY_SLICE_MS = 8;
 /** claude's lines about its own requests: a fifth of a long transcript's bytes, and nothing the chat draws. */
 const NOT_SAID = /^\{"type":"(?!user"|assistant"|attachment")/;
+/** What claude writes as the user and answers nothing to: a command's output, a task's notice, a Stop's mark, a compact's summary. */
+const NOT_ASKED = /^\s*<(?!command-message>)|^\[Request interrupted by user|^This session is being continued from a previous conversation/;
 
 const AGY_TOOL_ENVELOPE = /^Created At:\s*\d{4}-\d{2}-\d{2}T/m;
 const AGY_ENVELOPE_LINES = /^(?:Created At|Completed At):[^\n]*\n?/gm;
@@ -288,6 +290,32 @@ export function richerToolInput(held, next) {
   return had && now && now.length < had.length && now.every((k) => had.includes(k)) ? held : next;
 }
 
+/**
+ * What the chat's CLI had said of each turn it was cut off in (`<id>.cut`, CliAdapter `_keepCut`), put back into `turns`,
+ * its transcript's: a CLI writes a message there only once it is complete. Each goes to the reply to the last thing asked
+ * before the cut, made when there is none; one the transcript has to its end, or further, stays as it is there.
+ */
+function withCutTurns(turns, file) {
+  for (const { from, at, text, thought } of cutTurnsIn(file)) {
+    const asked = turns.findLastIndex((t) => t.role === 'user' && t.createdAt <= at);
+    const reply = turns[asked + 1];
+
+    if (asked < 0) {
+      continue;
+    }
+    if (reply?.role !== 'assistant') {
+      turns.splice(asked + 1, 0, Object.assign(newTurn(`cut-${ from }`, 'interrupted'), { createdAt: from, text, thought }));
+      continue;
+    }
+    // Letters alone: a chat and its transcript do not put the same space between two messages.
+    const more = text.replace(/\s+/g, '').length - reply.text.replace(/\s+/g, '').length;
+
+    if (reply.createdAt >= from && (reply.stopReason ? reply.stopReason === 'tool_use' : more >= 0)) {
+      Object.assign(reply, { status: 'interrupted' }, more > 0 ? { text, thought } : {});
+    }
+  }
+}
+
 export function hydrateClaudeTurns(sessionId, opts = {}) {
   try {
     const fold = claudeTurnFold(opts);
@@ -416,7 +444,8 @@ function claudeTurnFold(opts = {}) {
     currentAssistant.text = text;
     currentAssistant.thought = thought;
     currentAssistant.toolCalls = toolCalls;
-    if (isFinal && !text.trim() && (toolCalls.length > 0 || thought)) {
+    // The last one, ended before its answer: nothing said yet, or a tool asked for and no message after it.
+    if (isFinal && (!text.trim() || currentAssistant.stopReason === 'tool_use')) {
       currentAssistant.status = 'interrupted';
     }
     if (text || thought || toolCalls.length > 0) {
@@ -497,6 +526,10 @@ function claudeTurnFold(opts = {}) {
       if (!Array.isArray(content) && typeof content !== 'string') {
         return;
       }
+      // What claude puts itself, on its next start, where a reply was cut off: no reply (chat-transcript.mjs leaves it out too).
+      if (entry.message?.model === '<synthetic>' && /^No response requested\.?$/i.test(extractTextContent(content).trim())) {
+        return;
+      }
       if (!currentAssistant) {
         seq += 1;
         currentAssistant = {
@@ -563,6 +596,9 @@ function claudeTurnFold(opts = {}) {
       if (/^[^<]/.test(model || '')) {
         currentAssistant.model = model;
       }
+      if (entry.message?.stop_reason) {
+        currentAssistant.stopReason = entry.message.stop_reason;
+      }
       if (prevStep && Array.isArray(content) && content.length === 1) {
         // claude writes each block of a message on a line of its own under the message's id: each adds to it, and
         // a text it already has (said again) is not added twice; a call said again is one (finalizeAssistant).
@@ -599,7 +635,13 @@ function claudeTurnFold(opts = {}) {
   return {
     line,
     done: () => {
-      finalizeAssistant(true);
+      // `running`: its claude may still be at the last turn, which is then not said cut off.
+      finalizeAssistant(!opts.running);
+      withCutTurns(turns, opts.cut);
+      const last = turns.at(-1);
+
+      // Asked and nothing written since: claude went before its first message was complete, and nothing kept its words.
+      !opts.running && last?.role === 'user' && !NOT_ASKED.test(last.text) && turns.push(Object.assign(newTurn(`${ last.id }-cut`, 'interrupted'), { createdAt: last.createdAt }));
 
       return turns.length > maxTurns ? turns.slice(-maxTurns) : turns;
     },
@@ -808,6 +850,7 @@ export function hydrateAgyTurns(sessionId, opts = {}) {
     }
 
     finalizeAssistant(true);
+    withCutTurns(turns, opts.cut);
 
     return turns.length > maxTurns ? turns.slice(-maxTurns) : turns;
   } catch {

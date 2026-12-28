@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { identityQuoted } from '../workspace-identity.mjs';
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = fs.readFileSync(path.join(here, '../pages/WorkspacesPage.vue'), 'utf8');
 
@@ -26,6 +28,7 @@ function page({ scope, isAdmin = true, lists }) {
     listSharedWorkspaces: async() => (calls.push('shared'), lists.shared),
     workspaceStatuses:    async() => {},
     deleteWorkspace:      async() => {},
+    identityQuoted,
     inventoryOrder:       (a, b) => a.name.localeCompare(b.name),
   };
   const heads = ['take(rows)', 'dropDeleted(list, rows)', 'async read()', 'async readScope()', 'async readAll()', 'async readShared()', 'async run(row, action)', 'async adminAct(row, actionId)', 'ownerGroups()'];

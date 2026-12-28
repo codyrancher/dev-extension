@@ -9,6 +9,7 @@
 import { personIdNamespace } from '../person-id.mjs';
 import { agentPlacesAdopted } from './agent-places.mjs';
 import { networkPoliciesPersonBrowser } from './network-policies.mjs';
+import { personPodUnplaced } from './person-pod.mjs';
 
 /** Deployment, Service, and container name in `dev-u-<id>`. */
 export const PERSON_BROWSER_NAME = 'browser';
@@ -206,10 +207,10 @@ export function personBrowserState({
     return out('running');
   }
   for (const pod of live) {
-    const unscheduled = (pod.status?.conditions || []).find((c) => c.type === 'PodScheduled' && c.status === 'False' && c.reason === 'Unschedulable');
+    const unplaced = personPodUnplaced(pod);
 
-    if (unscheduled) {
-      return /Insufficient |Too many pods/.test(String(unscheduled.message || '')) ? out('no-room', '', unscheduled.message) : out('failed', 'unschedulable', unscheduled.message);
+    if (unplaced) {
+      return unplaced.room ? out('no-room', '', unplaced.message) : out('failed', 'unschedulable', unplaced.message);
     }
     const waiting = (pod.status?.containerStatuses || []).map((c) => c?.state?.waiting).find((w) => PERSON_BROWSER_REASONS[w?.reason]);
 

@@ -128,3 +128,12 @@ test('the sweep tells a bound disclosure from one that is not', () => {
     assert.equal(BINDS_OPEN.test(tag), false, tag);
   }
 });
+
+test('on a phone the head\'s words stand in the middle of its 44px, and the chevron stays on the first line of them', () => {
+  const styles = fs.readFileSync(path.join(PKG, 'ui/base/UiDisclosure.vue'), 'utf8').split('<style')[1];
+  const phone = styles.lastIndexOf('@media (max-width: 760px)');
+
+  assert.match(styles.slice(phone), /^@media \(max-width: 760px\) \{\n\s+&__head\s+\{ flex-wrap: wrap; align-content: center; \}\n\s+&__summary \{ flex-basis: 0; \}/);
+  // The words' own `flex` comes first, or it would take the 0 back and the words would go under the chevron.
+  assert.ok(styles.indexOf('flex:        1 1 auto') < phone);
+});

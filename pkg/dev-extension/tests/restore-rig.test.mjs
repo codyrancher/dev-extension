@@ -4,7 +4,7 @@
 //
 // The stand-ins (fixtures/restore-rig/) write their transcripts as the real CLIs do, a turn of several steps each a
 // text and a tool call, since a restart reads the chat back from there. What is compared is what the page draws: every
-// turn, each text once and in order, the tool calls, the phase and the model, and no turn read as never having replied.
+// turn, each text once and in order, the tool calls, the phase and the model, and that a turn cut off says so (V28).
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -92,17 +92,19 @@ async function startAgents() {
   write(path.join(seed, 'pty-relay.py'), 'import sys\nsys.exit(0)\n');
   write(path.join(bin, 'tmux'), '#!/bin/sh\necho "no server running on /tmp/tmux-1000/default" >&2\nexit 1\n');
   write(path.join(bin, 'kubectl'), "#!/bin/sh\necho 'Error from server (NotFound): not found' >&2\nexit 1\n");
+  fs.symlinkSync(process.execPath, path.join(bin, 'node'));
   write(path.join(tmp, 'proc/stat'), `cpu 1 2 3\nbtime ${ Math.floor(Date.now() / 1000) - 3600 }\n`);
   write(path.join(tmp, 'token'), TOKEN, 0o600);
 
-  const agents = { w, home, stderr: '' };
+  const agents = { w, home, bin, stderr: '' };
 
   agents.launch = async() => {
     const port = await freePort();
     const child = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
       env: {
         ...process.env,
-        PATH:                 `${ bin }:${ process.env.PATH }`,
+        // No kubectl but the rig's own, which is there when a test puts it there (V34).
+        PATH:                 `${ bin }:/usr/bin:/bin`,
         AGY_BIN:              path.join(RIG, 'agy'),
         CLAUDE_BIN:           path.join(RIG, 'claude'),
         STATE_API_PORT:       String(port),
@@ -124,10 +126,10 @@ async function startAgents() {
     await until(() => fetch(`http://127.0.0.1:${ port }/served`).then((r) => r.ok, () => false), 'agents-api to listen');
   };
   // SIGTERM, as state-api.sh's restart sends it, and up again over the same folder.
-  agents.restart = async() => {
+  agents.restart = async(signal = 'SIGTERM') => {
     const gone = new Promise((resolve) => agents.child.on('exit', resolve));
 
-    agents.child.kill('SIGTERM');
+    agents.child.kill(signal);
     await gone;
     await agents.launch();
   };
@@ -249,8 +251,8 @@ for (const [cli, adapter, model] of [['claude', 'stream-json', 'claude-stand-in-
     assert.deepEqual(words, words.map((_, i) => `Done ${ i + 1 }.`));
     assert.equal(now.phase, 'idle');
     assert.equal(now.model, model);
-    // It replied, if not to the end: not "Interrupted before replying".
-    assert.notEqual(now.turns.at(-1).status, 'interrupted');
+    // As the chat said of it before the restart: "Stopped before it finished.", with Continue (chat-interrupted.mjs).
+    assert.equal(now.turns.at(-1).status, 'interrupted');
 
     const next = api.chat(id, cli, adapter);
 
@@ -262,4 +264,89 @@ for (const [cli, adapter, model] of [['claude', 'stream-json', 'claude-stand-in-
 
     assert.deepEqual(said(later), [...words, 'Reply: hello']);
   });
+
+  test(`pod ${ cli }: a turn cut in its first words is there after a restart, said cut off, and once ever after (V28)`, async() => {
+    const { id, chat } = await begin();
+    const saidOf = (state) => state.turns.map((t) => [t.role, t.role === 'user' ? t.text : t.text.trim().split(' ').filter(Boolean).length, t.status]);
+
+    await turn(chat, 'words', 'WORDS 20');
+    await chat.find(() => chat.frames.filter((f) => f.event?.type === 'turn_delta').length >= 10, 'ten words');
+    chat.ws.close();
+    await api.restart();
+    const [asked, reply] = saidOf(await api.read(id, cli, adapter, settled(2), 'the restored state'));
+
+    assert.deepEqual(asked, ['user', 'WORDS 20', undefined]);
+    assert.ok(reply[1] >= 10, `${ reply[1] } words`);
+    assert.equal(reply[2], 'interrupted');
+
+    const next = api.chat(id, cli, adapter);
+
+    await next.find((f) => f.kind === 'adapter_state' && settled(2)(f.state), 'the chat to attach again');
+    await turn(next, 'after', 'hello');
+    await next.find((f) => f.kind === 'adapter_event' && f.event?.type === 'turn_end', 'the next turn to end');
+    next.ws.close();
+    await api.restart();
+    const whole = [asked, reply, ['user', 'hello', undefined], ['assistant', 2, 'completed']];
+
+    assert.deepEqual(saidOf(await api.read(id, cli, adapter, settled(4), 'the state after another restart')), whole);
+    // At rest it is drawn with no CLI started for it, off the same transcript.
+    assert.equal((await api.post('/conversations/rest', { id })).status, 200);
+    assert.deepEqual(saidOf(await api.read(id, cli, adapter, (state) => state.resting, 'the chat at rest')), whole);
+  });
 }
+
+test('pod claude: a turn cut with nothing kept, as a killed agents-api leaves it and as one from before V28 did, is said cut off', async() => {
+  const made = await api.post('/conversations/new', { adapter: 'stream-json' });
+  const { id } = made.body;
+
+  await api.post('/conversations/start', { id, adapter: 'stream-json' });
+  const chat = api.chat(id, 'claude', 'stream-json');
+
+  await chat.find((f) => f.kind === 'adapter_state' && f.state.phase === 'idle', 'the chat to attach');
+  chat.send({ cmd: 'send_turn', cmdId: 'words', text: 'WORDS 20' });
+  await chat.find((f) => f.event?.type === 'turn_delta', 'a word');
+  chat.ws.close();
+  await api.restart('SIGKILL');
+  const now = await api.read(id, 'claude', 'stream-json', settled(2), 'the restored state');
+
+  assert.deepEqual(now.turns.map((t) => [t.role, t.text, t.status]), [['user', 'WORDS 20', undefined], ['assistant', '', 'interrupted']]);
+});
+
+test('pod claude: a chat on Claude Platform on AWS comes back by itself once its pod has kubectl, and reads idle until then (V34)', async() => {
+  const kubectl = path.join(api.bin, 'kubectl');
+  const settings = JSON.stringify({ via: 'aws', workspace: 'wrkspc_sample01', region: 'us-east-1' });
+  const laidOut = () => write(kubectl, `#!/bin/sh\ncase "$*" in *configmap*) echo '${ settings }' ;; *) printf sample-key-0123456789 | base64 ;; esac\n`);
+  const listed = async(id) => {
+    const res = await fetch(`http://127.0.0.1:${ api.port }/conversations`, { headers: { 'x-state-token': TOKEN } });
+    const { alive, state } = (await res.json()).conversations.find((c) => c.id === id);
+
+    return { alive, state };
+  };
+
+  laidOut();
+  const [id, rested] = await Promise.all([1, 2].map(async() => {
+    const made = (await api.post('/conversations/new', { adapter: 'stream-json' })).body.id;
+
+    assert.equal((await api.post('/conversations/start', { id: made, adapter: 'stream-json' })).status, 200);
+
+    return made;
+  }));
+
+  assert.equal(fs.readFileSync(path.join(api.w, 'sessions', `${ id }.connection`), 'utf8').trim(), 'aws');
+  fs.rmSync(kubectl);
+  api.stderr = '';
+  await api.restart();
+  await until(() => api.stderr.includes(`restore structured ${ id } failed`), 'the first try to fail');
+  assert.deepEqual(await listed(id), { alive: true, state: 'idle' });
+
+  // There, and the cluster does not answer yet; one put to rest while it is asked stays at rest.
+  write(kubectl, `#!/bin/sh\ntouch ${ kubectl }.asked\nsleep 1\nexit 1\n`);
+  await until(() => fs.existsSync(`${ kubectl }.asked`), 'the next try');
+  assert.equal((await api.post('/conversations/rest', { id: rested })).status, 200);
+  await sleep(1_500);
+  laidOut();
+  await until(() => api.stderr.includes(`restored structured session ${ id }`), 'the chat to come back with nobody opening it');
+  assert.deepEqual(await listed(id), { alive: true, state: 'idle' });
+  assert.ok(!api.stderr.includes(`restored structured session ${ rested }`));
+  assert.equal((await listed(rested)).alive, false);
+});
