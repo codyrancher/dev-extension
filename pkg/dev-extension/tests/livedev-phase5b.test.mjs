@@ -779,8 +779,9 @@ function stepRepos() {
   /** One step's script as the Job runs it, with the scratch emptyDir as R and the stand-ins first on the PATH. */
   const run = (script, env) => sh(top, script.replaceAll('/proc/stat', `${ top }/stat`), {
     PATH: `${ bin }:${ process.env.PATH }`, REAL_NODE: process.execPath, REPO: 'octo-org/dev-extension', REMOTE: remote, PKG: 'dev-extension', KEEP: '10', REPO_URL: 'http://10.43.200.80', GIT_NAME: 'Owner', GIT_EMAIL: 'owner@example.invalid',
-    // Not the Job's own: a release run with a published image left it set for these, which took the image step.
-    WORKSPACE_IMAGE_REF: '', ...env,
+    // Not the Job's own, when a release runs these: its published image, which they took the image step for, and its
+    // shared cache, which shortens the wait for a busy node and would be written to from here.
+    WORKSPACE_IMAGE_REF: '', YARN_CACHE_FOLDER: '', ...env,
   });
 
   return {
