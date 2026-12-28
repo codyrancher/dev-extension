@@ -391,7 +391,7 @@ test('the question stands in place of the heading, filled, with the honest no in
   t.after(unmount);
   const said = () => host.textContent.replace(/\s+/g, ' ');
 
-  assert.match(said(), /Whose notes and conversations are these\?\s*An earlier Workbench left them here, and nothing says whose they are\. Say they're yours only if you used Workbench here before\./);
+  assert.match(said(), /Whose notes and conversations are these\?\s*An earlier Workbench left them here, and nothing says whose they are\. “They're mine” also gives you the GitHub and Claude sign-ins left with them, so press it only if all of it is yours\./);
   assert.doesNotMatch(said(), /Setting up Workbench|Retry setup/);
   assert.deepEqual(buttons(host, 'dev-setup-whose').map((b) => b.textContent), ['They\'re mine', 'They\'re not mine']);
   const action = host.querySelector('[data-testid="dev-setup-whose"]');

@@ -185,7 +185,7 @@ export const INSTALL_KEPT = {
 /** What an administrator is asked when nothing says whose those are, in place of the setup's heading and its line. */
 export const INSTALL_WHOSE = {
   title: 'Whose notes and conversations are these?',
-  text:  'An earlier Workbench left them here, and nothing says whose they are. Say they\'re yours only if you used Workbench here before.',
+  text:  'An earlier Workbench left them here, and nothing says whose they are. “They\'re mine” also gives you the GitHub and Claude sign-ins left with them, so press it only if all of it is yours.',
 };
 
 /**
