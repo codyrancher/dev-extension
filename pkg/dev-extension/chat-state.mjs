@@ -1614,12 +1614,13 @@ export function queuedTitle(agent) {
  * the agent is waking, a message already on its way is still `queued`: it waits for the start, and "sending" for
  * twenty seconds would say something is stuck.
  *
- * One typed while its conversation waits in line for room (`lined`, chat-line.ts) goes when that starts.
+ * One typed while its conversation waits in line for room (`lined`, chat-line.ts) goes when that starts. While it is in
+ * line (`inLine`) the status row says so with its place (roomChatWords), and the message says nothing of its own.
  *
  * A machine chat's message the machine has not taken yet (`machineHeld`, machineHeldTurn) is queued too, waiting for
  * the machine rather than for the socket.
  *
- * @param {{ failed?: boolean, lined?: string, inQueue?: boolean, held?: boolean, machineHeld?: boolean, queued?: boolean }} turn
+ * @param {{ failed?: boolean, lined?: string, inLine?: boolean, inQueue?: boolean, held?: boolean, machineHeld?: boolean, queued?: boolean }} turn
  * @param {string} agent "Claude" or "Antigravity".
  * @param {{ waking?: boolean }} [opts]
  * @returns {{ word: string, tone: string, title: string } | null}
@@ -1632,8 +1633,7 @@ export function heldBadge(turn, agent = 'the agent', { waking = false } = {}) {
     return { word: 'not sent', tone: 'error', title: `${ agent } didn't get this message.` };
   }
   if (turn.lined) {
-    // The status row says what it waits for (roomChatWords).
-    return { word: 'queued', tone: 'waiting', title: '' };
+    return turn.inLine ? null : { word: 'queued', tone: 'waiting', title: '' };
   }
   if (turn.inQueue) {
     return { word: `in ${ agent }'s queue`, tone: 'waiting', title: queuedTitle(agent) };

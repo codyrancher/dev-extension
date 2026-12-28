@@ -145,7 +145,7 @@ test('review 4.2: the drawer\'s top line, its Try again, the line under the comp
   assert.match(panel, /data-testid="agent-panel-start-state"/);
   assert.match(panel, /<SetupAction\n\s+v-if="agentLine\.action"[\s\S]{0,200}testid="agent-panel-try-again"/);
   assert.match(panel, /<AssistantComposer\n\s+v-if="!agentLine \|\| agentLine\.composer"/);
-  assert.match(panel, /v-if="agentLine && agentLine\.composer"[\s\S]{0,400}\{\{ AGENT_START_COMPOSER \}\}/);
+  assert.match(panel, /v-if="agentLine && agentLine\.composer && !signedOut"[\s\S]{0,400}\{\{ AGENT_START_COMPOSER \}\}/);
   // Review 6.1: the strip's internal word is gone.
   assert.match(panel, /Reading your conversations…/);
   assert.doesNotMatch(panel, /Reading the pod/);

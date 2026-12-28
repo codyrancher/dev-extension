@@ -1874,7 +1874,7 @@ export default {
                     <UiText
                       v-if="look.times || m.failed || m.queued || m.inQueue"
                       size="xs"
-                      :tone="m.failed ? 'error' : m.queued && !(m.structured && heldBadgeOf(m)) ? 'attention' : 'muted'"
+                      :tone="m.failed ? 'error' : m.queued && !m.inLine && !(m.structured && heldBadgeOf(m)) ? 'attention' : 'muted'"
                     >
                       <TurnTime :at="m.at" />
                     </UiText>
@@ -1940,7 +1940,7 @@ export default {
                       in {{ agentName }}'s queue
                     </UiBadge>
                     <UiBadge
-                      v-else-if="m.queued"
+                      v-else-if="m.queued && !m.inLine"
                       size="xs"
                       tone="working"
                       :title="`Sent; waiting for ${ agentName } to record it`"

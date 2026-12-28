@@ -1629,10 +1629,15 @@ export default {
                 />
               </Stack>
             </Box>
-            <!-- Signed out, nothing here can start: said first, with the one press that fixes it (2026-12-01b, N5). -->
-            <Box pad-inline="4">
+            <!--
+              Signed out, nothing can start: this line and its press stand in for everything here that starts something
+              (R12). What the feed has to say stays.
+            -->
+            <Box
+              v-if="signedOut"
+              pad="4"
+            >
               <Row
-                v-if="signedOut"
                 gap="3"
                 align="center"
                 justify="between"
@@ -1651,9 +1656,13 @@ export default {
                 </UiButton>
               </Row>
             </Box>
-            <!-- No composer while the agent failed: nothing sent could go anywhere (4.2). -->
+            <!--
+              No composer while the agent failed: nothing sent could go anywhere (4.2). Signed out it is hidden and not
+              taken away, so words typed as the sign-in ran out are there after it.
+            -->
             <AssistantComposer
               v-if="!agentLine || agentLine.composer"
+              v-show="!signedOut"
               ref="assistant"
               :view="assistantLive.view"
               :with-workbench="!!assistantLive.snapshot"
@@ -1669,7 +1678,7 @@ export default {
               @open-pending="openPending"
             />
             <Box
-              v-if="agentLine && agentLine.composer"
+              v-if="agentLine && agentLine.composer && !signedOut"
               pad-inline="4"
             >
               <UiText
@@ -1712,6 +1721,7 @@ export default {
               sending. "What should I work on first?" is the Assistant's own now, so it is not offered twice.
             -->
             <Box
+              v-if="!signedOut"
               pad="4"
               data-testid="agent-panel-start"
             >

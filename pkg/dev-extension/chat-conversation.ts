@@ -184,6 +184,8 @@ export interface ConversationTurn extends ChatMessage {
   held?: boolean;
   /** Typed while the conversation waits in line for room: to be handed to dev-api, or kept there (chat-line.ts). */
   lined?: 'ask' | 'kept';
+  /** Of those, one whose conversation has a place in line now: the status row says it, so the message has no badge. */
+  inLine?: boolean;
   /** Of those, one read back from the agent pod: typed in another browser. */
   elsewhere?: boolean;
   /** Why its ack refused it, said on its bubble under "not sent" (adapterErrorOf), or '' when that says nothing. */
@@ -1729,6 +1731,7 @@ export function useConversation(source: () => ConversationSource) {
       inQueue:  !!m.inQueue,
       failed:   !!m.failed,
       waking:   waitsOnWake(m),
+      ...(m.lined && !m.failed && chatLine.line.value ? { inLine: true } : {}),
       unconfirmed: !!(m as any).unconfirmed && !m.failed,
       // Through the canonical layer on the way to the view: a tool call arrives here in whatever
       // vocabulary its CLI writes, and leaves with the badge and the one-line summary the view

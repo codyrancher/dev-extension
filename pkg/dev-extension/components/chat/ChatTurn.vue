@@ -125,7 +125,7 @@ const state = computed(() => {
     return `in ${ props.agent || 'Claude' }'s queue`;
   }
 
-  return props.turn.queued ? 'sending' : '';
+  return props.turn.queued && !props.turn.inLine ? 'sending' : '';
 });
 
 /** A structured message's badge (BD-1 to BD-4), the drawer's words: its socket's state, not the transcript check's. */
