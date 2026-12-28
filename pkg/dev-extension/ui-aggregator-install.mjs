@@ -117,8 +117,11 @@ const UI_AGG_PRIORITY = 100;
 const UI_AGG_RBAC = 'rbac.authorization.k8s.io';
 const UI_AGG_LABELS = { app: UI_AGG_NAME };
 
-/** What each standalone role grants of the group, and `workbench-user` all of (workbenchAccessObjects). */
-const UI_AGG_GRANTS = {
+/**
+ * What each standalone role grants of the group, and `workbench-user` all of (workbenchAccessObjects). Asked for each time:
+ * the page learns the cluster's group after this file has loaded (install-names.ts).
+ */
+const uiAggGrants = () => ({
   scale:       [{ apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_WORKSPACES }/${ UI_AGG_SCALE }`], verbs: ['get', 'patch', 'update'] }],
   read:        [{ apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_WORKSPACES, UI_AGG_STATUSES], verbs: ['get', 'list'] }],
   write:       [{ apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_DEVAPIS }/${ UI_AGG_PROXY }`], verbs: ['get', 'create', 'update', 'patch', 'delete'] }],
@@ -129,7 +132,7 @@ const UI_AGG_GRANTS = {
     { apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_INSTALLATION_VALUES], verbs: ['update'] },
   ],
   stream: [{ apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_STREAMS }/${ UI_AGG_PROXY }`], verbs: ['get'] }],
-};
+});
 
 function uiAggClusterRole(name, rules) {
   return {
@@ -192,11 +195,11 @@ export function uiAggregatorObjects({ namespace }) {
       roleRef:    { apiGroup: rbac, kind: 'ClusterRole', name: UI_AGG_CALLERS },
       subjects:   [{ apiGroup: rbac, kind: 'Group', name: 'system:authenticated' }],
     },
-    scalersRole:        uiAggClusterRole(UI_AGG_SCALERS, UI_AGG_GRANTS.scale),
-    readersRole:        uiAggClusterRole(UI_AGG_READERS, UI_AGG_GRANTS.read),
-    writersRole:        uiAggClusterRole(UI_AGG_WRITERS, UI_AGG_GRANTS.write),
-    kubeWritersRole:    uiAggClusterRole(UI_AGG_KUBE_WRITERS, UI_AGG_GRANTS.writeToKube),
-    streamsRole:        uiAggClusterRole(UI_AGG_STREAMERS, UI_AGG_GRANTS.stream),
+    scalersRole:        uiAggClusterRole(UI_AGG_SCALERS, uiAggGrants().scale),
+    readersRole:        uiAggClusterRole(UI_AGG_READERS, uiAggGrants().read),
+    writersRole:        uiAggClusterRole(UI_AGG_WRITERS, uiAggGrants().write),
+    kubeWritersRole:    uiAggClusterRole(UI_AGG_KUBE_WRITERS, uiAggGrants().writeToKube),
+    streamsRole:        uiAggClusterRole(UI_AGG_STREAMERS, uiAggGrants().stream),
     defaultsEditorRole: uiAggClusterRole(WORKBENCH_DEFAULTS_EDITOR, [{ apiGroups: ['dev.rancher.io'], resources: ['defaults'], verbs: ['update'] }]),
     deployment: {
       apiVersion: 'apps/v1',
@@ -437,7 +440,7 @@ const WORKBENCH_WORKS = [
  */
 export function workbenchAccessObjects({ namespace = 'dev-system' } = {}) {
   return {
-    workbenchUserRole:           uiAggClusterRole(WORKBENCH_USER, Object.values(UI_AGG_GRANTS).flat()),
+    workbenchUserRole:           uiAggClusterRole(WORKBENCH_USER, Object.values(uiAggGrants()).flat()),
     workbenchViewerRoleTemplate: workbenchRoleTemplate(WORKBENCH_VIEWER_ROLE, 'Workbench viewer', 'Sees the owner\'s workspaces and reads their conversations.', WORKBENCH_READS),
     workbenchCollaboratorRoleTemplate: workbenchRoleTemplate(
       WORKBENCH_COLLABORATOR_ROLE, 'Workbench collaborator',
