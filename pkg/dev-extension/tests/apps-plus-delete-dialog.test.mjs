@@ -3,6 +3,7 @@
 // which Rancher hands to a slot its field does not have, so a cluster went without a word of it.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { PKG, Vue, flush } from './sfc-mount-rig.mjs';
@@ -234,4 +235,8 @@ test('no words with an apostrophe, a quote or an angle bracket: Rancher\'s `t` i
 
   look(load('./l10n/en-us.yaml').default, '');
   assert.deepEqual(bad, []);
+});
+
+test('what the dialog says comes with the page: read at the first Delete, it was gone after an update, and a cluster went without a word', () => {
+  assert.match(fs.readFileSync(path.join(PKG, 'main.ts'), 'utf8'), /^import '\.\/promptRemove\/appsplus\.io\.appinstance\.vue';$/m);
 });

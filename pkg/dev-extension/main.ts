@@ -5,6 +5,9 @@
  * early evaluates none of this: no stylesheet below is injected and nothing imported here starts.
  */
 import { importTypes } from '@rancher/auto-import';
+// Here as well, so that it is in the page's main file: a file of its own is gone after an update, and Rancher's delete
+// dialog then draws on without the words that a cluster goes too (V48).
+import './promptRemove/appsplus.io.appinstance.vue';
 /*
  * The product's stylesheets, from where the product starts, because they are the product's and not any
  * one component's.
