@@ -102,13 +102,11 @@ function gitShow(rev, file) {
  * repository here is a scratch one, configured by its test.
  */
 function gitSealed(env) {
-  const sealed = {
-    ...process.env, HOME: GIT_HOME, XDG_CONFIG_HOME: path.join(GIT_HOME, '.config'), GIT_CONFIG_NOSYSTEM: '1',
+  return {
+    // Of this process's own environment the path alone: a release runs these tests with its cache, its image and what is
+    // left of its wait exported, and each of them changes what a step does.
+    PATH: process.env.PATH, HOME: GIT_HOME, XDG_CONFIG_HOME: path.join(GIT_HOME, '.config'), GIT_CONFIG_NOSYSTEM: '1', ...env,
   };
-
-  delete sealed.GIT_CONFIG_GLOBAL;
-
-  return { ...sealed, ...env };
 }
 const GIT_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'livedev-p5b-home-'));
 
@@ -779,9 +777,7 @@ function stepRepos() {
   /** One step's script as the Job runs it, with the scratch emptyDir as R and the stand-ins first on the PATH. */
   const run = (script, env) => sh(top, script.replaceAll('/proc/stat', `${ top }/stat`), {
     PATH: `${ bin }:${ process.env.PATH }`, REAL_NODE: process.execPath, REPO: 'octo-org/dev-extension', REMOTE: remote, PKG: 'dev-extension', KEEP: '10', REPO_URL: 'http://10.43.200.80', GIT_NAME: 'Owner', GIT_EMAIL: 'owner@example.invalid',
-    // Not the Job's own, when a release runs these: its published image, which they took the image step for, and its
-    // shared cache, which shortens the wait for a busy node and would be written to from here.
-    WORKSPACE_IMAGE_REF: '', YARN_CACHE_FOLDER: '', ...env,
+    ...env,
   });
 
   return {
