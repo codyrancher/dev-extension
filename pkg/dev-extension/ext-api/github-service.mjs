@@ -42,6 +42,8 @@ const GH_CALL_MAX_MS = 120_000;
 export const GH_RAW_MAX_BYTES = 64 * 1024 * 1024;
 /** Entries one PUT /github/wanted or POST /github/mark may carry: past any real set of workspaces. */
 const GH_WANTED_MAX = 5_000;
+/** How long a token GitHub refused is not sent again by anything that repeats. */
+export const GH_REFUSED_MS = 5 * 60_000;
 
 /**
  * The board columns a fix moves its issue to, in the order they are tried: what the page's
@@ -165,7 +167,7 @@ export function ghSecretValue(store, key) {
 
 /**
  * @param {object} deps
- * @param {Function} deps.fetch the outbound fetch, counted by the server
+ * @param {Function} deps.fetch the outbound fetch, counted by the server; only the `fetch` below calls it
  * @param {(owner: string, fresh?: boolean) => Promise<object|null>} deps.store the person's secret store, read by
  *   name (`fresh`: not one held more than seconds)
  * @param {() => {owner?: string}} deps.asking whose request is being served
@@ -174,8 +176,65 @@ export function ghSecretValue(store, key) {
  * @param {string} deps.dir where the store's items are kept on disk
  */
 export function githubService({
-  fetch, store, asking = () => ({}), fs, path, dir,
+  fetch: send, store, asking = () => ({}), fs, path, dir,
 }) {
+  // ── A refused token ───────────────────────────────────────────────────────────────────────
+  //
+  // After several calls with a bad token GitHub turns away every call of that user for a while, those with a good token
+  // too. So one it answered 401 to is not sent again for GH_REFUSED_MS by any read, whoever asks: the loops, a page, or
+  // dev-api's own loops through the narrow calls. They get the same 401 from here.
+
+  /** The token GitHub last refused, as the header it was sent in, and until when no read sends it. */
+  let refused = { as: '', until: 0 };
+
+  const ghRefused = (token) => !!token && refused.as === `Bearer ${ token }`;
+
+  /** A change is a person's press and does not repeat, so it is always sent. */
+  const ghChanges = (url, init) => (url.endsWith('/graphql') ? /^\{"query":"(?:\\n|\s)*mutation\b/.test(init.body) : (init.method || 'GET') !== 'GET');
+
+  /** Every call to GitHub here: its answer, or the refusal this token had already. */
+  async function fetch(url, init) {
+    const as = init.headers.authorization;
+    let status = 0;
+
+    if (refused.as === as) {
+      if (Date.now() < refused.until && !ghChanges(url, init)) {
+        return new Response(JSON.stringify({ message: 'Bad credentials' }), { status: 401 });
+      }
+      // One call finds out whether it is still refused, and the others wait for its answer.
+      refused.until = Date.now() + GH_REFUSED_MS;
+    }
+    try {
+      const response = await send(url, init);
+
+      // After a redirect it is another host that answers, a job's log or a tarball, and nothing about the token.
+      status = response.redirected ? 0 : response.status;
+
+      return response;
+    } finally {
+      if (status === 401) {
+        refused = { as, until: Date.now() + GH_REFUSED_MS };
+      } else if (!status || status === 403 || status === 429 || status >= 500) {
+        // Says nothing of the token: one refused before is asked about again sooner.
+        refused.until = refused.as === as ? Date.now() + RETRY_MS : refused.until;
+      } else if (refused.as) {
+        ghAccepted();
+      }
+    }
+  }
+
+  /** GitHub takes the person's token, new or as it was: what waited is asked at the next tick, not at its own next turn. */
+  function ghAccepted() {
+    refused = { as: '', until: 0 };
+    ghStore.clock.nextAt = 0;
+    ghStore.feeds.forEach((feed) => {
+      feed.nextAt = 0;
+    });
+    ghStore.items.forEach((item) => {
+      item.retryAt = 0;
+    });
+  }
+
   // ── The token ─────────────────────────────────────────────────────────────────────────────
 
   /** One entry per person: a call names its person (multi-user phase 2), and a call that names nobody reads none. */
@@ -196,14 +255,16 @@ export function githubService({
       return '';
     }
     const held = ghTokens.get(caller);
+    const again = ghRefused(held?.token);
 
-    if (held && Date.now() - held.at < 60_000 && held.token) {
+    if (held && Date.now() - held.at < 60_000 && held.token && !again) {
       return held.token;
     }
 
     // Not in the held store: a token saved a moment ago (Connect GitHub) is looked for in a fresh read, so the first
     // reads after it are made with it rather than answered "No GitHub token" for half a minute (2026-12-01b, N1, N7).
-    const token = ghSecretValue(await store(caller), 'GH_TOKEN') || ghSecretValue(await store(caller, true), 'GH_TOKEN');
+    // So is the one that replaces a refused token.
+    const token = (!again && ghSecretValue(await store(caller), 'GH_TOKEN')) || ghSecretValue(await store(caller, true), 'GH_TOKEN');
 
     ghTokens.set(caller, { at: Date.now(), token });
 
@@ -221,16 +282,24 @@ export function githubService({
   async function githubViewer() {
     const key = String(asking().owner || '');
     const held = ghViewers.get(key);
+    const token = await githubToken().catch(() => '');
 
-    if (held && Date.now() - held.at < 10 * 60_000 && held.login) {
+    // The login of the token it was read with: one saved since may be another account's.
+    if (held && Date.now() - held.at < held.keep && (!token || token === held.token)) {
       return held.login;
     }
     let login = '';
+    let keep = 0;
 
     try {
       login = (await ghRest('GET', '/user'))?.login || '';
-    } catch { /* no token, or GitHub would not say: '' as before */ }
-    ghViewers.set(key, { at: Date.now(), login });
+      keep = login ? 10 * 60_000 : 0;
+    } catch (e) {
+      // No token, or GitHub would not say: ''. Turned away for asking too much (403, 429), it is asked a minute later: every
+      // five seconds would keep it turning this person away.
+      keep = [403, 429].includes(e?.github) ? 60_000 : 0;
+    }
+    ghViewers.set(key, { at: Date.now(), login, token, keep });
 
     return login;
   }
@@ -328,7 +397,7 @@ export function githubService({
     const text = await response.text();
 
     if (!response.ok) {
-      throw failure(502, `GitHub ${ method } ${ apiPath } -> ${ response.status }: ${ text.slice(0, 400) }`);
+      throw Object.assign(failure(502, `GitHub ${ method } ${ apiPath } -> ${ response.status }: ${ text.slice(0, 400) }`), { github: response.status });
     }
 
     return text ? JSON.parse(text) : null;

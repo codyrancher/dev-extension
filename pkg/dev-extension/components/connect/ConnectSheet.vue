@@ -175,6 +175,9 @@ export default {
       if (this.vpnCodeOnly) {
         return CONNECTION_VPN_CODE.title;
       }
+      if (this.mode === 'replace' && this.def.noun === 'token') {
+        return `Replace your ${ this.def.credential }`;
+      }
       if (this.current.title) {
         return this.current.title;
       }

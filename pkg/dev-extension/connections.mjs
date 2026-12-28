@@ -1026,9 +1026,10 @@ export function connectionRow(id, {
   if (set) {
     status = problem ? 'attention' : (!checked ? 'saved' : (expiring ? 'expiring' : 'connected'));
   }
+  const ends = meta?.expiresAt ? `${ days <= 0 ? 'Expired' : 'Expires' } ${ connectionDate(meta.expiresAt, now) }` : '';
   const statusText = {
     // The VPN is checked by connecting it, so a profile that is not connected says that.
-    connected: 'Connected', saved: id === 'vpn' ? 'Saved, not connected' : 'Saved, not checked yet', expiring: days !== null && days <= 0 ? 'Expired' : `Expires in ${ days } day${ days === 1 ? '' : 's' }`, attention: 'Needs attention', 'not-connected': id === 'agent' ? 'Not signed in' : 'Not connected',
+    connected: 'Connected', saved: id === 'vpn' ? 'Saved, not connected' : 'Saved, not checked yet', expiring: ends, attention: 'Needs attention', 'not-connected': id === 'agent' ? 'Not signed in' : 'Not connected',
   }[status];
   const tone = {
     connected: 'done', saved: 'secondary', expiring: 'attention', attention: 'attention', 'not-connected': 'secondary',
@@ -1042,8 +1043,9 @@ export function connectionRow(id, {
     if (meta?.identity && checked) {
       line.push(meta.identity);
     }
-    if (meta?.expiresAt) {
-      line.push(`${ days <= 0 ? 'Expired' : 'Expires' } ${ connectionDate(meta.expiresAt, now) }`);
+    // Said once: beside the name when it is near.
+    if (ends && status !== 'expiring') {
+      line.push(ends);
     }
     line.push(...(extra || []).filter(Boolean));
   }

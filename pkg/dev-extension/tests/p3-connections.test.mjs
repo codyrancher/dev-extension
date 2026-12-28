@@ -199,9 +199,9 @@ test('Connections\' rows: status in words, the second line in its order, one spl
   assert.deepEqual(connected.caret.filter((r) => r.label).map((r) => r.label), ['Check now', 'Remove', 'Open GitHub\'s token page', 'Change commit author and agent credit']);
   const expiring = connectionRow('github', { set: true, meta: { identity: '@octocat', checkedAt: '2026-11-28T09:00:00Z', expiresAt: '2026-12-02T00:00:00Z' }, now: NOW });
 
-  assert.equal(expiring.statusText, 'Expires in 4 days');
+  assert.equal(expiring.statusText, 'Expires Dec 2');
   assert.equal(expiring.face.label, 'Edit');
-  assert.ok(expiring.line.includes('Expires Dec 2'));
+  assert.deepEqual(expiring.line, ['@octocat'], 'and the date is said once');
   const broken = connectionRow('github', { set: true, problem: 'GitHub did not accept this token.', meta: {}, now: NOW });
 
   assert.equal(broken.statusText, 'Needs attention');

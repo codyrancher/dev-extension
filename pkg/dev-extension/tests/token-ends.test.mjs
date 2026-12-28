@@ -401,9 +401,10 @@ test('a row says Expires with its date, Expired once past, and nothing at all fo
 
   assert.ok(row('jira', NOW + 30 * DAY).line.includes('Expires Feb 9'));
   assert.equal(row('jira', NOW + 30 * DAY).status, 'connected');
-  assert.ok(row('agent', NOW + 2 * DAY).line.includes('Expires Jan 12'));
-  assert.equal(row('agent', NOW + 2 * DAY).statusText, 'Expires in 2 days');
-  assert.ok(row('jira', NOW - DAY).line.includes('Expired Jan 9'));
+  // Within the week it is beside the name, as the bell says it, and nowhere else on the row.
+  for (const [id, end, said] of [['agent', NOW + 2 * DAY, 'Expires Jan 12'], ['github', NOW + HOUR, 'Expires Jan 10'], ['jira', NOW - DAY, 'Expired Jan 9']]) {
+    assert.deepEqual([row(id, end).status, row(id, end).statusText, row(id, end).line], ['expiring', said, []]);
+  }
   assert.ok(!/expire|never/i.test(JSON.stringify([row('jira').line, row('jira').statusText])));
 });
 
@@ -496,7 +497,7 @@ test('Figma\'s end is a date its person may give, asked beside the token, never 
   assert.deepEqual(['email', 'url', 'date', 'text', 'region'].map((kind) => connectionFieldType({ kind })), ['email', 'url', 'date', 'text', 'text']);
   assert.ok(!connectionOf('figma', {}).keys.includes('FIGMA_EXPIRES'));
   assert.equal(connectionDayTime('2027-03-01'), '2027-03-01T23:59:59.000Z');
-  const row = (now) => connectionRow('figma', { set: true, meta: { checkedAt: iso(NOW), expiresAt: connectionDayTime('2027-03-01') }, now }).line.join();
+  const row = (now) => connectionRow('figma', { set: true, meta: { checkedAt: iso(NOW), expiresAt: connectionDayTime('2027-03-01') }, now }).statusText;
 
   assert.match(row(Date.parse('2027-03-01T20:00:00Z')), /Expires Mar 1/, 'the day itself is still a day it works');
   assert.match(row(Date.parse('2027-03-02T01:00:00Z')), /Expired Mar 1/);
@@ -701,8 +702,16 @@ test('the shell asks for it on a person\'s visit only, and the bell follows the 
   assert.ok(personRoute('GET', '/me/token-ends'), 'and is not held back until the page knows who is an administrator');
 });
 
+/** ConnectionsSection.vue's own updateInlineField. */
+function updateInlineField() {
+  const file = 'components/connect/ConnectionsSection.vue';
+  const names = [...read(file).split('</script>')[0].matchAll(/import (?:\{([^}]*)\}|(\w+)) from/g)].flatMap((m) => (m[1] || m[2]).split(',').map((n) => n.trim().split(' as ').pop()).filter(Boolean));
+
+  return compile(file, Object.fromEntries(names.map((name) => [name, words[name] || {}]))).methods.updateInlineField;
+}
+
 /** ConnectSheet.vue drawn for `connection`: `closed` is what its ask was answered, `saves` what it saved. */
-async function sheet(connection, { copiesLeft = false } = {}) {
+async function sheet(connection, { copiesLeft = false, mode = 'connect' } = {}) {
   const saves = [];
   const closed = [];
   const names = [...read('components/connect/ConnectSheet.vue').split('</script>')[0].matchAll(/import \{([^}]*)\} from/g)].flatMap((m) => m[1].split(',').map((n) => n.trim()).filter(Boolean));
@@ -723,7 +732,7 @@ async function sheet(connection, { copiesLeft = false } = {}) {
     closeAsk:         (answer) => closed.push(answer),
   });
   const held = {};
-  const page = mount(() => Vue.h(component, { connection, options: { mode: 'connect' }, ref: (vm) => {
+  const page = mount(() => Vue.h(component, { connection, options: { mode }, ref: (vm) => {
     held.vm = vm;
   } }));
 
@@ -750,6 +759,31 @@ test('the Figma sheet has a date field that may be left empty, and what it saves
   assert.deepEqual(empty.saves, []);
   assert.match(empty.host.textContent, /Paste the (Figma )?token first/, 'a date alone is not a token');
   empty.unmount();
+});
+
+test('a sheet that replaces a token is named for it, and one that adds the first is not', async() => {
+  for (const [id, mode, title] of [['figma', 'replace', 'Replace your Figma token'], ['jira', 'replace', 'Replace your Jira token'], ['figma', 'connect', connectionOf('figma', {}).title]]) {
+    const page = await sheet(id, { mode });
+
+    assert.equal(page.vm.title, title);
+    page.unmount();
+  }
+});
+
+test('another Figma token pasted in the row does not keep the date of the one before it, and a date given for it stands', () => {
+  const change = (at, field) => {
+    const vm = { inlineInit: { figma: { FIGMA_API_KEY: 'figd_old', FIGMA_EXPIRES: '2027-01-12' } }, editValues: { figma: at }, editOutcome: {} };
+
+    updateInlineField().call(vm, 'figma', field);
+
+    return vm.editValues.figma;
+  };
+  const saved = { FIGMA_API_KEY: 'figd_old', FIGMA_EXPIRES: '2027-01-12' };
+
+  assert.deepEqual(change(saved, { key: 'FIGMA_API_KEY', value: 'figd_new' }), { FIGMA_API_KEY: 'figd_new', FIGMA_EXPIRES: '' });
+  assert.deepEqual(change({ ...saved, FIGMA_EXPIRES: '2027-03-01' }, { key: 'FIGMA_API_KEY', value: 'figd_new' }), { FIGMA_API_KEY: 'figd_new', FIGMA_EXPIRES: '2027-03-01' });
+  assert.deepEqual(change(saved, { key: 'FIGMA_EXPIRES', value: '2027-02-01' }), { FIGMA_API_KEY: 'figd_old', FIGMA_EXPIRES: '2027-02-01' });
+  assert.deepEqual(change(saved, { key: 'FIGMA_API_KEY', value: 'figd_old' }), saved);
 });
 
 test('a sheet whose token left a release Secret behind stays open to say it, and closes as saved', async() => {

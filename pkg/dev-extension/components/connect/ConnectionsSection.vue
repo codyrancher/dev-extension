@@ -438,10 +438,14 @@ export default {
     },
 
     updateInlineField(id, { key, value }) {
-      this.editValues = {
-        ...this.editValues,
-        [id]: { ...(this.editValues[id] || {}), [key]: value },
-      };
+      const saved = this.inlineInit[id] || {};
+      const values = { ...(this.editValues[id] || {}), [key]: value };
+
+      // The date was the saved token's: another one does not end then.
+      if (key === 'FIGMA_API_KEY' && value !== saved.FIGMA_API_KEY && values.FIGMA_EXPIRES === saved.FIGMA_EXPIRES) {
+        values.FIGMA_EXPIRES = '';
+      }
+      this.editValues = { ...this.editValues, [id]: values };
       if (this.editOutcome[id]) {
         this.editOutcome = { ...this.editOutcome, [id]: null };
       }
