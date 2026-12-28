@@ -79,6 +79,15 @@ export function uiAggDevApiSaid(headers) {
   return Object.fromEntries(UI_AGG_DEV_API_SAYS.filter((name) => headers?.[name] != null).map((name) => [name, String(headers[name])]));
 }
 
+/** `text` as JSON, or null when it is none. */
+function uiAggJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
 /** The caller as the header carries it: the vouched identity's user, and nothing else. */
 export function uiAggCallerHeader(identity) {
   const { username, uid, groups, extra } = identity.user;
@@ -143,13 +152,7 @@ export function uiAggDevApiClient({
       signal:  AbortSignal.timeout(timeoutMs),
     });
     const text = await response.text();
-    let body = null;
-
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = null;
-    }
+    const body = uiAggJson(text);
     if (!response.ok) {
       // A refused token may be one that ended early (a clock, a restarted apiserver): mint afresh next time.
       if (response.status === 401) {
@@ -219,6 +222,9 @@ export function uiAggDevApiClient({
         agent:   false,
         timeout: waitMs,
         headers: {
+          // Node says of a POST's body that it is there, and nothing of a DELETE's: dev-api then ran the DELETE, took its
+          // body for a request of its own and answered 400 for what had been done (V59).
+          'transfer-encoding': 'chunked',
           accept: 'application/json', authorization: `Bearer ${ bearer }`, [UI_AGG_CALLER_HEADER]: uiAggCallerHeader(identity), ...(type ? { 'content-type': type } : {}), ...(reason ? { 'x-dev-admin-reason': reason } : {}),
         },
       }, (response) => {
@@ -229,13 +235,7 @@ export function uiAggDevApiClient({
         response.on('end', () => {
           const text = Buffer.concat(chunks).toString('utf8');
           const status = response.statusCode;
-          let body = null;
-
-          try {
-            body = JSON.parse(text);
-          } catch {
-            body = null;
-          }
+          const body = uiAggJson(text);
           if (body?.[UI_AGG_CALLER_REFUSED]) {
             held = status === 401 ? null : held;
 
@@ -353,13 +353,7 @@ export function uiAggDevApiClient({
         response.on('error', () => settle({ status: 502, body: uiAggStatus(502, 'InternalError', `dev-api's refusal of ${ path } broke off`) }, false));
         response.on('end', () => {
           const text = Buffer.concat(chunks).toString('utf8').slice(0, 4000);
-          let body = null;
-
-          try {
-            body = JSON.parse(text);
-          } catch {
-            body = null;
-          }
+          const body = uiAggJson(text);
           if (body?.[UI_AGG_CALLER_REFUSED]) {
             held = response.statusCode === 401 ? null : held;
 

@@ -646,6 +646,27 @@ test('end to end: a write reaches dev-api as the front proxy\'s person, with its
   }
 });
 
+test('a DELETE\'s body reaches dev-api as its body: it was taken for a request of its own, and what had been done answered 400', async() => {
+  const devApi = await fakeDevApi();
+  const { agg, port, ca } = await serving({ devApiUrl: devApi.url });
+
+  try {
+    for (const body of [JSON.stringify({ reason: 'left the team' }), 'GET /people HTTP/1.1\r\nhost: dev-api\r\n\r\n']) {
+      const answer = await ask(port, ca, {
+        at: `${ DEVAPIS }/people/proxy/u-lee`, method: 'DELETE', body: Buffer.from(body),
+      });
+
+      assert.equal(answer.status, 200, JSON.stringify(answer.body));
+      assert.equal(devApi.seen.at(-1).method, 'DELETE');
+      assert.equal(devApi.seen.at(-1).body.toString('utf8'), body);
+    }
+    assert.equal(devApi.seen.length, 2, 'and nothing else was asked');
+  } finally {
+    await agg.stop();
+    await devApi.close();
+  }
+});
+
 test('no write without the front proxy: no certificate, a forged one or no user is a 401 and dev-api is never asked; nor does the client send for an identity it did not vouch for', async() => {
   const devApi = await fakeDevApi();
   const { agg, port, ca, kube } = await serving({ devApiUrl: devApi.url });
