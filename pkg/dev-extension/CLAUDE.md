@@ -69,8 +69,8 @@ of them.
 | `announcements/` | `node scripts/gen-announcements.mjs` | `announcements.generated.ts` |
 | `release-notes.txt`, or the agent's boot (`seed/agent/boot.sh`, `seed/terminal-tools.sh`, `seed/tmux.conf`, `agent-mcp.ts`'s `withMcpBoot`) | `node scripts/gen-release-notes.mjs` | `release-notes.generated.ts`, `scripts/release-notes.generated.tsv` |
 
-The first four, announcements and release notes take `--check`, which writes nothing and fails when the committed file is stale; the
-tests run it.
+Each takes `--check`, which writes nothing and fails when the committed file is stale. `tests/generators-current.test.mjs` runs
+it for every `scripts/gen-*.mjs`, so a new one needs it too.
 
 The three services are packed by `scripts/server-bundle.mjs`, which pastes each local module into the
 server's one scope. So:
