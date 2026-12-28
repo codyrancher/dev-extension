@@ -9,6 +9,8 @@ import SetupAction from './setup/SetupAction.vue';
 import { checkAccess } from '../api';
 
 const POLL_MS = 30_000;
+/** When a gate last asked, whichever it was: one that comes back up waits out the same 30 seconds and can't go round. */
+let askedAt = 0;
 const ORIGIN = () => (typeof window === 'undefined' ? '' : window.location.origin);
 
 export default {
@@ -82,7 +84,9 @@ export default {
 
   mounted() {
     if (!this.noPoll) {
-      this.pollOnce();
+      if (Date.now() - askedAt >= POLL_MS) {
+        this.pollOnce();
+      }
       this.pollTimer = setInterval(() => this.pollOnce(), POLL_MS);
     }
   },
@@ -94,12 +98,13 @@ export default {
 
   methods: {
     async pollOnce() {
+      askedAt = Date.now();
       try {
         const res = await checkAccess();
 
         this.liveChecking = false;
         if (res.allowed) {
-          clearInterval(this.pollTimer);
+          // Its host takes it down; one that can't yet hears it again at the next look.
           this.$emit('granted');
 
           return;

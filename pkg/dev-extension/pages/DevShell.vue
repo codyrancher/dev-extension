@@ -79,7 +79,7 @@ import {
 } from '../ui';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { promptForSecret } from '../secret-prompt';
-import { probeDevApiHealth, currentOwner, readMe, OUR_VERSION } from '../api';
+import { probeDevApiHealth, currentOwner, readMe, meNow, OUR_VERSION } from '../api';
 import { serviceAway } from '../service-away.mjs';
 import { subscribeNow } from '../now';
 import { notesKept } from '../strata/note-saving.mjs';
@@ -951,8 +951,16 @@ export default {
       }
     },
 
-    /** Access gate poll succeeded: lift the gate, re-probe dev-api, and start what the mount left when it was refused. */
-    onAccessGranted() {
+    /**
+     * Access gate poll succeeded: lift the gate, re-probe dev-api, and start what the mount left when it was refused. GET
+     * /me is asked again first: the refusal the page's load was told is all the probe would read (V58). While it still
+     * refuses, the gate stays, and asks again in its own time.
+     */
+    async onAccessGranted() {
+      await readMe(true).catch(() => null);
+      if (!meNow.record && !meNow.finish) {
+        return;
+      }
       this.install.noAccess = false;
       this.install.accessRemoved = false;
       probeDevApiHealth();
