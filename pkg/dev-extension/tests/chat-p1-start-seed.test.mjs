@@ -203,7 +203,7 @@ async function startAgents(name, { without = [] } = {}) {
   ].join('\n'));
   write(path.join(seed, 'shell.sh'), `#!/bin/sh\necho "$*" >> ${ logs }/shell.log\n`);
   write(path.join(seed, 'pty-relay.py'), 'import sys\nsys.exit(0)\n');
-  write(path.join(bin, 'tmux'), '#!/bin/sh\nexit 1\n');
+  write(path.join(bin, 'tmux'), '#!/bin/sh\necho "no server running on /tmp/tmux-1000/default" >&2\nexit 1\n');
   // The cluster has no Claude Code connection saved: every claude here is the login, and asks nothing of a cluster.
   write(path.join(bin, 'kubectl'), "#!/bin/sh\necho 'Error from server (NotFound): not found' >&2\nexit 1\n");
   write(path.join(home, '.local/bin/claude'), FAKE_CLAUDE);
@@ -315,6 +315,21 @@ after(async() => {
   })));
   await sleep(100);
   fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('the first chat of a fresh install, before any terminal: the folder it runs in is made, and it starts', async() => {
+  const folder = path.join(api.w, 'conversations');
+
+  for (const [adapter, cli] of [['stream-json', 'claude'], ['acp', 'agy']]) {
+    fs.rmSync(folder, { recursive: true, force: true });
+    const id = await api.made();
+    const started = await api.post('/conversations/start', { id, adapter });
+
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    await until(() => api.log(id, cli).length, `its ${ cli } to start`);
+    assert.equal(fs.statSync(folder).isDirectory(), true);
+  }
+  assert.doesNotMatch(api.stderr, /ENOENT/);
 });
 
 /* ── The adapter rule ─────────────────────────────────────────────────────────────────────────── */

@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   parseColor, mix, over, contrast, hsl, toHex, declarationsFor, tokenResolver,
-} from '../design/theme-math.mjs';
+} from './theme-math.mjs';
 import {
   TERMINAL_ANSI, TERMINAL_MIN_CONTRAST, terminalTheme, ANSI_NAMES,
 } from '../terminal-theme.mjs';
@@ -50,7 +50,7 @@ const CONSULT = {
     '--status-asking': '#b63e03', '--status-waiting': '#795689', '--status-error': '#a14445', '--status-idle': '#646573',
     '--status-info': '#3b6998',
     '--dev-text-secondary': '#3f4050', '--dev-control-border': '#82838a', '--dev-row-hover': '#f2f3f7', '--dev-row-current': '#eef0f4',
-    '--dev-tint-hero': '#f5f7fb', '--dev-tint-selected': '#ebeef6',
+    '--dev-tint-selected': '#ebeef6',
     '--dev-code-text': '#141419', '--dev-code-comment': '#61617a', '--dev-code-keyword': '#83349a', '--dev-code-string': '#2f6e1f',
     '--dev-code-number': '#925000', '--dev-code-title': '#145cb0', '--dev-code-attr': '#a12f35', '--dev-code-meta': '#006c76',
     '--dev-code-lineno': '#61617a', '--dev-code-add-bg': '#dce8e6', '--dev-code-del-bg': '#ede2e6', '--dev-code-hl-bg': '#dde2f0',
@@ -61,7 +61,7 @@ const CONSULT = {
     '--status-asking': '#f97316', '--status-waiting': '#c9a9d4', '--status-error': '#d48d8d', '--status-idle': '#c1bfc6',
     '--status-info': '#84a9e9',
     '--dev-text-secondary': '#d3d1d8', '--dev-control-border': '#747e8f', '--dev-row-hover': '#2b2f37', '--dev-row-current': '#2f333b',
-    '--dev-tint-hero': '#2d333d', '--dev-tint-selected': '#363d4c',
+    '--dev-tint-selected': '#363d4c',
     '--dev-code-text': '#fffafa', '--dev-code-comment': '#a0a0ad', '--dev-code-keyword': '#cb84e1', '--dev-code-string': '#98c379',
     '--dev-code-number': '#d19a66', '--dev-code-title': '#61afef', '--dev-code-attr': '#e88288', '--dev-code-meta': '#56b6c2',
     '--dev-code-lineno': '#a0a0ad', '--dev-code-add-bg': '#142924', '--dev-code-del-bg': '#2e1f25', '--dev-code-hl-bg': '#293341',
@@ -105,7 +105,7 @@ function theme(name) {
     bg,
     box,
     grounds: {
-      page: bg, box, 'current row': body.token('--dev-row-current'), 'hovered row': body.token('--dev-row-hover'), bubble, hero: body.token('--dev-tint-hero'),
+      page: bg, box, 'current row': body.token('--dev-row-current'), 'hovered row': body.token('--dev-row-hover'), bubble,
     },
   };
 }
@@ -161,7 +161,7 @@ test('dark statuses are today\'s formulas: each state color pulled toward the te
   assert.match(declarationsFor(TOKENS, 'body')['--status-done'], /^color-mix\(/);
 });
 
-test('every status is 4.5:1 on the page, a card, the current and hovered rows, a chat turn of yours and the hero, and on its own badge', () => {
+test('every status is 4.5:1 on the page, a card, the current and hovered rows and a chat turn of yours, and on its own badge', () => {
   for (const t of Object.values(THEMES)) {
     const fill = parseFloat({ ...declarationsFor(TOKENS, 'body'), ...declarationsFor(TOKENS, `body.theme-${ t.name }`) }['--dev-badge-fill']);
 
@@ -252,6 +252,37 @@ test('a chip in any color of Strata\'s label palette reads at 4.5:1 and its edge
         reaches(`${ t.name } ${ hexColor } chip edge`, mix(c, edge, t.body.token('--dev-control-border'), null), { [where]: g }, 3);
       }
     }
+  }
+});
+
+test('a badge in any color GitHub gives a label reads at 4.5:1, its scope too, in both themes', () => {
+  const badge = read('ui/base/UiBadge.vue');
+
+  assert.match(badge, /color:\s+color-mix\(in srgb, var\(--ui-badge-color\), var\(--body-text\) var\(--dev-label-ink-mix\)\);/);
+  const fills = [...badge.matchAll(/calc\(var\(--dev-badge-fill\) \* ([\d.]+)\)/g)].map((m) => Number(m[1]));
+
+  assert.deepEqual(fills, [1.6, 3.5]);
+  for (const t of Object.values(THEMES)) {
+    const raw = { ...declarationsFor(TOKENS, 'body'), ...declarationsFor(TOKENS, `body.theme-${ t.name }`) };
+
+    for (const hexColor of ['#000000', '#b60205', '#d73a4a', '#0e8a16', '#5319e7', '#8b008b', '#0052cc', '#fbca04', '#ededed', '#ffffff']) {
+      const c = parseColor(hexColor);
+      const ink = mix(c, null, t.body.token('--body-text'), parseFloat(raw['--dev-label-ink-mix']));
+
+      for (const times of fills) {
+        reaches(`${ t.name } ${ hexColor }`, ink, { [`a fill of ${ times }`]: mix(c, parseFloat(raw['--dev-badge-fill']) * times, t.bg, null) }, 4.5);
+      }
+    }
+  }
+});
+
+test('Rancher\'s CodeMirror is in the one syntax palette inside Dev, past its own theme\'s rules', () => {
+  const css = CODE.slice(CODE.indexOf('body .dev-root')).replace(/\/\*[\s\S]*?\*\//g, '');
+
+  assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(/i);
+  assert.match(css, /body \.dev-root \.CodeMirror,/, 'or its own theme, loaded later, keeps the ground');
+  for (const [cls, token] of [['CodeMirror-linenumber', 'lineno'], ['cm-comment', 'comment'], ['cm-keyword', 'keyword'], ['cm-string', 'string'], ['cm-atom', 'number'], ['cm-builtin', 'title'], ['cm-variable-2', 'attr'], ['cm-meta', 'meta']]) {
+    assert.match(css, new RegExp(`\\.dev-root \\.CodeMirror [^{}]*\\.${ cls }\\b[^{}]*\\{ color: var\\(--dev-code-${ token }\\); \\}`), cls);
   }
 });
 
@@ -425,12 +456,6 @@ test('the unseen pulse breathes a tint and a halo until seen, never the words, a
   assert.match(keyframes, /@keyframes dev-unseen-bar \{/);
   assert.match(keyframes, /@keyframes dev-halo \{/);
   assert.doesNotMatch(keyframes, /opacity|filter/);
-  const nav = read('ui/base/UiNavItem.vue');
-
-  assert.match(nav, /animation:\s+dev-unseen 2\.4s ease-in-out var\(--dev-unseen-cycles\);/);
-  assert.match(nav, /&--pulse &__name \{\n\s+color:\s+var\(--dev-accent\);\n\s+font-weight: 600;\n\s+\}/);
-  assert.match(nav, /prefers-reduced-motion: reduce\) \{\n\s+\.ui-nav-item--pulse,\n\s+\.ui-nav-item--pulse::after \{\n\s+animation: none;/);
-  assert.match(nav, /document\.addEventListener\('visibilitychange', this\.onVisible\)/);
   const brand = read('ui/base/UiBrandButton.vue');
 
   // A bar control breathes as a whole, never with a dot (nextup-cards-v3.md §4): the switcher and the bell.

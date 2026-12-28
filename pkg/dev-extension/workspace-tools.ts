@@ -29,12 +29,6 @@ export interface WorkspaceTarget {
   pod: string;
 }
 
-/** What the harness knew about a project from its name: the issue or PR it was made for. */
-export interface WorkspaceContext {
-  issue?: number | null;
-  pr?: number | null;
-}
-
 async function workspaceTarget(workspace: string): Promise<WorkspaceTarget> {
   const pod = await workspacePod(workspace);
 
@@ -86,7 +80,6 @@ async function asNode(target: WorkspaceTarget, script: string): Promise<string> 
   return ran(target, nodeCommand(b64(nodeScript(workspaceRoot(target.workspace), script)), file));
 }
 
-/** Read something out of the checkout, as its owner. What the Review tab is drawn from. */
 /**
  * The last answer about each workspace's dev server, in flight or just landed.
  *
@@ -148,6 +141,7 @@ export async function startDevServer(workspace: string): Promise<string> {
   return readInWorkspace(workspace, 'cd $WS/dashboard 2>/dev/null || cd $WS; $WS/bin/dev-server start 2>&1 | tail -2');
 }
 
+/** Read something out of the checkout, as its owner. What the Review tab is drawn from. */
 export async function readInWorkspace(workspace: string, script: string): Promise<string> {
   return asNode(await workspaceTarget(workspace), script);
 }
@@ -454,6 +448,27 @@ export async function shareStatus(workspace: string): Promise<Record<ShareKind, 
   return result;
 }
 
+/** Base64 goes into the pod this many characters at a time: an exec's command is its URL, and a URL has a length. */
+const SAVE_CHUNK = 3072;
+/** How many of those are in flight at once. */
+const SAVE_PARALLEL = 6;
+
+/** Put `encoded` into the pod as numbered pieces under `stage`, several at a time: `cat <stage>/part-*` is the whole. */
+async function stagePieces(target: WorkspaceTarget, stage: string, encoded: string): Promise<void> {
+  const pieces = encoded.match(new RegExp(`.{1,${ SAVE_CHUNK }}`, 'g')) || [];
+
+  for (let i = 0; i < pieces.length; i += SAVE_PARALLEL) {
+    await Promise.all(pieces.slice(i, i + SAVE_PARALLEL).map((piece, n) => asNode(target, `printf %s '${ piece }' > ${ stage }/part-${ String(i + n).padStart(6, '0') }`)));
+  }
+}
+
+function stageDir(): string {
+  return `/tmp/.dev-save-${ Date.now().toString(36) }${ Math.random().toString(36).slice(2, 8) }`;
+}
+
+/** What a person may put into a workspace from their own machine: at 3 KB a command, more would take minutes. */
+const PUT_MAX = 5 * 1024 * 1024;
+
 /**
  * Write bytes into a workspace's artifacts, so that something from the person's own machine
  * can be attached to a review the same way an agent's recording is. Under `artifacts/review`,
@@ -462,11 +477,20 @@ export async function shareStatus(workspace: string): Promise<Record<ShareKind, 
 export async function putArtifact(workspace: string, name: string, base64: string): Promise<string> {
   const safe = (name || 'attachment').replace(/[^A-Za-z0-9._-]/g, '-').slice(-80);
   const rel = `artifacts/review/${ Date.now().toString(36) }-${ safe }`;
+  const bytes = atob(base64).length;
+
+  if (bytes > PUT_MAX) {
+    throw new Error(`${ name } is over ${ PUT_MAX / 1024 / 1024 } MB. Put it in the workspace's artifacts folder and pick it from the list.`);
+  }
   const target = await workspaceTarget(workspace);
+  const stage = stageDir();
+
+  await asNode(target, `mkdir -p ${ stage } $WS/artifacts/review`);
+  await stagePieces(target, stage, base64);
   const out = await asNode(target, [
-    `mkdir -p $WS/artifacts/review`,
-    `printf %s '${ base64.replace(/'/g, "") }' | base64 -d > $WS/${ rel }`,
-    `[ -s $WS/${ rel } ] && echo PUT-OK`,
+    `cat ${ stage }/part-* 2>/dev/null | base64 -d > ${ stage }/whole`,
+    `if [ "$(wc -c < ${ stage }/whole)" = ${ bytes } ]; then cat ${ stage }/whole > $WS/${ rel } && echo PUT-OK; else echo "it did not arrive whole"; fi`,
+    `rm -rf ${ stage }`,
   ].join('\n'));
 
   if (!out.includes('PUT-OK')) {
@@ -475,11 +499,6 @@ export async function putArtifact(workspace: string, name: string, base64: strin
 
   return rel;
 }
-
-/** Base64 goes into the pod this many characters at a time: an exec's command is its URL, and a URL has a length. */
-const SAVE_CHUNK = 3072;
-/** How many of those are in flight at once. */
-const SAVE_PARALLEL = 6;
 
 /** The file is not what it was when it was opened: an agent wrote it in the meantime. */
 export class ArtifactChanged extends Error {
@@ -507,8 +526,7 @@ export async function saveArtifact(workspace: string, relPath: string, text: str
   }
   const target = await workspaceTarget(workspace);
   const file = `"$WS"/artifacts/'${ rel }'`;
-  const stage = `/tmp/.dev-save-${ Date.now().toString(36) }${ Math.random().toString(36).slice(2, 8) }`;
-  const encoded = b64(text);
+  const stage = stageDir();
   const bytes = new TextEncoder().encode(text).length;
   const ready = await asNode(target, [
     `f=${ file }`,
@@ -526,15 +544,7 @@ export async function saveArtifact(workspace: string, relPath: string, text: str
     throw new Error(ready.includes('SAVE-MISSING') ? `${ rel } is not in the workspace any more.` : `${ workspace } did not answer: ${ ready.trim().slice(-200) || 'nothing came back' }`);
   }
 
-  const pieces: string[] = [];
-
-  for (let i = 0; i < encoded.length; i += SAVE_CHUNK) {
-    pieces.push(encoded.slice(i, i + SAVE_CHUNK));
-  }
-  for (let i = 0; i < pieces.length; i += SAVE_PARALLEL) {
-    await Promise.all(pieces.slice(i, i + SAVE_PARALLEL).map((piece, n) => asNode(target, `printf %s '${ piece }' > ${ stage }/part-${ String(i + n).padStart(6, '0') }`)));
-  }
-
+  await stagePieces(target, stage, b64(text));
   const out = await asNode(target, [
     `f=${ file }`,
     `cat ${ stage }/part-* 2>/dev/null | base64 -d > ${ stage }/whole`,

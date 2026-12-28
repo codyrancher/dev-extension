@@ -37,15 +37,6 @@ export default {
       default: '',
     },
 
-    /**
-     * A categorical hue (`--dev-hue-*`): tinted as `color` is, from a token. A filter chip of a kind of row, on,
-     * matching the rows' icons; off, leave it empty and the chip is plain.
-     */
-    hue: {
-      type:    String,
-      default: '',
-    },
-
     /** Subtle borderless chip style for inline strips and quiet toolbar controls. */
     subtle: {
       type:    Boolean,
@@ -76,12 +67,6 @@ export default {
       default: false,
     },
 
-    /** A filter that is on or off (the Workspaces page's Running): `selected` is said as `aria-pressed`, not only drawn. */
-    toggle: {
-      type:    Boolean,
-      default: false,
-    },
-
     /** Optional URL: renders an <a> link chip instead of a <button>. */
     href: {
       type:    String,
@@ -98,15 +83,16 @@ export default {
 </script>
 
 <template>
-  <a
-    v-if="href"
+  <component
+    :is="href ? 'a' : 'button'"
+    v-clean-tooltip="title || undefined"
     class="ui-chip"
     :class="[
       `ui-chip--${ size }`,
       `ui-chip--tone-${ tone }`,
       {
         'ui-chip--selected':  selected,
-        'ui-chip--tinted':    !!(color || hue) && !swatch,
+        'ui-chip--tinted':    !!color && !swatch,
         'ui-chip--subtle':    subtle,
         'ui-chip--square':    square,
         'ui-chip--solid':     solid,
@@ -114,38 +100,15 @@ export default {
         'ui-chip--icon-only': iconOnly,
       },
     ]"
-    :style="color || hue ? { '--ui-chip-tint': color || `var(--dev-hue-${ hue })` } : undefined"
-    :href="href"
-    :target="external ? '_blank' : undefined"
-    :rel="external ? 'noopener noreferrer' : undefined"
-    v-clean-tooltip="title || undefined"
+    :style="color ? { '--ui-chip-tint': color } : undefined"
+    :type="href ? undefined : 'button'"
+    :disabled="href ? undefined : disabled"
+    :href="href || undefined"
+    :target="href && external ? '_blank' : undefined"
+    :rel="href && external ? 'noopener noreferrer' : undefined"
   >
     <slot />
-  </a>
-  <button
-    v-else
-    type="button"
-    class="ui-chip"
-    :class="[
-      `ui-chip--${ size }`,
-      `ui-chip--tone-${ tone }`,
-      {
-        'ui-chip--selected':  selected,
-        'ui-chip--tinted':    !!(color || hue) && !swatch,
-        'ui-chip--subtle':    subtle,
-        'ui-chip--square':    square,
-        'ui-chip--solid':     solid,
-        'ui-chip--swatch':    swatch,
-        'ui-chip--icon-only': iconOnly,
-      },
-    ]"
-    :style="color || hue ? { '--ui-chip-tint': color || `var(--dev-hue-${ hue })` } : undefined"
-    :disabled="disabled"
-    :aria-pressed="toggle ? String(selected) : undefined"
-    v-clean-tooltip="title || undefined"
-  >
-    <slot />
-  </button>
+  </component>
 </template>
 
 <style lang="scss" scoped>
@@ -229,6 +192,14 @@ export default {
     height:          28px;
     padding:         0;
     font-size:       14px;
+  }
+
+  // A phone's 44px floor (design/mobile.css) would draw the circle as an ellipse.
+  @media (max-width: 760px) {
+    &.ui-chip--swatch {
+      min-width:  24px !important;
+      min-height: 24px !important;
+    }
   }
 
   &--swatch {

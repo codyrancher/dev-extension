@@ -47,3 +47,18 @@ body.theme-light {
   --dev-code-del-bg: #ede2e6;
   --dev-code-hl-bg:  #dde2f0;
 }
+
+/*
+ * Rancher's CodeMirror (an automation's code, a workspace's scripts, an artifact being edited) in the same palette:
+ * its own dark theme has comments, keywords and line numbers at 2 to 3:1.
+ */
+body .dev-root .CodeMirror,
+.dev-root .CodeMirror .CodeMirror-gutters { background: var(--dev-code-bg); color: var(--dev-code-text); }
+.dev-root .CodeMirror .CodeMirror-linenumber { color: var(--dev-code-lineno); }
+.dev-root .CodeMirror span.cm-comment { color: var(--dev-code-comment); }
+.dev-root .CodeMirror span.cm-keyword { color: var(--dev-code-keyword); }
+.dev-root .CodeMirror span.cm-string { color: var(--dev-code-string); }
+.dev-root .CodeMirror span:is(.cm-number, .cm-atom, .cm-link) { color: var(--dev-code-number); }
+.dev-root .CodeMirror span:is(.cm-def, .cm-builtin) { color: var(--dev-code-title); }
+.dev-root .CodeMirror span:is(.cm-variable, .cm-variable-2, .cm-property, .cm-attribute, .cm-tag) { color: var(--dev-code-attr); }
+.dev-root .CodeMirror span.cm-meta { color: var(--dev-code-meta); }

@@ -75,19 +75,11 @@ export const RELEASE_UPDATES_FAILURES = [
 export const RELEASE_UPDATES_PREVIEWS = [
   'current', 'available', 'available-agent', 'available-skip', 'installing', 'continuing', 'installed', 'rolling', 'rolling-slow', 'running',
   'going-back', 'went-back', 'paused', 'history', 'member-available', 'member-first', 'member-paused', 'go-back-past-phase1', 'go-back-past-phase1-none',
-  // Multi-user phase 2's Finish (P2.13 part 3): the step left, with a newer version waiting, in its setup form, and
-  // Settings after Finish with Undo in its caret.
-  'finish', 'finish-available', 'finish-setup', 'finished-undo',
-  // Multi-user phase 3's form (its design review 6.4): the adopted person's line, and someone else's finishing for them.
-  'finish-agent', 'finish-agent-for',
   ...RELEASE_UPDATES_FAILURES,
 ];
 
-/**
- * States that need a press and count toward the bell (U38, A2): six failures, and since multi-user P2.13 the step left
- * to Finish an update, an administrator's Needs you item.
- */
-export const RELEASE_UPDATES_NEEDS = ['install-timeout', 'rollback-install-failed', 'rollback-checks-failed', 'no-earlier-version', 'downgraded-outside', 'bundle-missing', 'finish'];
+/** States that need a press and count toward the bell (U38, A2). */
+export const RELEASE_UPDATES_NEEDS = ['install-timeout', 'rollback-install-failed', 'rollback-checks-failed', 'no-earlier-version', 'downgraded-outside', 'bundle-missing'];
 
 const RELEASE_UPDATES_VERSION = /^\d+\.\d+\.\d+$/;
 const later = (a, b) => RELEASE_UPDATES_VERSION.test(String(a || '')) && RELEASE_UPDATES_VERSION.test(String(b || '')) && releaseInstallCompare(a, b) > 0;
@@ -299,19 +291,6 @@ export function releaseUpdatesFailed(history) {
   return out;
 }
 
-/**
- * Go back from Finish's card or its Failed sheet (design review R4-S2): `view` with only the versions that run without
- * Finish, those whose chart names no migration it needs (`needs`, dev.rancher.io/needs-migration). An earlier version
- * that also needs it would restart the services into the same card. A version the chart site does not list cannot say,
- * so it is not offered from there.
- */
-export function releaseUpdatesBackWithoutFinish(view, index) {
-  const needs = new Map((Array.isArray(index) ? index : []).map((e) => [e?.version, Array.isArray(e?.needs) ? e.needs : []]));
-  const ranHere = (view?.ranHere || []).filter((v) => needs.has(v) && !needs.get(v).length);
-
-  return { ...view, ranHere, backTo: ranHere[0] || '' };
-}
-
 /** Versions this Rancher ran, newest first: what Go back can offer (U29). */
 export function releaseUpdatesRanHere(history, installed) {
   const ran = new Set();
@@ -462,9 +441,6 @@ export function releaseUpdatesFloorLine(floor) {
  *   tab           this tab's claim id; lastRan: the version this person last ran in this browser
  *   refused       Rancher's answer to this person's press when it said no (F3), or ''
  *   phase         installState.phase; now; origin
- *   migrations    GET /system/migrations' entries (multi-user P2.13), null unread; meRecord: GET /me's answer, null unread
- *   adopted       whose person-adopt's record is, `{ userId, name }`, read once only phase 3's steps are left; null unread
- *   finishSeen    the Finish sheet has been opened once in this browser, so its face stops pulsing
  * Answers `{ state, name, statusText, tone, second, face, caret, blocks, inbox, target, ... }`.
  */
 export function releaseUpdatesView(facts) {
@@ -725,8 +701,9 @@ export function releaseUpdatesView(facts) {
         verify: vNow, record, version, old: record?.from || '', now, slow: f.preview === 'rolling-slow', unchanged,
       });
       const lateRow = roll.rows.find((r) => r.status === 'slow');
-      const loaded = Date.parse(record?.loadedAt || vNow?.install?.loadedAt || '') || 0;
-      const deadline = Date.parse(vNow?.deadline || '') || (loaded ? loaded + RELEASE_UPDATES_CHECK_MS : 0);
+      const install = record || vNow?.install;
+      const ran = Date.parse(install?.ranAt ?? install?.loadedAt ?? '') || 0;
+      const deadline = Date.parse(vNow?.deadline || '') || (ran ? ran + RELEASE_UPDATES_CHECK_MS : 0);
 
       // Past twice its usual time, the late service and the way out come first, above the rows (gap 3 of P5's pass 11).
       if (lateRow) {

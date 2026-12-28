@@ -35,11 +35,21 @@ export const REMOVAL_ROWS = [
 
 const listed = (xs) => (xs.length > 1 ? `${ xs.slice(0, -1).join(', ') } and ${ xs[xs.length - 1] }` : xs[0] || '');
 
-/** Whether a Rancher API token is one Dev made: the agent's, a workspace's or a share's (their descriptions). */
+/**
+ * Whether a Rancher API token is one Dev made, by its description: the agent's, a person's for their workspaces
+ * (`dev workspaces <owner>`; before multi-user `dev workspace <name>`, one each), or a share's.
+ */
 export function removalTokenIsDev(token) {
   const d = String(token?.description || '');
 
-  return d === 'Extension Studio agent terminal' || /^dev workspace [a-z0-9-]+$/.test(d) || /^share [a-z0-9-]+: fetches the workspace build/.test(d);
+  return d === 'Extension Studio agent terminal' || /^dev workspaces? [a-z0-9.-]+$/.test(d) || /^share [a-z0-9-]+: fetches the workspace build/.test(d);
+}
+
+/** Whether an installation is somebody else's, made with the Apps Plus extension from an App of their own (`devApps`: the Apps Dev makes). */
+export function removalForeign(instance, devApps) {
+  const app = instance?.spec?.app || instance?.metadata?.labels?.['dev.rancher.io/app'] || '';
+
+  return !devApps.includes(app) && !instance?.metadata?.labels?.['dev.rancher.io/workspace'];
 }
 
 /**
@@ -47,25 +57,25 @@ export function removalTokenIsDev(token) {
  * Dev's, because the Apps Plus extension shares them (R27). `devApps` are the names of the Apps Dev makes.
  */
 export function removalKeepTypes({ apps = [], instances = [], devApps = [] }) {
-  const ours = new Set(devApps);
-  const foreignApps = apps.filter((a) => !ours.has(a?.metadata?.name));
-  const foreignInstances = instances.filter((i) => {
-    const app = i?.spec?.app || i?.metadata?.labels?.['dev.rancher.io/app'] || '';
+  const foreign = [...apps.filter((a) => !devApps.includes(a?.metadata?.name)), ...instances.filter((i) => removalForeign(i, devApps))];
 
-    return !ours.has(app) && !i?.metadata?.labels?.['dev.rancher.io/workspace'];
-  });
-
-  return { keep: foreignApps.length + foreignInstances.length > 0, foreign: [...foreignApps, ...foreignInstances].map((x) => x?.metadata?.name).filter(Boolean) };
+  return { keep: foreign.length > 0, foreign: foreign.map((x) => x?.metadata?.name).filter(Boolean) };
 }
 
 /**
  * The review sheet's groups (R25): what is removed, with counts read from the cluster, a group with nothing in it
- * left out. `facts`: { workspaces, previews, shares, unpushed: [{ name, what }], services, people, roles, tokens,
- * keepTypes, folderBytes }.
+ * left out. `facts` is what install-remove.ts readRemovalFacts answers, with `unpushed` ([{ name, what }]) and
+ * `unchecked` (names) from its readRemovalHolds.
  */
 export function removalGroups(facts = {}) {
   const f = facts;
   const groups = [];
+
+  if ((f.unread || []).length) {
+    groups.push({
+      id: 'unread', warn: true, title: `Workbench couldn't read ${ listed(f.unread) }.`, text: 'What is there is removed too, without being listed here. Close this and open it again to read it once more.',
+    });
+  }
   const work = [f.workspaces ? plural(f.workspaces, 'workspace') : '', f.previews ? plural(f.previews, 'preview') : '', f.shares ? plural(f.shares, 'share') : ''].filter(Boolean);
 
   if (work.length) {
@@ -79,6 +89,25 @@ export function removalGroups(facts = {}) {
       warn:  true,
       title: `${ plural(n, 'workspace has', 'workspaces have') } work that isn't on GitHub: ${ listed(f.unpushed.map((u) => `${ u.name } (${ u.what })`)) }.`,
       text:  'Push it first if you want to keep it.',
+    });
+  }
+  if ((f.unchecked || []).length) {
+    groups.push({
+      id:    'unchecked',
+      warn:  true,
+      title: `${ plural(f.unchecked.length, 'workspace', 'workspaces') } couldn't be checked for work that isn't on GitHub: ${ listed(f.unchecked) }.`,
+      text:  'One that is stopped can\'t be read. Start it and look first if it may hold something you want to keep.',
+    });
+  }
+  if (f.machines) {
+    const own = (f.ownMachines || []).map((m) => m.name);
+    const others = f.machines - own.length;
+    const whose = listed([...own, ...(own.length && others > 0 ? [`${ others } of other people's`] : [])]);
+
+    groups.push({
+      id:    'machines',
+      title: `The connection to ${ plural(f.machines, 'machine') }`,
+      text:  `${ whose ? `${ whose }. ` : '' }${ f.machineWorkspaces ? `The ${ plural(f.machineWorkspaces, 'workspace') } on them ${ f.machineWorkspaces === 1 ? 'leaves' : 'leave' } Workbench. ` : '' }No file on a machine is deleted.`,
     });
   }
   // Each group only when something of it exists (`services`, `settings`, `apiService` and `types` read from the cluster;
@@ -135,8 +164,23 @@ export function removalBytes(bytes) {
   return Number.isFinite(n) && n > 0 ? `${ (n / 1e9).toFixed(1) } GB` : '';
 }
 
-/** What stays, always listed (R26, R28). `clouds` are the cloud Ranchers left running by choice. */
-export function removalStays({ repo = '', keepFolders = false, folderBytes = 0, clouds = [], cloudsChoice = '' } = {}) {
+/** The Ranchers a record made with seed/agent/rancher-ec2.mjs holds, `[{ name, id }]`: [] for one that cannot be read. */
+export function removalEc2(configMap) {
+  try {
+    return JSON.parse(configMap?.data?.['instances.json'] || '{}').instances.filter((i) => i.name).map((i) => ({ name: i.name, id: i.instanceId || '' }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * What stays, always listed (R26, R28), from the review's `facts`, whether the folders are kept, and what was chosen for
+ * the cloud Ranchers. A removal deletes no volume, project or EC2 instance, so each that exists is said here.
+ */
+export function removalStays({
+  repo = '', keepFolders = false, folderBytes = 0, clouds = [], cloudsChoice = '', ec2 = [], machines = 0, ownMachines = [], machinesLeft = [],
+  volumes = 0, projects = [], people = 0, tlsSystemStore = false,
+} = {}) {
   const lines = [
     repo ? `The chart repository you added (${ repo }). Remove it on Rancher's Repositories page.` : 'The chart repository you added. Remove it on Rancher\'s Repositories page.',
     'Tokens you gave Workbench still work at GitHub and the others until you revoke them there.',
@@ -148,7 +192,33 @@ export function removalStays({ repo = '', keepFolders = false, folderBytes = 0, 
     lines.push(`The folders on the node${ folderBytes ? ` (${ removalBytes(folderBytes) })` : '' }. A later setup brings the conversations back.`);
   }
   if (clouds.length && cloudsChoice === 'leave') {
-    lines.push(`The ${ plural(clouds.length, 'Rancher') } in AWS, as you chose: ${ listed(clouds.map((c) => c.name)) }. They keep costing money until you delete them in AWS.`);
+    lines.push(`The ${ plural(clouds.length, 'Rancher') } in AWS, as you chose: ${ listed(clouds.map((c) => c.name)) }. They keep costing money until you delete them on Rancher's Cluster Management page.`);
+  }
+  if (ec2.length) {
+    lines.push(`The ${ plural(ec2.length, 'Rancher') } agents made on EC2: ${ listed(ec2.map((i) => (i.id ? `${ i.name } (${ i.id })` : i.name))) }. They keep costing money until you delete them in AWS, and the passwords Workbench kept for them are deleted, so note them first.`);
+  }
+  if (projects.length) {
+    lines.push(`${ plural(projects.length, 'Rancher project') }: ${ listed(projects) }. The access Workbench gave to them goes. Delete them on Rancher's Projects/Namespaces page.`);
+  }
+  if (volumes) {
+    lines.push(`${ plural(volumes, 'PersistentVolume') } with the storage class workbench-tree. They only point at the folders, so deleting one deletes no file.`);
+  }
+  const keyed = ownMachines.filter((m) => m.line);
+
+  if (keyed.length) {
+    lines.push(`Workbench's key in authorized_keys on your machines. Remove the line that ends in ${ listed(keyed.map((m) => `${ m.line } on ${ m.name }`)) }.`);
+  }
+  if (machinesLeft.length) {
+    lines.push(`Chats and terminals on ${ listed(machinesLeft) }, which Workbench could not end. End them there.`);
+  }
+  if (machines > ownMachines.length) {
+    lines.push('On other people\'s machines, the chats and terminals running there and Workbench\'s line in authorized_keys. Each person removes theirs.');
+  }
+  if (people > 1) {
+    lines.push('Rancher API tokens Workbench made for other people, until they run out or each person deletes theirs on Rancher\'s Account & API Keys page.');
+  }
+  if (tlsSystemStore) {
+    lines.push('Rancher\'s agent-tls-mode setting, which is System Store. Setup offers that change where Fleet needs it.');
   }
 
   return lines;
@@ -220,9 +290,6 @@ export function removalStateOf(plugin) {
     return null;
   }
 }
-
-/** A removal that started more than this long ago with no row moving is one a closed tab left (1.7). */
-export const REMOVAL_STALE_MS = 10 * 60_000;
 
 /** The heading and lines of the end screen (2.5). */
 export function removalEnd({

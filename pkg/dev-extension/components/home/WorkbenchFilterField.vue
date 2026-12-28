@@ -7,6 +7,7 @@
  * of its own on a phone. The widget keeps the choice (NextUpWidget); this only asks for it.
  */
 import { Box, UiInput } from '../../ui';
+import { NarrowMixin } from '../../design/narrow';
 
 /** How long typing rests before the filter is applied: each letter re-reading every card would stutter. */
 const TYPE_REST_MS = 300;
@@ -15,6 +16,8 @@ export default {
   name: 'WorkbenchFilterField',
 
   components: { Box, UiInput },
+
+  mixins: [NarrowMixin],
 
   props: {
     /** The filter in use (GitHub's project syntax), '' for none. */
@@ -85,7 +88,7 @@ export default {
       icon="icon-search"
       clearable
       :size="size"
-      placeholder="Filter: label:area/fleet repo:rancher/dashboard -status:Done"
+      :placeholder="narrow ? 'Filter' : 'Filter: label:area/fleet repo:rancher/dashboard -status:Done'"
       aria-label="Filter the Workbench, as a GitHub project view does"
       data-testid="workbench-views-search"
       @update:model-value="typed"

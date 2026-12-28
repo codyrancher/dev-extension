@@ -257,8 +257,9 @@ export function attend(el: HTMLElement | null, opts: { label?: string; block?: S
   announce(opts.label || '', el);
   // A dialog that has just opened puts focus on its own first control as it settles: the landing keeps it,
   // until the person presses something themselves.
+  let pressed = false;
   const keep = () => {
-    if (current?.el === el && !target.contains(document.activeElement)) {
+    if (!pressed && current?.el === el && !target.contains(document.activeElement)) {
       target.focus({ preventScroll: true });
     }
   };
@@ -272,6 +273,7 @@ export function attend(el: HTMLElement | null, opts: { label?: string; block?: S
   const hold = opts.hold || 'time';
   // On a conversation, only a press on it (or Enter or Space in it, or typing in it) is reading it.
   const press = (event?: Event) => {
+    pressed = true;
     if (hold === 'answer') {
       return;
     }
@@ -291,13 +293,17 @@ export function attend(el: HTMLElement | null, opts: { label?: string; block?: S
     el.removeAttribute('data-attention');
     el.removeAttribute('data-attention-still');
   };
-  const end = () => {
+  const letGo = () => {
+    clearTimeout(listening);
     layer.removeEventListener('pointerdown', press, true);
     layer.removeEventListener('keydown', press, true);
     el.removeEventListener('input', typed, true);
     if (timer) {
       clearTimeout(timer);
     }
+  };
+  const end = () => {
+    letGo();
     if (still) {
       done();
 
@@ -308,7 +314,7 @@ export function attend(el: HTMLElement | null, opts: { label?: string; block?: S
   };
 
   // The first press after the landing, not the one that made it.
-  setTimeout(() => {
+  const listening = setTimeout(() => {
     layer.addEventListener('pointerdown', press, true);
     layer.addEventListener('keydown', press, true);
     el.addEventListener('input', typed, true);
@@ -319,12 +325,7 @@ export function attend(el: HTMLElement | null, opts: { label?: string; block?: S
   current = {
     el,
     clear: () => {
-      layer.removeEventListener('pointerdown', press, true);
-      layer.removeEventListener('keydown', press, true);
-      el.removeEventListener('input', typed, true);
-      if (timer) {
-        clearTimeout(timer);
-      }
+      letGo();
       if (fading) {
         clearTimeout(fading);
       }

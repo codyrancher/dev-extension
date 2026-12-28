@@ -8,7 +8,7 @@ import { githubTokenVerdict } from './github-token.mjs';
 type Json = any;
 
 export interface GithubTokenVerdict {
-  state: 'ok' | 'refused' | 'missing-scope' | 'forbidden' | 'unreachable';
+  state: 'ok' | 'refused' | 'missing-scope' | 'unreachable';
   fatal: boolean;
   login: string;
   scopes: string[];

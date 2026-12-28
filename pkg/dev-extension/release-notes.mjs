@@ -180,13 +180,3 @@ export function releaseNotesShipped(notes, current) {
 export function releaseNotesTsvLine(note, boot) {
   return `${ note.version }\t${ boot }\t${ String(note.summary).replace(/[\t\n\r]+/g, ' ') }`;
 }
-
-/** The annotations of one chart in Rancher's `?link=index` answer: `{ summary, boot }`, '' for each that is not there. */
-export function releaseNotesOfChart(entry) {
-  const annotations = entry?.annotations || {};
-
-  return {
-    summary: String(annotations[RELEASE_NOTES_SUMMARY_ANNOTATION] || '').trim(),
-    boot:    String(annotations[RELEASE_NOTES_BOOT_ANNOTATION] || '').trim(),
-  };
-}

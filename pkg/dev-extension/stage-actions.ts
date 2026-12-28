@@ -4,8 +4,6 @@
  * The rail's answer to "what can I do about this now", kept apart from the page that draws it:
  *
  *   - `stageAction` is the stage's headline, detail, primary and tools, for a fix or a review;
- *   - `stageRow` is the row the rail draws from it: the primary first, then your decisions, then
- *     the agent's, then the stage's skills;
  *   - `sayInWorkspace` is how an action puts a prompt in front of the workspace's agent: the
  *     conversation that one goes to, typed into a running pane or queued and started on a
  *     stopped one, or a new conversation for an action that starts one of its own.
@@ -13,10 +11,6 @@
  * A Jira workspace's actions stay in the rail: they open the triage panel, which only it has.
  */
 import type { WorkspaceStatus } from './workspace-status';
-import {
-  skillsFor, ACTION_TEMPLATES,
-} from './workspace-rail';
-import type { SkillButton } from './workspace-rail';
 import { pickConversation, isDiscussion } from './conversation-pick.mjs';
 import { isProjectConversationId } from './conversation-id.mjs';
 import { listConversations, conversationHandle } from './conversations';
@@ -247,8 +241,10 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0, 
         detail:   s.pushedSince
           ? 'They have pushed since your review but have not answered your comments or asked for another look, so this is still with them. You can review the new commits anyway.'
           : 'Waiting for the author. Next up brings this back when they push or reply. Your comments are on the left.',
-        primary: { label: 'Approve', run: 'openApprove' },
-        tools:   s.pushedSince ? [{ label: 'See the new commits', run: 'reviewAgain' }] : [],
+        // Approving commits nobody has read is never the bright one: the view and My Work say the same.
+        ...(s.pushedSince
+          ? { primary: { label: 'See the new commits', run: 'reviewAgain' }, tools: [{ label: 'Approve', run: 'openApprove' }] }
+          : { primary: { label: 'Approve', run: 'openApprove' }, tools: [] }),
       };
     case 'response':
       // Nothing is filed yet: what the agent finds puts the rail back on Your pass, which
@@ -271,46 +267,6 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0, 
   }
 
   return null;
-}
-
-/** The runs that put something in front of the agent rather than being a decision of yours. */
-export function agentRun(button: StageButton): boolean {
-  return !!ACTION_TEMPLATES[button.run] || button.run === 'focusAsk' || (button.run === 'openTab' && button.arg === 'conversations');
-}
-
-/** One item in the row: a stage button, or one of the stage's skills. */
-export interface StageRowItem {
-  key: string;
-  label: string;
-  /** The rail method it runs; '' for a skill. */
-  run: string;
-  arg?: string;
-  skill?: SkillButton;
-  isPrimary: boolean;
-  /** Whether it sets the agent working, which the views mark. */
-  ai: boolean;
-  title: string;
-}
-
-/**
- * The row the rail draws for a stage, in the rail's order: the primary first, then the decisions
- * that are yours, then what the agent is asked to do, then the stage's skills.
- */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function stageRow(s: WorkspaceStatus | any, stage: string, issue = 0): StageRowItem[] {
-  const action = stageAction(s, stage, issue);
-  const buttons: StageButton[] = action ? [...action.tools, ...(action.primary ? [{ ...action.primary, isPrimary: true }] : [])] : [];
-  const item = (b: StageButton, ai: boolean): StageRowItem => ({
-    key: `${ ai ? 'agent' : 'you' }:${ b.label }`, label: b.label, run: b.run, arg: b.arg, isPrimary: !!b.isPrimary, ai, title: b.title || '',
-  });
-  const mine = buttons.filter((b) => !agentRun(b)).map((b) => item(b, false));
-  const theirs = buttons.filter((b) => agentRun(b)).map((b) => item(b, true));
-  const skills: StageRowItem[] = skillsFor(s?.kind, stage as never).map((button) => ({
-    key: `skill:${ button.skill }`, label: button.label, run: '', skill: button, isPrimary: false, ai: true, title: button.note,
-  }));
-  const all = [...mine, ...theirs, ...skills];
-
-  return [...all.filter((a) => a.isPrimary), ...all.filter((a) => !a.isPrimary)];
 }
 
 /**

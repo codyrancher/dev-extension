@@ -81,13 +81,9 @@ function sfc(rel, provide) {
 
 const ui = (name, from) => (/\/ui$/.test(from) ? primitive(name) : undefined);
 const CardActions = sfc('components/assistant/AssistantCardActions.vue', ui);
-const Feed = sfc('components/assistant/AssistantFeed.vue', (name, from) => {
-  if (from.endsWith('assistant-feed.mjs')) {
-    return feedLib[name];
-  }
-
-  return name === 'AssistantCardActions' ? CardActions : ui(name, from);
-});
+const lib = (name, from) => (from.endsWith('assistant-feed.mjs') ? feedLib[name] : ui(name, from));
+const own = { AssistantCardActions: CardActions, AssistantAlongside: sfc('components/assistant/AssistantAlongside.vue', lib) };
+const Feed = sfc('components/assistant/AssistantFeed.vue', (name, from) => own[name] || lib(name, from));
 
 const REPO = 'rancher/dashboard';
 const NOW = Date.parse('2026-12-09T12:00:00Z');

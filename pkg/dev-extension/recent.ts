@@ -14,31 +14,25 @@
  * Every read is guarded. A browser with storage disabled is one where this does nothing and the
  * product opens on its list, which is exactly what it did before any of this existed.
  */
-import { scopedKey } from './local-scope.mjs';
+import { readScoped, writeScoped } from './local-scope.mjs';
 
 const WORKSPACE_KEY = 'dev-extension.last-workspace';
 // The discussions a person has open were kept here too, by browser; they are the person's now, in
 // their preferences, so a phone and a desk agree (open-discussions.ts).
 
-function read(key: string): string {
+function store(): Storage | null {
   try {
-    return window.localStorage.getItem(key) || '';
+    return window.localStorage;
   } catch {
-    return '';
+    return null;
   }
-}
-
-function write(key: string, value: string): void {
-  try {
-    window.localStorage.setItem(key, value);
-  } catch { /* a browser that will not store this is one that opens on the list */ }
 }
 
 /** The workspace last opened, which may since have been deleted. Callers check. */
 export function lastWorkspace(owner?: string): string {
-  return read(scopedKey(WORKSPACE_KEY, owner));
+  return readScoped(store(), WORKSPACE_KEY, { owner }) || '';
 }
 
 export function rememberWorkspace(name: string, owner?: string): void {
-  write(scopedKey(WORKSPACE_KEY, owner), name);
+  writeScoped(store(), WORKSPACE_KEY, name, { owner });
 }

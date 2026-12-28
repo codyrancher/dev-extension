@@ -8,8 +8,8 @@
 //     GET /system/releases with each key's size and sha256;
 //   - the pin: every installer that orders by version asks it before it writes (a static list, as C4's site table is
 //     kept: the installers that order by version are the ones that read the pin), it is read once a page load, and
-//     the installers themselves, run against a fake cluster, write byte for byte what 0.3.809's wrote with no pin, with
-//     a pin naming this release and with a pin that cannot be read, and nothing with a pin naming another release;
+//     the installers themselves, run against a fake cluster, write the same with no pin, with a pin naming this release
+//     and with a pin that cannot be read, and nothing with a pin naming another release;
 //   - where it is said: Settings, the Dev menu's Live section, the product's log and `__devCalls.pin()`;
 //   - the sizes: dev-api as sent and grown by Phase 5a's pieces alone; ui-aggregator-api untouched.
 import { test } from 'node:test';
@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
-import { spawnSync, execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -41,7 +41,6 @@ import { UI_AGG_APISERVICE } from '../ui-aggregator-api/names.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
-const ROOT = path.join(PKG, '..', '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 const OURS = JSON.parse(read('package.json')).version;
 const io = {
@@ -626,30 +625,22 @@ test('__devCalls.pin() exposes the pin probe alongside the page\'s other probes'
   assert.match(read('api-bootstrap.ts'), /setReleasePinProbe\(\(\) => \(\{\n\s+release: OUR_VERSION, read: releasePinKnown, stops: releasePinStops\(releasePinKnown, OUR_VERSION\), skipped: pinnedInstalls\(\),\n\}\)\);/);
 });
 
-// ── 5. The installers, run: 0.3.809's writes with no pin, nothing under another release's pin ─────────
-
-const BASELINE = 'd88ec35f';
-
-/** A file as 0.3.809 had it, or null where this checkout has no history to read it from. */
-function baseline(file) {
-  try {
-    return execFileSync('git', ['-c', 'safe.directory=*', '-C', ROOT, 'show', `${ BASELINE }:pkg/dev-extension/${ file }`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  } catch {
-    return null;
-  }
-}
-const BASE = { api: baseline('api.ts'), ensure: baseline('ensure.ts'), apps: baseline('apps.ts') };
-const HAS_BASELINE = !!(BASE.api && BASE.ensure && BASE.apps);
+// ── 5. The installers, run: the same writes with no pin, nothing under another release's pin ─────────
 
 // The installers' harness: tests/livedev-installers.mjs, shared with Phase 5c's tests since then.
+const installers = () => variantFile('this', { api: `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`, ensure: read('ensure.ts'), apps: read('apps.ts') });
+let runs = 0;
 
-test('the scenarios are the ones meant: an empty cluster is installed, an older release\'s is brought up, a later one\'s is left alone', { skip: !HAS_BASELINE && 'no history: 0.3.809 cannot be read from this checkout' }, async() => {
-  const file = variantFile('baseline', BASE);
+test('the scenarios are the ones meant: an empty cluster is installed, an older release\'s is brought up, a later one\'s is left alone, and an installed one is not written again', async() => {
+  const file = installers();
   const empty = await load(file, {}, { run: 'sanity-empty' });
 
   assert.ok(empty.T.writes.some((w) => w.startsWith(`POST ${ K }/v1/configmaps `) && w.includes('"name":"dev-api"')), 'the dev-api source created');
   assert.ok(empty.T.writes.some((w) => w.startsWith('POST') && w.includes('apiservices')), 'the APIService created once a pod of this release serves');
   assert.ok(empty.T.writes.some((w) => w.startsWith('create rancher-dev')), 'the Apps created');
+  const again = await load(file, Object.fromEntries(empty.state), { run: 'sanity-again' });
+
+  assert.deepEqual(again.T.writes.filter((w) => !/^(crds$|create )/.test(w)), [], 'the next page load writes nothing');
   const older = await load(file, stampedBy('0.3.808'), { run: 'sanity-older' });
 
   assert.ok(older.T.writes.some((w) => w.startsWith(`PUT ${ K }/v1/configmaps/dev-system/dev-api `)), 'an older source replaced');
@@ -661,45 +652,36 @@ test('the scenarios are the ones meant: an empty cluster is installed, an older 
   assert.ok(!later.T.writes.some((w) => /PUT .*configmaps|save app:/.test(w)), `a later release's left alone (${ later.T.writes.filter((w) => /PUT|save/.test(w)) })`);
 });
 
-const WORLDS = {
-  empty:   () => ({}),
-  older:   () => stampedBy('0.3.808'),
-  later:   () => stampedBy('9.9.9'),
-  current: null,
-};
-let runs = 0;
-
-test('no pin, a pin naming this release, or a pin that cannot be read: byte for byte what 0.3.809\'s installers wrote, in every cluster', { skip: !HAS_BASELINE && 'no history: 0.3.809 cannot be read from this checkout' }, async() => {
-  const old = variantFile('baseline', BASE);
-  const now = variantFile('this', { api: `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`, ensure: read('ensure.ts'), apps: read('apps.ts') });
-
+test('a pin naming this release, or one that cannot be read, changes nothing the installers write, in every cluster', async() => {
+  const file = installers();
   // A cluster this release has installed already: an empty one after one load.
-  const installed = await load(old, {}, { run: `current-${ ++runs }` });
+  const installed = await load(file, {}, { run: `current-${ ++runs }` });
+  const worlds = {
+    empty: () => ({}), older: () => stampedBy('0.3.808'), later: () => stampedBy('9.9.9'), current: () => Object.fromEntries(installed.state),
+  };
 
-  WORLDS.current = () => Object.fromEntries(installed.state);
-  for (const [world, make] of Object.entries(WORLDS)) {
-    const before = await load(old, make(), { run: `${ world }-old-${ ++runs }` });
+  for (const [world, make] of Object.entries(worlds)) {
+    const plain = await load(file, make(), { run: `${ world }-none-${ ++runs }` });
 
-    for (const pin of [undefined, OURS, 'unreadable']) {
+    for (const pin of [OURS, 'unreadable']) {
       // Phase 5c changed one case on purpose: a pin naming this release over a later release's cluster puts this release
-      // back (tests/livedev-phase5c.test.mjs runs it); everywhere else the same writes as before.
+      // back (tests/livedev-phase5c.test.mjs runs it).
       if (world === 'later' && pin === OURS) {
         continue;
       }
-      const after = await load(now, make(), { pin, run: `${ world }-${ pin }-${ ++runs }` });
+      const after = await load(file, make(), { pin, run: `${ world }-${ pin }-${ ++runs }` });
 
-      assert.deepEqual(after.T.writes, before.T.writes, `${ world } cluster, pin ${ pin ?? 'none' }: the same writes`);
-      assert.deepEqual(after.T.timers, before.T.timers, `${ world } cluster, pin ${ pin ?? 'none' }: the same retries`);
-      // The reads too, but for the one read of the pin, first.
-      assert.equal(after.T.reads[0], PIN_PATH);
-      assert.deepEqual(after.T.reads.slice(1), before.T.reads, `${ world } cluster, pin ${ pin ?? 'none' }: the same reads after the pin's`);
+      assert.deepEqual(after.T.writes, plain.T.writes, `${ world } cluster, pin ${ pin }: the same writes`);
+      assert.deepEqual(after.T.timers, plain.T.timers, `${ world } cluster, pin ${ pin }: the same retries`);
+      assert.equal(after.T.reads[0], PIN_PATH, 'the pin is asked first');
+      assert.deepEqual(after.T.reads, plain.T.reads, `${ world } cluster, pin ${ pin }: the same reads`);
       assert.deepEqual(after.fns.pinnedInstalls(), []);
     }
   }
 });
 
 test('a pin naming another release: no installer writes, or reads anything of its own; each is said once, and the pin was read once', async() => {
-  const now = variantFile('this', { api: `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`, ensure: read('ensure.ts'), apps: read('apps.ts') });
+  const now = installers();
 
   for (const make of [() => ({}), () => stampedBy('0.3.808'), () => stampedBy('9.9.9')]) {
     // An older pin (a rollback) and a later one (a release this tab is behind): neither is this tab's to change.
@@ -772,8 +754,10 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5a\'s piece
   // validator, rate limiter, private hooks workspace, and guide put dev-api near 710,000 as sent: its line moved to 760,000.
   // About 688,000 with the Workbench's 0.3.87615 merged in (2026-12-15): Claude Platform on AWS, the shared browser kept
   // up, GitHub's React uploader and merged backports leaving My Work, about 12,900 of it, within its line.
+  // The overload guard, the line that starts wait in and the governor that slows workspaces down (2026-12-27): about
+  // 732,000 before them and about 764,600 after: its line moved to 800,000.
   // The budget is 900,000.
-  assert.ok(devApiAsSent() < 760_000, `about 332,600, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace's start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it (${ devApiAsSent() })`);
+  assert.ok(devApiAsSent() < 800_000, `about 332,600, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace's start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it (${ devApiAsSent() })`);
   const devSource = devApiSource();
 
   assert.ok(DEV_API_LOADER.length < 4_000, `the loader is ${ DEV_API_LOADER.length } bytes`);

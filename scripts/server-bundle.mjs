@@ -11,11 +11,14 @@ import { minify } from 'terser';
 import { gzipSync } from 'fflate';
 
 /**
- * `import { a, b } from './x.mjs';` - a sibling module - or from `../x.mjs`, a plain module the
- * extension's own pages share. Its top-level names land in the server's scope, which is why every
+ * `import { a, b } from './x.mjs';` - a sibling module - or from `../x.mjs` or `../hooks/x.mjs`, a plain module
+ * the extension's own pages share. Its top-level names land in the server's scope, which is why every
  * inlined module's names must be unique and why `import { a as b }` cannot be used.
  */
-const LOCAL_IMPORT = /^import\s*\{[^}]*\}\s*from\s*'(\.\.?\/[\w-]+\.mjs)';$/gm;
+const LOCAL_IMPORT = /^import\s*\{[^}]*\}\s*from\s*'(\.\.?\/(?:[\w-]+\/)*[\w-]+\.mjs)';$/gm;
+
+/** Any import of a file left after that: the pod has no such file, so a form that cannot be inlined fails here instead. */
+const LEFT_IMPORT = /^(?:import\b|\})[^\n]*['"]\.\.?\/[^\n]*$/m;
 
 /**
  * A module's text with its own local imports inlined in front of it, each module once however
@@ -46,7 +49,14 @@ export function inlineModules(file) {
     });
   }
 
-  return inline(file);
+  const source = inline(file);
+  const left = LEFT_IMPORT.exec(source);
+
+  if (left) {
+    throw new Error(`${ path.basename(file) }: "${ left[0].trim() }" cannot be inlined. Import by name, unrenamed: import { a } from './a.mjs';`);
+  }
+
+  return source;
 }
 
 /*
@@ -89,7 +99,7 @@ export function gzipBase64(text) {
 
 const KEEP_LIVE_BUILDS = 5;
 
-function readJsonOr(file, fallback = null) {
+export function readJsonOr(file, fallback = null) {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch {
@@ -97,7 +107,7 @@ function readJsonOr(file, fallback = null) {
   }
 }
 
-function writeJsonAtomic(file, value) {
+export function writeJsonAtomic(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${ file }.${ process.pid }.tmp`;
 

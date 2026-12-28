@@ -113,12 +113,16 @@ const showAll = () => { grid.value = true; };
 const body = ref('');
 const reading = ref(false);
 const unreadable = ref('');
+/** Which read is the newest: a slow one for a file already left fills nothing. */
+let reads = 0;
 
 async function readText() {
   const shot = item.value;
+  const mine = ++reads;
 
   body.value = '';
   unreadable.value = '';
+  reading.value = false;
   if (!shot || shot.kind !== 'text') {
     return;
   }
@@ -129,11 +133,19 @@ async function readText() {
     if (!response.ok) {
       throw new Error(`the file came back ${ response.status }`);
     }
-    body.value = await response.text();
+    const text = await response.text();
+
+    if (mine === reads) {
+      body.value = text;
+    }
   } catch (e) {
-    unreadable.value = (e as Error)?.message || String(e);
+    if (mine === reads) {
+      unreadable.value = (e as Error)?.message || String(e);
+    }
   } finally {
-    reading.value = false;
+    if (mine === reads) {
+      reading.value = false;
+    }
   }
 }
 
@@ -168,13 +180,12 @@ function onKey(event: KeyboardEvent) {
      */
     return;
   }
-  if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+  // Up and Down scroll a text file, and a recording's own controls take every arrow.
+  const across = item.value.kind === 'text' ? ['ArrowRight', 'ArrowLeft'] : ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'];
+
+  if (props.items.length > 1 && across.includes(event.key) && !(event.target as Element)?.closest?.('video, input')) {
     event.preventDefault();
-    go(1);
-  }
-  if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
-    event.preventDefault();
-    go(-1);
+    go(event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1);
   }
   if (event.key === '0') {
     reset();

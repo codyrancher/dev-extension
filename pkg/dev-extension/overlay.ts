@@ -9,9 +9,8 @@
 //
 // ---------------------------------------------------------------------------
 // Who this is offered to (multi-user phase 3, design review 5.1): anyone whose GET /me answers a record, which is
-// everyone with an agent of their own, in its own pod and its own namespace, acting with their own access. It is asked
-// on the first press (or the first restore) and kept for the page's life. Anyone else gets nothing: no disabled button,
-// no refusal, no hint that a chord is there. A control that only ever says no is noise.
+// everyone with an agent of their own, in its own pod and its own namespace, acting with their own access. Anyone else
+// gets nothing: no disabled button, no refusal, no hint that a chord is there. A control that only ever says no is noise.
 //
 // Until phase 3 this was administrators only, because every pane ran as one cluster-admin account in `dev-agents`, and
 // exec there was a one-keystroke escalation for anyone else. A person's own pod runs as their own account.
@@ -21,29 +20,15 @@ import AgentPanel from './components/AgentPanel.vue';
 import { readDrawerState } from './drawer';
 import { startAgentSession } from './agent';
 import { writeDraft } from './page-memory.mjs';
-import { dashboardApp, whenDashboardStore } from './dashboard-app';
+import { localOwnerFrom } from './local-scope.mjs';
+import { dashboardApp, dashboardStore, whenDashboardStore } from './dashboard-app';
 import { listenFirstStepsAsk } from './first-steps-ask';
 import { readMe, meNow } from './api';
 import { requireSetup } from './setup-status';
 
-/**
- * Whether GET /me answers a record: asked once, and kept once dev-api has answered either way (a 403 or a 404 is no
- * record). A failure that is not an answer is asked again on the next press.
- */
-let recordKnown: boolean | null = null;
-
+/** Whether GET /me answers a record. api.ts keeps the answer; a copy here missed the record setup made in the same tab. */
 async function hasRecord(): Promise<boolean> {
-  if (recordKnown === null) {
-    const me = await readMe().catch(() => null);
-
-    if (meNow.known) {
-      recordKnown = !!me?.owner;
-    }
-
-    return !!me?.owner;
-  }
-
-  return recordKnown;
+  return !!(await readMe().catch(() => null))?.owner;
 }
 
 /**
@@ -175,7 +160,7 @@ function onKeyDown(event: KeyboardEvent): void {
     return;
   }
 
-  if (isTyping(event) || recordKnown === false) {
+  if (isTyping(event) || (meNow.known && !meNow.record)) {
     return;
   }
 
@@ -272,6 +257,8 @@ export function registerAgentOverlay(): () => void {
   }
 
   listening = true;
+  // Before anything reads what this browser kept: whose it is, which two people sharing a browser must not share.
+  localOwnerFrom(() => dashboardStore()?.getters?.['auth/principalId'] || '');
   window.addEventListener('keydown', onKeyDown);
   restoreDrawer();
   // First steps' third row is done by the first message sent here, on whatever page (onboarding P4).

@@ -61,6 +61,11 @@ export default {
       return this.row.caret || [];
     },
 
+    /** Where UiListRow draws the button. */
+    actionSlot() {
+      return this.narrow ? 'detail' : 'actions';
+    },
+
     rows() {
       return (this.activeCaret || []).filter((r) => r.id);
     },
@@ -235,32 +240,8 @@ export default {
     </template>
     <!-- One split button: right-aligned beside the row on a desktop, full width under it on a phone (the design's 3.3). -->
     <template
-      v-if="activeFace && !narrow"
-      #actions
-    >
-      <UiSplitButton
-        :variant="editing ? 'primary' : 'secondary'"
-        :face-min="activeCaret && activeCaret.length ? '136px' : '168px'"
-        :options="[activeFace]"
-        :value="activeFace.id"
-        :menu="activeCaret"
-        :label="`${ activeFace.label }: ${ row.name }`"
-        :more-label="`More for ${ row.name }`"
-        :busy="busy"
-        :done="done"
-        :done-label="doneLabel"
-        :block="narrow"
-        :more-sheet="narrow"
-        :testid="`connection-${ row.id }-face`"
-        @pick="onPick"
-        @more="sheet = true"
-      >
-        {{ activeFace.label }}
-      </UiSplitButton>
-    </template>
-    <template
-      v-else-if="activeFace"
-      #detail
+      v-if="activeFace"
+      #[actionSlot]
     >
       <UiSplitButton
         :variant="editing ? 'primary' : 'secondary'"

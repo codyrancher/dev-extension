@@ -104,7 +104,7 @@ test('a page whose write of the source fails does not roll dev-api onto the old 
   const at = helper.indexOf('const written = await put(existing)');
 
   assert.ok(at > 0, 'the PUT is checked');
-  assert.match(helper, /const put = \(over: any\) => \{[\s\S]*?return devFetch\(url, \{ method: 'PUT', body: JSON\.stringify\(\{ \.\.\.over, metadata, data \}\) \}\);\n\s+\};/);
+  assert.match(helper, /const put = \(over: any\) => \{[\s\S]*?return devFetch\(url, \{ method: 'PUT', body: JSON\.stringify\(\{ \.\.\.over, metadata, data \}\) \}\)\.then\(\(\) => noteInstall\([^)]*\)\);\n\s+\};/);
   // Since live dev's Phase 5c a write that only put the release label back (under a pin naming this release) rolls nothing either.
   // Since chats P1 a conflict is read again and written once more (tests/installer-source-conflict.test.mjs); any
   // other failure is said, and answers false.

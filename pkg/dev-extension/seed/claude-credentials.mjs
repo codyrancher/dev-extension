@@ -81,6 +81,7 @@ function say(message) {
 function kubectl(args) {
   return execFileSync('kubectl', args, {
     encoding: 'utf8',
+    timeout:  20_000,
     stdio:    ['ignore', 'pipe', 'pipe'],
     env:      { ...process.env, KUBECONFIG: fs.existsSync(POD_KUBECONFIG) ? POD_KUBECONFIG : '/dev/null' },
   });
@@ -238,7 +239,7 @@ function alive(pid) {
  */
 function reconnectPane(session) {
   const id = session.startsWith('mc-') ? session.slice(3) : session;
-  const panePid = quiet('tmux', ['list-panes', '-t', session, '-F', '#{pane_pid}']).split('\n')[0]?.trim();
+  const panePid = quiet('tmux', ['list-panes', '-t', `=${ session }:`, '-F', '#{pane_pid}']).split('\n')[0]?.trim();
 
   if (!panePid) {
     return;

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-  agentItems, discussionItems, nextUp, nextUpRowActions, finishedHides, doneMatches, snoozeKeyOf, stillDone, stillSnoozed, prepLineOf,
+  agentItems, discussionItems, workspaceItems, nextUp, nextUpRowActions, finishedHides, doneMatches, snoozeKeyOf, stillDone, stillSnoozed, prepLineOf,
 } from '../next-up.mjs';
 import { taskDoneFollower, TASK_DONE_REREAD_MS } from '../home/task-done-follow.mjs';
 
@@ -47,8 +47,26 @@ test('every conversation card has Open workspace first when it has one, the four
   assert.match(widget, /\} else if \(m\.id === 'open-drawer'\) \{\n\s+await this\.openDrawer\(item\);/);
 });
 
+test('Done on a pull request\'s card holds until its agent finishes another turn, whatever GitHub last said', () => {
+  const doneAt = t(60);
+  const cardOf = (conversation) => workspaceItems({
+    statuses:      { 'lte-issue-8': { kind: 'fix', stage: 'feedback', pr: 8, othersAt: Date.parse(t(120)) } },
+    workspaces:    [{ name: 'lte-issue-8', repo: 'rancher/dashboard', createdAt: t(500) }],
+    conversations: [{ id: 'c', workspace: 'lte-issue-8', state: 'idle', event: 'Stop', ...conversation }],
+  }).find((item) => item.task === 'fix-feedback');
+
+  assert.equal(stillDone(cardOf({ hookAt: t(90) }), doneAt), true, 'nothing since');
+  assert.equal(stillDone(cardOf({ hookAt: t(30) }), doneAt), false, 'the agent finished a turn');
+  assert.equal(cardOf({ hookAt: t(30) }).at, t(120), 'its age is still GitHub\'s');
+  assert.equal(stillDone(cardOf({ hookAt: t(59.5), event: 'Notification', notification: 'idle_prompt' }), doneAt), true, 'the idle notice is about the turn before Done');
+  assert.equal(stillDone(cardOf({ hookAt: t(30), state: 'working', event: 'UserPromptSubmit' }), doneAt), true, 'a turn under way has finished nothing');
+  const started = [{ detail: { task: 'agent-started', workspace: 'lte-issue-8' }, at: Date.parse(doneAt) }];
+
+  assert.equal(finishedHides(cardOf({ hookAt: t(59), state: 'working', event: 'UserPromptSubmit' }), started), true, 'the press that started it does not bring it back');
+});
+
 test('Done on a conversation card hides it as of its last agent turn; a newer turn or a new question brings it back', () => {
-  const card = { key: 'conv:c', task: 'agent-stopped', conversation: 'c', changedAt: t(10) };
+  const card = { key: 'conv:c', task: 'agent-report', conversation: 'c', changedAt: t(10) };
   const doneAt = t(5);
 
   assert.equal(stillDone(card, doneAt), true);
@@ -60,7 +78,7 @@ test('Done on a conversation card hides it as of its last agent turn; a newer tu
 
 test('Snooze on a conversation card holds until its time, or ends early when a new question arrives', () => {
   const until = new Date(NOW + 7 * 24 * 3600_000).toISOString();
-  const stopped = { key: 'conv:c', task: 'agent-stopped', conversation: 'c', changedAt: t(10) };
+  const stopped = { key: 'conv:c', task: 'agent-report', conversation: 'c', changedAt: t(10) };
   const asked = { ...stopped, task: 'agent-question', changedAt: t(1) };
   const snoozed = { [snoozeKeyOf(stopped)]: until };
 
@@ -108,7 +126,7 @@ test('1: each completion drops its card at once and it stays away on the next re
     [{ task: 'agent-started', number: 14, repo: 'r/d' }, { key: 'a', task: 'review-asked', number: 14, repo: 'r/d', changedAt: t(30) }],
     [{ task: 'read', conversation: 'd1' }, { key: 'discussion:lte-pr-5', task: 'discussion-done', conversation: 'd1', changedAt: t(30), data: { discussion: { conversation: 'd1' } } }],
     [{ task: 'answered', conversation: 'q1' }, { key: 'discussion:lte-pr-6', task: 'discussion-question', conversation: 'q1', changedAt: t(30), data: { discussion: { conversation: 'q1' } } }],
-    [{ task: 'replied', conversation: 'c1' }, { key: 'conv:c1', task: 'agent-stopped', conversation: 'c1', changedAt: t(30) }],
+    [{ task: 'replied', conversation: 'c1' }, { key: 'conv:c1', task: 'agent-report', conversation: 'c1', changedAt: t(30) }],
   ];
 
   for (const [detail, card] of rows) {
@@ -226,7 +244,6 @@ test('a finished turn alone (Claude Code\'s idle_prompt) is never Reply: it is t
   assert.deepEqual(task({ ...base, question: { tool: 'ExitPlanMode' } }), ['agent-plan']);
   assert.deepEqual(task({ ...base, event: 'StopFailure' }), ['agent-stuck']);
   assert.deepEqual(task({ ...base, notification: 'Please sign in again' }), ['agent-stuck']);
-  assert.ok(agentItems([base], { statuses, now: NOW }).every((i) => i.task !== 'agent-stopped'), 'no Reply from a finished turn');
 });
 
 test('a report ages from the agent\'s last turn, never changedAt; viewing it clears it; a newer turn brings it back', () => {
@@ -272,4 +289,24 @@ test('skipped findings are not counted: "Review 9 findings" never follows "Ship 
   // The page counts through it, wherever it reads findings.
   assert.match(fs.readFileSync(new URL('../home/next-up-data.ts', import.meta.url), 'utf8'), /const counts = findingsCounts\(d\.localComments \|\| \[\]\);/);
   assert.doesNotMatch(fs.readFileSync(new URL('../home/next-up-data.ts', import.meta.url), 'utf8'), /c\.status !== 'approved'/);
+});
+
+test('Done on a workspace card nobody on GitHub moved stands through the next read of GitHub, and a newer agent turn ends it', () => {
+  const workspaces = [{ name: 'lte-issue-7', repo: 'acme/widgets', createdAt: t(600) }];
+  const read = (min, turn) => nextUp(workspaceItems({
+    workspaces, statuses: { 'lte-issue-7': { kind: 'fix', stage: 'code', pr: 0, agent: 'idle', othersAt: 0, readAt: NOW - min * 60_000 } }, conversations: [{ id: 'c', workspace: 'lte-issue-7', state: 'idle', hookAt: t(turn) }],
+  }), { done: { 'ws:lte-issue-7': t(20) } }).items.map((i) => i.task);
+
+  assert.deepEqual(read(30, 40), [], 'pressed Done after the read');
+  assert.deepEqual(read(1, 40), [], 'read again since: nothing in it changed');
+  assert.deepEqual(read(1, 5), ['no-pr'], 'its agent spoke since');
+});
+
+test('a workspace card says how long it waited from its agent\'s last turn, else from when it was made, never from the last read', () => {
+  const at = (conversations) => workspaceItems({
+    workspaces: [{ name: 'lte-issue-7', createdAt: t(600) }], statuses: { 'lte-issue-7': { kind: 'fix', stage: 'code', pr: 0, agent: 'idle', readAt: NOW } }, conversations,
+  })[0].at;
+
+  assert.equal(at([{ id: 'a', workspace: 'lte-issue-7', state: 'idle', hookAt: t(90) }, { id: 'b', workspace: 'lte-issue-7', state: 'idle', hookAt: t(40) }]), t(40));
+  assert.equal(at([]), t(600));
 });

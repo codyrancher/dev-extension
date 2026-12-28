@@ -333,7 +333,7 @@ test('server.mjs: the loop on the holder, the inputs refused without the install
   const inputs = fn('networkPolicyInputs');
 
   assert.match(inputs, /if \(!instances\) \{\n {4}throw new Error/);
-  assert.match(inputs, /i\.spec\?\.app !== PREVIEW_APP && i\.spec\?\.namespace === `dev-\$\{ i\.metadata\?\.name \}`/);
+  assert.match(inputs, /\.filter\(workspaceClassHere\)/);
   assert.match(server, /holder: \(\) => auto\.holder,\n {2}log: {4}\(line\) => console\.error\(`\[dev-api\] network policies: \$\{ line \}`\),/);
   assert.match(server, /\['GET', \/\^\\\/system\\\/network-source\$\/, async\(m, url, body, req\) => \{\n {4}networkPolicySources\.seen\(url\.searchParams\.get\('n'\), req\?\.socket\?\.remoteAddress\);/);
   assert.match(server, /\n {2}\}, 'h'\],\n/);

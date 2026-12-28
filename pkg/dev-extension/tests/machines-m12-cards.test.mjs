@@ -11,10 +11,11 @@ import {
 
 const { placeMenu } = await import('../menu-place.mjs');
 const { openLayer, depthOf } = await import('../components/layers.ts');
+const focus = await import('../components/focus.ts');
 const { aimAt, hoverOpen } = await import('../components/hover-open.ts');
 
 const Pop = compile('components/DevPopover.vue', {
-  placeMenu, depthOf, openLayer, hoverOpen, aimAt,
+  placeMenu, depthOf, openLayer, hoverOpen, aimAt, ...focus,
 });
 const { h, reactive } = Vue;
 

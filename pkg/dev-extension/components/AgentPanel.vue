@@ -37,20 +37,11 @@
 // menu and ×, and mints nothing; with no record naming the agent, a waiting line with Finish the update.
 // `?drawer-preview=waiting` and `waiting-setup` draw the waiting line's two forms and read nothing.
 // ---------------------------------------------------------------------------
-import { isAdminUser } from '@shell/store/type-map';
-// The Studio's design tokens, which SMenu and SIcon are drawn in. Imported here, the way every
-// Studio page imports them, because this panel is the one part of the Studio that opens over
-// Rancher's own pages - and those pages have never loaded a Studio route, so without this the
-// menu renders with `background: var(--studio-surface)` resolving to nothing and floats over the
-// terminal as unreadable text. The stylesheet declares custom properties on `body` and nothing
-// else, so carrying it on every page changes the look of none of them.
-import '../design/studio';
 import PodTerminal from './PodTerminal';
 import ConversationModal from './ConversationModal.vue';
 import ConversationViewSwitch from './ConversationViewSwitch.vue';
 import { CONVERSATION_HEAD, createConversationHead } from '../conversation-head';
-import { UiSplitButton as SplitButton } from '../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
-import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
+import { CLI_CHOICES, NEW_CONVERSATION_CHOICES, cliMark } from '../agent-clis.mjs';
 import NewConversationModal from './NewConversationModal.vue';
 import ConnectSheet from './connect/ConnectSheet.vue';
 import { askState, askHosted } from '../connect';
@@ -60,9 +51,8 @@ import Tab from '@shell/components/Tabbed/Tab';
 import ConversationTabbed from './tabbed/ConversationTabbed.vue';
 import ConversationTab from './tabbed/ConversationTab.vue';
 import { readPrefs, onPrefs } from '../prefs';
-import SIcon from './ui/SIcon.vue';
 import {
-  Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText
+  Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIcon, UiIconButton, UiLinkAction, UiNoticeRow, UiSplitButton as SplitButton, UiStatusLine, UiText,
 } from '../ui';
 import SetupAction from './setup/SetupAction.vue';
 import { meNow, readMe } from '../api';
@@ -88,11 +78,6 @@ import { NarrowMixin } from '../design/narrow';
 import { panelPrompts } from '../drawer-prompts';
 import { agentCredentialGone } from '../credential';
 import {
-  // `agentSessions` as well as `panelSessions`: `pollStates` has always called it and it has
-  // never been imported, so every tick threw `agentSessions is not defined` into a `catch`
-  // that returns quietly - "a missed poll is a dot a few seconds stale" - and the strip's
-  // dots have only ever moved on a full refresh. The unfiltered list is right for a state
-  // lookup by id: the panel's own sessions are a subset, and the rest are never looked up.
   agentSessions, panelSessions, startAgentSession, renameAgentSession, endAgentSession, forkAgentSession,
 } from '../agent';
 // The label an unnamed tab gets. An id may now carry where it came from, so "everything after
@@ -163,13 +148,16 @@ function reservationSheet() {
   return sheet;
 }
 
+/** What a press says when Workbench's API did not answer who the person is, rather than doing nothing. */
+const NO_ANSWER = { tone: 'warn', line: 'Workbench\'s API is not answering, so the Assistant can\'t open yet.', fix: 'It may still be starting. Try again in a moment.' };
+
 export default {
   name: 'AgentPanel',
 
   mixins: [NarrowMixin],
 
   components: {
-    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText, SetupAction, AgentStateBody, PodTerminal, SIcon, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, AssistantFeedSources, WorkbenchCards, ConversationModal, ConversationViewSwitch,
+    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIcon, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText, SetupAction, AgentStateBody, PodTerminal, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, AssistantFeedSources, WorkbenchCards, ConversationModal, ConversationViewSwitch,
   },
 
   /** The tab strip is the header its conversation's Terminal/Chat switch goes in (conversation-head.ts). */
@@ -211,6 +199,8 @@ export default {
       /** GET /me, as every page reads it (api.ts), and whether this panel's ask of it has settled (meRecordPanel). */
       meNow,
       meTried:    false,
+      /** A press met no answer from GET /me: the panel says so, until it answers or the person closes it. */
+      unanswered: false,
       /** Whether this person may open Workbench at all (install-state.ts `noAccess`, design review R4-M1). */
       install:    installState,
       /** The conversations are being read and polled: only once the panel is the person's own (`whose.state`). */
@@ -347,13 +337,6 @@ export default {
       return side ? `.dashboard-root { ${ side }; } @media (max-width: 760px) { .dashboard-root { padding-left: 0; padding-right: 0; padding-bottom: 85dvh; } }` : '';
     },
 
-    /**
-     * The panel's own menu.
-     *
-     * This is where further options go. Anything else this panel grows - a font size, a mode,
-     * somewhere to put a transcript - belongs in this list rather than in a second control
-     * beside it, which is how a strip ends up with five icons nobody can tell apart.
-     */
     /** Whether DevShell is not mounted on the current page, so this overlay hosts ConnectSheet itself. */
     ownConnectSheet() {
       return !askHosted();
@@ -385,9 +368,9 @@ export default {
       return this.agentOwn ? agentStartBody(this.agentNow.agent, { now: this.agentNow.now, pressed: this.agentNow.pressed }) : null;
     },
 
-    /** Design B3's line or R2-B2's waiting line, or null for today's panel. */
+    /** Design B3's line or R2-B2's waiting line, or null for today's panel. GET /me's 409 before Finish is an answer. */
     whoseCopy() {
-      return meRecordPanelCopy(this.whose);
+      return this.unanswered && !this.meNow.finish ? NO_ANSWER : meRecordPanelCopy(this.whose);
     },
 
     /**
@@ -460,6 +443,12 @@ export default {
    * read that it was open, so this runs once and does not have to guard against being early.
    */
   watch: {
+    mayOpen(may) {
+      if (may && this.unanswered) {
+        this.setOpen(true);
+      }
+    },
+
     /** GET /me answering after the panel opened: the agent's half starts once it is the person's own, and stops if not. */
     agentOwn(own) {
       if (own) {
@@ -547,7 +536,7 @@ export default {
 
     /** What the chord and Workbench's Ask button do. */
     toggle() {
-      this.setOpen(!this.open);
+      this.setOpen(!this.open && !this.unanswered);
     },
 
     /**
@@ -558,11 +547,6 @@ export default {
       this.setOpen(false);
     },
 
-    /**
-     * `restored` is the panel coming back open with the page, not somebody opening it: that
-     * leaves the credential to ensureAgentCredential's half-hour rule rather than minting
-     * again, or every page load with the drawer left open rotated the pod's token (credential.ts).
-     */
     /**
      * Half a minute after opening (the open mints one) and every five minutes after: is the token the drawer's agents
      * act with gone, its Secret missing or the token revoked or run out? Reopening mints another.
@@ -590,14 +574,24 @@ export default {
     openOnRecord(open, { restored = false } = {}) {
       if (open && !this.meNow.known) {
         readMe().catch(() => undefined).then(() => {
+          // Told that setup is not finished: the panel says so (whose), as it does for one it opened.
+          this.meTried ||= !!this.meNow.finish;
           if (this.mayOpen) {
             this.setOpen(open, { restored });
+          } else {
+            this.unanswered = !this.meNow.known && !restored;
           }
         });
       }
     },
 
+    /**
+     * `restored` is the panel coming back open with the page, not somebody opening it: that
+     * leaves the credential to ensureAgentCredential's half-hour rule rather than minting
+     * again, or every page load with the drawer left open rotated the pod's token (credential.ts).
+     */
     setOpen(open, { restored = false } = {}) {
+      this.unanswered = false;
       if (!this.mayOpen) {
         this.openOnRecord(open, { restored });
 
@@ -700,7 +694,6 @@ export default {
       setFeedMode(key, mode, row);
     },
 
-    /** The conversations menu, which is the tab row on a phone. */
     /**
      * Take a side, or come off the edges altogether.
      *
@@ -940,31 +933,31 @@ export default {
       });
     },
 
+    /** A conversation's tab, kept through a re-read until agents-api's cached listing has caught up with it. */
+    addTab(id, { title = '', cli = '' } = {}) {
+      if (!this.optimisticIds.includes(id)) {
+        this.optimisticIds = [...this.optimisticIds, id];
+      }
+      if (!this.byId(id)) {
+        this.sessions = [...this.sessions, {
+          id, title: title || conversationLabel(id), state: 'none', cli: cli === 'claude' ? '' : cli,
+        }];
+      }
+    },
+
     /** Show one conversation, mounting its terminal the first time. */
     select(id) {
       if (!id) {
         return;
       }
+      this.restoredTab = true;
       if (id === ASSISTANT_TAB) {
-        this.restoredTab = true;
         this.active = id;
         this.remember();
 
         return;
       }
-
-      this.restoredTab = true;
-      if (!this.optimisticIds.includes(id)) {
-        this.optimisticIds = [...this.optimisticIds, id];
-      }
-      if (!this.sessions.some((s) => s.id === id)) {
-        const cli = this.defaultCli === 'claude' ? '' : (this.defaultCli || '');
-
-        this.sessions = [...this.sessions, {
-          id, title: conversationLabel(id), state: 'none', cli,
-        }];
-      }
-
+      this.addTab(id, { cli: this.defaultCli });
       this.active = id;
 
       if (!this.seen.includes(id)) {
@@ -1009,7 +1002,6 @@ export default {
       this.$nextTick(() => this.$refs.tabs?.select?.(ASSISTANT_TAB));
     },
 
-    /** Start another conversation. The pod picks the name; see startAgentSession for why. */
     /**
      * A new conversation, held with the CLI that was asked for.
      *
@@ -1042,12 +1034,7 @@ export default {
           this.startHeld = held ? updateWords('start', held) : '';
         }));
 
-        if (!this.optimisticIds.includes(id)) {
-          this.optimisticIds = [...this.optimisticIds, id];
-        }
-        this.sessions = [...this.sessions, {
-          id, title: conversationLabel(id), state: 'none', cli: cli === 'claude' ? '' : cli,
-        }];
+        this.addTab(id, { cli });
         this.choosing = false;
         this.show(id);
       } catch (e) {
@@ -1055,15 +1042,6 @@ export default {
       }
     },
 
-    /**
-     * A conversation just opened, on its tab with the cursor in its box (chat-focus.ts). The strip has to be
-     * told: it takes its default tab only when none is active, so `select` alone left a new tab behind the old.
-     * On the next tick, when the new tab is one the strip has heard of.
-     */
-    /**
-     * A prompt from the empty panel (onboarding P4, R16): a new conversation with it in the box, unsent, so the
-     * person changes it or sends it. The same as "+", with a draft.
-     */
     /** Hear whether Claude Code is signed in, from the panel's first opening on: the setup status's health read. */
     followSignin() {
       if (this.stopSignin) {
@@ -1086,6 +1064,10 @@ export default {
       }).catch(() => {});
     },
 
+    /**
+     * A prompt from the empty panel (onboarding P4, R16): a new conversation with it in the box, unsent, so the
+     * person changes it or sends it. The same as "+", with a draft.
+     */
     async pickPrompt(prompt) {
       this.error = '';
       if (!await requireSetup(['agent'], 'A new conversation starts with your coding agent.')) {
@@ -1095,12 +1077,7 @@ export default {
         const id = await whenAgentUp(() => startAgentSession('panel', 'first-prompt'));
 
         writeDraft(id, prompt);
-        if (!this.optimisticIds.includes(id)) {
-          this.optimisticIds = [...this.optimisticIds, id];
-        }
-        this.sessions = [...this.sessions, {
-          id, title: conversationLabel(id), state: 'none', cli: '',
-        }];
+        this.addTab(id);
         this.show(id);
       } catch (e) {
         this.error = e?.message || String(e);
@@ -1139,12 +1116,7 @@ export default {
 
         rememberAsk(ask);
         this.$refs.assistant?.reload?.();
-        if (!this.optimisticIds.includes(made.id)) {
-          this.optimisticIds = [...this.optimisticIds, made.id];
-        }
-        this.sessions = [...this.sessions, {
-          id: made.id, title: made.title || askTitle(ask), state: 'none', cli: '',
-        }];
+        this.addTab(made.id, { title: made.title || askTitle(ask) });
         // Said on the Assistant while its pane starts - a blank "Reading this conversation…" for half a minute was the
         // design review's fourth point - and opened once the agent is working on it.
         this.pendingAsk = {
@@ -1283,6 +1255,11 @@ export default {
       }
     },
 
+    /**
+     * A conversation just opened, on its tab with the cursor in its box (chat-focus.ts). The strip has to be
+     * told: it takes its default tab only when none is active, so `select` alone left a new tab behind the old.
+     * On the next tick, when the new tab is one the strip has heard of.
+     */
     show(id, { typing = false } = {}) {
       this.select(id);
       this.$nextTick(() => this.$refs.tabs?.select?.(id));
@@ -1352,8 +1329,6 @@ export default {
       }
     },
 
-
-
     // -----------------------------------------------------------------------
     // Naming
     // -----------------------------------------------------------------------
@@ -1368,7 +1343,16 @@ export default {
       return this.sessions.find((entry) => entry.id === id) || null;
     },
 
-    /** A tab became the active one. The strip decides which; this records it. */
+    /** What the strip's "{n} more" menu says of a tab out of view (tab-scroll.mjs moreTabs). */
+    tabFacts(name) {
+      if (name === ASSISTANT_TAB) {
+        return { title: this.firstTabLabel, note: this.noAccess ? '' : String(this.feedView.badge.count || '') };
+      }
+      const s = this.byId(name);
+
+      return s ? { title: s.title, mark: cliMark(s.cli || ''), asking: s.state === 'input' } : null;
+    },
+
     /** The strip dragged into a new order: drawn in it, and kept in this browser. */
     reorderTabs(dragged) {
       // The Assistant stays first: only the conversations' order is kept.
@@ -1378,6 +1362,7 @@ export default {
       writeTabOrder('agent-panel', order);
     },
 
+    /** A tab became the active one. The strip decides which; this records it. */
     onTabChanged({ tab }) {
       if (tab?.name) {
         this.select(tab.name);
@@ -1387,48 +1372,27 @@ export default {
     /**
      * A conversation renamed from its tab.
      *
-     * Optimistic, then confirmed by a re-read: the name lives in the pod, so this is the one
-     * place where what is on screen and what is true can differ, and the re-read is what closes
-     * that rather than trusting the write.
+     * Shown at once, and put back if the pod refuses it. Nothing is read again for it: the listing just after a rename
+     * can still be the one from before, and taking it whole closed the tab of a conversation started a moment ago.
      */
     async renameTo(id, title) {
-      const session = this.sessions.find((entry) => entry.id === id);
+      const was = this.byId(id)?.title;
       const wanted = (title || '').trim();
+      const say = (name) => {
+        this.sessions = this.sessions.map((session) => (session.id === id ? { ...session, title: name } : session));
+      };
 
-      if (!session || !wanted || wanted === session.title) {
+      if (was === undefined || !wanted || wanted === was) {
         return;
       }
-
-      session.title = wanted;
-
+      say(wanted);
       try {
         await renameAgentSession(id, wanted);
-        this.sessions = this.withRename(await panelSessions(), id, wanted);
       } catch (e) {
+        say(was);
         this.error = e?.message || String(e);
       }
     },
-
-    /**
-     * The re-read, with the name we just wrote kept.
-     *
-     * The rename lands in the pod as a file operation and `agentSessions()` lists that
-     * directory, and the two are not ordered: the listing that follows a successful rename can
-     * still be the one from before it. Taking that answer literally put the old name back on
-     * the tab for a poll or two before the next read agreed - the flicker.
-     *
-     * `renameAgentSession` having resolved is the stronger fact of the two, so it wins over a
-     * listing that disagrees with it. A listing that agrees is unchanged by this, and a rename
-     * that actually failed threw before ever reaching here.
-     */
-    withRename(sessions, id, title) {
-      return sessions.map((session) => (session.id === id ? { ...session, title } : session));
-    },
-
-    // -----------------------------------------------------------------------
-    // Keyboard, as Tabbed does it
-    // -----------------------------------------------------------------------
-
   },
 };
 </script>
@@ -1439,7 +1403,7 @@ export default {
     reached this some other way gets nothing rendered. See overlay.ts for what this gate is.
   -->
   <DockPanel
-    v-if="open && mayOpen"
+    v-if="(open && mayOpen) || unanswered"
     :placement="placement"
     :size="placement === 'bottom' ? geometry.height : geometry.width"
     :dragging="!!drag"
@@ -1449,6 +1413,7 @@ export default {
       ref="tabs"
       flat
       :default-tab="active"
+      :tab-facts="tabFacts"
       reorderable
       @changed="onTabChanged"
       @reorder="reorderTabs"
@@ -1498,9 +1463,9 @@ export default {
             :disabled="!!startHeld"
             @pick="startNew"
           >
-            <SIcon
-              name="plus"
-              :size="14"
+            <UiIcon
+              name="icon-plus"
+              size="sm"
             />
           </SplitButton>
         </Box>
@@ -1833,14 +1798,14 @@ export default {
       />
     </ConversationModal>
     <UiNoticeRow
-      v-if="tokenEnded && !orderedSessions.length"
+      v-if="tokenEnded && !byId(active)"
       as="div"
       tone="muted"
       message="Reopen this panel to continue."
       data-testid="agent-panel-token-ended"
     />
     <UiBanner
-      v-if="error && !orderedSessions.length"
+      v-if="error && !byId(active)"
       color="error"
       :label="error"
       closable

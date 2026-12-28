@@ -553,7 +553,7 @@ test('server.mjs: a stage the last holder wrote and did not live to record is re
 test('server.mjs: every holder-only loop asks first, and the automations tick asks without keeping the lease itself', () => {
   const asks = [
     ['async function githubWanted() {', /^\s+if \(!auto\.holder\) \{/],
-    ['async function listingWork() {', /^\s+if \(noAgentPod \|\| !auto\.holder\) \{/],
+    ['async function listingWork() {', /^\s+if \(!auto\.holder\) \{/],
     ['async function strataBackupTick() {', /^\s+if \(!auto\.holder \|\|/],
     ['async function stageWritten(merged) {', /^\s+if \(!auto\.holder\) \{/],
     ['const workspaceStatusTick = singleFlight(async() => {', /^\s+if \(!auto\.holder\) \{/],
@@ -1108,6 +1108,8 @@ const WRITES = [
   // Multi-user P2.9: an automation named by its owner, the holder's like the caller's own.
   ['PUT /automations/local---u-a/a-1', true], ['DELETE /automations/local---u-a/a-1', true],
   ['POST /automations/local---u-a/a-1/run', true], ['DELETE /automations/local---u-a/a-1/runs', true],
+  // The line for room is the holder's, in its memory and on the disk (capacity.mjs), and a start may join it.
+  ['POST /capacity/line', true], ['POST /workspaces/me/running', true],
   ['POST /workspaces', true], ['PATCH /prefs/user-1', true], ['PUT /workspaces/w-1/stage', true],
   ['POST /workspaces/w-1/setup/retry', true], ['POST /workspaces/w-1/rancher-token', true], ['POST /workspaces/w-1/rancher-token/claim', true],
   ['POST /workspaces/w-1/presence', true], ['POST /workspaces/w-1/prepare', true], ['POST /workspaces/w-1/review/deepen', true], ['POST /workspaces/w-1/running', true],

@@ -7,7 +7,7 @@
 // the pods and ReplicaSets of each Deployment, and the APIService Kubernetes registers for a CRD's group.
 //
 // Plain JavaScript; imports only other plain modules.
-import { uiAggregatorObjects, workbenchAccessObjects, UI_AGG_AUTH_READER } from './ui-aggregator-install.mjs';
+import { uiAggregatorObjects, workbenchAccessObjects } from './ui-aggregator-install.mjs';
 import { extApiObjects, EXT_API_NAME } from './ext-api-install.mjs';
 import { UI_AGG_NAME, UI_AGG_TLS_SECRET } from './ui-aggregator-api/names.mjs';
 import { nodeFolders, NODE_WORKSPACES } from './node-folders.mjs';
@@ -59,7 +59,7 @@ export function installCreates() {
       id:      'services',
       title:   'Workbench\'s API and the external services API',
       // The image four of setup's rows wait on, named with its size beside the browser's (lap 3b: 11 minutes over 8 Mbit/s).
-      text:    `Workspaces, notes and live updates, and the calls to GitHub, Jira and Confluence. These, the API above and the agent pod run on node:24, a ${ INSTALL_IMAGE_SIZES['node:24'] } download.`,
+      text:    `Workspaces, notes and live updates, and the calls to GitHub, Jira and Confluence. Workbench's API also reads how busy this Rancher's nodes are. When they are full, it has new work wait and slows the largest workspaces until there is room. These, the API above and the agent pod run on node:24, a ${ INSTALL_IMAGE_SIZES['node:24'] } download.`,
       objects: [
         obj('Namespace', INSTALL_NS),
         obj('Deployment', 'dev-api', INSTALL_NS), obj('Service', 'dev-api', INSTALL_NS), obj('ServiceAccount', 'dev-api', INSTALL_NS), obj('ConfigMap', 'dev-api', INSTALL_NS),
@@ -126,6 +126,3 @@ export const INSTALL_ROW_COVERS = {
 export function installAccessObjects(ns = INSTALL_NS) {
   return fromBuilder(workbenchAccessObjects({ namespace: ns }), ns);
 }
-
-/** The auth-reader binding's name, re-exported for the readiness reads. */
-export const INSTALL_AUTH_READER = UI_AGG_AUTH_READER;

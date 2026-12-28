@@ -53,7 +53,6 @@ export default class App extends SteveModel {
     }
   }
 
-  /** Instances that cannot be rendered against the app as it now stands. */
   /**
    * The glance line under the title. The masthead already has a place for counts like these,
    * and putting them there lines them up with the age and the labels instead of spending a row
@@ -68,6 +67,7 @@ export default class App extends SteveModel {
     ];
   }
 
+  /** Instances that cannot be rendered against the app as it now stands. */
   get instancesNeedingAttention() {
     return this.instances.filter((instance) => instance.needsAttention);
   }

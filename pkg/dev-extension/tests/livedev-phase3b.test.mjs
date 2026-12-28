@@ -46,7 +46,7 @@ const scriptOf = (vue) => /<script>\n([\s\S]*?)<\/script>/.exec(vue)[1];
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'livedev-p3b-'));
 
 process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
-for (const file of ['live-tool.mjs', 'live-plugin.mjs', 'dev-settings.mjs', 'live-feed.mjs', 'live-menu.mjs', 'release-pin.mjs', 'live-release.mjs', 'live-reload.mjs']) {
+for (const file of ['live-tool.mjs', 'node-busy.mjs', 'live-plugin.mjs', 'dev-settings.mjs', 'live-feed.mjs', 'live-menu.mjs', 'release-pin.mjs', 'live-release.mjs', 'live-reload.mjs']) {
   fs.copyFileSync(path.join(PKG, file), path.join(scratch, file));
 }
 fs.writeFileSync(path.join(scratch, 'channel.mjs'), stripTypeScriptTypes(read('channel.ts')));

@@ -3,7 +3,7 @@
 // that scrolls sideways hides the tabs it cannot fit; a switcher shows the current section and reaches every other
 // in one tap, wherever the page is scrolled. The breakpoint is the one design/mobile.css and every primitive use.
 //
-// Pure, for node tests; UiTabBar and UiTabs decide their mode with it.
+// Pure, for node tests; UiTabBar decides its mode with it.
 
 /** The widest viewport, in CSS pixels, that draws the switcher. */
 export const TABS_SWITCHER_MAX = 760;

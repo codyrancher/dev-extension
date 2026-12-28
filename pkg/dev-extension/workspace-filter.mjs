@@ -9,6 +9,14 @@ import { nextUpRepoId } from './next-up-filter.mjs';
 
 const lower = (v) => String(v || '').trim().toLowerCase();
 
+/** What `state:` calls a run state: a stopped workspace is paused on every page. `state:stopped` still finds them. */
+const stateWord = (state) => (lower(state) === 'stopped' ? 'paused' : lower(state));
+
+/** A `state:` term's name as the rows say it. */
+export function workspaceStateLabel(word) {
+  return RUN_STATES[lower(word) === 'paused' ? 'stopped' : lower(word)]?.label || word;
+}
+
 /**
  * The repository a workspace is about, `owner/name` in lower case, or '' when it names none.
  * Reads `workspace.repo` first, then any GitHub link in `status.links`, falling back to
@@ -110,7 +118,7 @@ export function parseWorkspaceFilter(query) {
     }
     const list = neg ? buckets[key].exclude : buckets[key].include;
 
-    for (const v of values) {
+    for (const v of key === 'state' ? values.map(stateWord) : values) {
       if (!list.includes(v)) {
         list.push(v);
       }
@@ -174,7 +182,7 @@ export function workspaceFilterMatches(row, parsed, { scope = 'mine', ignore = '
     }
   }
   if (ignore !== 'state') {
-    const state = lower(row.run?.state || '');
+    const state = stateWord(row.run?.state);
 
     if (f.states.include.length && !f.states.include.includes(state)) {
       return false;
@@ -255,60 +263,27 @@ export function workspaceRepoGroups(rows = [], query = '', { scope = 'mine', sea
   };
 }
 
-/**
- * Role picker options (`{ total, items }`), each `{ id, label, count, chosen }`, counted within the
- * rest of the active filter. Keeps any role present in `rows` or currently selected in the query.
- */
-export function workspaceRoleOptions(rows = [], query = '', { scope = 'mine' } = {}) {
-  const parsed = parseWorkspaceFilter(query);
-  const inRest = rows.filter((row) => workspaceFilterMatches(row, parsed, { scope, ignore: 'role' }));
-  const present = new Set(rows.map((row) => lower(row.role)));
-  const counts = new Map();
-
-  for (const row of inRest) {
-    const role = lower(row.role);
-
-    if (role) {
-      counts.set(role, (counts.get(role) || 0) + 1);
-    }
-  }
-  const items = ROLES
-    .filter((role) => present.has(role.id) || parsed.roles.include.includes(role.id))
-    .map((role) => ({
-      id:     role.id,
-      label:  role.label,
-      count:  counts.get(role.id) || 0,
-      chosen: parsed.roles.include.includes(role.id),
-    }));
-
-  return { total: inRest.length, items };
-}
+/** The pickers whose options are a fixed list: every option in its order, and where a row keeps its own. */
+const LISTS = {
+  role:  { options: ROLES, of: (row) => row.role },
+  state: { options: Object.entries(RUN_STATES).map(([id, { label }]) => ({ id: stateWord(id), label })), of: (row) => stateWord(row.run?.state) },
+};
 
 /**
- * State picker options (`{ total, items }`), each `{ id, label, count, chosen }`, counted within the
- * rest of the active filter. Keeps any run state present in `rows` or currently selected in the query.
+ * The Role (`key` `role`) or State (`state`) picker's options (`{ total, items }`), each `{ id, label, count, chosen }`,
+ * counted within the rest of the active filter. Keeps any one present in `rows` or currently selected in the query.
  */
-export function workspaceStateOptions(rows = [], query = '', { scope = 'mine' } = {}) {
+export function workspaceOptions(rows, query, key, { scope = 'mine' } = {}) {
+  const { options, of } = LISTS[key];
   const parsed = parseWorkspaceFilter(query);
-  const inRest = rows.filter((row) => workspaceFilterMatches(row, parsed, { scope, ignore: 'state' }));
-  const present = new Set(rows.map((row) => lower(row.run?.state)));
-  const counts = new Map();
+  const chosen = parsed[`${ key }s`].include;
+  const inRest = rows.filter((row) => workspaceFilterMatches(row, parsed, { scope, ignore: key }));
+  const present = new Set(rows.map((row) => lower(of(row))));
 
-  for (const row of inRest) {
-    const state = lower(row.run?.state);
-
-    if (state) {
-      counts.set(state, (counts.get(state) || 0) + 1);
-    }
-  }
-  const items = Object.keys(RUN_STATES)
-    .filter((id) => present.has(id) || parsed.states.include.includes(id))
-    .map((id) => ({
-      id,
-      label:  RUN_STATES[id].label,
-      count:  counts.get(id) || 0,
-      chosen: parsed.states.include.includes(id),
-    }));
-
-  return { total: inRest.length, items };
+  return {
+    total: inRest.length,
+    items: options.filter(({ id }) => present.has(id) || chosen.includes(id)).map(({ id, label }) => ({
+      id, label, count: inRest.filter((row) => lower(of(row)) === id).length, chosen: chosen.includes(id),
+    })),
+  };
 }

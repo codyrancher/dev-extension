@@ -216,27 +216,30 @@ async function pluginVersion(): Promise<string> {
 
 /**
  * The claim's next word, written only while it is still this tab's: a 409 is read again, and the claim goes on only
- * if the record still names this tab (somebody wrote the pin beside it, say). Answers whether it is still ours.
+ * if the record still names this tab (somebody wrote the pin beside it, say). Answers whether it is still ours. A
+ * record that cannot be read or written for a moment is still ours: Rancher installs the chart meanwhile, and a tab
+ * that gave up there told the person an update failed that then arrived.
  */
 async function keepClaim(change: Json): Promise<boolean> {
   for (let i = 0; i < 3; i++) {
-    const now = await readReleaseRecord();
+    try {
+      const now = await readReleaseRecord();
 
-    if (!now.record || now.record.by !== RELEASE_INSTALL_TAB || now.record.version !== change.version || now.record.purpose !== change.purpose) {
-      step('claim lost', now.record ? `${ now.record.by } holds ${ now.record.purpose } ${ now.record.version }` : 'the record is gone');
+      if (!now.record || now.record.by !== RELEASE_INSTALL_TAB || now.record.version !== change.version || now.record.purpose !== change.purpose) {
+        step('claim lost', now.record ? `${ now.record.by } holds ${ now.record.purpose } ${ now.record.version }` : 'the record is gone');
 
-      return false;
-    }
-    const record = { ...now.record, ...change, at: new Date().toISOString() };
-
-    if (await writeReleaseRecord(now.configMap, releaseInstallData(now.configMap?.data, record))) {
-      noteReleaseRecordAbsent(false);
-
-    return true;
+        return false;
+      }
+      if (await writeReleaseRecord(now.configMap, releaseInstallData(now.configMap?.data, { ...now.record, ...change, at: new Date().toISOString() }))) {
+        return true;
+      }
+    } catch (e) {
+      step('claim not written', String((e as Json)?.message || e));
+      await sleep(RELEASE_INSTALL_PAUSE_MS);
     }
   }
 
-  return false;
+  return true;
 }
 
 /** Who hears the hand-off's news: the inbox (inbox.ts), which lists it. No growl since the notifications work. */
@@ -363,41 +366,8 @@ async function installAs(wanted: Json): Promise<Json> {
   return { state: 'failed', why: `the UIPlugin did not report ${ wanted.version } after ${ RELEASE_INSTALL_ATTEMPTS } upgrades` };
 }
 
-/** How long a release held for Finish waits before its hand-off looks again (the index and the migrations, read again). */
-const HOLD_LOOK_MS = 5 * 60_000;
-
-/** The chart repository's index (`?link=index`, Rancher's own), as the refresh and the upgrade find the repository; null unread. */
-async function readChartIndex(): Promise<Json> {
-  const index = (path: string) => devFetch(`${ path }?link=index`, { timeoutMs: 20_000 });
-
-  if (knownRepo) {
-    return index(repoPath(REPO, knownRepo)).catch(() => null);
-  }
-
-  return index(REPO).catch(async(e: Json) => (Number(e?.status) === 404 ? index(repoPath(REPO, await installedRepo())) : null)).catch(() => null);
-}
-
-/**
- * Release install gate. Multi-user migrations are retired, so installs are never held on migrations.
- */
-export async function releaseHeld(wanted: { version: string; purpose: string }): Promise<{ held: string[]; why: string }> {
-  void wanted;
-
-  return { held: [], why: '' };
-}
-
-/** One hand-off: the hold, the claim, then the loop, then the record's last word. */
+/** One hand-off: the claim, then the loop, then the record's last word. */
 async function handOff(wanted: Json, key: string): Promise<void> {
-  // Before anything is claimed: a release Finish has not readied is left as it is, and looked at again later.
-  const hold = await releaseHeld(wanted);
-
-  if (hold.held.length) {
-    step('held', `${ wanted.version } needs ${ hold.held.join(', ') } first`);
-    quietUntil.set(key, Date.now() + HOLD_LOOK_MS);
-    lookAgainAt(Date.now() + HOLD_LOOK_MS + 1_000);
-
-    return;
-  }
   const read = await readReleaseRecord();
   // The rules are plain JavaScript, whose answers TypeScript reads one shape at a time; `until` is there when it is held.
   const decision: Json = releaseInstallDecide({ record: read.record, wanted, now: Date.now() });
@@ -431,24 +401,10 @@ async function handOff(wanted: Json, key: string): Promise<void> {
   const outcome = await installAs(wanted);
 
   settled.add(key);
-  if (!outcome) {
+  if (!outcome || !await keepClaim({ ...wanted, state: outcome.state, why: outcome.why })) {
     return;
   }
-  for (let i = 0; i < 3; i++) {
-    const now = await readReleaseRecord();
-
-    if (!now.record || now.record.by !== RELEASE_INSTALL_TAB) {
-      return;
-    }
-    const record = {
-      ...now.record, state: outcome.state, why: outcome.why, at: new Date().toISOString(),
-    };
-
-    if (await writeReleaseRecord(now.configMap, releaseInstallData(now.configMap?.data, record))) {
-      step(`recorded ${ outcome.state }`, outcome.why);
-      break;
-    }
-  }
+  step(`recorded ${ outcome.state }`, outcome.why);
   if (outcome.state === 'installed') {
     tell(wanted.purpose === 'rollback' ? {
       key: `rolled-back ${ lastRelease?.version || '' } ${ wanted.version }`, kind: 'warning', title: `Rolled back to ${ wanted.version }`, message: `${ wanted.version } is installed again: reload this page to run it.`,
@@ -471,14 +427,6 @@ async function handOff(wanted: Json, key: string): Promise<void> {
 export async function installByPress(wanted: { version: string; purpose: 'release' | 'rollback' }, extra: Record<string, string> = {}): Promise<{ outcome: string; why: string; refused?: string }> {
   if (CHANNEL === 'live') {
     return { outcome: 'lost', why: 'a live build installs nothing' };
-  }
-  // The same gate as the hand-off's (releaseHeld): Finish the update first. Going back is never held.
-  const hold = await releaseHeld(wanted);
-
-  if (hold.held.length) {
-    step('held', `${ wanted.version } needs ${ hold.held.join(', ') } first`);
-
-    return { outcome: 'held', why: hold.why };
   }
   const read = await readReleaseRecord();
   const decision: Json = releaseInstallDecide({ record: read.record, wanted: wanted as Json, now: Date.now() });
@@ -512,23 +460,13 @@ export async function installByPress(wanted: { version: string; purpose: 'releas
     if (!outcome) {
       return { outcome: 'lost', why: 'another page took the claim over' };
     }
-    for (let i = 0; i < 3; i++) {
-      const now = await readReleaseRecord();
+    const state = outcome.state === 'skipped' ? 'installed' : outcome.state;
 
-      if (!now.record || now.record.by !== RELEASE_INSTALL_TAB) {
-        break;
-      }
-      const record = {
-        ...now.record, state: outcome.state === 'skipped' ? 'installed' : outcome.state, why: outcome.why, at: new Date().toISOString(),
-      };
-
-      if (await writeReleaseRecord(now.configMap, releaseInstallData(now.configMap?.data, record))) {
-        step(`recorded ${ record.state }`, outcome.why);
-        break;
-      }
+    if (await keepClaim({ ...wanted, state, why: outcome.why })) {
+      step(`recorded ${ state }`, outcome.why);
     }
 
-    return { outcome: outcome.state === 'skipped' ? 'installed' : outcome.state, why: outcome.why, refused: outcome.refused };
+    return { outcome: state, why: outcome.why, refused: outcome.refused };
   } finally {
     runningFor = '';
   }
@@ -547,42 +485,91 @@ export function releaseCarryOn(release: Json): void {
 /** The installs this page ran its installers again for (sayLoaded), once each. */
 const rerunsMade = new Set<string>();
 
-/** The first page of the release just installed: say so, once, so the runner's checks have their ten minutes from here. */
+/**
+ * The longest a page that stays open waits for its installers. One that throws or hangs must not keep the checks from
+ * starting: a release that broke its own installers is the one that has to be taken back.
+ */
+const INSTALLERS_RAN_MS = 5 * 60_000;
+
+/** Wait for this page's installers, run once more first when `again`: what they did not do, '' for nothing. */
+async function installersRan(again: boolean): Promise<string> {
+  const { whenInstallersRan, installersLeft } = await import('./install-state');
+  const ran = async() => {
+    if (again) {
+      await import('./install-rerun').then(({ rerunInstallers }) => rerunInstallers()).catch(() => undefined);
+    }
+    await whenInstallersRan();
+
+    return true;
+  };
+
+  return installersLeft(await Promise.race([ran(), sleep(INSTALLERS_RAN_MS).then(() => false)]));
+}
+
+/** Add `change` to the record while it is still this page's release, installed. Whether it was written. */
+async function noteLoad(record: Json, change: Json): Promise<boolean> {
+  for (let i = 0; i < 3; i++) {
+    const now = await readReleaseRecord();
+
+    if (now.record?.version !== record.version || now.record.purpose !== record.purpose || now.record.state !== 'installed') {
+      return false;
+    }
+    if (await writeReleaseRecord(now.configMap, releaseInstallData(now.configMap?.data, { ...now.record, ...change }))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * The first page of the release just installed says so, once, then says when its installers have finished: the checks'
+ * ten minutes count from there. A tab closed in between has rolled nothing, and the next page of the release does both.
+ */
 async function sayLoaded(release: Json): Promise<void> {
   const key = `${ release.state } ${ release.version } ${ release.rollback?.to || '' }`;
 
   if (CHANNEL === 'live' || loadsSaid.has(key)) {
     return;
   }
-  const now = await readReleaseRecord();
-  const record = now.record;
+  loadsSaid.add(key);
+  let said = false;
 
-  if (!record || record.version !== OUR_VERSION || record.state !== 'installed') {
-    return;
-  }
-  if (record.loadedAt) {
-    loadsSaid.add(key);
+  try {
+    const { record } = await readReleaseRecord();
 
-    return;
-  }
-  // This page was open before the release was installed (the tab that installed a rollback to the release it already
-  // runs): its installers ran then, under the pin it read then, so it runs them again before the checks' ten minutes
-  // start. Without it the rollback to 0.3.888 left 0.3.889's external-services-api and seed in place until another page
-  // loaded, after the checks had given up (2026-12-07). The agent pod last, as on a load (main.ts).
-  const rerun = `${ record.version } ${ record.purpose } ${ record.at }`;
+    if (!record || record.version !== OUR_VERSION || record.state !== 'installed') {
+      return;
+    }
+    if (record.loadedAt && record.ranAt !== '') {
+      said = true;
 
-  if (!rerunsMade.has(rerun) && releaseInstallRerunDue(record, performance.timeOrigin)) {
-    rerunsMade.add(rerun);
-    loadsSaid.add(key);
-    step('rerun', `${ OUR_VERSION } was installed after this page loaded: its installers run again`);
-    await import('./install-rerun').then(({ rerunInstallers }) => rerunInstallers(), () => undefined);
-    loadsSaid.delete(key);
+      return;
+    }
+    // This page was open before the release was installed (the tab that installed a rollback to the release it already
+    // runs): its installers ran then, under the pin it read then, so it runs them again before the checks' ten minutes
+    // start. Without it the rollback to 0.3.888 left 0.3.889's external-services-api and seed in place until another page
+    // loaded, after the checks had given up (2026-12-07). The agent pod last, as on a load (main.ts).
+    const rerun = `${ record.version } ${ record.purpose } ${ record.at }`;
+    const again = !rerunsMade.has(rerun) && releaseInstallRerunDue(record, performance.timeOrigin);
 
-    return sayLoaded(release);
-  }
-  if (await writeReleaseRecord(now.configMap, releaseInstallData(now.configMap?.data, { ...record, loadedAt: new Date().toISOString(), loadedBy: RELEASE_INSTALL_TAB }))) {
-    loadsSaid.add(key);
-    step('loaded', `the first page of ${ OUR_VERSION } since it was installed`);
+    if (!record.loadedAt && await noteLoad(record, { loadedAt: new Date().toISOString(), loadedBy: RELEASE_INSTALL_TAB, ranAt: '' })) {
+      step('loaded', `the first page of ${ OUR_VERSION } since it was installed`);
+    }
+    if (again) {
+      rerunsMade.add(rerun);
+      step('rerun', `${ OUR_VERSION } was installed after this page loaded: its installers run again`);
+    }
+    const left = await installersRan(again);
+
+    said = await noteLoad(record, { ranAt: new Date().toISOString(), ...(left ? { why: left } : {}) });
+    if (said) {
+      step('installers ran', `${ left ? `${ left }; ` : '' }the checks have ten minutes from now`);
+    }
+  } finally {
+    if (!said) {
+      loadsSaid.delete(key);
+    }
   }
 }
 
@@ -630,25 +617,4 @@ export function releaseHandOff(release: Json): void {
       running = null;
       runningFor = '';
     });
-}
-
-/**
- * The owner's Clear from the Ship view: the pin taken off, as the person, with the resourceVersion read, and why. The
- * install record beside it is kept.
- */
-export async function clearReleasePin(): Promise<string> {
-  const now = await readReleaseRecord();
-
-  if (!now.pin) {
-    return 'There is no pin to clear.';
-  }
-  const data = {
-    ...(now.configMap?.data || {}), pin: '', reason: `cleared from the Ship view (it pinned ${ now.pin })`, at: new Date().toISOString(),
-  };
-
-  if (!await writeReleaseRecord(now.configMap, data)) {
-    throw new Error('dev-release moved while it was being cleared: read it again and clear it again.');
-  }
-
-  return `The pin to ${ now.pin } is cleared: installs follow the version order from the next page load.`;
 }

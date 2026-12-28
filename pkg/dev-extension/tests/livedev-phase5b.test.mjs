@@ -39,6 +39,7 @@ import { credentialHelperSource } from '../workspace-credential.mjs';
 import { EXT_SERVICES_URL } from '../dev-api/external-services.mjs';
 import { liveReleaseView } from '../live-release.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
+import { NODE_BUSY_SH } from '../node-busy.mjs';
 import { siteRig, compareSites, siteFiles, siteHas } from './livedev-p5b-site.mjs';
 import { devSettingsUse, devSettingsFrom } from '../dev-settings.mjs';
 
@@ -637,7 +638,7 @@ test('the runner: a Job gone from under its lock is said once the lock is old en
 
 // ── 5. The Job's spec ────────────────────────────────────────────────────────────────────────────────
 
-test('the Job: in the experiment\'s namespace as dev-workspace, no token in it, images pinned, measured limits, nice 19 behind the load gate', () => {
+test('the Job: in the experiment\'s namespace as dev-workspace, no token in it, images pinned, measured limits, nice 19 and not while the node is busy', () => {
   const helper = credentialHelperSource({ service: EXT_SERVICES_URL });
   const job = releaseRunnerJob({
     version: '0.3.812', sha: SHA, workspace: WS, helper, gitName: 'Owner', gitEmail: 'owner@example.invalid',
@@ -680,7 +681,7 @@ test('the Job: in the experiment\'s namespace as dev-workspace, no token in it, 
   // Limits from the measurement, every step with requests and limits.
   assert.ok(all.every((c) => c.resources === RELEASE_RUNNER_RESOURCES[c.name] && c.resources.requests.cpu && c.resources.limits.memory));
   assert.deepEqual(RELEASE_RUNNER_RESOURCES.build, { requests: { cpu: '1', memory: '2Gi' }, limits: { cpu: '3', memory: '10Gi' } });
-  // The build: the shared yarn cache, nice 19 and idle I/O, behind the load gate.
+  // The build: the shared yarn cache, nice 19 and idle I/O, not while the node is busy.
   const build = pod.initContainers[1];
 
   assert.deepEqual(build.volumeMounts.find((m) => m.name === 'yarn-cache'), { name: 'yarn-cache', mountPath: '/yarn-cache' });
@@ -691,8 +692,8 @@ test('the Job: in the experiment\'s namespace as dev-workspace, no token in it, 
   for (const step of ['yarn install --frozen-lockfile', 'node --test pkg/$PKG/tests/*.test.mjs', 'yarn build-pkg "$PKG"']) {
     assert.ok(RELEASE_RUNNER_BUILD.includes(`$RUN ${ step }`), `${ step }, niced`);
   }
-  assert.match(RELEASE_RUNNER_BUILD, /gate\(\) \{ load=\$\(cut -d\. -f1 "\$LOADAVG" 2>\/dev\/null \|\| echo 0\); \[ "\$load" -le \$\(\(CORES \* 3 \/ 2\)\) \]; \}/);
-  assert.ok(RELEASE_RUNNER_BUILD.indexOf('while ! gate; do') < RELEASE_RUNNER_BUILD.indexOf('$RUN yarn install'), 'the gate first');
+  assert.ok(RELEASE_RUNNER_BUILD.includes(`\n${ NODE_BUSY_SH }\n`), 'what busy means is node-busy.mjs\'s');
+  assert.ok(RELEASE_RUNNER_BUILD.indexOf('while cpu_busy; do') < RELEASE_RUNNER_BUILD.indexOf('$RUN yarn install'), 'the wait first');
   assert.equal(build.env.find((e) => e.name === 'GATE_SECONDS').value, '600');
   // The site step is the commit's own release-site.sh in alpine/helm; the push step the only one that writes GitHub.
   assert.match(RELEASE_RUNNER_SITE, /bash "\$R\/src\/scripts\/release-site\.sh" "\$R\/work" "\$R\/src" "\$VERSION"/);
@@ -744,6 +745,11 @@ function stepRepos() {
     'printf "✔ one\\nℹ tests 1\\nℹ pass 1\\nℹ fail 0\\n"',
     '',
   ].join('\n'), { mode: 0o755 });
+  // The processors' figures stand still, which is nothing in use, unless `busy` holds the next ones: a sleep takes them.
+  fs.writeFileSync(path.join(top, 'stat'), 'cpu  0 0 0 0 0 0 0 0 0 0\n');
+  fs.writeFileSync(path.join(bin, 'sleep'), `#!/bin/sh\n[ -f "${ top }/busy" ] && mv "${ top }/busy" "${ top }/stat"\nexit 0\n`, { mode: 0o755 });
+  const busy = () => fs.writeFileSync(path.join(top, 'busy'), 'cpu  970 0 0 30 0 0 0 0 0 0\n');
+
   version('0.3.811');
   must(work, `git init -q -b main && git add -A && git ${ id } commit -q -m "Release 0.3.811"`);
   version('0.3.812');
@@ -771,14 +777,14 @@ function stepRepos() {
   const charts = () => must(top, `git -C ${ JSON.stringify(remote) } rev-parse charts`).trim();
 
   /** One step's script as the Job runs it, with the scratch emptyDir as R and the stand-ins first on the PATH. */
-  const run = (script, env) => sh(top, script, {
+  const run = (script, env) => sh(top, script.replaceAll('/proc/stat', `${ top }/stat`), {
     PATH: `${ bin }:${ process.env.PATH }`, REAL_NODE: process.execPath, REPO: 'octo-org/dev-extension', REMOTE: remote, PKG: 'dev-extension', KEEP: '10', REPO_URL: 'http://10.43.200.80', GIT_NAME: 'Owner', GIT_EMAIL: 'owner@example.invalid',
     // Not the Job's own: a release run with a published image left it set for these, which took the image step.
     WORKSPACE_IMAGE_REF: '', ...env,
   });
 
   return {
-    top, remote, onMain, onBranch, charts, run, bin,
+    top, remote, onMain, onBranch, charts, run, bin, busy,
   };
 }
 
@@ -804,7 +810,7 @@ test('the Job\'s steps, run: fetch the exact sha and charts, build it niced, lay
   assert.ok(fs.existsSync(path.join(R, 'work', 'site', 'index.yaml')));
   assert.equal(fs.readFileSync(path.join(R, 'fetch', 'home', '.gitconfig'), 'utf8').includes(`helper = ${ R }/fetch/bin/git-credential-dev`), true, 'git asks B3\'s helper for github.com, in this step\'s HOME');
 
-  const build = repos.run(RELEASE_RUNNER_BUILD, { ...env, LOADAVG: path.join(repos.top, 'loadavg'), GATE_SECONDS: '0' });
+  const build = repos.run(RELEASE_RUNNER_BUILD, { ...env, GATE_SECONDS: '0' });
 
   assert.equal(build.status, 0, build.stdout + build.stderr);
   assert.deepEqual(build.stdout.split('\n').filter((l) => l.startsWith('[release] ')), [
@@ -850,7 +856,7 @@ test('the Job\'s steps, run: a sha not on main, a failing test, a moved charts, 
   const branch = { RELEASE_DIR: R1, SHA: repos.onBranch, VERSION: '0.3.813' };
 
   for (const script of [RELEASE_RUNNER_FETCH, RELEASE_RUNNER_BUILD, RELEASE_RUNNER_SITE]) {
-    assert.equal(repos.run(script, { ...branch, LOADAVG: path.join(repos.top, 'loadavg'), GATE_SECONDS: '0' }).status, 0);
+    assert.equal(repos.run(script, { ...branch, GATE_SECONDS: '0' }).status, 0);
   }
   const refused = repos.run(RELEASE_RUNNER_PUSH, branch);
 
@@ -863,13 +869,13 @@ test('the Job\'s steps, run: a sha not on main, a failing test, a moved charts, 
   const env = { RELEASE_DIR: R2, SHA: repos.onMain, VERSION: '0.3.812' };
 
   assert.equal(repos.run(RELEASE_RUNNER_FETCH, env).status, 0);
-  fs.writeFileSync(path.join(repos.top, 'loadavg'), '99.00 50.00 20.00 9/999 1\n');
+  repos.busy();
   const failing = repos.run(RELEASE_RUNNER_BUILD, {
-    ...env, TESTS_FAIL: '1', LOADAVG: path.join(repos.top, 'loadavg'), GATE_SECONDS: '0',
+    ...env, TESTS_FAIL: '1', GATE_SECONDS: '0',
   });
 
   assert.equal(failing.status, 1);
-  assert.match(failing.stdout, /^\[release\] the node is still busy after 0 minutes: building anyway, at the lowest priority$/m, 'the gate, and what happens past its wait');
+  assert.match(failing.stdout, /^\[release\] the node is still busy after 0 minutes: building anyway, at the lowest priority$/m, 'what happens past the wait');
   assert.match(failing.stdout, /ℹ fail 1\n✖ failing tests:\n\ntest at pkg\/dev-extension\/tests\/x\.test\.mjs:1:1\n✖ two \(3ms\)\n {2}AssertionError: 1 !== 2\n/);
   assert.equal(failedLine(failing.stdout), '[release] FAILED: the tests failed (exit 1); nothing was published');
   assert.equal(releaseRunnerOutcome({ status: { failed: 1 } }, [{ name: 'build', state: 'failed', exitCode: 1 }], failing.stdout).why, 'the tests failed (exit 1): nothing was published.');
@@ -879,9 +885,15 @@ test('the Job\'s steps, run: a sha not on main, a failing test, a moved charts, 
   const R3 = path.join(repos.top, 'release-moved');
   const moved = { RELEASE_DIR: R3, SHA: repos.onMain, VERSION: '0.3.812' };
 
-  fs.writeFileSync(path.join(repos.top, 'loadavg'), '0.10 0.10 0.10 1/100 1\n');
+  fs.writeFileSync(path.join(repos.top, 'stat'), 'cpu  0 0 0 0 0 0 0 0 0 0\n');
+  repos.busy();
   for (const script of [RELEASE_RUNNER_FETCH, RELEASE_RUNNER_BUILD, RELEASE_RUNNER_SITE]) {
-    assert.equal(repos.run(script, { ...moved, LOADAVG: path.join(repos.top, 'loadavg') }).status, 0);
+    const step = repos.run(script, moved);
+
+    assert.equal(step.status, 0);
+    if (script === RELEASE_RUNNER_BUILD) {
+      assert.match(step.stdout, /^\[release\] the node is busy \(97% of its processors' time is in use\): waiting up to 10 minutes\n\[release\] install: /m, 'and on as soon as it is not');
+    }
   }
   must(repos.top, `git -C ${ JSON.stringify(path.join(R1, 'work', 'site')) } push -q -f ${ JSON.stringify(repos.remote) } charts:charts`);
   const workstation = repos.charts();
@@ -1010,8 +1022,10 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5b\'s piece
   // validator, rate limiter, private hooks workspace, and guide put dev-api near 710,000 as sent: its line moved to 760,000.
   // About 688,000 with the Workbench's 0.3.87615 merged in (2026-12-15): Claude Platform on AWS, the shared browser kept
   // up, GitHub's React uploader and merged backports leaving My Work, about 12,900 of it, within its line.
+  // The overload guard, the line that starts wait in and the governor that slows workspaces down (2026-12-27): about
+  // 732,000 before them and about 764,600 after: its line moved to 800,000.
   // The budget is 900,000.
-  assert.ok(devApiAsSent() < 760_000, `about 348,400, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace's start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it (${ devApiAsSent() })`);
+  assert.ok(devApiAsSent() < 800_000, `about 348,400, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace's start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it (${ devApiAsSent() })`);
   const devSource = devApiSource();
 
   for (const name of ['function releaseRunnerDecide(', 'function releaseRunnerJob(', 'async function releaseRunnerLook(', 'async function releaseRunnerFollow(', 'async function releaseRunnerShipped(']) {

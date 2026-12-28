@@ -14,9 +14,6 @@
 // A start is over once the workspace container runs. Its dev server compiling, or its dependencies
 // installing, is after that, and never a reason to restart.
 
-/** The steps, in order. */
-export const START_STEPS = ['pod', 'schedule', 'images', 'containers'];
-
 /**
  * How long a step may take before the start is taking too long. `setup` is the containers step while a setup
  * container (an init container) runs: a preview's build, or the tree laid out before the workspace starts,

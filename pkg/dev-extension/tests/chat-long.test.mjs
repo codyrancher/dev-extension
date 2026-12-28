@@ -122,9 +122,9 @@ test('a letter typed draws no turn, a changed turn draws itself, and what a turn
   // ChatPane's own opening tags, so what is measured is what it says of the log and of each turn.
   const tag = (name, from) => PANE.slice(PANE.indexOf(from), PANE.indexOf('>\n', PANE.indexOf(`v-memo="[${ name }]"`)) + 1).replace(/\s@[\w.-]+="[^"]*"/g, '');
   const log = tag('', '<Box\n        ref="log"');
-  const each = tag('m', '<OneTurn\n');
+  const each = tag('m, m.key === newKey, m.key === firstNewKey', '<OneTurn\n');
   const { code, errors } = compileTemplate({
-    source: `<Box>{{ draft }}<slot name="transcript">${ log }${ each }<Probe :m="m" :on="isNew === m.key" /></OneTurn></Box></slot></Box>`,
+    source: `<Box>{{ draft }}<slot name="transcript">${ log }${ each }<hr v-if="divider" /><Probe :m="m" :on="isNew === m.key" /></OneTurn></Box></slot></Box>`,
     filename: 'ChatPane.vue', id: 'long', compilerOptions: { mode: 'function' },
   });
 
@@ -132,6 +132,7 @@ test('a letter typed draws no turn, a changed turn draws itself, and what a turn
   const one = /\nconst OneTurn = ([^\n]*);\n/.exec(PANE)[1];
   const draft = ref('');
   const isNew = ref('');
+  const newKey = ref('');
   const rendered = shallowRef([turn('a'), turn('b'), turn('c')]);
   const drawn = [];
   // Named by its own render, for a parent that hands it anything at all: an update with nothing changed is one too.
@@ -148,7 +149,9 @@ test('a letter typed draws no turn, a changed turn draws itself, and what a turn
         return OneTurn(props, ctx);
       })(new Function(`return ${ one };`)()),
     },
-    setup:  () => ({ draft, isNew, rendered }),
+    setup:  () => ({
+      draft, isNew, newKey, firstNewKey: newKey, rendered,
+    }),
     // eslint-disable-next-line no-new-func
     render: new Function('Vue', code)(Vue),
   };
@@ -171,17 +174,61 @@ test('a letter typed draws no turn, a changed turn draws itself, and what a turn
   assert.deepEqual(said(), ['said a', 'said b', 'more']);
   await after(() => { isNew.value = 'b'; });
   assert.deepEqual([said(), drawn], [['said a', 'said b (new)', 'more'], ['b']], 'the pane\'s own news, by the turn it is about');
+  // Read by a press in it: where the new line was, and nowhere else.
+  assert.equal((await after(() => { newKey.value = 'c'; }))[0], 1);
+  assert.equal(view.host.querySelector('hr')?.nextElementSibling?.textContent, 'more');
+  assert.equal((await after(() => { newKey.value = ''; }))[0], 1);
   view.unmount();
 });
 
-test('the table of credential waits is the one it was while it says the same', () => {
+/** ChatPane's own options, its imports stood in for by `deps` or by nothing. */
+function paneOptions(deps = {}) {
   const source = PANE.replace(/^(import [^\n]*';) \/\/[^\n]*$/gm, '$1');
   const names = (source.match(/^import[\s\S]*?from '[^']+';$/gm) || []).flatMap((line) => [
     /^import\s+(\w+)/.exec(line)?.[1],
     ...(/\{([\s\S]*)\}/.exec(line)?.[1] || '').split(',').map((n) => n.trim().split(/\s+as\s+/).pop()),
   ]).filter(Boolean);
-  const options = compile('components/ChatPane.vue', { ...Object.fromEntries(names.map((n) => [n, {}])), alike: (a, b) => JSON.stringify(a) === JSON.stringify(b), credentialWaitsOf: (text) => (text === 'refused' ? [{ service: 'github' }] : []) }, source);
-  const waits = options.computed.credentialWaitsByKey;
+
+  return compile('components/ChatPane.vue', { ...Object.fromEntries(names.map((n) => [n, {}])), ...deps }, source);
+}
+
+test('a row opened, and work starting or stopping, draws the turn it is about and no other', () => {
+  const { data, methods } = paneOptions({ readLook: () => ({}), interruptedLine: (m, { latest }) => ({ words: m.key, canContinue: latest }) });
+  const pane = Vue.reactive({
+    ...data.call({}), ...methods, look: {}, working: false, reconnecting: false, isLatestTurn: (m) => m.key === 'b',
+  });
+  const reads = [];
+  const turnOf = (key, more = {}) => Vue.effect(() => {
+    reads.push(key);
+    pane.toolOpen(`${ key }1`);
+    pane.thoughtOpen(key);
+    pane.groupOpen(key);
+    pane.interruptedOf({ key, role: 'assistant', ...more });
+  });
+  const after = (change) => {
+    reads.length = 0;
+    change();
+
+    return reads.slice();
+  };
+
+  turnOf('a');
+  turnOf('b', { interrupted: true });
+  assert.deepEqual(after(() => pane.toggleTool('a1')), ['a']);
+  assert.equal(pane.toolOpen('a1'), true);
+  assert.deepEqual(after(() => pane.toggleTool('a1')), ['a']);
+  assert.equal(pane.toolOpen('a1'), false);
+  assert.deepEqual(after(() => pane.toggleThought('b')), ['b']);
+  assert.deepEqual(after(() => pane.toggleGroup('a')), ['a']);
+  assert.deepEqual(after(() => {
+    pane.working = true;
+  }), ['b'], 'only a turn that ended so asks whether work goes on');
+});
+
+test('the table of credential waits is the one it was while it says the same', () => {
+  const waits = paneOptions({
+    alike: (a, b) => JSON.stringify(a) === JSON.stringify(b), credentialWaitsOf: (text) => (text === 'refused' ? [{ service: 'github' }] : []),
+  }).computed.credentialWaitsByKey;
   const pane = (list) => ({ rendered: list, waitsRead: new WeakMap() });
   const refused = turn('a', [], { text: 'refused' });
   const before = waits.call(pane([refused, turn('b')]));
@@ -211,4 +258,13 @@ test('as a turn ends, the oldest calls\' long inputs and outputs are cut from wh
   assert.equal(old.toolCalls.length, 41, 'and every call');
   assert.deepEqual([old.toolCalls[0].rawOutput, last.toolCalls[0].rawOutput], [long, long]);
   assert.deepEqual([old.toolCalls[1].rawInput.command, old.toolCalls[1].rawInput.content.length, old.toolCalls[1].rawOutput.length], ['echo 0', 501, 501]);
+});
+
+test('a terminal\'s transcript is held as it was read: its state is worked out from thousands of records on every tick', () => {
+  const chat = read('chat-conversation.ts');
+
+  for (const name of ['messages', 'lines', 'entries', 'sub']) {
+    assert.match(chat, new RegExp(`\n  const ${ name } = shallowRef<`), name);
+  }
+  assert.doesNotMatch(chat, /\b(?:messages|lines|entries)\.value\.(?:push|splice|unshift|sort)\(/, 'nor changed in place, which nothing would hear');
 });

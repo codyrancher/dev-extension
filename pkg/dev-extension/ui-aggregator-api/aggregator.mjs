@@ -441,6 +441,9 @@ export function uiAggregator({
    */
   function upgrade(req, socket, head) {
     socket.on('error', () => {});
+    if (!URL.canParse(req.url || '/', 'https://ui-aggregator-api')) {
+      return uiAggSocketAnswer(socket, 400, uiAggStatus(400, 'BadRequest', 'The path cannot be read.'));
+    }
     const started = now();
     const url = new URL(req.url || '/', 'https://ui-aggregator-api');
     const identity = identify(req);
@@ -570,7 +573,14 @@ export function uiAggregator({
     }
     // Every client is asked for a certificate and none is turned away in the handshake: a request
     // without the front proxy's is answered with a 401 that says why, which a person can read.
-    const created = uiAggHttps.createServer({ ...context(), requestCert: true, rejectUnauthorized: false }, handle);
+    // What one request throws ends that request, never the process: a path of `//` is not a URL.
+    const created = uiAggHttps.createServer({ ...context(), requestCert: true, rejectUnauthorized: false }, (req, res) => {
+      try {
+        handle(req, res);
+      } catch (e) {
+        res.headersSent ? res.destroy() : reply(res, 400, uiAggStatus(400, 'BadRequest', String(e?.message || e)));
+      }
+    });
 
     await new Promise((resolve, reject) => {
       created.once('error', reject);
@@ -672,6 +682,6 @@ export function uiAggregator({
   }
 
   return {
-    tick, nextTickMs, drain, stop, status, handle,
+    tick, nextTickMs, drain, stop, status,
   };
 }

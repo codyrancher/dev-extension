@@ -37,7 +37,9 @@ test('it creates through ensureWorkspace with the row\'s repository and what the
 
   assert.match(run, /const repo = row\?\.repo \|\| homeRepo\(\);/);
   assert.match(method, /kind === 'issue' \? \{ base: `issue-\$\{ row\.number \}`, context: \{ issue: row\.number \} \} : prWork\(row\)/);
-  assert.match(method, /const name = ctx\.workspace \|\| await ensureWorkspace\(store, base, row\.title \|\| '', repo, true, context\);/);
+  assert.match(method, /const name = ctx\.workspace \|\| await ensureWorkspace\(store, base, row\.title \|\| '', repo, true, context, \{\}, \(answer\) => \{\n\s+asked\.line = answer\.line;\n\s+\}\);/);
+  // One that waits for room says so, and is not announced as ready.
+  assert.match(method, /if \(asked\.line\) \{\n\s+return startedAs\(\{ workspace: name, line: asked\.line \}, ''\);/);
   assert.match(method, /noteWorkspace\(\{/);
   assert.match(method, /announce\(`Workspace \$\{ name \} is ready, with no agent started\.`, name\)/);
   assert.doesNotMatch(method, /createWorkspace\(/);

@@ -8,12 +8,14 @@
 //   D  cannot        a cause, the stuck row failed with the cluster's words, and "Ask the agent to fix it"
 //   E  server        one line above the rail while the dev server or the dependencies come up, and when stuck
 //   F  waiting       the page cannot read the workspace
-//   G  stopped       "Start it"
+//   G  paused        "Start it"
+//   H  no room       in line, or paused and not started because this Rancher is busy or full (room-words.mjs)
 //
 // The row's time is the status line's `trail`, which is aria-hidden, so a screen reader hears a row when its state
 // changes and not every second.
 import { startReading, startVerdict } from './workspace-start.mjs';
 import { formatSpacedDuration } from './time-format.mjs';
+import { ROOM_NONE, roomSince, roomWorkspaceView } from './room-words.mjs';
 
 /** The four rows, in order. A label never changes with the state, so nothing jumps as the rows tick over. */
 export const START_VIEW_ROWS = [
@@ -26,7 +28,7 @@ export const START_VIEW_ROWS = [
 /** Why it can't start, as the line under the heading says it. */
 export const START_VIEW_CAUSES = {
   'stuck-twice': 'It got stuck twice, so Workbench stopped trying.',
-  'no-room':     'No node has room for it right now.',
+  'no-room':     ROOM_NONE,
   image:         'One of its images can\'t be downloaded.',
   crash:         'Its container keeps stopping as it starts.',
 };
@@ -136,7 +138,7 @@ export async function startRead({
 /** The A line: why it is starting, the first that is true. None blames idleness: there is no idle stop any more. */
 function startLine({ autoStarted, createdAt, now }) {
   if (autoStarted) {
-    return 'It was stopped. Opening it starts it again.';
+    return 'It was paused. Opening it starts it again.';
   }
   const made = startViewMs(createdAt);
 
@@ -174,10 +176,10 @@ function startRows(step, current, { trail = '', quote = '', fix = '', images = n
 /**
  * The view of a start (A to D): `verdict` is startRead's; `refused` is `{ message }` when the start request itself
  * was refused. Answers `{ kind, heading, line, notice, rows, action, prompt }`; `action` is null when there is nothing
- * to do, else `{ face, menu, about }` for SetupAction.
+ * to do, else `{ face, menu, about }` for SetupAction. `canMake`: something here can be paused for it (roomCanMake).
  */
 export function startViewOfStart({
-  name, verdict, refused = null, autoStarted = false, createdAt = '', now = Date.now(),
+  name, verdict, refused = null, autoStarted = false, createdAt = '', canMake = false, now = Date.now(),
 }) {
   if (refused) {
     const message = clause(refused.message) || 'no reason given';
@@ -205,6 +207,7 @@ export function startViewOfStart({
   if (v.state === 'cannot' && !slow) {
     const label = START_VIEW_ROWS.find((r) => r.step === v.step)?.label || START_VIEW_ROWS[0].label;
     const quote = String(v.quote || '').trim();
+    const [face, ...first] = v.cause === 'no-room' && canMake ? [{ id: 'make-room', label: 'Make room' }, ASK] : [ASK];
 
     return {
       kind:    'cannot',
@@ -212,7 +215,7 @@ export function startViewOfStart({
       line:    `${ START_VIEW_CAUSES[v.cause] || START_VIEW_CAUSES['stuck-twice'] } The agent can find out why and fix it.`,
       notice,
       rows:    startRows(v.step, 'error', { quote }),
-      action:  { face: ASK, menu: [{ id: 'restart', label: 'Restart it' }, { id: 'stop', label: 'Stop it' }], about: name },
+      action:  { face, menu: [...first, { id: 'restart', label: 'Restart it' }, { id: 'pause', label: 'Pause it' }], about: name },
       prompt:  `Workspace ${ name } can't start. It is stuck at "${ label }"${ quote ? `, and the cluster says: ${ clause(quote) }` : '' }. Find out why, fix it, and start it again.`,
     };
   }
@@ -285,12 +288,12 @@ export function startViewOfWaiting({ name, since = 0, now = Date.now() }) {
   };
 }
 
-/** G: stopped. */
+/** G: paused, with room for it. */
 export function startViewOfStopped({ name }) {
   return {
     kind:    'stopped',
-    heading: `${ name } is stopped`,
-    line:    'It isn\'t running. Start it to work in it.',
+    heading: `${ name } is paused`,
+    line:    'Start it to work in it.',
     notice:  '',
     rows:    [],
     action:  { face: { id: 'start', label: 'Start it' }, menu: [], about: name },
@@ -298,9 +301,28 @@ export function startViewOfStopped({ name }) {
   };
 }
 
+/** H: it waits in line, was not started because there is no room, or was taken out before it was made (roomWorkspaceView). */
+export function startViewOfRoom({ now = Date.now(), ...of }) {
+  const { heading, line, row, action } = roomWorkspaceView(of);
+  const waited = roomSince(of.line?.since, now);
+
+  return {
+    kind:   'room',
+    heading,
+    line,
+    notice: '',
+    rows:   row ? [{
+      step: 'room', state: 'waiting', label: row, trail: waited ? `· ${ waited }` : '',
+    }] : [],
+    action: action ? { ...action, about: of.name } : null,
+    prompt: '',
+  };
+}
+
 /**
- * The view for what the page knows, one of: `{ kind: 'waiting', since }`, `{ kind: 'stopped' }`, `{ kind: 'server',
- * leased, since, logLine, logSince }`, or `{ kind: 'start', verdict, refused, autoStarted, createdAt }`; `name` on all.
+ * The view for what the page knows, one of: `{ kind: 'waiting', since }`, `{ kind: 'stopped' }`, `{ kind: 'room', line,
+ * held, takenOut, withAgent, canMake }`, `{ kind: 'server', leased, since, logLine, logSince }`, or `{ kind: 'start',
+ * verdict, refused, autoStarted, createdAt, canMake }`; `name` on all.
  */
 export function startView(input, now = Date.now()) {
   if (!input) {
@@ -311,6 +333,9 @@ export function startView(input, now = Date.now()) {
   }
   if (input.kind === 'stopped') {
     return startViewOfStopped(input);
+  }
+  if (input.kind === 'room') {
+    return startViewOfRoom({ ...input, now });
   }
   if (input.kind === 'server') {
     return startViewOfServer({ ...input, now });

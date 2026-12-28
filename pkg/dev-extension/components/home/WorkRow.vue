@@ -7,15 +7,20 @@ import {
   Row, Stack, UiItemCard, UiText, UiButton,
 } from '../../ui';
 import ActionButton from '../actions/ActionButton.vue';
+import TitleWords from '../TitleWords.vue';
 import { workspaceRoute, runAction, runPromptAction } from '../../home/run-action';
 import { workspaceEmbeds } from '../../home/open-workspace';
 import { actionButton, actionPrompt, placeActionId } from '../../action-registry.mjs';
 import { actionsDoc } from '../../actions-store';
 import { queueFacts } from '../../stage-facts.mjs';
-import { advisoryOf } from '../../reviews';
+import { advisoryOf, alertWorkspaceName } from '../../reviews';
 import { jiraBase } from '../../jira';
 import { requireSetup } from '../../setup-status';
-import { home } from '../../home/home-data';
+import { home, workspaceOf } from '../../home/home-data';
+import { linesNow, room, watchRoom } from '../../room';
+import { roomOutcomeWords } from '../../room-words.mjs';
+import { pressedLine, waitingWork } from '../../home/work-in-line.mjs';
+import RoomAction from '../room/RoomAction.vue';
 
 // A row's title opens what it is about over My Work, as Next up's cards do (nextup-workspace-modal.md §1): its
 // workspace when it has one, else a pull request's own view; an issue, a bug or an advisory with neither opens on
@@ -24,18 +29,18 @@ const WorkspaceModal = defineAsyncComponent(() => import('../WorkspaceModal.vue'
 
 /** What each kind of row is as a Next up item, for its hidden facts and the modal's name. */
 const TASK_OF = {
-  review: 'review-asked', mine: 'reviewing-open', issue: 'issue-not-started', jira: 'jira-bug', advisory: 'dependabot', bot: 'dependabot', next: 'reviewing-open',
+  review: 'review-asked', mine: 'reviewing-open', issue: 'issue-not-started', jira: 'jira-bug', advisory: 'dependabot', bot: 'dependabot',
 };
 
 export default {
   name: 'HomeWorkRow',
 
   components: {
-    Row, Stack, UiItemCard, UiText, UiButton, ActionButton, WorkspaceModal,
+    Row, Stack, UiItemCard, UiText, UiButton, ActionButton, RoomAction, TitleWords, WorkspaceModal,
   },
 
   props: {
-    /** The row's kind for row-actions and run-action: review, mine, issue, advisory, bot, jira, next. */
+    /** The row's kind for row-actions and run-action: review, mine, issue, advisory, bot, jira. */
     kind: {
       type:     String,
       required: true,
@@ -62,7 +67,7 @@ export default {
       type:    String,
       default: '',
     },
-    /** Passed to run-action: the row's workspace, its Jira queue, a Next up item's advisory. */
+    /** Passed to run-action: the row's workspace, its Jira queue. */
     context: {
       type:    Object,
       default: () => ({}),
@@ -82,8 +87,18 @@ export default {
 
   data() {
     return {
-      busy: false, failed: null, doneNow: false, said: '', open: false,
+      busy: false, failed: null, doneNow: false, said: '', open: false, room,
+      /** What this row's own press put in line, `{ line, at }` (home/work-in-line.mjs). */
+      held: null,
     };
+  },
+
+  mounted() {
+    this.stopRoom = watchRoom();
+  },
+
+  beforeUnmount() {
+    this.stopRoom?.();
   },
 
   computed: {
@@ -123,7 +138,44 @@ export default {
 
     /** A pull request this row is about, for its PR view when it has no workspace. */
     prOfRow() {
-      return ['review', 'mine', 'bot', 'next'].includes(this.kind) && this.item.number && this.item.repo ? { repo: this.item.repo, number: this.item.number } : null;
+      return ['review', 'mine', 'bot'].includes(this.kind) && this.item.number && this.item.repo ? { repo: this.item.repo, number: this.item.number } : null;
+    },
+
+    /** The workspace this row's work is in, by its name: a bug's and an advisory's are not in the row's context. */
+    workspaceName() {
+      const r = this.row || {};
+
+      if (this.context?.workspace) {
+        return this.context.workspace;
+      }
+      if (this.kind === 'jira') {
+        return workspaceOf({ bug: String(r.key || '').toUpperCase() });
+      }
+
+      return this.kind === 'bot' ? workspaceOf({ pr: r.number }, r.repo) : (this.kind === 'advisory' ? alertWorkspaceName(r) : '');
+    },
+
+    /** What this row's own press put in line, as it is now, or null. */
+    pressed() {
+      return pressedLine(this.held, this.room.state === 'read' ? this.room.capacity : null);
+    },
+
+    /** What this row's work waits in line as (room.ts), or null: the row says its place. With no reading, only its own press is known. */
+    line() {
+      const waiting = waitingWork(linesNow());
+      const name = this.workspaceName;
+
+      return this.pressed || (name && (waiting.get(name) || waiting.get(`lte-${ name }`))) || null;
+    },
+
+    /** Whether the button is the line's rather than another start. A pull request of the person's own can still be merged. */
+    lineButton() {
+      return !!this.line && (this.kind !== 'mine' || !!this.pressed);
+    },
+
+    /** Its place, as a card's outcome row says it. */
+    lineWords() {
+      return this.line ? roomOutcomeWords(this.line) : '';
     },
 
     /** Why the buttons cannot be pressed yet: Dev is still installing or upgrading on this cluster. */
@@ -250,7 +302,13 @@ export default {
         if (!result.ok && !result.cancelled) {
           this.failed = result;
         }
-        if (result.ok) {
+        if (result.ok && result.line) {
+          // It waits: the row says its place and its button is the line's, for as long as that is so.
+          this.held = { line: result.line, at: Date.now() };
+          this.said = '';
+          home.notice = null;
+          this.$emit('done', id || 'prompt');
+        } else if (result.ok) {
           // The result on the button that did it, and what it did in a line under it (the notifications
           // rules, 2026-11-27): no toast. run-action's announcement is taken here, where it happened.
           this.said = home.notice?.text || '';
@@ -295,24 +353,33 @@ export default {
         :data-testid="`home-row-${ kind }-title`"
         @click="openRow"
       >
-        {{ shownTitle }}
+        <TitleWords :text="shownTitle" />
       </UiButton>
       <UiText
         :id="factsId"
         sr-only
       >
         <template v-if="row && row.number">#{{ row.number }}. </template>
-        <template v-if="state">{{ state }}. </template>
+        <template v-if="state && !line">{{ state }}. </template>
         <slot name="meta" />
       </UiText>
     </template>
     <template
-      v-if="failed || said || $slots.detail"
+      v-if="failed || said || line || $slots.detail"
       #detail
     >
       <Stack gap="2">
         <UiText
-          v-if="said && !failed"
+          v-if="line"
+          size="sm"
+          tone="waiting"
+          role="status"
+          data-testid="home-row-line"
+        >
+          {{ lineWords }}
+        </UiText>
+        <UiText
+          v-if="said && !failed && !line"
           size="sm"
           tone="muted"
           role="status"
@@ -359,7 +426,13 @@ export default {
       </Stack>
     </template>
     <template #footer>
+      <RoomAction
+        v-if="lineButton"
+        :line="line"
+        @failed="failed = { ok: false, error: $event }"
+      />
       <ActionButton
+        v-else
         :button="button"
         :vars="rowVars"
         :extra="extraRows"

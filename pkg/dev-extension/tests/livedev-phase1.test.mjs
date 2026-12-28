@@ -4,7 +4,7 @@
 // What is pinned here:
 //   - the App's objects: the namespace, the live-config ConfigMap, the Deployment's `build` and `serve`, and a
 //     ClusterIP Service; both containers run as the tree's owner, the build niced, idle for I/O and behind the
-//     load gate, waiting for the workspace's own install and installing nothing; no containerPort anywhere;
+//     wait for a busy node, waiting for the workspace's own install and installing nothing; no containerPort anywhere;
 //   - every existing App unchanged: its definition fingerprint, computed from the source, is the one the
 //     cluster's App carries (read 2026-11-15), so no tool App is rewritten and no Installation rendered again;
 //   - TOOL_LIMITS: one slot of its own, beside the dev servers' three;
@@ -30,6 +30,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import * as liveTool from '../live-tool.mjs';
+import { NODE_BUSY_SH } from '../node-busy.mjs';
 import { WORKSPACE_REAPER } from '../workspace-reaper.mjs';
 import { WORKSPACE_VUE_CONFIG, WORKSPACE_VITE_CONFIG, WORKSPACE_DEV_SERVER } from '../workspace-config.ts';
 import {
@@ -37,10 +38,13 @@ import {
   LIVE_BUILD_SCRIPT, liveConfigFiles, liveDirOf,
 } from '../live-tool.mjs';
 import {
-  LIVE_SLOT_KIND, LIVE_SLOT_HOLD_MAX_MINUTES, liveSlotFrames, liveSlotBinding, liveSlotUrl, liveSlotBuild, liveSlotRecord,
+  LIVE_SLOT_KIND, LIVE_SLOT_HOLD_MAX_MINUTES, liveSlotBinding, liveSlotUrl, liveSlotBuild, liveSlotRecord,
   liveSlotHoldRefusal, liveSlotRetry, liveSlotFollow,
 } from '../dev-api/live-slot.mjs';
-import { TOOL_LIMITS, toolLimit, toolSlotRefusal } from '../tool-limits.mjs';
+import { eventStreamFrames } from '../dev-api/event-stream.mjs';
+import {
+  TOOL_LIMITS, toolLimit, toolLimitsFrom, toolSlotCheck, toolSlotRefusal,
+} from '../tool-limits.mjs';
 import { writeForwardWanted } from '../dev-api/write-forward.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { renderFingerprint } from '../dev-api/render-bundles.mjs';
@@ -121,7 +125,7 @@ function appsFromSource() {
   const lte = read('lte.ts');
   const body = lte.slice(lte.indexOf("from './api';") + "from './api';".length);
 
-  return built(names, stripTypeScriptTypes(body).replace(/^export /gm, ''), '{ lteWorkspaceApp, devServerToolApp, storybookToolApp, rancherToolApp, firefoxToolApp, extensionLiveToolApp, lteApps, toolDefinitions }');
+  return built(names, stripTypeScriptTypes(body).replace(/^export /gm, ''), '{ lteWorkspaceApp, devServerToolApp, storybookToolApp, rancherToolApp, firefoxToolApp, extensionLiveToolApp, lteApps }');
 }
 
 /** apps.ts's definitionVersion: the fingerprint ensureDefaultApp stamps on an App and compares to rewrite it. */
@@ -204,12 +208,12 @@ test('the App: a namespace, the live-config ConfigMap, a Deployment of build and
   assert.equal(deployment.metadata.labels.app, ns);
 });
 
-test('the build script: niced, idle for I/O, behind the load gate, waiting for the workspace\'s install, installing nothing', () => {
+test('the build script: niced, idle for I/O, not while the node is busy, waiting for the workspace\'s install, installing nothing', () => {
   const s = LIVE_BUILD_SCRIPT;
 
   assert.match(s, /until \[ -f "\$ROOT\/\.install-done" \] && \[ -x "\$ROOT\/node_modules\/\.bin\/vue-cli-service" \]; do/);
   assert.doesNotMatch(s, /yarn install|npm (install|ci)|yarn add/);
-  assert.match(s, /gate\(\) \{ load=\$\(cut -d\. -f1 \/proc\/loadavg 2>\/dev\/null \|\| echo 0\); \[ "\$load" -le \$\(\(CORES \* 3 \/ 2\)\) \]; \}/);
+  assert.ok(s.includes(`\n${ NODE_BUSY_SH }\n`), 'what busy means is node-busy.mjs\'s');
   assert.match(s, /IONICE="ionice -c 3"/);
   // Production mode, which vue-cli drops for a --watch unless told; the entry before any flag minimist cannot type.
   assert.match(s, /nice -n 15 \$IONICE "\$0\/node_modules\/\.bin\/vue-cli-service" build --mode production --target lib index\.ts --name dev-extension-live-1\.0\.0 --formats umd --dest "\$LIVE_DIR\/staging" --no-clean --watch --silent;/);
@@ -230,7 +234,6 @@ test('the build script: niced, idle for I/O, behind the load gate, waiting for t
 
 test('lteApps adds the App last, and the page\'s tool tables name it without offering it on every workspace', () => {
   assert.deepEqual(APPS.lteApps().map((a) => a.metadata.name), ['lte-workspace', 'lte-dev-server', 'lte-storybook', 'lte-rancher', 'lte-firefox', 'lte-e2e', 'lte-extension-live']);
-  assert.ok(APPS.toolDefinitions().some((d) => d.kind === 'extension-live' && d.app === 'lte-extension-live'));
   // Not a kind the Tools page and the workspace's tools list draw (TOOL_KINDS, TOOL_ORDER, TOOLS_SHOWN).
   assert.doesNotMatch(read('config/constants.ts').match(/export const TOOL_KINDS = \[[^\]]*\]/)[0], /extension-live/);
   assert.doesNotMatch(read('tools.ts').match(/export const TOOL_ORDER[^\n]*/)[0], /extension-live/);
@@ -325,7 +328,9 @@ function starting({ caller = '', instance = {}, holders = [] } = {}) {
     APPS:         '/apis/appsplus.io/v1alpha1/apps',
     LIVE_SLOT_KIND,
     toolLimit,
-    toolSlotRefusal,
+    toolLimitsFrom,
+    toolSlotCheck,
+    devSettings:  () => ({}),
     failure:      (status, message) => Object.assign(new Error(message), { status }),
     k8s:          async(p) => {
       calls.push(`GET ${ p }`);
@@ -351,7 +356,8 @@ function starting({ caller = '', instance = {}, holders = [] } = {}) {
     toolNs:             (ws, kind) => `dev-${ ws }-${ kind }`,
     userToolIsKind:     () => false,
     liveSlotPluginKeep: async({ binding }) => calls.push(`plugin ${ binding.namespace }`),
-  }, slice('async function startTool('), 'startTool');
+    personOf:           async() => null,
+  }, `${ slice('async function toolNamespaceHere(') }\n${ slice('async function startTool(') }`, 'startTool');
 
   return { startTool, calls };
 }
@@ -370,17 +376,17 @@ test('the keeper\'s start of the slot goes to the ceiling and renders; every oth
 
   assert.equal((await devServer.startTool('lte-dx-p1', 'dev-server', {}, { socket: {} })).kind, 'dev-server');
   // The route still hands the request in, and refuses the slot before startTool is reached.
-  assert.match(server, /\['POST', \/\^\\\/tools\\\/\(\[a-z0-9-\]\+\)\\\/\(\[a-z0-9-\]\+\)\$\/, async\(m, url, body, req\) => \{\n\s+if \(m\[2\] === LIVE_SLOT_KIND\) \{\n\s+throw failure\(409, LIVE_SLOT_ALWAYS_ON\);\n\s+\}\n\n\s+return startTool\(m\[1\], m\[2\], body, req\);/);
+  assert.match(server, /\['POST', \/\^\\\/tools\\\/\(\[a-z0-9-\]\+\)\\\/\(\[a-z0-9-\]\+\)\$\/, async\(m, url, body, req\) => \{\n\s+if \(m\[2\] === LIVE_SLOT_KIND\) \{\n\s+throw failure\(409, LIVE_SLOT_ALWAYS_ON\);\n\s+\}\n[\s\S]{0,300}?\|\| startTool\(m\[1\], m\[2\], body, req\);/);
 });
 
 // ── /live, and its feed ────────────────────────────────────────────────────────────────────────
 
-test('liveSlotFrames reads server-sent events: data lines as JSON, comments and partial events left alone', () => {
-  const { frames, rest } = liveSlotFrames('retry: 3000\n\ndata: {"state":"building","build":1}\n\n: ping\n\ndata: {"sta');
+test('the live build\'s stream is read as server-sent events: data lines as JSON, comments and partial events left alone', () => {
+  const { frames, rest } = eventStreamFrames('retry: 3000\n\ndata: {"state":"building","build":1}\n\n: ping\n\ndata: {"sta');
 
   assert.deepEqual(frames, [{ state: 'building', build: 1 }]);
   assert.equal(rest, 'data: {"sta');
-  assert.deepEqual(liveSlotFrames('data: {"a":\r\ndata: 1}\r\n\r\ndata: not json\n\n').frames, [{ a: 1 }]);
+  assert.deepEqual(eventStreamFrames('data: {"a":\r\ndata: 1}\r\n\r\ndata: not json\n\n').frames, [{ a: 1 }]);
 });
 
 test('liveSlotBinding: the one extension-live namespace, the starting one over one going', () => {
@@ -557,6 +563,24 @@ function laidBuild(dir, n, { entry, files = {}, sha = 'b'.repeat(40), current = 
     fs.writeFileSync(path.join(dir, 'current.json'), JSON.stringify({ build: n, sha }));
   }
 }
+
+test('the serve script answers a path that is no URL, and goes on serving', async() => {
+  const s = await serving(scratch('serve-bad-path'));
+
+  try {
+    const bad = await new Promise((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port: s.port, path: '//' }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      }).on('error', reject);
+    });
+
+    assert.equal(bad, 500);
+    assert.equal((await raw(`${ s.url }/healthz`)).status, 200);
+  } finally {
+    s.stop();
+  }
+});
 
 test('the serve script: the wrapped entry, no-cache with an ETag, a 304 on that ETag, gzip, immutable chunks, the log', async() => {
   const dir = scratch('serve');
@@ -1064,7 +1088,8 @@ test('the build script, run with a fake vue-cli-service: the link and its exclud
   fs.mkdirSync(cfg);
   fs.writeFileSync(path.join(root, '.install-done'), '');
   fs.writeFileSync(path.join(root, 'pkg', 'dev-extension', 'package.json'), '{}');
-  fs.writeFileSync(path.join(top, 'loadavg'), '0.10 0.10 0.10 1/100 1\n');
+  // Figures that stand still: nothing in use.
+  fs.writeFileSync(path.join(top, 'stat'), 'cpu  0 0 0 0 0 0 0 0 0 0\n');
   // Records how it was run, then ends as vue-cli does when a run's first build fails.
   fs.writeFileSync(path.join(root, 'node_modules', '.bin', 'vue-cli-service'), [
     '#!/bin/sh',
@@ -1073,7 +1098,7 @@ test('the build script, run with a fake vue-cli-service: the link and its exclud
     'exit 3',
   ].join('\n'), { mode: 0o755 });
   fs.writeFileSync(path.join(cfg, 'live-done-plugin.js'), LIVE_DONE_PLUGIN);
-  const script = LIVE_BUILD_SCRIPT.replaceAll('/workspaces/', `${ top }/workspaces/`).replaceAll('/live-config/', `${ cfg }/`).replaceAll('/proc/loadavg', `${ top }/loadavg`);
+  const script = LIVE_BUILD_SCRIPT.replaceAll('/workspaces/', `${ top }/workspaces/`).replaceAll('/live-config/', `${ cfg }/`).replaceAll('/proc/stat', `${ top }/stat`);
 
   fs.writeFileSync(path.join(cfg, 'build.sh'), script);
   const child = spawn('sh', [path.join(cfg, 'build.sh')], { env: { ...process.env, LIVE_WORKSPACE: 'lte-dx-p1' }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -1137,8 +1162,17 @@ test('the build script waits for the workspace\'s install, and for a busy node, 
   fs.mkdirSync(root, { recursive: true });
   fs.mkdirSync(cfg);
   fs.writeFileSync(path.join(cfg, 'live-done-plugin.js'), LIVE_DONE_PLUGIN);
-  fs.writeFileSync(path.join(top, 'loadavg'), '999.00 0.10 0.10 1/100 1\n');
-  const script = LIVE_BUILD_SCRIPT.replaceAll('/workspaces/', `${ top }/workspaces/`).replaceAll('/live-config/', `${ cfg }/`).replaceAll('/proc/loadavg', `${ top }/loadavg`);
+  // Nineteen ticks of twenty in use, for as long as the script looks. Renamed into place, so no read finds half of one.
+  let ticks = 0;
+  const work = () => {
+    ticks += 100;
+    fs.writeFileSync(path.join(top, 'stat.next'), `cpu  ${ 19 * ticks } 0 0 ${ ticks } 0 0 0 0 0 0\n`);
+    fs.renameSync(path.join(top, 'stat.next'), path.join(top, 'stat'));
+  };
+
+  work();
+  const working = setInterval(work, 100);
+  const script = LIVE_BUILD_SCRIPT.replaceAll('/workspaces/', `${ top }/workspaces/`).replaceAll('/live-config/', `${ cfg }/`).replaceAll('/proc/stat', `${ top }/stat`);
 
   fs.writeFileSync(path.join(cfg, 'build.sh'), script);
   const child = spawn('sh', [path.join(cfg, 'build.sh')], { env: { ...process.env, LIVE_WORKSPACE: 'lte-dx-p1' }, stdio: 'ignore' });
@@ -1154,8 +1188,9 @@ test('the build script waits for the workspace\'s install, and for a busy node, 
     fs.writeFileSync(path.join(root, 'node_modules', '.bin', 'vue-cli-service'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     assert.equal(state().why, 'the workspace is installing its dependencies', 'not before .install-done, which comes after the whole copy');
     fs.writeFileSync(path.join(root, '.install-done'), '');
-    await until('the load gate', () => /^the node is busy \(load 999\.00 on \d+ cores\)/.test(state()?.why || ''), 25_000);
+    await until('the wait for the node', () => state()?.why === 'the node is busy (95% of its processors\' time is in use); the build waits up to 5 minutes for it', 25_000);
   } finally {
+    clearInterval(working);
     child.kill('SIGKILL');
     fs.rmSync(top, { recursive: true, force: true });
   }
@@ -1251,10 +1286,12 @@ test('dev-api stays under its budget, grown by Phase 1\'s pieces and little else
   // validator, rate limiter, private hooks workspace, and guide put dev-api near 710,000 as sent: its line moved to 760,000.
   // About 688,000 with the Workbench's 0.3.87615 merged in (2026-12-15): Claude Platform on AWS, the shared browser kept
   // up, GitHub's React uploader and merged backports leaving My Work, about 12,900 of it, within its line.
+  // The overload guard, the line that starts wait in and the governor that slows workspaces down (2026-12-27): about
+  // 732,000 before them and about 764,600 after: its line moved to 800,000.
   // The budget is 900,000.
-  assert.ok(devApiAsSent() < 760_000, 'about 325,500, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace\'s start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it');
+  assert.ok(devApiAsSent() < 800_000, 'about 325,500, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace\'s start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it');
   // Under 16,500 since P1 put the live slot's repository read from the settings into it (2026-11-28).
-  for (const name of ['async function followLiveSlot(', 'async function liveSlotAnswer(', 'async function liveSlotHold(', 'function liveSlotAlwaysStep(', 'async function liveSlotFollow(']) {
+  for (const name of ['async function followLiveSlot(', 'async function liveSlotAnswer(', 'async function liveSlotHold(', 'function liveSlotAlwaysStep(', 'function liveSlotFollow(']) {
     assert.ok(devSource.includes(name), name);
   }
   // The tool's own files are the page's, carried in the App; none of them is in dev-api.

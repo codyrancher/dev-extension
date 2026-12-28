@@ -60,7 +60,7 @@ test('the opened list starts with the counts', async() => {
 test('ChatPane\'s row: one unified working indicator for the conversation and its subagents, a link when subagents are working, Stop beside it', async() => {
   const { workingLabel } = await show();
   const pane = source('components/ChatPane.vue');
-  const row = pane.slice(pane.indexOf('data-testid="chat-status-row"'), pane.indexOf('&#8593; mine'));
+  const row = pane.slice(pane.indexOf('data-testid="chat-status-row"'), pane.indexOf('My messages\n'));
 
   assert.equal(workingLabel({ since: '2026-11-29T21:00:00Z', now: Date.parse('2026-11-29T21:02:04Z') }), 'Working for 2m 04s');
   assert.equal(workingLabel({ since: '', rows: [{ state: 'working', startedAt: '2026-11-29T21:01:30Z' }], now: Date.parse('2026-11-29T21:02:00Z') }), 'Working for 30s');
@@ -77,7 +77,7 @@ test('ChatPane\'s row: one unified working indicator for the conversation and it
   assert.doesNotMatch(pane.slice(pane.indexOf('statusLeft() {'), pane.indexOf('viewedRow() {')), /'waiting'/, 'the waiting phase puts nothing in the row: an open card does, with its own word');
   assert.match(pane, /workingWords\(\) \{\n\s*return workingLabel\(/);
   // What is left of the line takes the rest of the left and truncates, its whole words in the title; an error is a note under it.
-  assert.match(row, /<Box\n\s*v-if="\(signedOut && isClaude\) \|\| pasting \|\| (?:reconnecting \|\| )?(?:connecting \|\| )?restingShown \|\| goneShown"\n\s*fill\n\s*>/);
+  assert.match(row, /<Box\n\s*v-if="\(signedOut && isClaude\) \|\| pasting \|\| (?:reconnecting \|\| )?(?:connecting \|\| )?restingShown \|\| goneShown \|\| lineWords \|\| wakeWords"\n\s*fill\n\s*>/);
   // "Not running" is the pane gone, once a poll and CLI have settled, except between a restart's rest and its start (chat-restart.mjs).
   assert.match(pane, /goneShown\(\) \{\n\s*return !!\(this\.polledAt && this\.cliKnown && this\.pane\.gone\) && this\.restart\.step !== 'restarting'(?: && !this\.reconnecting)?;/);
   assert.match(row, /v-else-if="pasting"\n\s*size="sm"\n\s*tone="muted"\n\s*truncate\n\s*:title="pasting"/);
@@ -87,7 +87,7 @@ test('ChatPane\'s row: one unified working indicator for the conversation and it
   assert.match(pane, /<UiText\n\s*v-if="error"\n\s*size="sm"\n\s*tone="error"\n\s*data-testid="chat-error"\n\s*>/);
   assert.match(row, /v-if="signedOut && isClaude"[\s\S]*?data-testid="chat-signin"\n\s*@click="login"/, 'Sign in opens the sign-in sheet');
   // The controls on the right are unchanged.
-  for (const control of ['&#8593; mine', '&#8595; mine', '&#8681; bottom', 'moveCaret(-1)']) {
+  for (const control of ['&#8593;', '&#8595;', '&#8681; bottom', 'moveCaret(-1)']) {
     assert.ok(pane.includes(control), control);
   }
 });

@@ -126,18 +126,32 @@ if [ -n "$FOR_USER" ]; then
   [ "$ANSWER" = 401 ] && give_up 6 "the credential for $FOR_USER has expired or was revoked, so nothing is run with it"
 fi
 
-# Written whole and moved into place, and the mode set on the temporary file rather than after
-# the rename, so a second pane starting mid-write reads either the old file or the new one and
-# never a half of either, and neither is ever briefly readable by anything else on the node.
+# Written whole and moved into place, so a second pane starting mid-write reads either the old file or the new one and
+# never a half of either. 0600 and the pane user's before the token is in it: agents-api ends a run that takes over
+# 5 s, and one as root that got no further than the rename left a file no pane could read.
 write_private() {
   dest=$1
+  dir=$(dirname "$dest")
   tmp="$dest.$$"
 
-  mkdir -p "$(dirname "$dest")"
+  mkdir -p "$dir"
+  # What a killed run left, each with a token in it: this script's own, named for a process that has gone.
+  for old in "$dest".[0-9]*; do
+    case "${old##*.}" in *[!0-9]*) continue ;; esac
+    if [ ! -d "/proc/${old##*.}" ] && grep -qs -e 'k8s/clusters/local$' -e '^RANCHER_TOKEN=' "$old"; then
+      rm -f "$old" || true
+    fi
+  done
+  rm -f "$tmp"
+  (umask 077 && : > "$tmp")
+  if [ "$(id -u)" = 0 ]; then
+    chown node:node "$dir" "$tmp" 2>/dev/null || true
+  fi
   cat > "$tmp"
-  chmod 600 "$tmp"
   mv "$tmp" "$dest"
 }
+trap 'rm -f "$HOME_DIR/.kube/config.$$" "$HOME_DIR/.rancher/env.$$"' EXIT
+trap 'exit 1' HUP INT TERM
 
 # `insecure-skip-tls-verify`, because RANCHER_URL is the node's address and Rancher's
 # certificate is issued for its hostname. This is the same hop the browser makes and the same

@@ -12,7 +12,7 @@ interface Particle {
 // the document.
 export async function sandBlowElement(el: HTMLElement): Promise<HTMLElement> {
   const rect = el.getBoundingClientRect();
-  const scrollEl = el.closest('.strata-editor-scroll');
+  const scrollEl = el.closest('[data-strata-scroll]');
   const scrollRect = scrollEl?.getBoundingClientRect();
   const floorY = scrollRect ? scrollRect.bottom - rect.top : rect.height + 200;
   const dpr = window.devicePixelRatio || 1;

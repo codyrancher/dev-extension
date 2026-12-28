@@ -90,6 +90,7 @@ async function assistantPage(stored = {}) {
     // Someone with an agent of their own, for whom the feed and its badge count (design review W4).
     './api':                 { meNow: { record: {}, known: true } },
     './me-record.mjs':       { meRecordAgentOwn: () => true },
+    './now':                 { subscribeNow: (ms, cb) => { watched.clock = cb; return () => {}; } },
   });
 
   return { mod, prefs, watched };
@@ -101,6 +102,16 @@ const cost = (i) => ({
 });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const KEY = 'automation:workspace-costs';
+
+test('the feed\'s ages go on between dev-api\'s pushes', async() => {
+  const { mod, watched } = await assistantPage();
+
+  mod.followAssistant();
+  watched['/assistant']({ messages: [cost(1)] });
+  watched.clock(Date.parse(at(11, 9)));
+  assert.equal(mod.assistantFeed.now, Date.parse(at(11, 9)));
+  assert.deepEqual(mod.assistantView().sections.map((s) => s.id), ['earlier'], 'what came two days ago is not Today\'s');
+});
 
 test('assistant.ts hears the modes from the preferences: at load, and as they change in this tab or another', async() => {
   const { mod, prefs } = await assistantPage({ focus: { feedModes: { [KEY]: 'quiet', 'automation:x': 'loud' } } });

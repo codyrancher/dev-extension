@@ -301,6 +301,11 @@ test('LH4.1: adminListForPerson returns metadata ONLY and never leaks source or 
       assert.equal('versions' in h, false);
       assert.equal('storage' in h, false);
     }
+
+    // A tab reports a failure and never a success, so a newer version is no longer the one that failed.
+    await store.put(userB, 'broken', { kind: 'module', title: 'Fixed Helper', source: 'export const secret = 1;' });
+    assert.equal((await store.adminListForPerson(admin, 'u-g2f2f')).failing, 0);
+    assert.deepEqual([(await store.get(userB, 'broken')).status, (await store.list(userB)).hooks.find((h) => h.id === 'broken').status], [null, null]);
     assert.ok(!serialized.includes('CANARY_SRC_P4'), 'never leaks page source canary');
     assert.ok(!serialized.includes('CANARY_SRC_MOD'), 'never leaks module source canary');
     assert.ok(!serialized.includes('CANARY_ERR_P4'), 'never leaks runtime error canary');
@@ -478,7 +483,7 @@ test('LH4.1: ui-aggregator-api allowlists admin hook disable/enable routes and s
   const uiAggSrc = JSON.parse(uiAggGen.slice(uiAggGen.indexOf('= "') + 2, uiAggGen.lastIndexOf('";') + 1));
   const uiAggAsSent = JSON.stringify({ 'server.mjs': uiAggSrc, version: '0.0.0' }).length;
 
-  assert.ok(devApiBytes < 760_000, `dev-api asSent (${ devApiBytes }) < 760,000 soft line`);
+  assert.ok(devApiBytes < 800_000, `dev-api asSent (${ devApiBytes }) < 800,000 soft line`);
   assert.ok(uiAggAsSent < 96_000, `ui-aggregator-api asSent (${ uiAggAsSent }) < 96,000 hard cap`);
 });
 

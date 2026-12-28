@@ -1,9 +1,8 @@
 <script>
 /**
- * The automations, as a table like every other list here: what each is, what it does and when, how
- * its last run went, and the two things a person does to one - run it, edit it. Its name opens the
- * rest: every run, and every event that reached it without running it, with the list or the
- * constraint that stopped it.
+ * The automations, as a table like every other list here (cards on a phone): what each is, what it does and when, how
+ * its last run went, and what can be done to it. Its name opens the rest: every run, and every event that reached it
+ * without running it, with the list or the constraint that stopped it.
  *
  * Definitions are read from their ConfigMaps once (agent-defs.ts) and then watched as dev-api's
  * `/automations/defs` (step 10), which it pushes when one is saved or removed; runs and attempts are
@@ -16,34 +15,37 @@ import {
   Divider,
   Row,
   Section,
-  Spacer,
   Stack,
-  UiBadge,
-  UiBanner,
   UiButton,
   UiCode,
   UiDialog,
   UiDot,
-  UiIcon,
+  UiEmptyState,
   UiLink,
-  UiLoading,
-  UiMenu,
   UiModal,
   UiTable,
   UiText,
 } from '../../ui';
-import RunLog from './RunLog.vue';
+import AutomationAbout from './AutomationAbout.vue';
+import AutomationActions from './AutomationActions.vue';
+import AutomationName from './AutomationName.vue';
 import EventOutcomes from './EventOutcomes.vue';
-import '../../design/studio';
+import LastRun from './LastRun.vue';
 import { NarrowMixin } from '../../design/narrow';
 import { narrowed } from '../../issue-table';
 import {
   listAgents, listRuns, runAutomation, deleteAgent, saveAgent, skillOf, triggersOf, DEFS_PATH, defsOf
 } from '../../agent-defs';
 import { watch } from '../../events';
+import { subscribeNow } from '../../now';
 import { STATUS_PATH, duration, stamp } from '../../automations';
+import {
+  runLine, runNote, runSaid, triggerWords
+} from '../../automation-words.mjs';
 import { exitNote } from '../../dev-api/automation-rules.mjs';
-import { RUN_LIVE_STATES, runStateWord, runStateTone } from '../../automation-run-state.mjs';
+import { RUN_LIVE_STATES } from '../../automation-run-state.mjs';
+import { room, takeOut, watchRoom } from '../../room';
+import { ROOM_RUN } from '../../room-words.mjs';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, AGENT_EDIT_ROUTE, DEV_API_IN_CLUSTER, SETTINGS_ROUTE
 } from '../../config/constants';
@@ -60,11 +62,9 @@ const HEADERS = [
     name: 'last', label: 'Last run', value: 'lastMs', sort: ['lastMs:desc'], width: '38%'
   },
   {
-    name: 'actions', label: '', align: 'right', width: 60
+    name: 'actions', label: '', align: 'right', width: 120
   },
 ];
-
-const NARROW = ['state', 'name', 'what', 'last', 'actions'];
 
 /**
  * An automation's runs, newest first as dev-api lists them: how each went, when, what set it
@@ -91,8 +91,6 @@ const RUN_HEADERS = [
 /** A phone keeps how it went, when, what it came to and the way in. */
 const NARROW_RUN = ['state', 'when', 'outcome', 'log'];
 
-const KIND_WORDS = { agent: 'Agent', script: 'Script', review: 'Review' };
-
 /** What an automation's Did-not-run list keeps: blocked and erroring first, they are the ones to look at. */
 const ATTEMPTS_SHOWN = 30;
 
@@ -105,48 +103,42 @@ export default {
     Divider,
     Row,
     Section,
-    Spacer,
     Stack,
-    UiBadge,
-    UiBanner,
     UiButton,
     UiCode,
     UiDialog,
     UiDot,
-    UiIcon,
+    UiEmptyState,
     UiLink,
-    UiLoading,
-    UiMenu,
     UiModal,
     UiTable,
     UiText,
+    AutomationAbout,
+    AutomationActions,
+    AutomationName,
     EventOutcomes,
-    RunLog,
+    LastRun,
   },
 
   mixins: [NarrowMixin],
 
+  emits: ['run'],
+
   data() {
     return {
+      HEADERS,
       agents:   [],
       status:   { runs: {}, attempts: {} },
-      error:    '',
+      /** The definitions were read once: until then there is no saying there are none. */
       loaded:   false,
-      stopDefs: null,
-      unwatch:  null,
-      /** The automation whose runs are open: its definition, every run once read, its attempts. */
+      /** The first read failed, and nothing has arrived since. */
+      failed:   false,
+      now:      Date.now(),
+      /** The automation whose runs are open: its name, and every run once read. */
       open:     null,
-      runId:    '',
-      /**
-       * Run now's result, per automation, shown in its own row (the notification rules: a result on the thing that
-       * did it): `started` for two seconds, or the error, which stays until the next press.
-       */
-      ran:      {},
+      /** What the last press on an automation came to, by name, said in its own row (AutomationActions). */
+      said:     {},
       removing: null,
-      starting: '',
-      /** The automation being switched on or off, while that is saved. */
-      toggling: '',
-      KIND_WORDS,
     };
   },
 
@@ -159,21 +151,24 @@ export default {
     '$route.query.runs'() {
       this.showAsked();
     },
+
+    // A run that starts or ends while its automation is open is in the list at once.
+    'openRow.last'(now, was) {
+      if (this.open?.runs && now && `${ now.id } ${ now.state }` !== `${ was?.id } ${ was?.state }`) {
+        this.readRuns();
+      }
+    },
   },
 
   computed: {
-    /** Whose work the review and feedback scripts start the agent for: dev-api's list, $TEAM to a script. */
-    team() {
-      return this.status?.team || [];
-    },
-
     /** No team set, once dev-api has said so: not while the status is still on its way. */
     teamUnset() {
       return Array.isArray(this.status?.team) && !this.status.team.length;
     },
 
-    headers() {
-      return this.narrow ? narrowed(HEADERS, NARROW) : HEADERS;
+    /** The open automation as it is now; none once it is deleted, here or anywhere else. */
+    openRow() {
+      return this.open ? this.rows.find((row) => row.name === this.open.name) || null : null;
     },
 
     runHeaders() {
@@ -182,10 +177,11 @@ export default {
 
     /** The open automation's runs, as rows: each run's own words for the columns above. */
     runRows() {
-      return (this.open?.runs || []).map((run) => ({
+      return (this.open?.runs || []).map((run) => ({ run, said: runSaid(run, this.runLineOf(run)) })).map(({ run, said }) => ({
         key:     run.id,
         run,
-        state:   runStateWord(run.state),
+        said,
+        state:   said.word,
         when:    stamp(run.startedAt),
         trigger: this.runTrigger(run),
         outcome: this.runOutcome(run),
@@ -195,7 +191,7 @@ export default {
 
     /** The events that reached the open automation without running it, for EventOutcomes. */
     attemptRows() {
-      return (this.open?.attempts || []).map((a) => ({
+      return (this.openRow?.attempts || []).slice(0, ATTEMPTS_SHOWN).map((a) => ({
         key: a.event.id, at: a.at, name: a.event.name, subject: a.event.subject, outcome: a.outcome, condition: a.condition, reason: a.reason,
       }));
     },
@@ -203,22 +199,24 @@ export default {
     rows() {
       return this.agents.map((def) => {
         const runs = this.status.runs?.[def.name] || [];
-        const live = runs.filter((r) => RUN_LIVE_STATES.includes(r.state)).length;
+        const inLine = runs.find((r) => this.runLineOf(r)) || null;
+        const live = runs.filter((r) => RUN_LIVE_STATES.includes(r.state) && !this.runLineOf(r)).length;
         const last = runs[0] || null;
-        const kind = def.action === 'script' ? 'script' : 'agent';
+        const state = def.enabled === false ? 'Off' : live ? `${ live } running` : 'On';
 
         return {
           key:       def.name,
           name:      def.name,
           def,
-          kind,
-          live,
+          kind:      def.action === 'script' ? 'Script' : 'Agent',
           last,
+          inLine,
           lastMs:    last ? Date.parse(last.startedAt) || 0 : 0,
-          stateWord: def.enabled === false ? 'off' : live ? 'running' : 'on',
-          triggers:  this.triggerWords(def),
-          does:      this.doesWords(def, kind),
-          whatText:  `${ def.description || '' } ${ this.doesWords(def, kind) }`,
+          stateWord: state,
+          stateTone: state === 'Off' ? 'muted' : live ? 'accent' : 'done',
+          triggers:  triggerWords(triggersOf(def), def.tz),
+          does:      this.doesWords(def),
+          whatText:  `${ def.description || '' } ${ this.doesWords(def) }`,
           attempts:  this.status.attempts?.[def.name] || [],
         };
       });
@@ -237,16 +235,23 @@ export default {
       if (defs) {
         this.agents = defs;
         this.loaded = true;
+        this.failed = false;
       }
     }, { every: 60000 });
     this.unwatch = watch(STATUS_PATH, (value) => {
       this.status = value || { runs: {}, attempts: {} };
     }, { every: 5000 });
+    this.stopClock = subscribeNow(30_000, (t) => {
+      this.now = t;
+    });
+    this.stopRoom = watchRoom();
   },
 
   beforeUnmount() {
     this.stopDefs?.();
     this.unwatch?.();
+    this.stopClock?.();
+    this.stopRoom?.();
   },
 
   methods: {
@@ -263,57 +268,28 @@ export default {
     },
 
     async refresh() {
+      this.failed = false;
       try {
         this.agents = await listAgents();
-        this.error = '';
-      } catch (e) {
-        this.error = e.message || String(e);
-      } finally {
         this.loaded = true;
+      } catch {
+        this.failed = !this.loaded;
       }
     },
 
     /** What it does, in a phrase: the skill or the start of the prompt, or the script's first meaningful line. */
-    doesWords(def, kind) {
-      if (kind === 'script') {
-        const line = String(def.script || '')
+    doesWords(def) {
+      const short = (text) => (text.length > 70 ? `${ text.slice(0, 70) }…` : text);
+
+      if (def.action === 'script') {
+        return short(String(def.script || '')
           .split('\n')
           .map((l) => l.trim())
-          .find((l) => l && !l.startsWith('#') && !/^set\s+-[a-zA-Z]+(\s|$)/.test(l) && !/^set\s+-o\s+/.test(l)) || 'Script automation';
-
-        return line.length > 70 ? `${ line.slice(0, 70) }…` : line;
+          .find((l) => l && !l.startsWith('#') && !/^set\s+-[a-zA-Z]+(\s|$)/.test(l) && !/^set\s+-o\s+/.test(l)) || 'Script automation');
       }
       const skill = skillOf(def.prompt);
 
-      if (skill) {
-        return `/${ skill }`;
-      }
-
-      return def.prompt.length > 70 ? `${ def.prompt.slice(0, 70) }…` : def.prompt;
-    },
-
-    /** Each trigger as a short phrase. By hand is always there and so goes unsaid. */
-    triggerWords(def) {
-      const words = [];
-
-      for (const t of triggersOf(def)) {
-        if (t.type === 'cron') {
-          words.push(`at ${ t.cron } (${ def.tz || 'UTC' })`);
-        } else if (t.type === 'api') {
-          words.push('on an API call');
-        } else if (t.type === 'resource') {
-          words.push(`when a ${ t.resource?.type || 'resource' } is ${ t.resource?.event === 'any' ? 'changed' : (t.resource?.event || 'changed') }`);
-        } else if (t.type === 'event') {
-          const e = t.event || {};
-          const names = e.names?.length ? e.names.join(', ') : 'any event';
-          const repos = e.repos?.length ? ` in ${ e.repos.join(', ') }` : '';
-          const authors = e.authors?.length ? ` by ${ e.authors.map((a) => `@${ String(a).replace(/^@/, '') }`).join(', ') }` : '';
-
-          words.push(`on ${ names }${ repos }${ authors }`);
-        }
-      }
-
-      return words.length ? words : ['by hand only'];
+      return skill ? `/${ skill }` : short(def.prompt || '');
     },
 
     editTo(name) {
@@ -328,25 +304,29 @@ export default {
       return triggersOf(def).some((t) => t.type === 'api');
     },
 
-    async run(row) {
-      const name = row.name;
+    /** Say in an automation's own row what a press came to; nothing takes it off again. */
+    say(name, said = null) {
+      this.said = { ...this.said, [name]: said };
+    },
 
-      this.starting = name;
-      this.ran = { ...this.ran, [name]: { started: false, error: '' } };
+    async run({ name }) {
+      this.say(name, { tone: 'muted', text: 'Starting…' });
       try {
         const run = await runAutomation(name, { trigger: 'manual' });
+        // In line, its own words say so: the run's here, and its log's.
+        const started = run?.line ? { tone: 'waiting', text: ROOM_RUN } : { tone: 'done', text: 'Started ✓' };
 
-        this.runId = run?.id || '';
-        this.ran = { ...this.ran, [name]: { started: true, error: '' } };
+        this.say(name, started);
         setTimeout(() => {
-          if (this.ran[name]?.started) {
-            this.ran = { ...this.ran, [name]: { started: false, error: '' } };
+          if (this.said[name]?.text === started.text) {
+            this.say(name);
           }
         }, 2000);
+        if (run?.id) {
+          this.$emit('run', run.id);
+        }
       } catch (e) {
-        this.ran = { ...this.ran, [name]: { started: false, error: e.message || String(e) } };
-      } finally {
-        this.starting = '';
+        this.say(name, { tone: 'error', text: `Not started: ${ e.message || e }` });
       }
     },
 
@@ -355,28 +335,11 @@ export default {
       return { name: SETTINGS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER }, hash: '#team' };
     },
 
-    /** A row's menu: what can be done to one automation, the delete set apart at the end. */
-    rowMenu(row) {
-      const on = row.def.enabled !== false;
-
-      return [
-        {
-          id: 'run', label: this.starting === row.name ? 'Starting…' : 'Run now', icon: 'play', disabled: this.starting === row.name,
-        },
-        { id: 'edit', label: 'Edit', icon: 'edit' },
-        {
-          id: 'toggle', label: on ? 'Disable' : 'Enable', icon: on ? 'stop' : 'check', disabled: this.toggling === row.name,
-        },
-        { divider: true },
-        {
-          id: 'delete', label: 'Delete', icon: 'trash', danger: true,
-        },
-      ];
-    },
-
-    onRowMenu(row, id) {
+    onPick(row, id) {
       if (id === 'run') {
         this.run(row);
+      } else if (id === 'take-out') {
+        this.takeRunOut(row);
       } else if (id === 'edit') {
         this.$router.push(this.editTo(row.name));
       } else if (id === 'toggle') {
@@ -386,40 +349,72 @@ export default {
       }
     },
 
-    /** On or off, saved back as it is otherwise; an automation that is off listens to nothing. */
-    async setEnabled(row, enabled) {
-      this.toggling = row.name;
-      this.error = '';
+    /** What a run waits in line as, at its place now, or null. */
+    runLineOf(run) {
+      return runLine(run, room.state === 'read' ? room.capacity : null);
+    },
+
+    /** Its waiting run out of line: the run then says so itself, as one that was skipped. */
+    async takeRunOut({ name, inLine }) {
+      const line = this.runLineOf(inLine);
+
+      if (!line) {
+        return;
+      }
+      this.say(name, { tone: 'muted', text: 'Taking it out of line…' });
       try {
-        await saveAgent({ ...row.def, enabled });
+        await takeOut([line.id]);
         await this.refresh();
+        if (this.open?.name === name) {
+          await this.readRuns();
+        }
+        this.say(name);
       } catch (e) {
-        this.error = e.message || String(e);
-      } finally {
-        this.toggling = '';
+        this.say(name, { tone: 'error', text: `Not taken out of line: ${ e.message || e }` });
       }
     },
 
-    async show(row) {
-      this.open = {
-        def: row.def, kind: row.kind, triggers: row.triggers, attempts: row.attempts.slice(0, ATTEMPTS_SHOWN), runs: null
-      };
-      this.open.runs = await listRuns(row.name).catch(() => []);
+    /** On or off, saved back as it is otherwise; an automation that is off listens to nothing. */
+    async setEnabled({ name, def }, enabled) {
+      this.say(name, { tone: 'muted', text: enabled ? 'Enabling…' : 'Disabling…' });
+      try {
+        await saveAgent({ ...def, enabled });
+        await this.refresh();
+        this.say(name);
+      } catch (e) {
+        this.say(name, { tone: 'error', text: `Not ${ enabled ? 'enabled' : 'disabled' }: ${ e.message || e }` });
+      }
+    },
+
+    show(row) {
+      this.open = { name: row.name, runs: null, failed: false };
+
+      return this.readRuns();
+    },
+
+    /** The open automation's runs, all of them; a list already drawn stands while it is read again, or when that fails. */
+    async readRuns() {
+      const open = this.open;
+
+      open.failed = false;
+      try {
+        open.runs = await listRuns(open.name);
+      } catch {
+        open.failed = !open.runs;
+      }
     },
 
     async reallyRemove() {
-      const def = this.removing;
+      const { name } = this.removing;
 
       this.removing = null;
-      this.open = null;
-      if (!def) {
-        return;
-      }
+      this.say(name, { tone: 'muted', text: 'Deleting…' });
       try {
-        await deleteAgent(def.name);
+        await deleteAgent(name);
         await this.refresh();
+        this.say(name);
       } catch (e) {
-        this.error = e.message || String(e);
+        this.say(name, { tone: 'error', text: `Not deleted: ${ e.message || e }` });
       }
     },
 
@@ -439,21 +434,8 @@ export default {
     runOutcome(run) {
       const exit = typeof run.exitCode === 'number' && run.exitCode !== 0 ? exitNote(run.exitCode) : '';
 
-      return [exit, run.result || run.note || (run.workspace ? `in ${ run.workspace }` : '')].filter(Boolean).join(' · ');
+      return [exit, run.result || runNote(run, this.runLineOf(run)) || (run.workspace ? `in ${ run.workspace }` : '')].filter(Boolean).join(' · ');
     },
-
-    lastStamp(run) {
-      return run ? stamp(run.startedAt) : '';
-    },
-
-    lastNote(run) {
-      return run ? (run.result || run.note || '') : '';
-    },
-
-    /** A run's state as a tone and a word (automation-run-state.mjs): a run that did not run is "didn't run", idle. */
-    runStateTone,
-
-    runStateWord,
   },
 };
 </script>
@@ -463,14 +445,6 @@ export default {
     gap="3"
     data-testid="automations-list"
   >
-    <UiBanner
-      v-if="error"
-      color="error"
-      :label="error"
-      :closable="true"
-      @close="error = ''"
-    />
-
     <!--
       Automations start agents for your team's work ($TEAM to a script), so until there is a team
       there is nothing here to run: a line says what to do, in place, rather than an info banner.
@@ -489,25 +463,28 @@ export default {
       </UiLink>
     </UiText>
 
+    <UiEmptyState
+      v-if="failed"
+      state="error"
+      title="Your automations could not be read."
+      data-testid="automations-unread"
+    >
+      <template #actions>
+        <UiButton
+          variant="secondary"
+          @click="refresh"
+        >
+          Try again
+        </UiButton>
+      </template>
+    </UiEmptyState>
     <Stack
-      v-if="!teamUnset && narrow"
+      v-else-if="!teamUnset && narrow && rows.length"
       gap="3"
       data-testid="automations-mobile-list"
     >
-      <UiLoading
-        v-if="!loaded"
-        label="Loading automations…"
-      />
-      <UiText
-        v-else-if="!rows.length"
-        size="sm"
-        tone="muted"
-      >
-        No automations yet. A review that starts when you are asked for one, a script that posts somewhere when a workspace reaches Merged, a check every morning: each is one automation.
-      </UiText>
       <Card
         v-for="row in rows"
-        v-else
         :key="row.key"
         tone="plain"
       >
@@ -517,152 +494,35 @@ export default {
             align="center"
           >
             <UiDot
-              :tone="row.stateWord === 'running' ? 'accent' : row.stateWord === 'on' ? 'done' : 'muted'"
-              :pulse="row.stateWord === 'running'"
+              :tone="row.stateTone"
+              :pulse="row.stateTone === 'accent'"
             />
-            <UiLink
-              href="#"
-              :data-testid="`agent-card-${ row.name }`"
-              @click.prevent="show(row)"
-            >
-              <UiText
-                mono
-                weight="semibold"
-              >
-                {{ row.name }}
-              </UiText>
-            </UiLink>
-            <UiBadge
-              :tone="row.kind === 'script' ? 'muted' : 'accent'"
-              size="xs"
-            >
-              {{ KIND_WORDS[row.kind] }}
-            </UiBadge>
-            <Spacer />
-            <UiMenu
-              :items="rowMenu(row)"
-              :aria-label="`Actions for ${ row.name }`"
-              :aria-describedby="ran[row.name] && ran[row.name].error ? `automation-run-error-${ row.name }` : undefined"
-              data-testid="automation-actions"
-              @select="onRowMenu(row, $event)"
-            >
-              <template #trigger>
-                <UiIcon
-                  name="icon-actions"
-                  size="sm"
-                />
-              </template>
-            </UiMenu>
+            <AutomationName
+              :row="row"
+              @open="show(row)"
+            />
           </Row>
-
-          <Stack gap="1">
-            <UiText
-              v-if="row.def.description"
-              size="sm"
-            >
-              {{ row.def.description }}
-            </UiText>
-            <UiText
-              v-else
-              mono
-              size="xs"
-            >
-              {{ row.does }}
-            </UiText>
-            <UiText
-              v-for="w in row.triggers"
-              :key="w"
-              size="xs"
-              tone="muted"
-            >
-              {{ w }}
-            </UiText>
-          </Stack>
-
-          <UiText
-            v-if="starting === row.name"
-            size="xs"
-            tone="muted"
-            role="status"
-            data-testid="automation-run-state"
-          >
-            Starting…
-          </UiText>
-          <UiText
-            v-else-if="ran[row.name] && ran[row.name].started"
-            size="xs"
-            tone="done"
-            role="status"
-            data-testid="automation-run-state"
-          >
-            Started ✓
-          </UiText>
-          <UiText
-            v-else-if="ran[row.name] && ran[row.name].error"
-            :id="`automation-run-error-${ row.name }`"
-            size="xs"
-            tone="error"
-            role="alert"
-            data-testid="automation-run-error"
-          >
-            Not started: {{ ran[row.name].error }}
-          </UiText>
-
+          <AutomationAbout :row="row" />
           <Divider />
-
-          <UiLink
-            v-if="row.last"
-            href="#"
-            tone="default"
-            :title="lastNote(row.last)"
-            @click.prevent="runId = row.last.id"
-          >
-            <Row
-              gap="2"
-              align="center"
-              wrap
-            >
-              <UiText
-                size="xs"
-                tone="muted"
-              >
-                Last run
-              </UiText>
-              <UiText
-                size="xs"
-                weight="semibold"
-                :tone="runStateTone(row.last.state)"
-              >
-                {{ runStateWord(row.last.state) }}
-              </UiText>
-              <UiText
-                size="xs"
-                tone="muted"
-              >
-                {{ lastStamp(row.last) }}
-              </UiText>
-              <Spacer />
-              <UiIcon
-                name="icon-chevron-right"
-                size="xs"
-                tone="muted"
-              />
-            </Row>
-          </UiLink>
-          <UiText
-            v-else
-            size="xs"
-            tone="muted"
-          >
-            Never run
-          </UiText>
+          <LastRun
+            :run="row.last"
+            :now="now"
+            labeled
+            @open="$emit('run', $event)"
+          />
+          <AutomationActions
+            :row="row"
+            :said="said[row.name]"
+            block
+            @pick="onPick(row, $event)"
+          />
         </Stack>
       </Card>
     </Stack>
 
     <UiTable
       v-else-if="!teamUnset"
-      :headers="headers"
+      :headers="HEADERS"
       :rows="rows"
       :search="rows.length > 8"
       :rows-per-page="20"
@@ -676,14 +536,14 @@ export default {
           align="center"
         >
           <UiDot
-            :tone="row.stateWord === 'running' ? 'accent' : row.stateWord === 'on' ? 'done' : 'muted'"
-            :pulse="row.stateWord === 'running'"
+            :tone="row.stateTone"
+            :pulse="row.stateTone === 'accent'"
           />
           <UiText
             size="xs"
-            :tone="row.stateWord === 'running' ? 'accent' : row.stateWord === 'on' ? 'done' : 'muted'"
+            :tone="row.stateTone"
           >
-            {{ row.stateWord === 'running' ? `${ row.live } running` : row.stateWord }}
+            {{ row.stateWord }}
           </UiText>
         </Row>
       </template>
@@ -693,144 +553,36 @@ export default {
           align="center"
           wrap
         >
-          <UiLink
-            href="#"
-            :data-testid="`agent-card-${ row.name }`"
-            @click.prevent="show(row)"
-          >
-            <UiText
-              mono
-              weight="semibold"
-            >
-              {{ row.name }}
-            </UiText>
-          </UiLink>
-          <UiBadge
-            :tone="row.kind === 'script' ? 'muted' : 'accent'"
-            size="xs"
-          >
-            {{ KIND_WORDS[row.kind] }}
-          </UiBadge>
+          <AutomationName
+            :row="row"
+            @open="show(row)"
+          />
         </Row>
       </template>
       <template #cell:what="{ row }">
-        <Stack gap="1">
-          <UiText
-            v-if="row.def.description"
-            size="sm"
-          >
-            {{ row.def.description }}
-          </UiText>
-          <UiText
-            v-else
-            mono
-            size="xs"
-          >
-            {{ row.does }}
-          </UiText>
-          <UiText
-            v-for="w in row.triggers"
-            :key="w"
-            size="xs"
-            tone="muted"
-          >
-            {{ w }}
-          </UiText>
-        </Stack>
+        <AutomationAbout :row="row" />
       </template>
       <template #cell:last="{ row }">
-        <UiLink
-          v-if="row.last"
-          href="#"
-          tone="default"
-          :title="lastNote(row.last)"
-          @click.prevent="runId = row.last.id"
-        >
-          <Row
-            gap="2"
-            align="baseline"
-          >
-            <UiText
-              size="xs"
-              weight="semibold"
-              :tone="runStateTone(row.last.state)"
-            >
-              {{ runStateWord(row.last.state) }}
-            </UiText>
-            <UiText
-              size="xs"
-              tone="muted"
-            >
-              {{ lastStamp(row.last) }}
-            </UiText>
-          </Row>
-        </UiLink>
-        <UiText
-          v-else
-          size="sm"
-          tone="muted"
-        >
-          Never run
-        </UiText>
+        <LastRun
+          :run="row.last"
+          :now="now"
+          @open="$emit('run', $event)"
+        />
       </template>
       <template #cell:actions="{ row }">
-        <Row
-          justify="end"
-          align="center"
-          gap="2"
-        >
-          <!-- Run now's result, in its own row: starting, started, or the error until the next press. -->
-          <UiText
-            v-if="starting === row.name"
-            size="xs"
-            tone="muted"
-            role="status"
-            data-testid="automation-run-state"
-          >
-            Starting…
-          </UiText>
-          <UiText
-            v-else-if="ran[row.name] && ran[row.name].started"
-            size="xs"
-            tone="done"
-            role="status"
-            data-testid="automation-run-state"
-          >
-            Started ✓
-          </UiText>
-          <UiText
-            v-else-if="ran[row.name] && ran[row.name].error"
-            :id="`automation-run-error-${ row.name }`"
-            size="xs"
-            tone="error"
-            role="alert"
-            data-testid="automation-run-error"
-          >
-            Not started: {{ ran[row.name].error }}
-          </UiText>
-          <UiMenu
-            :items="rowMenu(row)"
-            :aria-label="`Actions for ${ row.name }`"
-            :aria-describedby="ran[row.name] && ran[row.name].error ? `automation-run-error-${ row.name }` : undefined"
-            data-testid="automation-actions"
-            @select="onRowMenu(row, $event)"
-          >
-            <template #trigger>
-              <UiIcon
-                name="icon-actions"
-                size="sm"
-              />
-            </template>
-          </UiMenu>
-        </Row>
+        <AutomationActions
+          :row="row"
+          :said="said[row.name]"
+          @pick="onPick(row, $event)"
+        />
       </template>
     </UiTable>
 
     <UiModal
-      v-if="open"
+      v-if="openRow"
       size="wide"
-      :title="open.def.name"
-      :subtitle="`${ KIND_WORDS[open.kind] } · ${ open.triggers.join(' · ') }`"
+      :title="openRow.name"
+      :subtitle="`${ openRow.kind } · ${ openRow.triggers.join(' · ') }`"
       @close="open = null"
     >
       <Box
@@ -840,19 +592,19 @@ export default {
       >
         <Stack gap="3">
           <UiText
-            v-if="open.def.description"
+            v-if="openRow.def.description"
             as="p"
             size="sm"
           >
-            {{ open.def.description }}
+            {{ openRow.def.description }}
           </UiText>
           <UiText
-            v-if="hasApiTrigger(open.def)"
+            v-if="hasApiTrigger(openRow.def)"
             as="p"
             size="sm"
             tone="muted"
           >
-            From inside the cluster: <UiCode>POST {{ apiUrl(open.def) }}</UiCode>
+            From inside the cluster: <UiCode>POST {{ apiUrl(openRow.def) }}</UiCode>
           </UiText>
 
           <Section
@@ -861,7 +613,22 @@ export default {
             :count="open.runs ? open.runs.length : '…'"
             gap="3"
           >
+            <UiText
+              v-if="open.failed"
+              size="sm"
+              tone="muted"
+            >
+              Its runs could not be read.
+              <UiButton
+                variant="link"
+                size="small"
+                @click="readRuns"
+              >
+                Try again
+              </UiButton>
+            </UiText>
             <UiTable
+              v-else
               :headers="runHeaders"
               :rows="runRows"
               :loading="!open.runs"
@@ -873,15 +640,15 @@ export default {
                   align="center"
                 >
                   <UiDot
-                    :tone="runStateTone(row.run.state)"
-                    :pulse="row.run.state === 'running' || row.run.state === 'starting'"
+                    :tone="row.said.tone"
+                    :pulse="row.said.tone !== 'waiting' && (row.run.state === 'running' || row.run.state === 'starting')"
                   />
                   <UiText
                     size="xs"
                     weight="semibold"
-                    :tone="runStateTone(row.run.state)"
+                    :tone="row.said.tone"
                   >
-                    {{ row.state }}
+                    {{ row.said.word }}
                   </UiText>
                 </Row>
               </template>
@@ -924,7 +691,7 @@ export default {
                 <UiLink
                   href="#"
                   data-testid="automation-run-row"
-                  @click.prevent="runId = row.run.id"
+                  @click.prevent="$emit('run', row.run.id)"
                 >
                   log
                 </UiLink>
@@ -935,7 +702,7 @@ export default {
           <Section
             level="4"
             title="Did not run on"
-            :count="open.attempts.length"
+            :count="attemptRows.length"
             gap="3"
           >
             <EventOutcomes
@@ -945,38 +712,14 @@ export default {
           </Section>
 
           <Divider />
-          <Row
-            gap="2"
-            align="center"
-            wrap
-          >
-            <UiButton
-              variant="tertiary"
-              size="small"
-              @click="$router.push(editTo(open.def.name))"
-            >
-              Edit
-            </UiButton>
-            <Spacer />
-            <UiButton
-              variant="tertiary"
-              size="small"
-              @click="removing = open.def"
-            >
-              Delete
-            </UiButton>
-          </Row>
+          <AutomationActions
+            :row="openRow"
+            :said="said[openRow.name]"
+            :block="narrow"
+            @pick="onPick(openRow, $event)"
+          />
         </Stack>
       </Box>
-    </UiModal>
-
-    <UiModal
-      v-if="runId"
-      size="wide"
-      title="Run"
-      @close="runId = ''"
-    >
-      <RunLog :run-id="runId" />
     </UiModal>
 
     <UiDialog

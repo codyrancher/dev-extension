@@ -26,8 +26,9 @@ function fakeInst(name, owner, extra = {}) {
     metadata: {
       name,
       labels: {
-        'dev.rancher.io/owner':   owner,
-        'dev.rancher.io/cluster': 'local',
+        'dev.rancher.io/owner':     owner,
+        'dev.rancher.io/cluster':   'local',
+        'dev.rancher.io/workspace': name,
         ...(extra.labels || {}),
       },
     },
@@ -134,7 +135,7 @@ test('P6.1: projectMembersSharedTreesFor mounts only shared workspaces, never ho
     fakeInst('hooks', 'local---u-alice', { labels: { 'dev.rancher.io/kind': 'private-workspace' } }),
     fakeInst('lte-priv', 'local---u-alice', { labels: { 'dev.rancher.io/kind': 'private-workspace' } }),
     fakeInst('lte-live', 'local---u-alice'),
-    fakeInst('lte-prev', 'local---u-alice', { app: 'rancher-share' }),
+    fakeInst('lte-prev', 'local---u-alice', { app: 'dashboard-preview' }),
   ];
 
   assert.deepEqual(projectMembersSharedTreesFor({ userId: 'u-bob', memberships, instances }), ['lte-ws1', 'lte-ws2']);

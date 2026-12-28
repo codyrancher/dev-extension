@@ -77,6 +77,9 @@ export default {
   &--tone-muted   { color: var(--muted); }
   &--tone-accent  { color: var(--dev-accent); }
 
+  // As GitHub draws code in a title: a little smaller than its words, whatever their size.
+  :deep(.ui-code--inline) { font-size: .85em; }
+
   &--target:focus,
   &--target:focus-visible { outline: none; }
 

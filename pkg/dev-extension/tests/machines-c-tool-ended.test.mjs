@@ -51,7 +51,7 @@ const { normalizeAdapterTurn } = await sliced('normalize', [
 ]);
 
 /** The turns the page draws for these messages: its own derivation, sliced from the conversation. */
-async function turnsOf(messages) {
+async function turnsOf(messages, asks = {}) {
   const at = chatSource.indexOf('  /** The calls drawn in this transcript');
 
   return (await sliced('turns', [
@@ -62,7 +62,7 @@ async function turnsOf(messages) {
     'const ref = (value: any) => ({ value });',
     'const computed = (fn: any) => ({ get value() { return fn(); } });',
     `const shown = ref(${ JSON.stringify(messages) });`,
-    'const asks = ref({});',
+    `const asks = ref(${ JSON.stringify(asks) });`,
     'const pane = ref({ dialog: null });',
     'const thumbs = ref({});',
     'const renderPlain = (t: string) => t; const renderMarkdown = (t: string) => t; const linkPaths = (h: string) => h; const escapeText = (t: string) => String(t);',
@@ -199,6 +199,8 @@ function primitive(name) {
 }
 const ui = new Proxy({}, { get: (_, name) => primitive(String(name)) });
 
+const TOOL_ROW = setupFrom('components/chat/ChatToolRow.vue', { vue: Vue, '../../ui': ui, './ToolTime.vue': { default: primitive('Stand') } });
+
 /** The drawer: ChatPane's tool rows for a turn, its own template from the group to the last row, with its own methods. */
 function drawer() {
   const { descriptor } = parse(read('components/ChatPane.vue'), { filename: 'ChatPane.vue' });
@@ -213,10 +215,10 @@ function drawer() {
   });
 
   assert.deepEqual(errors, []);
-  const names = ['Stack', 'Row', 'UiDisclosure', 'UiText', 'UiRichText', 'UiWorking', 'UiIcon', 'UiCode', 'UiImage'];
+  const names = ['Stack', 'Row', 'UiDisclosure', 'UiText', 'UiRichText', 'UiWorking', 'UiImage', 'ToolTime'];
   const Rows = {
     props:      ['m'],
-    components: Object.fromEntries(names.map((n) => [n, ui[n]])),
+    components: { ...Object.fromEntries(names.map((n) => [n, ui[n]])), ChatToolRow: TOOL_ROW },
     data:       () => ({ viewerData: null }),
     methods:    {
       toolGroup,
@@ -234,13 +236,12 @@ function drawer() {
 /** A workspace page's chat: ChatTurn over ChatToolRow, both compiled. */
 async function inline() {
   const stand = { default: primitive('Stand') };
-  const ChatToolRow = setupFrom('components/chat/ChatToolRow.vue', { vue: Vue, '../../ui': ui, './ToolTime.vue': stand });
   const ChatTurn = setupFrom('components/chat/ChatTurn.vue', {
     vue:                          Vue,
     '../../now':                  { useNow: () => Vue.ref(Date.now()) },
     '../../time-format.mjs':      await import('../time-format.mjs'),
     '../../chat-state.mjs':       await import('../chat-state.mjs'),
-    './ChatToolRow.vue':          { default: ChatToolRow },
+    './ChatToolRow.vue':          { default: TOOL_ROW },
     './ChatAskRecord.vue':        stand,
     './ChatHookBlock.vue':        stand,
     './SubagentLaunch.vue':       stand,
@@ -294,6 +295,23 @@ const ONE = [STEP(4)];
 const THREE = [STEP(3, 'completed', 'step-3'), STEP(4), STEP(5, 'failed', 'boom')];
 // Each skin's group line as it writes its parts: the drawer's after a dot, as its failures are.
 const GROUP_LINE = { drawer: '· 1 interrupted', inline: '1 interrupted' };
+
+test('a call the person allowed, and then stopped, is over: its word stays, and nothing says it still runs', async() => {
+  const asks = { s4: { asked: true, decision: 'allow', label: 'Allow' } };
+  const row = async(status) => (await turnsOf(STATE(status, [STEP(4)]).map((t, i) => normalizeAdapterTurn(t, i)), asks))[1].toolRows[0];
+  const [allowed, over] = [await row('working'), await row('cancelled')];
+  const marks = (call) => {
+    const view = mount(() => h(TOOL_ROW, { call, drawer: true }));
+    const found = view.host.querySelectorAll('[data-stub="UiWorking"]').length;
+
+    view.unmount();
+
+    return found;
+  };
+
+  assert.deepEqual([marks(allowed), !!toolGroup([allowed]).running], [1, true], 'allowed, and running');
+  assert.deepEqual([over.decided.word, marks(over), toolGroup([over]).running], ['Allowed', 0, null]);
+});
 
 for (const skin of Object.keys(SKINS)) {
   test(`${ skin }: a running turn's row keeps its running mark and its accent`, async() => {

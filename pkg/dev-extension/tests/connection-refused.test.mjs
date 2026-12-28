@@ -160,7 +160,7 @@ test('the page reads an unreachable answer as not checked, with what the provide
   assert.equal(connectionCheckOutcome('confluence', { state: 'refused', host: 'wiki.example.com' }).state, 'refused');
 });
 
-test('GitHub from the browser: only a 401 is a refusal in the connect sheet, and a 403 that is no rate limit in the setup verdict too', () => {
+test('GitHub from the browser: only a 401 is a refusal, in the connect sheet and in the setup verdict', () => {
   for (const status of [500, 502, 503, 429]) {
     const outcome = connectionGithubOutcome({ status, scopes: null, login: '' }, '', VALUE);
 
@@ -172,8 +172,9 @@ test('GitHub from the browser: only a 401 is a refusal in the connect sheet, and
     assert.equal(verdict.detail, `GitHub is not answering right now (${ status }), so the token was not checked.`);
   }
   assert.deepEqual([401, 403].map((status) => connectionGithubOutcome({ status }, '', VALUE).state), ['refused', 'unreachable']);
-  assert.deepEqual(['state', 'fatal'].map((k) => githubTokenVerdict({ status: 403, body: { message: 'Resource not accessible by personal access token' } })[k]), ['forbidden', true]);
-  assert.deepEqual(['state', 'fatal'].map((k) => githubTokenVerdict({ status: 403, body: { message: 'API rate limit exceeded for user ID 1.' } })[k]), ['unreachable', false], 'a rate limit is not a refusal');
+  for (const message of ['API rate limit exceeded for user ID 1.', 'You have exceeded a secondary rate limit.', 'Maximum number of login attempts exceeded. Please try again later.', '']) {
+    assert.deepEqual(['state', 'fatal'].map((k) => githubTokenVerdict({ status: 403, body: { message } })[k]), ['unreachable', false], message);
+  }
   assert.deepEqual(['state', 'fatal'].map((k) => githubTokenVerdict({ status: 401, body: { message: 'Bad credentials' } })[k]), ['refused', true]);
 });
 

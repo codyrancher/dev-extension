@@ -12,6 +12,7 @@ import {
   startReading, startVerdict, startDecide, START_LIMITS, START_CONFIRM_MS,
 } from '../workspace-start.mjs';
 import { singleFlight } from '../dev-api/housekeeping.mjs';
+import { openCapacity } from './capacity-open.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const server = fs.readFileSync(path.join(here, '..', 'dev-api', 'server.mjs'), 'utf8');
@@ -112,6 +113,8 @@ function dev({ cluster, rows, clock, holder = true }) {
     k8s:               cluster.k8s,
     k8sText:           cluster.k8sText,
     LABEL_WORKSPACE:   'dev.rancher.io/workspace',
+    capacity:          openCapacity,
+    installationNamed: async() => null,
     startReading,
     startVerdict,
     startDecide,

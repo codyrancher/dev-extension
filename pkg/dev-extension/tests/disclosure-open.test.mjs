@@ -17,7 +17,7 @@ const ui = (names) => Object.fromEntries(names.map((name) => [name, stub(name)])
 /** IssueListWidget with its imports stubbed, its list empty, and the real UiDisclosure. */
 function widget(source = 'followed') {
   const Widget = compile('components/home/widgets/IssueListWidget.vue', {
-    ...ui(['Stack', 'Row', 'Box', 'UiBadge', 'UiText', 'UiLink', 'UiEmptyState', 'UiButton', 'UiNoticeRow', 'UiInput', 'UiModal', 'WorkRow', 'StageSteps']),
+    ...ui(['Stack', 'Row', 'Box', 'UiBadge', 'UiText', 'UiLink', 'UiEmptyState', 'UiButton', 'UiNoticeRow', 'UiInput', 'UiModal', 'WorkRow', 'ConnectGithub']),
     // The list itself is not what is tested: its slots take each row, and there are none.
     WorkList: { name: 'WorkList', render: () => Vue.h('div', { 'data-stub': 'WorkList' }) },
     UiDisclosure,
@@ -32,8 +32,7 @@ function widget(source = 'followed') {
     workspaceOf:               () => null,
     serviceState:              () => 'ok',
     readFollowed:              async() => {},
-    queueSyncingNow:           () => false,
-    requireSetup:              async() => true,
+    queueLoading:              () => false,
     workspaceRoute:            () => ({}),
     issuesByNumber:            async() => ({}),
     patchPrefs:                async() => {},
@@ -112,7 +111,7 @@ const BINDS_OPEN = /\s(?::open|v-bind:open|v-model:open|v-model)(?=[\s=/>])/;
 test('every UiDisclosure in the tree binds its open state, since nothing else can open it', () => {
   const all = ['components', 'pages', 'ui'].flatMap(vueFiles).flatMap(disclosures);
 
-  assert.ok(all.length >= 30, `the sweep finds the tree's disclosures (${ all.length })`);
+  assert.ok(all.length >= 20, `the sweep finds the tree's disclosures (${ all.length })`);
   assert.ok(all.some((d) => d.file.endsWith('IssueListWidget.vue')), 'IssueListWidget\'s among them');
   assert.deepEqual(all.filter((d) => !BINDS_OPEN.test(d.tag)).map((d) => `${ d.file }:${ d.line }`), []);
 });

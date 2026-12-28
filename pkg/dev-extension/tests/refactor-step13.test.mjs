@@ -224,7 +224,7 @@ test('the operations: set, delete, add and remove, on a field, a list, a map and
 test('what is refused, before anything is read: an op not one of four, a path not in the table, add or remove off a list or of a non-string, a set of the wrong kind, too many, `__proto__`', () => {
   // And the open discussions since 2026-11-19, the person's rather than a browser's (open-discussions.ts), Next
   // up's interrupt duty since 2026-11-27 (home/interrupt-duty.ts), Next up's filter since 2026-12-01 (next-up-filter.mjs), and the conversations closed since then.
-  assert.deepEqual(Object.keys(PREFS_PATCH_FIELDS), ['defaultRancher', 'cli', 'seenSince', 'trackedIssues', 'seen', 'focus.snoozed', 'focus.done', 'focus.snoozeReasons', 'focus.snoozedFor', 'discussions', 'setupDone', 'githubUser', 'notesBackup', 'setupLater', 'inbox', 'interruptDuty', 'focus.nextUpFilter', 'focus.nextUpRepo', 'focus.nextUpHidden', 'focus.nextUpMilestones', 'focus.nextUpSearch', 'focus.nextUpView', 'focus.nextUpViews', 'firstSteps', 'closedConversations', 'focus.feedModes', 'chatAdapter']);
+  assert.deepEqual(Object.keys(PREFS_PATCH_FIELDS), ['defaultRancher', 'cli', 'seenSince', 'trackedIssues', 'seen', 'focus.snoozed', 'focus.done', 'focus.snoozeReasons', 'focus.snoozedFor', 'discussions', 'setupDone', 'githubUser', 'notesBackup', 'setupLater', 'inbox', 'interruptDuty', 'focus.nextUpFilter', 'focus.nextUpRepo', 'focus.nextUpHidden', 'focus.nextUpMilestones', 'focus.nextUpSearch', 'focus.nextUpView', 'focus.nextUpViews', 'firstSteps', 'closedConversations', 'focus.feedModes', 'chatAdapter', 'playedTours']);
   // A map's key is whatever follows its name: Next up's keys have colons, slashes and dots.
   assert.deepEqual(prefsPatchPath('focus.snoozed.github:rancher/ui.plugins#12'), { field: 'focus.snoozed', key: 'github:rancher/ui.plugins#12' });
   assert.deepEqual(prefsPatchPath('seen.lte-pr-1'), { field: 'seen', key: 'lte-pr-1' });
@@ -751,13 +751,9 @@ test('every page site that writes the preferences makes one patchPrefs per save,
       /await patchPrefs\(\[\{ op: 'set', path: 'chatAdapter', value: next \}\]\);/,
     ],
     // My Work since 2026-11-26 (its layout is a ConfigMap an agent edits, not prefs): a follow from the
-    // issues widget, and the row actions' unfollow and Next up's Snooze and Done (kept under `focus`).
+    // issues widget, and the row actions' unfollow.
     'components/home/widgets/IssueListWidget.vue': [/await patchPrefs\(\[\{ op: 'add', path: 'trackedIssues', value: key \}\]\);/],
-    'home/run-action.ts': [
-      /await patchPrefs\(\[\{ op: 'remove', path: 'trackedIssues', value: row\.key \}\]\);/,
-      /await patchPrefs\(\[\{ op: 'set', path: `focus\.snoozed\.\$\{ item\.key \}`, value: new Date\(Date\.now\(\) \+ 24 \* 3600 \* 1000\)\.toISOString\(\) \}\]\);/,
-      /await patchPrefs\(\[\{ op: 'set', path: `focus\.done\.\$\{ item\.key \}`, value: new Date\(\)\.toISOString\(\) \}\]\);/,
-    ],
+    'home/run-action.ts': [/await patchPrefs\(\[\{ op: 'remove', path: 'trackedIssues', value: row\.key \}\]\);/],
     'workspace-status.ts': [/patchPrefs\(\[\{ op: 'set', path: 'seenSince', value: seenSince \}\]\)/, /return patchPrefs\(names\.map\(\(n\) => \(\{ op: 'set' as const, path: `seen\.\$\{ n \}`, value: seen\[n\] \}\)\)\)\.catch\(/],
     // The open discussions, by key (2026-11-19): a browser's old list moved in, one remembered, one forgotten.
     // A conversation read (conversation-unread.md): its changedAt then, beside the open discussions, on a click.
@@ -781,7 +777,7 @@ test('every page site that writes the preferences makes one patchPrefs per save,
     // (nextup-cards-v3.md §4.3), and this browser's carried over once after the release.
     'inbox.ts': [/patchPrefs\(\[\{ op: 'set', path: `inbox\.\$\{ item\.id \}`, value: next \}\]\)\.catch\(/, /patchPrefs\(Object\.entries\(next\)\.map\(\(\[id, value\]\) => \(\{ op: 'set', path: `inbox\.\$\{ id \}`, value \}\) as PrefsOp\)\)\.catch\(/, /patchPrefs\(ops\)\.catch\(\(\) => \{/],
     'pages/Strata.vue': [
-      /await patchPrefs\(\[\{ op: 'set', path: 'notesBackup', value: enable \? 'enabled' : 'disabled' \}\]\)\.catch\(/,
+      /const saved = patchPrefs\(\[\{ op: 'set', path: 'notesBackup', value: enable \? 'enabled' : 'disabled' \}\]\);/,
     ],
     // First steps (onboarding P4, first-steps.mjs): started by the Connect GitHub press, marked on a person's visit when the
     // page sees a step happen, hidden on a press; and the drawer's first message, from any page.
@@ -826,10 +822,11 @@ test('every page site that writes the preferences makes one patchPrefs per save,
       // that filter, so their own saves are gone; the same call lets their old keys go once (oldChoiceOps).
       /patchPrefs\(\[\.\.\.ops, \.\.\.this\.oldChoiceOps\(\)\]\)\.catch\(/,
     ],
+    // A hook's own `api.prefs.patch` (hooks/api-adapter.ts, which holds it for the person's visit).
+    'hooks/host-api.ts': [/patch: {4}async\(ops\) => await patchPrefs\(ops as PrefsOp\[\]\)/],
     // Multi-user P4.9: played tours synced to per-person prefs (one-time localStorage migration + markPlayed).
     'tour-play.ts': [
-      /patchPrefs\(\[\{ op: 'set', path: 'playedTours', value: legacy \}\]\)\.catch\(/,
-      /patchPrefs\(\[\{ op: 'set', path: 'playedTours', value: ids \}\]\)\.catch\(/,
+      /patchPrefs\(ids\.map\(\(value\) => \(\{ op: 'add', path: 'playedTours', value \}\)\)\)\.catch\(/,
     ],
   };
   const files = [];

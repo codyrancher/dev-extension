@@ -1,0 +1,350 @@
+// A new conversation that waits in line for room (designs/capacity), for the chat that shows it: whether it waits, and
+// the messages typed into it meanwhile.
+//
+// While it waits the chat opens no socket, as agents-api starts the agent for the first one that opens. Each message goes
+// to dev-api with its own id (startConversationPane), which keeps it in the agent pod with the first and takes an id once:
+// one whose answer was lost, or that a reload finds here, is asked for again. Who starts the conversation, and when, is
+// dev-api's; with a dev-api from before the line, or none of this read, a chat is as it always was.
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import type { ComputedRef, Ref } from 'vue';
+
+import { conversationProject } from './conversation-id.mjs';
+import { readKept, writeKept } from './page-memory.mjs';
+import { lineLeft, room, startAnswered, watchRoom, workspaceLine } from './room';
+import type { RoomLine } from './room';
+import { roomWakeWords } from './room-words.mjs';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
+
+/** How a conversation left the line without starting: taken out by a person, or `failed` with why. */
+export interface ChatOut { how: 'taken-out' | 'failed'; why: string }
+
+/** Where a conversation is: its place, how it left it without starting, or not known yet and to be waited for. */
+export interface ChatPlace { line: RoomLine | null; out: ChatOut | null; unread: boolean }
+
+/** What this browser was told of a conversation's last `entry` in the line; `over`: a start since answered that it waits no more. */
+interface Told { entry: string; line?: RoomLine; out?: ChatOut; over?: boolean }
+
+/** What the list calls one that has run. `none` never has, and '' is not known: then only its own place holds it. */
+const RAN = ['working', 'input', 'idle', 'finished', 'gone'];
+const KEPT = 'chat-lines';
+const KEPT_MOST = 50;
+const AGAIN_MS = 5000;
+const WAKE_LOOK_MS = 5000;
+const NOWHERE: ChatPlace = { line: null, out: null, unread: false };
+
+let told: Record<string, Told> | null = null;
+
+function toldOf(): Record<string, Told> {
+  if (!told) {
+    let kept: Json = null;
+
+    try {
+      kept = JSON.parse(readKept(KEPT) || '{}');
+    } catch { /* As good as nothing kept. */ }
+    told = reactive(kept && typeof kept === 'object' ? kept : {});
+  }
+
+  return told as Record<string, Told>;
+}
+
+function tell(id: string, what: Told | null): void {
+  const all = toldOf();
+
+  if (what) {
+    all[id] = what;
+  } else if (all[id]) {
+    delete all[id];
+  } else {
+    return;
+  }
+  writeKept(KEPT, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-KEPT_MOST))));
+}
+
+/** How `id` last left the line, as the reading has it. */
+function leftOf(id: string): Json {
+  const was = toldOf()[id];
+
+  return (room.capacity?.ended || []).filter((entry: Json) => (entry.id === was?.entry ? !was?.over : !!entry.conversation && entry.conversation === id)).pop() || null;
+}
+
+/** What dev-api answered to a start of the conversation `id`: the place it gave it, or that it waits for nothing. */
+export function noteChatStart(id: string, answer: Json): RoomLine | null {
+  const line: RoomLine | null = answer?.line || null;
+  const was = lineOf(id)?.id || leftOf(id)?.id || toldOf()[id]?.entry;
+
+  startAnswered(answer, { press: false });
+  tell(id, line ? { entry: line.id, line } : (was ? { entry: was, over: true } : null));
+
+  return line;
+}
+
+/** The place of `id` itself, from the reading or, until one that is newer, from the answer that gave it. */
+function lineOf(id: string): RoomLine | null {
+  const was = toldOf()[id];
+  const read = (room.capacity?.line || []).find((line: RoomLine) => line.conversation === id);
+
+  if (read) {
+    return (was?.over && read.id === was.entry) || lineLeft(read) ? null : read;
+  }
+  if (!was?.line || lineLeft(was.line)) {
+    return null;
+  }
+
+  return room.state === 'read' && Date.parse(room.capacity.checkedAt) > Date.parse(was.line.since) ? null : was.line;
+}
+
+/** Where the conversation `id` is, for one that has never run; `listed` is whether dev-api's list says it has not. */
+export function chatPlace(id: string, listed: boolean): ChatPlace {
+  const workspace = conversationProject(id);
+
+  if (!workspace || room.state === 'none') {
+    return NOWHERE;
+  }
+  const line = lineOf(id) || (listed ? workspaceLine(workspace) : null);
+
+  if (line) {
+    return { ...NOWHERE, line };
+  }
+  const was = toldOf()[id];
+  const left = leftOf(id);
+
+  if (left?.how === 'started') {
+    return NOWHERE;
+  }
+  if (left || (was?.line && lineLeft(was.line))) {
+    return { ...NOWHERE, out: { how: left?.how === 'failed' ? 'failed' : 'taken-out', why: String(left?.why || '') } };
+  }
+
+  return { ...NOWHERE, out: was?.out || null, unread: listed && room.state === 'unread' };
+}
+
+/** For a place that draws a chat only while its agent runs: the chat of one in line is drawn too, to be typed in. */
+export function chatInLine(id: string): boolean {
+  const { line, out } = chatPlace(id, false);
+
+  return !!(line || out);
+}
+
+/** What a chat hands over: its conversation, its row in dev-api's list, its messages on their way, and its two roads. */
+export interface ChatLineOf {
+  id: Ref<string>;
+  /** Null until the list has it. */
+  row: ComputedRef<Json>;
+  /** A conversation of the agent pod's, which this person may type in. */
+  own: ComputedRef<boolean>;
+  pending: Ref<Json[]>;
+  /** startConversationPane: its answer. */
+  start: (id: string, ask: { text?: string; messageId?: string }) => Promise<Json>;
+  /** A message dev-api does not have, of a conversation that runs: sent as any other. */
+  send: (copy: Json) => Promise<void> | void;
+  refused: (error: Json) => string;
+}
+
+export function useChatLine({ id, row, own, pending, start, send, refused }: ChatLineOf) {
+  /** It has run, whatever else is said of it: it is never held back again. */
+  const ran = computed(() => !!row.value && (!!row.value.alive || !!row.value.resting || RAN.includes(row.value.state)));
+  const place = computed(() => (own.value && !ran.value ? chatPlace(id.value, row.value?.state === 'none') : NOWHERE));
+  const line = computed(() => place.value.line);
+  const out = computed(() => place.value.out);
+  /** Nothing is opened and nothing read: its agent has not been started, and opening it would start it. */
+  const waits = computed(() => !!(place.value.line || place.value.out || place.value.unread));
+
+  let gone = false;
+  let handing = false;
+  let again: ReturnType<typeof setTimeout> | null = null;
+
+  const change = (key: string, what: Json) => {
+    pending.value = pending.value.map((p) => (p.key === key ? { ...p, ...what } : p));
+  };
+
+  /** The messages dev-api has not said it has, one after another in the order they were typed. */
+  async function hand(): Promise<void> {
+    const at = id.value;
+
+    if (handing) {
+      return;
+    }
+    handing = true;
+    try {
+      while (!gone && id.value === at) {
+        const copy = pending.value.find((p) => p.lined === 'ask' && !p.failed);
+
+        if (!copy) {
+          return;
+        }
+        let answer: Json = null;
+
+        try {
+          answer = await start(at, { text: copy.text, messageId: copy.key });
+        } catch (e) {
+          if (gone || id.value !== at) {
+            return;
+          }
+          if ((e as Json)?.status >= 400 && (e as Json).status < 500) {
+            change(copy.key, { failed: true, refused: refused(e) });
+            continue;
+          }
+          clearTimeout(again as ReturnType<typeof setTimeout>);
+          again = setTimeout(hand, AGAIN_MS);
+
+          return;
+        }
+        if (gone || id.value !== at) {
+          return;
+        }
+        if (waits.value && !answer?.line && !answer?.taken) {
+          // Not in line by this answer and in line by the reading: asked again once that has caught up.
+          again = setTimeout(hand, AGAIN_MS);
+
+          return;
+        }
+        if (answer?.line || answer?.taken) {
+          // Behind its workspace's own place, whose setup starts the conversation with what was kept for it.
+          change(copy.key, { lined: 'kept', behind: !!answer.line && !answer.line.conversation });
+        } else {
+          await send(copy);
+        }
+      }
+    } finally {
+      handing = false;
+    }
+  }
+
+  /** A message typed while it waits, or Send again on one it left the line with: every one of them goes. */
+  function say(): void {
+    pending.value = pending.value.map((p) => (p.lined && p.failed ? { ...p, lined: 'ask', failed: false, refused: '' } : p));
+    hand();
+  }
+
+  /**
+   * Off the log once the conversation has said something: what waited is handed to the agent whole, as its first turn, in
+   * which several messages are one.
+   */
+  function settle(messages: Json[]): void {
+    if (!waits.value && pending.value.some((p) => p.lined === 'kept') && messages.some((m) => m?.role === 'user' || m?.role === 'assistant')) {
+      pending.value = pending.value.filter((p) => p.lined !== 'kept');
+    }
+  }
+
+  /** What to do about where it is now: tell the browser, and see to the messages that are here. */
+  function look(): void {
+    const at = id.value;
+
+    if (!own.value || !at || place.value.unread) {
+      return;
+    }
+    if (line.value) {
+      if (line.value.conversation === at) {
+        tell(at, { entry: line.value.id, line: line.value });
+      }
+    } else if (out.value) {
+      tell(at, { entry: leftOf(at)?.id || toldOf()[at]?.entry || '', out: out.value });
+      if (pending.value.some((p) => p.lined && !p.failed)) {
+        pending.value = pending.value.map((p) => (p.lined ? { ...p, failed: true } : p));
+      }
+    } else {
+      if (ran.value || toldOf()[at]?.line || toldOf()[at]?.out) {
+        tell(at, null);
+      }
+      // Kept with a conversation nobody says is waiting: started, or lost from the line, and then this starts it.
+      if (pending.value.some((p) => p.lined === 'kept' && !p.behind)) {
+        start(at, {}).catch(() => {});
+      }
+    }
+    hand();
+  }
+
+  let stopRoom: (() => void) | null = null;
+
+  onMounted(() => {
+    stopRoom = conversationProject(id.value) ? watchRoom() : null;
+  });
+  watch(id, (now) => {
+    stopRoom?.();
+    stopRoom = conversationProject(now) ? watchRoom() : null;
+  });
+  // After the render: a view moved to another conversation has that one's messages by then, never the last one's.
+  watch([
+    id, own, ran, () => place.value.unread, () => line.value?.id || '', () => !!out.value,
+    () => pending.value.filter((p) => p.lined && !p.failed).length,
+  ], look, { immediate: true, flush: 'post' });
+  onBeforeUnmount(() => {
+    gone = true;
+    clearTimeout(again as ReturnType<typeof setTimeout>);
+    stopRoom?.();
+  });
+
+  return {
+    line, out, waits, say, settle,
+  };
+}
+
+/**
+ * The workspace of a conversation a message has just gone to: started for it when it is paused, first in line when there
+ * is no room. The message is never held for it. `words` is what the chat says until it runs, '' otherwise.
+ */
+export function useWorkspaceWake(id: Ref<string>) {
+  const waking = ref('');
+  const answered = ref<RoomLine | null>(null);
+  const words = computed(() => (waking.value && waking.value === conversationProject(id.value) ? roomWakeWords(workspaceLine(waking.value, answered.value)) : ''));
+  let gone = false;
+  let looking: ReturnType<typeof setTimeout> | null = null;
+
+  async function look(name: string): Promise<Json> {
+    const { workspaceStart } = await import('./workspace-service');
+
+    return workspaceStart(name).catch(() => null);
+  }
+
+  function follow(name: string): void {
+    looking = setTimeout(async() => {
+      const start = await look(name);
+
+      if (gone || waking.value !== name) {
+        return;
+      }
+      if (start && !start.line && !['starting', 'slow'].includes(start.state)) {
+        waking.value = '';
+
+        return;
+      }
+      follow(name);
+    }, WAKE_LOOK_MS);
+  }
+
+  async function sent(): Promise<void> {
+    const name = conversationProject(id.value);
+
+    if (!name || room.state !== 'read' || waking.value === name) {
+      return;
+    }
+    const start = await look(name);
+
+    if (gone || (start?.state !== 'stopped' && !start?.line)) {
+      return;
+    }
+    clearTimeout(looking as ReturnType<typeof setTimeout>);
+    answered.value = start.line || null;
+    waking.value = name;
+    try {
+      const { setWorkspaceRunningVia } = await import('./workspace-service');
+      const answer = await setWorkspaceRunningVia(name, true, { front: true });
+
+      startAnswered(answer, { press: false });
+      answered.value = answer?.line || null;
+      follow(name);
+    } catch {
+      // The workspace's own page says why it does not start, and offers it.
+      waking.value = '';
+    }
+  }
+
+  onBeforeUnmount(() => {
+    gone = true;
+    clearTimeout(looking as ReturnType<typeof setTimeout>);
+  });
+
+  return { words, sent };
+}

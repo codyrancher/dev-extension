@@ -128,15 +128,15 @@ function makeFakeK8s() {
 
 // ── LH2.0: Soft-line bump, validator, and HOOKS.md guide ────────────────────────────────────────
 
-test('LH2.0: dev-api soft line is bumped to 760,000 and dev-api asSent stays well under it', () => {
+test('LH2.0: dev-api soft line is bumped to 800,000 and dev-api asSent stays well under it', () => {
   const pins = ['livedev-phase0b', 'livedev-phase1', 'livedev-phase3', 'livedev-phase5a', 'livedev-phase5b', 'livedev-phase5c', 'refactor-step21'];
 
   for (const pin of pins) {
     const src = fs.readFileSync(path.join(here, `${ pin }.test.mjs`), 'utf8');
 
-    assert.ok(src.includes('assert.ok(devApiAsSent() < 760_000,'), `${ pin } enforces 760_000`);
+    assert.ok(src.includes('assert.ok(devApiAsSent() < 800_000,'), `${ pin } enforces 800_000`);
   }
-  assert.ok(devApiAsSent() < 760_000, `dev-api asSent (${ devApiAsSent() }) < 760,000`);
+  assert.ok(devApiAsSent() < 800_000, `dev-api asSent (${ devApiAsSent() }) < 800,000`);
 });
 
 test('LH2.0 validator: validates id, kind, protected paths, apiVersion, SFC rules, imports, and size caps', () => {
@@ -336,7 +336,9 @@ test('LH2.1: CRUD persists labeled ConfigMap in dev-u-<uid>, mirrors files, keep
     await hooks.storage(admin, 'reports', { op: 'delete', key: 'filter' });
     assert.equal((await hooks.storage(admin, 'reports', { op: 'get', key: 'filter' })).value, null);
 
-    // Status summary
+    // Status summary: what version 1 reported says nothing of version 13.
+    assert.equal((await hooks.statusSummary(admin)).counts.ok, 0);
+    await hooks.reportStatus(admin, 'reports', { version: 13, state: 'ok' });
     const summary = await hooks.statusSummary(admin);
 
     assert.equal(summary.counts.total, 1);

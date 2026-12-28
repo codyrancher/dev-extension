@@ -10,7 +10,9 @@
 // sign followed by a brace: the first would end the template, and the second would be read as a placeholder,
 // here and again by dev-api's renderer, which substitutes every string of a tool's templates.
 //
-// Pure and import-free: the page bundles it, and node --test imports it.
+// The one thing put into them is NODE_BUSY_SH, whole, by the build script. Pure, and it imports nothing else: the page
+// bundles it, and node --test imports it.
+import { NODE_BUSY_SH } from './node-busy.mjs';
 
 /** The tool kind: the namespace is `dev-<workspace>-extension-live`, and TOOL_LIMITS gives it one slot. */
 export const LIVE_TOOL_KIND = 'extension-live';
@@ -942,12 +944,13 @@ function serveHold(res, minutes) {
 }
 
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url || '/', 'http://live');
-  const p = url.pathname;
   const read = req.method === 'GET' || req.method === 'HEAD';
   let m;
 
   try {
+    // Inside the try: a path that is no URL (//) throws, and that ended the server.
+    const p = new URL(req.url || '/', 'http://live').pathname;
+
     if (read && p === '/healthz') {
       res.writeHead(200, { 'content-type': 'text/plain' });
 
@@ -1061,18 +1064,16 @@ if [ ! -e "$PKG/.shell" ]; then
 fi
 mkdir -p "$ROOT/.git/info" 2>/dev/null && { grep -qx '/pkg/dev-extension/.shell' "$ROOT/.git/info/exclude" 2>/dev/null || echo '/pkg/dev-extension/.shell' >> "$ROOT/.git/info/exclude"; }
 
-# Not while the node is busy. Many webpacks compiling at once is what has starved k3s's lease renewals before;
-# so the cold build waits, up to five minutes, while the one-minute load is over one and a half times the cores
-# (in a container /proc/loadavg is the node's), and runs below everything else when it goes.
-CORES=$(nproc 2>/dev/null || echo 4)
-gate() { load=$(cut -d. -f1 /proc/loadavg 2>/dev/null || echo 0); [ "$load" -le $((CORES * 3 / 2)) ]; }
+# Not while the node is busy (node-busy.mjs). Many webpacks compiling at once is what has starved k3s's lease renewals
+# before; so the cold build waits, up to five minutes, and runs below everything else when it goes.
+${ NODE_BUSY_SH }
 waited=0
-while ! gate && [ "$waited" -lt 300 ]; do
+while [ "$waited" -lt 300 ] && cpu_busy; do
   if [ "$waited" -eq 0 ]; then
     echo "[extension-live] the node is busy; waiting to build"
-    report waiting "the node is busy (load $(cut -d' ' -f1 /proc/loadavg) on $CORES cores); the build waits up to 5 minutes for it"
+    report waiting "the node is busy ($used% of its processors' time is in use); the build waits up to 5 minutes for it"
   fi
-  sleep 10 & wait $!
+  sleep 8 & wait $!
   waited=$((waited + 10))
 done
 IONICE=""

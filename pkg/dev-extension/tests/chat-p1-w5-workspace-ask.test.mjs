@@ -119,6 +119,7 @@ async function askWith(answers) {
     'export const asked: any[] = []; let answers: any[] = [];',
     'export function answerWith(list: any[]) { answers = list; }',
     'async function requestWorkspace(request: any) { asked.push(request); const next = answers.shift(); if (next instanceof Error) { throw next; } return next; }',
+    'export const said: any[] = []; function startAnswered(answer: any, how: any) { said.push([answer.line || null, how.press]); }',
   ].join('\n'));
 
   mod.answerWith(answers);
@@ -139,6 +140,16 @@ test('askWorkspace: a made workspace keeps its conversation; a deferred one has 
   const missing = await askWith([{ ...DEFERRED, deferred: undefined, conversation: undefined }]);
 
   assert.deepEqual([(await missing.askWorkspace({ name: 'fake-ws' })).conversation, (await (await askWith([{ ...MADE, deferred: true }])).askWorkspace({})).deferred], [null, false], 'only an answer with no conversation is deferred');
+});
+
+test('askWorkspace: waits in line when there is no room, unless a hook asked, and the one sheet hears of a press only', async() => {
+  const line = { id: 'q-1', place: 3 };
+  const mod = await askWith([{ ...MADE, line }, MADE]);
+
+  assert.deepEqual((await mod.askWorkspace({ name: 'fake-ws' })).line, line);
+  await mod.askWorkspace({ name: 'fake-ws', room: '' }, undefined, { press: false });
+  assert.deepEqual(mod.asked, [{ name: 'fake-ws', room: 'wait' }, { name: 'fake-ws' }]);
+  assert.deepEqual(mod.said, [[line, true], [null, false]]);
 });
 
 test('askWorkspace: a held 503 from a dev-api before W5 is asked again, with when it goes said (UP-4)', async(t) => {
@@ -188,8 +199,11 @@ test('a start whose first message waits has no conversation, and does not throw'
   });
   // Every start carries it, so a page can tell a start that waits from one that is running.
   for (const name of ['startPrReview', 'startIssueFix', 'startIssueDocs', 'startJiraTriage', 'startAlertFix', 'startDependabotReview', 'startCiTriage']) {
-    assert.match(fnOf(reviews, `export async function ${ name }(`), /deferred: started\.deferred/, name);
+    assert.match(fnOf(reviews, `export async function ${ name }(`), /return started;|return \{ \.\.\.started, /, name);
   }
+  // And its place, when there is no room for it: nothing is running, so no page opens the workspace.
+  mod.answerWith({ ...MADE, line: { id: 'q-1', place: 3 } });
+  assert.deepEqual((await mod.startWork(undefined, { name: 'fake-ws' })).line, { id: 'q-1', place: 3 });
 });
 
 test('Ask the agent: a new conversation whose prompt waits is none yet, and is not thrown at', async() => {
@@ -465,7 +479,7 @@ test('a held fork\'s chat says UP-4 with its until in the status row, not that i
 
 test('the designer\'s fix 3: no Open conversation while setup holds its first message, failed included; the phone the same', () => {
   // eslint-disable-next-line no-new-func
-  const members = new Function(`return { ${ ['    chatMounted(c) {', '    setupHolds(c) {', '    setupTabWords(c) {'].map((head) => memberOf(rail, head)).join(',') } }`)();
+  const members = new Function('chatInLine', `return { ${ ['    chatMounted(c) {', '    setupHolds(c) {', '    setupTabWords(c) {'].map((head) => memberOf(rail, head)).join(',') } }`)(() => false);
   const BEFORE = 'Your agent starts here once the workspace is set up.';
   const AFTER = 'This conversation starts once setup goes on. Its first message is kept.';
   const words = (setup, c, extra = {}) => members.setupTabWords.call({

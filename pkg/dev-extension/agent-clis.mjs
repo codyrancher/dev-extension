@@ -232,7 +232,7 @@ const AGY_DEFAULT_RATE = { input: 1.25, cacheRead: 0.125, output: 10 };
 
 /**
  * Estimated USD for one Antigravity transcript step that called a model: a `PLANNER_RESPONSE`, or
- * a `CHECKPOINT`, which is the model summarising the conversation when it compacts and carries the
+ * a `CHECKPOINT`, which is the model summarizing the conversation when it compacts and carries the
  * same token counts.
  */
 export function agyStepCostUsd(entry) {

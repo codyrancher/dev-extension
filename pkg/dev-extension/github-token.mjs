@@ -25,12 +25,13 @@ export function githubTokenScopes(header) {
  *
  * `{ state, fatal, login, scopes, missing, detail, ssoUrl }`:
  *   state   ok, refused (401: wrong, revoked or expired), missing-scope (works, but not for everything),
- *           forbidden (403 for another reason), unreachable (no answer, or GitHub not serving the read: down, in
- *           maintenance or rate limiting; a GitHub problem, not a token one, so the token was not checked);
- *   fatal   the token cannot be used for fixes and reviews: refused, forbidden, or without `repo`.
+ *           unreachable (no answer, or GitHub not serving the read: down, in maintenance or rate limiting; a GitHub
+ *           problem, not a token one, so the token was not checked);
+ *   fatal   the token cannot be used for fixes and reviews: refused, or without `repo`.
  *
- * Only GitHub turning the token down (401, or a 403 that is not its rate limit) is fatal. A 5xx or a rate limit is
- * GitHub's trouble, not the token's: made fatal, it marks the GitHub step failed and asks for a token that works.
+ * Only a 401 is GitHub turning the token down. A 5xx or a rate limit is GitHub's trouble: made fatal, it marks the GitHub
+ * step failed and asks for a token that works. A 403 is GitHub's trouble too: its documentation gives one to a secondary
+ * rate limit and, for a while after several bad tries, to credentials that are valid.
  */
 export function githubTokenVerdict(user, orgs) {
   const status = Number(user?.status) || 0;
@@ -43,11 +44,6 @@ export function githubTokenVerdict(user, orgs) {
   if (status === 401) {
     return {
       state: 'refused', fatal: true, login: '', scopes: [], missing: [], detail: `GitHub refused this token (401${ user?.body?.message ? `: ${ user.body.message }` : '' }). It is mistyped, revoked or expired.`,
-    };
-  }
-  if (status === 403 && !/rate limit/i.test(String(user?.body?.message || ''))) {
-    return {
-      state: 'forbidden', fatal: true, login: '', scopes: [], missing: [], detail: `GitHub answered ${ status }${ user?.body?.message ? `: ${ user.body.message }` : '' }.`,
     };
   }
   if (status !== 200) {

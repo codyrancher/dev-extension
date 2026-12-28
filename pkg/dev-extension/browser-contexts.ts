@@ -30,17 +30,6 @@ export interface BrowserContext {
   tabs: BrowserTab[];
 }
 
-export interface BrowserContexts {
-  reachable: boolean;
-  detail?: string;
-  idleMs: number;
-  contexts: BrowserContext[];
-  /** Contexts nobody filed: a script's own, or a sign-in being made. */
-  others: { id: string; tabs: BrowserTab[] }[];
-  /** The default context's tabs: the GitHub session's home, and anything opened outside a workspace. */
-  shared: BrowserTab[];
-}
-
 /** Close a workspace's context (or one of its agents'), and every tab in it. Its next browser script makes a new one. */
 export function browserContextClose(key: string): Promise<Json> {
   return devApi(`/browser/contexts/${ key.split('/').map(encodeURIComponent).join('/') }`, { method: 'DELETE' });

@@ -51,7 +51,7 @@ if [ -n "$master" ]; then
     [ -n "$said" ] || exit 255
   fi
   : > "$sock"
-  while [ -e "$sock" ]; do sleep 0.1; done
+  while [ -e "$sock" ] && kill -0 ${ process.pid } 2>/dev/null; do sleep 0.1; done
   exit 255
 fi
 [ -e "$sock" ] || { echo 'user@host: Permission denied (publickey).' >&2; exit 255; }

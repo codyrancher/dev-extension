@@ -72,10 +72,17 @@ function update(file, mutate) {
     return false;
   }
 
+  // Renamed into place: every tab runs this as its claude starts, and one that read another's half-written file took it
+  // for an empty one and wrote these defaults over everything claude keeps there.
+  const to = fs.existsSync(file) ? fs.realpathSync(file) : file;
+  const tmp = `${ to }.${ process.pid }.tmp`;
+
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `${ JSON.stringify(after, null, 2) }\n`, { mode: 0o600 });
+    fs.writeFileSync(tmp, `${ JSON.stringify(after, null, 2) }\n`, { mode: 0o600 });
+    fs.renameSync(tmp, to);
   } catch (e) {
+    fs.rmSync(tmp, { force: true });
     // A pane that cannot be pre-answered is worth having; a pane that will not start is not.
     // This threw and took the conversation with it when the file had ended up owned by root
     // (see shell.sh, which now repairs that before we get here): every tab in the pod showed

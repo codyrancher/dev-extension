@@ -530,7 +530,10 @@ function readConversation(id, row, clients, all, now) {
     started,
     // Not read for a pane decide keeps anyway: with no one claude, every subagent may be running.
     subagents: transcript && claudes.length === 1 ? subagentsOf(transcript, started, now) : [],
-    crons:    transcript ? cronsIn(transcript) : 1,
+    // The whole transcript, so read only when `decide` gets as far as asking.
+    get crons() {
+      return transcript ? cronsIn(transcript) : 1;
+    },
     activity: [Number(row.activity) * 1000, lastStampMs(tail), hookMs, ...subagents, ...(clients.get(`mc-${ id }`) || [])],
   };
 }
@@ -569,7 +572,7 @@ function readAgyConversation(id, row, clients, all) {
   })();
   const screen = (() => {
     try {
-      return tmux('capture-pane', '-p', '-t', `mc-${ id }`).split('\n').slice(-SCREEN_LINES).join('\n');
+      return tmux('capture-pane', '-p', '-t', `=mc-${ id }:`).split('\n').slice(-SCREEN_LINES).join('\n');
     } catch {
       return null;
     }
@@ -629,7 +632,7 @@ function main(dryRun) {
       if (!dryRun) {
         // First, so the hook knows this exit is not news and the listing never calls it finished.
         fs.writeFileSync(path.join(SESSIONS, `${ id }.resting`), `${ new Date(now).toISOString() }\n`);
-        tmux('kill-session', '-t', session);
+        tmux('kill-session', '-t', `=${ session }`);
       }
     }
   }

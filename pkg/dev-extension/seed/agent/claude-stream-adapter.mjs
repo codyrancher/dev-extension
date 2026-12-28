@@ -15,17 +15,11 @@
  * Node builtins only: runs directly from the agent pod's /seed ConfigMap mount.
  */
 
-import { spawn as nodeSpawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
-import { StringDecoder } from 'node:string_decoder';
 
 import {
-  ADAPTER_EVENT_TYPES,
-  ProviderAdapter,
-  truncateToolOutput,
-  writeSessionId,
+  ADAPTER_EVENT_TYPES, CliAdapter, closedError, endTurn, newTurn, newTurns, saidSince, truncateToolOutput,
 } from './provider-adapter.mjs';
 import {
   beyondTail, claudeHistory, claudeTranscriptPath, hydrateClaudeTurns, readTailLines, richerToolInput,
@@ -46,9 +40,6 @@ function newAgents() {
     ledger: rowsLib ? rowsLib.newLedger() : null, tasks: {}, folds: {}, said: '',
   };
 }
-
-const DEFAULT_EXIT_GRACE_MS = 2_500;
-const DEFAULT_KILL_GRACE_MS = 1_500;
 
 /**
  * Why claude refused a start, which decides how the next one names the session. claude writes no transcript until
@@ -86,35 +77,8 @@ export const START_FAILED = 'start-failed';
 const READY_MS = 30_000;
 /** How long the chat stays working between a turn's end and claude beginning the next message it has: milliseconds. */
 const TAKE_MS = 10_000;
-/** How long a message kept through a restart is still sent after it. */
-const FOLLOW_UP_KEPT_MS = 24 * 60 * 60_000;
 /** The message claude goes on from once it has summed up a conversation too long for it. */
 const COMPACTED = /^This session is being continued from a previous conversation/;
-
-/** A message and claude's turn after it, as the state holds them. */
-function newTurns(text, attachments) {
-  const turnId = `turn-${ crypto.randomBytes(6).toString('hex') }`;
-
-  return {
-    turnId,
-    userTurn: {
-      id:          `user-${ turnId }`,
-      role:        'user',
-      text:        String(text || ''),
-      attachments: Array.isArray(attachments) ? attachments.map((a) => ({ ...a })) : [],
-      createdAt:   Date.now(),
-    },
-    assistantTurn: {
-      id:        turnId,
-      role:      'assistant',
-      text:      '',
-      thought:   '',
-      toolCalls: [],
-      status:    'working',
-      createdAt: Date.now(),
-    },
-  };
-}
 
 /** A turn's tool calls still running, ended as `status`: a turn that is over leaves none spinning. */
 function settleToolCalls(turn, status) {
@@ -215,12 +179,11 @@ export function claudeAnswers(questions, answers) {
   return texts.length ? out : given;
 }
 
-export class ClaudeStreamAdapter extends ProviderAdapter {
+export class ClaudeStreamAdapter extends CliAdapter {
   /**
    * @param {object} opts
    * @param {string} opts.id Workbench conversation id
    * @param {string} [opts.sessionId] Existing Claude session id to pass to `--resume`
-   * @param {string} [opts.cwd] Working directory for `claude`
    * @param {string} [opts.bin] Path to `claude` binary (defaults to `process.env.CLAUDE_BIN || 'claude'`)
    * @param {string} [opts.model] Model name (`--model`)
    * @param {string} [opts.effort] Effort level (`--effort`)
@@ -230,42 +193,18 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
    * @param {boolean} [opts.allowDangerouslySkipPermissions]
    * @param {string} [opts.agent] Agent name (`--agent`)
    * @param {Array<string>} [opts.extraArgs] Additional CLI arguments
-   * @param {object} [opts.env] Environment variables for the child process
-   * @param {typeof nodeSpawn} [opts.spawn] Injectable `child_process.spawn` for deterministic tests
-   * @param {object} [opts.transport] Injectable stdio transport `{ stdin, stdout, stderr, kill, on, pid }`
-   * @param {number} [opts.exitGraceMs] Grace period before SIGTERM (default 2500ms)
-   * @param {number} [opts.killGraceMs] Grace period before SIGKILL (default 1500ms)
    */
   constructor(opts = {}) {
-    super({
-      ...opts,
-      adapter: 'stream-json',
-      mode:    opts.permissionMode || opts.mode || '',
-    });
-    this.opts = opts;
+    super(opts, { adapter: 'stream-json', mode: opts.permissionMode || opts.mode || '' });
     this.bin = opts.bin || process.env.CLAUDE_BIN || 'claude';
-    this.cwd = opts.cwd || process.cwd();
-    this.sessionsDir = opts.sessionsDir || '';
-    this.spawnFn = opts.spawn || nodeSpawn;
-    this._persistedSessionId = '';
-    this.exitGraceMs = Number.isFinite(opts.exitGraceMs) ? opts.exitGraceMs : DEFAULT_EXIT_GRACE_MS;
-    this.killGraceMs = Number.isFinite(opts.killGraceMs) ? opts.killGraceMs : DEFAULT_KILL_GRACE_MS;
+    this.notWritable = 'Claude stream-json stdin is not writable';
     this.stopGraceMs = Number.isFinite(opts.stopGraceMs) ? opts.stopGraceMs : STOP_GRACE_MS;
     this.readyMs = Number.isFinite(opts.readyMs) ? opts.readyMs : READY_MS;
     // The start waiting on claude's answer (_answered): its request's id and how it ends.
     this._ready = null;
 
-    this.proc = null;
     this.spawnArgs = [];
-    this.stderrChunks = [];
-
     this._activeTurn = null;
-    this._lineBuf = '';
-    this._decoder = new StringDecoder('utf8');
-    this._shuttingDown = false;
-    this._exited = false;
-    this._exitPromise = null;
-    this._resolveExit = null;
     // What claude refused the last start for (RESUME_NOT_FOUND, SESSION_IN_USE), for the start after it.
     this._startFailure = '';
     // claude's init with no turn of ours going: it is starting one by itself (a background subagent's notification).
@@ -366,53 +305,37 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
    * @param {object} [opts]
    */
   async startSession(opts = {}) {
-    if (this.proc && !this._exited && this.started && !this.paused) {
+    if (this._up()) {
       return {
         sessionId: this.state.sessionId,
         args:      [...this.spawnArgs],
-        state:     this.snapshot(),
       };
     }
 
-    this._shuttingDown = false;
-    this._exited = false;
-    this.closed = false;
-    this.paused = false;
     this._saysTaken = false;
-    this._lineBuf = '';
-    this._decoder = new StringDecoder('utf8');
-    this._exitPromise = new Promise((resolve) => {
-      this._resolveExit = resolve;
-    });
-
+    this.sessionsDir = opts.sessionsDir || this.sessionsDir;
     const cwd = opts.cwd || this.cwd;
-
-    // This start's own words, if it fails.
-    this.stderrChunks = [];
-    if (opts.sessionsDir) {
-      this.sessionsDir = opts.sessionsDir;
-    }
     const resumeSessionId = opts.sessionId || this.state.sessionId || this.opts.sessionId || '';
+    const transcript = resumeSessionId && claudeTranscriptPath(resumeSessionId, { home: opts.home || this.opts.home, cwd });
+    const readBack = (turns) => {
+      this.state.turns = [...turns];
+      this._hydrateAgents(transcript);
+      this.historyRead = this._readHistory(transcript, turns);
+    };
     let ran;
 
     if (resumeSessionId && this.state.turns.length === 0) {
-      const transcript = claudeTranscriptPath(resumeSessionId, { home: opts.home || this.opts.home, cwd });
       const hydrated = hydrateClaudeTurns(resumeSessionId, { filePath: transcript });
 
-      if (hydrated.length > 0) {
-        this.state.turns = [...hydrated];
-        ran = hydrated.findLast((t) => t.model)?.model;
-      }
-      this._hydrateAgents(transcript);
-      this.historyRead = this._readHistory(transcript, hydrated);
+      readBack(hydrated);
+      ran = hydrated.findLast((t) => t.model)?.model;
     }
     this._keptFollowUps();
     if (resumeSessionId) {
       this._persistSessionId(resumeSessionId);
     }
 
-    const args = this._buildArgs(opts);
-    const transport = opts.transport || this.opts.transport;
+    this.spawnArgs = this._buildArgs(opts);
 
     // What its last reply ran on, for the chip, as its init said it: claude says it again only with its next turn. After
     // the argv, which it does not decide: an alias, or a [1m] the transcript does not keep, still does.
@@ -420,24 +343,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
 
     this._startFailure = '';
 
-    this.spawnArgs = args;
-    if (transport) {
-      this.proc = transport;
-    } else {
-      const wrap = typeof opts.asPaneUser === 'function' ? opts.asPaneUser : (typeof this.opts.asPaneUser === 'function' ? this.opts.asPaneUser : null);
-      const argv = wrap ? wrap([this.bin, ...args]) : [this.bin, ...args];
-
-      this.proc = this.spawnFn(argv[0], argv.slice(1), {
-        cwd,
-        env:   opts.env || this.opts.env || process.env,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-    }
-
-    this._attachProcessListeners(this.proc);
-    // What a machine's transport still holds of the person's messages (machine-transport.mjs, `held`).
-    this.proc.on?.('held', (texts) => this.updateState({ machineHeld: texts }));
-    this.proc.on?.('keep', (save) => save(this._kept()));
+    this._launch(this.spawnArgs, opts);
     // A turn running when the last agents-api let go (C9): the frames after the kept byte are its. With none kept, they
     // gather in one of claude's own, ended by its result, not a turn each.
     this.opts.machine && (this.state.turnId
@@ -454,6 +360,12 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     } catch (err) {
       return this._startFailed(err, opts);
     }
+    // What the last agents-api left its claude on a machine with, and that claude has ended since: this is another.
+    if ((this._activeTurn?.own || this.state.queuedFollowUps.some((q) => q.given)) && await this.proc?.live === false) {
+      const turns = hydrateClaudeTurns(resumeSessionId, { filePath: transcript });
+
+      this._endedThere(turns) && readBack(turns);
+    }
     this.updateState({
       sessionId: opts.sessionId || this.state.sessionId || '',
       phase:     this._activeTurn?.own ? this.state.phase : 'idle',
@@ -465,7 +377,6 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     return {
       sessionId: this.state.sessionId,
       args:      [...this.spawnArgs],
-      state:     this.snapshot(),
     };
   }
 
@@ -523,7 +434,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
    * with START_FAILED and claude's last words, the state gone before it, so the chat's last state is not a start.
    */
   async _startFailed(err, opts) {
-    const words = this.stderrChunks.join('').trim().split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 400) || err?.message || String(err);
+    const words = this._lastWords() || err?.message || String(err);
     const again = [RESUME_NOT_FOUND, SESSION_IN_USE].includes(this._startFailure) && !opts.startedAgain;
 
     this._shuttingDown = true;
@@ -538,90 +449,14 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     throw Object.assign(new Error(words), { code: START_FAILED });
   }
 
-  _attachProcessListeners(proc) {
-    // A write to a CLI that has closed its stdin fails with EPIPE. The write's own callback tells the turn waiting on
-    // it (sendTurn); unheard here, the stream's error would be thrown out of agents-api.
-    if (typeof proc.stdin?.on === 'function') {
-      proc.stdin.on('error', () => {});
-    }
-    if (proc.stdout) {
-      proc.stdout.on('data', (chunk) => {
-        this._onStdoutData(chunk);
-      });
-    }
-    if (proc.stderr) {
-      proc.stderr.on('data', (chunk) => {
-        const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-
-        this.stderrChunks.push(text);
-        // claude refusing `--session-id` of a session it has a transcript of.
-        if (/Session ID \S+ is already in use/.test(text)) {
-          this._startFailure = SESSION_IN_USE;
-        }
-        if (this.stderrChunks.length > 50) {
-          this.stderrChunks.shift();
-        }
-      });
-    }
-    if (typeof proc.on === 'function') {
-      // Only the claude this adapter runs now: one it started again after (a turn sent again) has ended already, and
-      // its `close` after its `exit` would end the new one.
-      const ours = (fn) => (...args) => (proc === this.proc ? fn(...args) : undefined);
-
-      proc.on('error', ours((err) => {
-        this._handleProcessExit(null, null, err);
-      }));
-      proc.on('exit', ours((code, signal) => {
-        this._handleProcessExit(code, signal, null);
-      }));
-      proc.on('close', ours((code, signal) => {
-        this._handleProcessExit(code, signal, null);
-      }));
+  /** claude refusing `--session-id` of a session it has a transcript of. */
+  _complained(text) {
+    if (/Session ID \S+ is already in use/.test(text)) {
+      this._startFailure = SESSION_IN_USE;
     }
   }
 
-  _onStdoutData(chunk) {
-    const str = typeof chunk === 'string' ? chunk : this._decoder.write(chunk);
-
-    this._lineBuf += str;
-    let nl = this._lineBuf.indexOf('\n');
-
-    while (nl !== -1) {
-      const line = this._lineBuf.slice(0, nl).replace(/\r$/, '').trim();
-
-      this._lineBuf = this._lineBuf.slice(nl + 1);
-      if (line) {
-        this._handleLine(line);
-      }
-      nl = this._lineBuf.indexOf('\n');
-    }
-  }
-
-  _persistSessionId(sessionId) {
-    const clean = typeof sessionId === 'string' ? sessionId.trim() : '';
-
-    if (!clean || clean === this._persistedSessionId) {
-      return;
-    }
-    const sessionsDir = this.sessionsDir || this.opts.sessionsDir || '';
-
-    if (sessionsDir && this.id && writeSessionId(sessionsDir, this.id, clean)) {
-      this._persistedSessionId = clean;
-    }
-  }
-
-  _handleLine(line) {
-    let msg;
-
-    try {
-      msg = JSON.parse(line);
-    } catch {
-      // Ignore non-JSON diagnostic lines on stdout.
-      return;
-    }
-    if (!msg || typeof msg !== 'object') {
-      return;
-    }
+  _message(msg) {
     if (msg.type === 'control_response' && this._ready && msg.response?.request_id === this._ready.requestId) {
       this._ready.done(null);
 
@@ -677,6 +512,13 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     case 'control_request':
       this._handleControlRequest(msg);
       break;
+    case 'control_cancel_request': {
+      // An ask claude no longer needs answered (another client of the session answered it, or its turn ended).
+      const req = this.state.activeRequests.find((r) => r.requestId === String(msg.request_id));
+
+      req && this._settle(req, { cancelled: true });
+      break;
+    }
     default:
       break;
     }
@@ -728,8 +570,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
 
       turn._streamedText = false;
       turn._streamedThought = false;
-      turn._needsSeparator = Boolean(turn.text);
-      turn._needsThoughtSeparator = Boolean(turn.thought);
+      turn._textApart = Boolean(turn.text);
+      turn._thoughtApart = Boolean(turn.thought);
 
       return;
     }
@@ -737,62 +579,39 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     if (ev.type === 'content_block_delta' && ev.delta) {
       const turn = this._ensureAssistantTurn();
 
-      if (ev.delta.type === 'text_delta' && typeof ev.delta.text === 'string' && ev.delta.text.length > 0) {
-        const prefix = turn._needsSeparator && !turn.text.endsWith('\n') ? '\n\n' : '';
-
-        turn._needsSeparator = false;
-        const chunk = prefix + ev.delta.text;
-
-        turn.text += chunk;
+      if (ev.delta.type === 'text_delta' && ev.delta.text) {
         turn._streamedText = true;
-        this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, {
-          turnId:  turn.id,
-          channel: 'text',
-          text:    chunk,
-        });
-      } else if (ev.delta.type === 'thinking_delta' && typeof ev.delta.thinking === 'string' && ev.delta.thinking.length > 0) {
-        const prefix = turn._needsThoughtSeparator && turn.thought && !turn.thought.endsWith('\n') ? '\n\n' : '';
-
-        turn._needsThoughtSeparator = false;
-        const chunk = prefix + ev.delta.thinking;
-
-        turn.thought = (turn.thought || '') + chunk;
+        this._say(turn, 'text', ev.delta.text);
+      } else if (ev.delta.type === 'thinking_delta' && ev.delta.thinking) {
         turn._streamedThought = true;
-        this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, {
-          turnId:  turn.id,
-          channel: 'thought',
-          text:    chunk,
-        });
+        this._say(turn, 'thought', ev.delta.thinking);
       }
 
       return;
     }
 
     if (ev.type === 'content_block_start' && ev.content_block?.type === 'tool_use') {
-      const block = ev.content_block;
       const turn = this._ensureAssistantTurn();
-      const toolCallId = block.id || `tool-${ Date.now() }`;
 
-      if (!turn.toolCalls.some((c) => c.toolCallId === toolCallId)) {
-        const call = {
-          toolCallId,
-          name:      block.name || '',
-          title:     block.name || '',
-          kind:      'tool_use',
-          status:    'in_progress',
-          rawInput:  block.input ?? null,
-          rawOutput: null,
-          textAt:    turn.text.length,
-          startedAt: Date.now(),
-        };
-
-        turn.toolCalls.push(call);
-        this.emitEvent(ADAPTER_EVENT_TYPES.TOOL_CALL, {
-          turnId:   turn.id,
-          toolCall: { ...call },
-        });
-      }
+      turn.toolCalls.some((c) => c.toolCallId === ev.content_block.id) || this._newCall(turn, ev.content_block);
     }
+  }
+
+  _newCall(turn, block) {
+    const call = {
+      toolCallId: block.id || `tool-${ Date.now() }`,
+      name:       block.name || '',
+      title:      block.name || '',
+      kind:       'tool_use',
+      status:     'in_progress',
+      rawInput:   block.input ?? null,
+      rawOutput:  null,
+      textAt:     turn.text.length,
+      startedAt:  Date.now(),
+    };
+
+    turn.toolCalls.push(call);
+    this._sayCall(ADAPTER_EVENT_TYPES.TOOL_CALL, turn, call);
   }
 
   _handleAssistantMessage(msg) {
@@ -813,37 +632,12 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       if (!block || typeof block !== 'object') {
         continue;
       }
-      if (block.type === 'text' && typeof block.text === 'string' && block.text.length > 0) {
-        if (!turn._streamedText) {
-          const prefix = turn._needsSeparator && turn.text && !turn.text.endsWith('\n') ? '\n\n' : '';
-
-          turn._needsSeparator = false;
-          const chunk = prefix + block.text;
-
-          turn.text += chunk;
-          this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, {
-            turnId:  turn.id,
-            channel: 'text',
-            text:    chunk,
-          });
-        }
-      } else if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.length > 0) {
-        if (!turn._streamedThought) {
-          const prefix = turn._needsThoughtSeparator && turn.thought && !turn.thought.endsWith('\n') ? '\n\n' : '';
-
-          turn._needsThoughtSeparator = false;
-          const chunk = prefix + block.thinking;
-
-          turn.thought = (turn.thought || '') + chunk;
-          this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, {
-            turnId:  turn.id,
-            channel: 'thought',
-            text:    chunk,
-          });
-        }
+      if (block.type === 'text' && block.text) {
+        turn._streamedText || this._say(turn, 'text', block.text);
+      } else if (block.type === 'thinking' && block.thinking) {
+        turn._streamedThought || this._say(turn, 'thought', block.thinking);
       } else if (block.type === 'tool_use') {
-        const toolCallId = block.id || `tool-${ Date.now() }`;
-        const existing = turn.toolCalls.find((c) => c.toolCallId === toolCallId);
+        const existing = turn.toolCalls.find((c) => c.toolCallId === block.id);
 
         if (existing) {
           let changed = false;
@@ -864,30 +658,9 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
             existing.title = block.name;
             changed = true;
           }
-          if (changed) {
-            this.emitEvent(ADAPTER_EVENT_TYPES.TOOL_CALL, {
-              turnId:   turn.id,
-              toolCall: { ...existing },
-            });
-          }
+          changed && this._sayCall(ADAPTER_EVENT_TYPES.TOOL_CALL, turn, existing);
         } else {
-          const call = {
-            toolCallId,
-            name:      block.name || '',
-            title:     block.name || '',
-            kind:      'tool_use',
-            status:    'in_progress',
-            rawInput:  block.input ?? null,
-            rawOutput: null,
-            textAt:    turn.text.length,
-            startedAt: Date.now(),
-          };
-
-          turn.toolCalls.push(call);
-          this.emitEvent(ADAPTER_EVENT_TYPES.TOOL_CALL, {
-            turnId:   turn.id,
-            toolCall: { ...call },
-          });
+          this._newCall(turn, block);
         }
       }
     }
@@ -918,8 +691,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       const toolCallId = block.tool_use_id || '';
       // To the turn that holds its call: one before a message claude took meanwhile, or one that ended (claude's answer
       // to a Stop ended here). One with none is the running turn's, or dropped: never a new empty turn (D's phantom turns).
-      const turn = this.state.turns.findLast((t) => t.role === 'assistant' && t.toolCalls?.some((c) => c.toolCallId === toolCallId)) ||
-        (this._activeTurn ? this._ensureAssistantTurn() : null);
+      const turn = this._turnOfCall(toolCallId) || (this._activeTurn ? this._ensureAssistantTurn() : null);
 
       if (!turn) {
         continue;
@@ -942,10 +714,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       // A tool a Stop cut off is stopped, not failed: claude answers it as a rejected (error) result.
       call.status = !block.is_error ? 'completed' : (this._activeTurn?.stopping || turn.status === 'cancelled' ? 'cancelled' : 'error');
       call.rawOutput = truncateToolOutput(extractToolResultText(block.content));
-      this.emitEvent(ADAPTER_EVENT_TYPES.TOOL_RESULT, {
-        turnId:   turn.id,
-        toolCall: { ...call },
-      });
+      this._sayCall(ADAPTER_EVENT_TYPES.TOOL_RESULT, turn, call);
     }
   }
 
@@ -959,7 +728,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     // question's answers and one in the person's own words, as the terminal offers. Its answer is respondToUserInput's.
     const asked = isQuestion && !Array.isArray(body.options) && Array.isArray(questions[0]?.options) ? questions[0] : null;
 
-    const req = {
+    this._ask({
       requestId,
       kind:      isQuestion ? 'question' : 'permission',
       method:    subtype || 'control_request',
@@ -977,11 +746,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       // A subagent's ask names it: its row is waiting on this.
       ...(body.agent_id ? { agentId: String(body.agent_id) } : {}),
       createdAt: Date.now(),
-    };
-
-    this.state.activeRequests = [...this.state.activeRequests, req];
-    this.updateState({ phase: req.kind });
-    this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_OPEN, { request: { ...req } });
+    });
   }
 
   _handleResultEvent(msg) {
@@ -1018,12 +783,6 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       return;
     }
 
-    // Strip internal tracking flags before publishing snapshots
-    delete turn._streamedText;
-    delete turn._streamedThought;
-    delete turn._needsSeparator;
-    delete turn._needsThoughtSeparator;
-
     this._activeTurn = null;
 
     if (isError) {
@@ -1032,7 +791,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       const errMsg = (typeof msg.result === 'string' && msg.result ? msg.result : 'Claude stream turn failed');
       const detail = Array.isArray(msg.errors) && msg.errors.length ? String(msg.errors[0]) : '';
 
-      turn.status = 'error';
+      endTurn(turn, 'error');
       settleToolCalls(turn, 'error');
       this.updateState({
         phase:     this._exited ? 'gone' : this._betweenTurns(),
@@ -1044,9 +803,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
         turnId: turn.id, error: errMsg, code, ...(detail ? { detail } : {}),
       });
 
-      if (active) {
-        active.reject(new Error(errMsg));
-      }
+      active.reject(new Error(errMsg));
+      this._scheduleQueueFlush();
 
       return;
     }
@@ -1056,7 +814,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     }
     const stopReason = msg.stop_reason || (msg.subtype === 'interrupted' ? 'cancelled' : 'end_turn');
 
-    turn.status = stopReason === 'cancelled' ? 'cancelled' : 'completed';
+    endTurn(turn, stopReason === 'cancelled' ? 'cancelled' : 'completed');
     turn.stopReason = stopReason;
 
     const nextPhase = this.state.activeRequests.length > 0
@@ -1071,17 +829,13 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       usage:  this.state.usage,
     });
 
-    if (active) {
-      active.resolve({
-        queued:     false,
-        turnId:     turn.id,
-        stopReason,
-        text:       turn.text,
-        usage:      this.state.usage,
-        state:      this.snapshot(),
-      });
-    }
-
+    active.resolve({
+      queued:     false,
+      turnId:     turn.id,
+      stopReason,
+      text:       turn.text,
+      usage:      this.state.usage,
+    });
     this._scheduleQueueFlush();
   }
 
@@ -1091,16 +845,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
    */
   _startOwnTurn() {
     this._ownTurnNext = false;
-    const turnId = `turn-${ crypto.randomBytes(6).toString('hex') }`;
-    const assistantTurn = {
-      id:        turnId,
-      role:      'assistant',
-      text:      '',
-      thought:   '',
-      toolCalls: [],
-      status:    'working',
-      createdAt: Date.now(),
-    };
+    const assistantTurn = newTurn();
+    const turnId = assistantTurn.id;
 
     this.state.turns.push(assistantTurn);
     this._activeTurn = {
@@ -1319,16 +1065,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     if (this._activeTurn?.assistantTurn) {
       return this._activeTurn.assistantTurn;
     }
-    const turnId = this.state.turnId || `turn-${ crypto.randomBytes(6).toString('hex') }`;
-    const turn = {
-      id:        turnId,
-      role:      'assistant',
-      text:      '',
-      thought:   '',
-      toolCalls: [],
-      status:    'working',
-      createdAt: Date.now(),
-    };
+    const turn = newTurn(this.state.turnId || undefined);
 
     this.state.turns.push(turn);
     if (this._activeTurn) {
@@ -1336,14 +1073,6 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     }
 
     return turn;
-  }
-
-  /** One NDJSON line to claude's stdin. `written(err)`, when given, is the write's callback: err when it failed. */
-  _writeJson(obj, written) {
-    if (!this.proc?.stdin || this.proc.stdin.destroyed || this._exited) {
-      throw new Error('Claude stream-json stdin is not writable');
-    }
-    this.proc.stdin.write(`${ JSON.stringify(obj) }\n`, written);
   }
 
   /**
@@ -1358,8 +1087,11 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
    * @param {Array<object>} [attachments]
    * @param {{ handed?: (info: object) => void }} [opts]
    */
-  async sendTurn(text, attachments = [], { handed, retried = false } = {}) {
-    if (!this.started || this.closed || this._exited) {
+  async sendTurn(text, attachments = [], { handed, retried = false, messageId = '' } = {}) {
+    // Behind one being sent again on a new start (_retryTurn), whose claude may not be up yet.
+    const behind = this._starting && !retried;
+
+    if (!this.started || this.closed || (this._exited && !behind)) {
       throw new Error('Claude stream-json session is not active');
     }
     // A machine chat's pictures (state-api.mjs, machineImages): in the blocks, never in the turn the page is sent.
@@ -1368,9 +1100,9 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     if (blocks.length === 0) {
       throw new Error('Cannot send an empty turn');
     }
-    // Behind the running turn, or behind a message claude has and has not begun.
-    if (this._activeTurn || this.state.queuedFollowUps.some((q) => q.given)) {
-      const queued = this.enqueueFollowUp(text, attachments);
+    // Behind the running turn too, or behind a message claude has and has not begun.
+    if (behind || this._activeTurn || this.state.queuedFollowUps.some((q) => q.given)) {
+      const queued = this.enqueueFollowUp(text, attachments, messageId);
 
       this._giveFollowUps();
 
@@ -1464,9 +1196,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       return;
     }
     clearTimeout(this._takeTimer);
-    this.state.queuedFollowUps = this.state.queuedFollowUps.filter((q) => q !== item);
-    this._keepFollowUps();
-    this.emitEvent(ADAPTER_EVENT_TYPES.QUEUE_UPDATED, { queuedFollowUps: this.state.queuedFollowUps.map((q) => ({ ...q })) });
+    this._queueIs(this.state.queuedFollowUps.filter((q) => q !== item));
     if (cancelled) {
       this.updateState({ phase: this._activeTurn ? this.state.phase : (this.state.activeRequests[0]?.kind || this._betweenTurns()) });
     } else if (this._activeTurn) {
@@ -1506,10 +1236,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     } else if (!soFar.text && !soFar.thought && !soFar.toolCalls.length) {
       this.state.turns.splice(this.state.turns.indexOf(soFar), 0, userTurn);
     } else {
-      for (const flag of ['_streamedText', '_streamedThought', '_needsSeparator', '_needsThoughtSeparator']) {
-        delete soFar[flag];
-      }
-      soFar.status = 'completed';
+      endTurn(soFar, 'completed');
       // The time the whole turn has run, for "Working for".
       assistantTurn.since = soFar.since || soFar.createdAt;
       this.state.turns.push(userTurn, assistantTurn);
@@ -1532,60 +1259,33 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     return 'working';
   }
 
+  /**
+   * A machine's claude that ended while no agents-api had it, and a new one in its place: the turn it ran and what it
+   * asked are over, and what it was given goes to the new one, but for what it read before it ended. Whether `turns`,
+   * its transcript's, go on from the chat's.
+   */
+  _endedThere(turns) {
+    const running = this._activeTurn?.assistantTurn;
+    const read = saidSince(this.state.turns, turns);
+
+    this._activeTurn = null;
+    if (running) {
+      settleToolCalls(running, 'interrupted');
+      endTurn(running, 'interrupted');
+    }
+    this.state.activeRequests = [];
+    this.state.turnId = null;
+    this._queueIs(this.state.queuedFollowUps.filter((q) => !q.given || !read?.includes(q.text)).map(({ given, ...q }) => q));
+
+    return Boolean(read);
+  }
+
   /** claude gone with messages it never read: they are not given any more, and the next claude is sent them. */
   _notTaken() {
     clearTimeout(this._takeTimer);
     this.state.queuedFollowUps.forEach((q) => delete q.given);
-  }
-
-  enqueueFollowUp(text, attachments = []) {
-    const queued = super.enqueueFollowUp(text, attachments);
-
-    this._keepFollowUps();
-
-    return queued;
-  }
-
-  dequeueFollowUp() {
-    const next = super.dequeueFollowUp();
-
-    this._keepFollowUps();
-
-    return next;
-  }
-
-  /** The queue on disk, `<id>.followups`, as it is now: a message sent just before agents-api restarts is still sent. */
-  _keepFollowUps() {
-    const file = this._followUpsFile();
-
-    try {
-      if (file && this.state.queuedFollowUps.length) {
-        fs.writeFileSync(file, JSON.stringify(this.state.queuedFollowUps.map(({ given, ...q }) => q)), { mode: 0o600 });
-      } else if (file) {
-        fs.rmSync(file, { force: true });
-      }
-    } catch {
-      // Kept in memory all the same.
-    }
-  }
-
-  /** The queue the last agents-api left, into an empty one. Not one from long before: nobody is waiting for that. */
-  _keptFollowUps() {
-    if (this.state.queuedFollowUps.length || this.opts.machine) {
-      return;
-    }
-    try {
-      this.state.queuedFollowUps = JSON.parse(fs.readFileSync(this._followUpsFile(), 'utf8'))
-        .filter((q) => typeof q?.text === 'string' && Date.now() - q.queuedAt < FOLLOW_UP_KEPT_MS);
-    } catch {
-      // None kept.
-    }
-  }
-
-  _followUpsFile() {
-    const dir = this.sessionsDir || this.opts.sessionsDir || '';
-
-    return dir && this.id && !this.opts.machine ? path.join(dir, `${ this.id }.followups`) : '';
+    // One only let go of, on its machine, still has them (CliAdapter `_left`).
+    this._left || this._keepFollowUps();
   }
 
   /** A turn whose write failed: rejected with why, and gone from the state unless claude had answered it already. */
@@ -1617,7 +1317,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       error:  message,
     });
     this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { turnId: active.turnId, error: message });
-    active.reject(err instanceof Error ? err : new Error(message));
+    active.reject(Object.assign(err instanceof Error ? err : new Error(message), { unsent: !active.handed }));
+    this._scheduleQueueFlush();
   }
 
   turnRunning() {
@@ -1637,30 +1338,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       return { interrupted: false };
     }
 
-    // Cancel any open control requests so the CLI does not block waiting for stdin.
-    const open = [...this.state.activeRequests];
-
-    if (open.length > 0) {
-      this.state.activeRequests = [];
-      for (const req of open) {
-        try {
-          this._writeJson({
-            type:     'control_response',
-            response: {
-              subtype:    'success',
-              request_id: req.requestId,
-              response:   { behavior: 'deny', message: 'Interrupted by user' },
-            },
-          });
-        } catch {
-          // Ignore write failures if process already closed.
-        }
-        this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_RESOLVED, {
-          requestId: req.requestId,
-          cancelled: true,
-        });
-      }
-    }
+    // Open control requests first, so the CLI does not block waiting for stdin.
+    this._cancelRequests((req) => this._reply(req, { behavior: 'deny', message: 'Interrupted by user' }));
 
     const active = this._activeTurn;
 
@@ -1675,8 +1354,6 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       } catch {
         this._stopHere(active);
       }
-    } else if (!active && open.length > 0) {
-      this.updateState({ phase: 'idle' });
     }
 
     return { interrupted: true };
@@ -1704,12 +1381,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     const turn = active.assistantTurn;
 
     settleToolCalls(turn, 'cancelled');
-    turn.status = 'cancelled';
+    endTurn(turn, 'cancelled');
     turn.stopReason = 'cancelled';
-    delete turn._streamedText;
-    delete turn._streamedThought;
-    delete turn._needsSeparator;
-    delete turn._needsThoughtSeparator;
 
     this.updateState({ phase: this._exited ? 'gone' : (this.state.activeRequests[0]?.kind || this._betweenTurns()), turnId: null });
     this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, {
@@ -1722,8 +1395,20 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       turnId:     active.turnId,
       stopReason: 'cancelled',
       text:       turn.text,
-      state:      this.snapshot(),
     });
+    this._scheduleQueueFlush();
+  }
+
+  /** The line that answers `req`. */
+  _reply(req, response) {
+    return { type: 'control_response', response: { subtype: 'success', request_id: req.requestId, response } };
+  }
+
+  /** claude's request answered, and the chat past it. */
+  _answer(req, result) {
+    this._writeJson(this._reply(req, result));
+
+    return this._settle(req, { result });
   }
 
   /**
@@ -1733,44 +1418,16 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
    * @param {string | object} decision
    */
   async respondToRequest(requestId, decision) {
-    const key = String(requestId);
-    const idx = this.state.activeRequests.findIndex((r) => r.requestId === key);
-
-    if (idx === -1) {
-      throw new Error(`No active request with id "${ key }"`);
-    }
-    const req = this.state.activeRequests[idx];
+    const req = this._asked(requestId);
     const denied = decision === 'deny' || decision === 'cancel' || decision === 'reject' || decision?.cancelled === true || decision?.behavior === 'deny';
-    const payload = denied
+
+    return this._answer(req, denied
       ? { behavior: 'deny', message: decision?.message || 'Denied by user' }
       : {
         behavior:     'allow',
         ...(decision?.updatedInput ? { updatedInput: decision.updatedInput } : {}),
         ...(typeof decision === 'string' ? { optionId: decision } : (decision?.optionId ? { optionId: decision.optionId } : {})),
-      };
-
-    this._writeJson({
-      type:     'control_response',
-      response: {
-        subtype:    'success',
-        request_id: key,
-        response:   payload,
-      },
-    });
-
-    const remaining = this.state.activeRequests.filter((r) => r.requestId !== key);
-    const nextPhase = remaining.length > 0
-      ? remaining[0].kind
-      : (this._activeTurn ? 'working' : 'idle');
-
-    this.updateState({ activeRequests: remaining, phase: nextPhase });
-    this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_RESOLVED, {
-      requestId: key,
-      kind:      req.kind,
-      result:    payload,
-    });
-
-    return { requestId: key, result: payload };
+      });
   }
 
   /**
@@ -1780,134 +1437,27 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
    * @param {object} answers
    */
   async respondToUserInput(requestId, answers) {
-    const key = String(requestId);
-    const idx = this.state.activeRequests.findIndex((r) => r.requestId === key);
-
-    if (idx === -1) {
-      throw new Error(`No active user-input request with id "${ key }"`);
-    }
-    const req = this.state.activeRequests[idx];
+    const req = this._asked(requestId, true);
     const byQuestion = claudeAnswers(req.questions, answers);
     // claude checks the input it is given back against the tool's own: the questions as asked, with the answers.
     const input = req.toolCall?.rawInput && typeof req.toolCall.rawInput === 'object' ? req.toolCall.rawInput : {};
-    const payload = {
+
+    return this._answer(req, {
       behavior:     'allow',
       updatedInput: { ...(Array.isArray(req.questions) && req.questions.length ? { questions: req.questions } : {}), ...input, answers: byQuestion },
       answers:      byQuestion,
-    };
-
-    this._writeJson({
-      type:     'control_response',
-      response: {
-        subtype:    'success',
-        request_id: key,
-        response:   payload,
-      },
     });
-
-    const remaining = this.state.activeRequests.filter((r) => r.requestId !== key);
-    const nextPhase = remaining.length > 0
-      ? remaining[0].kind
-      : (this._activeTurn ? 'working' : 'idle');
-
-    this.updateState({ activeRequests: remaining, phase: nextPhase });
-    this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_RESOLVED, {
-      requestId: key,
-      kind:      req.kind,
-      result:    payload,
-    });
-
-    return { requestId: key, result: payload };
   }
 
-  /**
-   * Pause the Claude stream-json subprocess cleanly for Chat -> Terminal tmux hand-off.
-   * Ends stdin and waits for child exit so `claude --resume <sessionId>` in tmux never collides.
-   */
-  async pause() {
-    if (this.paused && this._exited) {
-      return { paused: true, sessionId: this.state.sessionId };
-    }
-    await this._shutdown({ pause: true });
-    this.paused = true;
-    this.updateState({ phase: 'idle', activeRequests: [], turnId: null });
-
-    return { paused: true, sessionId: this.state.sessionId };
-  }
-
-  /**
-   * Permanently close the Claude stream-json subprocess and wait for clean exit.
-   */
-  async close(reason) {
-    if (this.closed && this._exited) {
-      return { closed: true, sessionId: this.state.sessionId };
-    }
-    await this._shutdown({ pause: false });
-    this.closed = true;
-    this.paused = false;
-    this.closedAs(reason);
-
-    return { closed: true, sessionId: this.state.sessionId };
-  }
-
-  async _shutdown({ pause }) {
+  async _shutdown() {
     this._shuttingDown = true;
-    this._notTaken();
-
-    if (this._activeTurn) {
-      const active = this._activeTurn;
-
-      clearTimeout(active.stopTimer);
-      this._activeTurn = null;
-      if (!active.handed) {
-        this.forgetTurns(active.userTurn, active.assistantTurn);
-      }
-      active.reject(new Error(pause ? 'Claude stream session paused' : 'Claude stream session closed'));
-    }
-
+    // Its turn, and what it was given, are its own until it has gone (_handleProcessExit): it can still read a message as
+    // it goes, which is then not kept for the next claude. One that did not go is let go of all the same.
     await this._terminateProcess();
+    this.proc && this._handleProcessExit(null, 'SIGKILL', null);
     this.proc = null;
-  }
 
-  async _terminateProcess() {
-    const proc = this.proc;
-
-    if (!proc || this._exited) {
-      return;
-    }
-
-    try {
-      if (proc.stdin && !proc.stdin.destroyed && typeof proc.stdin.end === 'function') {
-        proc.stdin.end();
-      }
-    } catch {
-      // Ignore stdin close errors.
-    }
-
-    const waitWithTimeout = (ms) => Promise.race([
-      this._exitPromise,
-      new Promise((r) => setTimeout(() => r('timeout'), ms)),
-    ]);
-
-    let outcome = await waitWithTimeout(this.exitGraceMs);
-
-    if (outcome === 'timeout' && !this._exited && typeof proc.kill === 'function') {
-      try {
-        proc.kill('SIGTERM');
-      } catch {
-        // Ignore if already exited.
-      }
-      outcome = await waitWithTimeout(this.killGraceMs);
-    }
-
-    if (outcome === 'timeout' && !this._exited && typeof proc.kill === 'function') {
-      try {
-        proc.kill('SIGKILL');
-      } catch {
-        // Ignore if already exited.
-      }
-      await waitWithTimeout(500);
-    }
+    return { sessionId: this.state.sessionId };
   }
 
   _handleProcessExit(code, signal, err) {
@@ -1917,10 +1467,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     this._exited = true;
     this._notTaken();
     this._agentsGone();
-    if (this._resolveExit) {
-      this._resolveExit({ code, signal, err });
-      this._resolveExit = null;
-    }
+    this._resolveExit();
 
     const reason = err
       ? `Claude stream process error: ${ err.message }`
@@ -1952,7 +1499,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
         this.forgetTurns(active.userTurn, active.assistantTurn);
       }
       if (active.handed || this._shuttingDown) {
-        active.reject(new Error(reason));
+        active.reject(Object.assign(this.closed ? closedError(this.adapter) : new Error(reason), { unsent: !active.handed && !this._left }));
       } else if (!active.retried) {
         // Once more, on a start of its own: still being sent, so nothing says the chat is gone.
         this._retryTurn(active, reason);
@@ -1983,6 +1530,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
 
   /** A turn claude exited before taking, sent again on a new start; not sent if that start does not take it either. */
   async _retryTurn(active, reason) {
+    this._starting = true;
     this.updateState({ phase: 'working', turnId: null });
     // Done with the claude that went: its `close`, still to come, is not the next one's, even when no next one starts.
     this.proc = null;
@@ -1991,6 +1539,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
 
     try {
       await this.startSession({ ...this.opts, sessionId: this.state.sessionId || this.opts.sessionId || '', sentAgain: true });
+      this._starting = false;
       result = await this.sendTurn(active.userTurn.text, active.userTurn.attachments, {
         retried: true,
         handed:  (info) => {
@@ -1999,6 +1548,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
         },
       });
     } catch (err) {
+      this._starting = false;
       // Taken and then failed, or already said as not sent: as it is. Otherwise the new start never had it either.
       if (took || err?.code === NOT_SENT) {
         active.reject(err);
@@ -2021,7 +1571,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     const said = `The message was not sent: Claude exited before taking it (${ why }).`;
 
     this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { turnId: active.turnId, error: said, failure: NOT_SENT });
-    active.reject(Object.assign(new Error(said), { code: NOT_SENT }));
+    active.reject(Object.assign(new Error(said), { code: NOT_SENT, unsent: true }));
 
     return said;
   }

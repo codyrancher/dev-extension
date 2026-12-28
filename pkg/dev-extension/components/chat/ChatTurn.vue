@@ -411,7 +411,7 @@ function segmentsOf(text: string, turnKey: string): any[] | null {
           small
           :options="[{ id: 'again', label: 'Send again' }]"
           value="again"
-          :menu="[{ id: 'remove', label: 'Remove' }]"
+          :menu="turn.lined ? [] : [{ id: 'remove', label: 'Remove' }]"
           label="Send again"
           testid="chat-turn-resend"
           @pick="onResendPick"

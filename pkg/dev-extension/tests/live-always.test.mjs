@@ -127,11 +127,10 @@ test('the Live tab is gone: no LivePanel, no Live row, no tab in the drawer', ()
   }
   assert.ok(!/LivePanel|LIVE_TAB/.test(read('components/AgentPanel.vue')));
   assert.ok(!/LivePanel|phone-live-row/.test(read('components/GlobalConversations.vue')));
-  // The Tools strip's entry only looks: Open live tab, on the workspace the build runs on.
+  // A workspace's Tools sheet neither starts nor stops it.
   const tools = read('components/WorkspaceTools.vue');
 
   assert.ok(!/startLiveSlot|stopLiveSlot|renewLive|live-slot-stop|live-slot-start/.test(tools));
-  assert.match(tools, /if \(!bound \|\| bound\.removing \|\| bound\.workspace !== this\.workspace\) \{\n\s+return null;/);
   // Nothing in the page leases it any more.
   assert.ok(!/renewTool|LIVE_RENEW/.test(read('live-feed.ts')));
 });
@@ -211,7 +210,7 @@ test('the build script, stuck: the changes stashed and the last commit built, th
   fs.writeFileSync(path.join(root, '.install-done'), '');
   fs.appendFileSync(path.join(root, '.git', 'info', 'exclude'), '.install-done\n');
   fs.mkdirSync(cfg);
-  fs.writeFileSync(path.join(top, 'loadavg'), '0.10 0.10 0.10 1/100 1\n');
+  fs.writeFileSync(path.join(top, 'stat'), 'cpu  0 0 0 0 0 0 0 0 0 0\n');
   // Fails as vue-cli does when a run's first build fails, whatever is checked out: so every step back is tried.
   fs.writeFileSync(path.join(root, 'node_modules', '.bin', 'vue-cli-service'), [
     '#!/bin/sh',
@@ -219,7 +218,7 @@ test('the build script, stuck: the changes stashed and the last commit built, th
     'exit 3',
   ].join('\n'), { mode: 0o755 });
   fs.writeFileSync(path.join(cfg, 'live-done-plugin.js'), LIVE_DONE_PLUGIN);
-  const script = LIVE_BUILD_SCRIPT.replaceAll('/workspaces/', `${ top }/workspaces/`).replaceAll('/live-config/', `${ cfg }/`).replaceAll('/proc/loadavg', `${ top }/loadavg`);
+  const script = LIVE_BUILD_SCRIPT.replaceAll('/workspaces/', `${ top }/workspaces/`).replaceAll('/live-config/', `${ cfg }/`).replaceAll('/proc/stat', `${ top }/stat`);
 
   fs.writeFileSync(path.join(cfg, 'build.sh'), script);
   const child = spawn('sh', [path.join(cfg, 'build.sh')], { env: { ...env, LIVE_WORKSPACE: 'lte-live', LIVE_RECOVER_AFTER: '3' }, stdio: ['ignore', 'pipe', 'pipe'] });

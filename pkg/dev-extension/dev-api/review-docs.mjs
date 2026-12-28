@@ -120,12 +120,19 @@ export function reviewDocsFor({
   /**
    * One file written whole: to a temporary name and renamed over the target, so a reader never sees
    * half of it and a symlink to it never points at a file mid-write; owned by the node user, who reads
-   * and writes it through the workspace's staged name (best effort: a filesystem may refuse).
+   * and writes it through the workspace's staged name (best effort: a filesystem may refuse). A file that is there and
+   * does not parse, which is what an agent editing it by hand can leave, reads as empty: it is kept beside the new one.
    */
   function writeJson(file, value) {
     const temp = `${ file }.${ process.pid }.tmp`;
 
     fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (readJson(file) === null && fs.existsSync(file) && fs.statSync(file).size) {
+      const aside = `${ file }.unreadable-${ now() }`;
+
+      fs.copyFileSync(file, aside);
+      console.error(`[dev-api] ${ file } is not JSON: kept as ${ aside } before it is written.`);
+    }
     fs.writeFileSync(temp, JSON.stringify(value));
     try {
       fs.chownSync(temp, 1000, 1000);

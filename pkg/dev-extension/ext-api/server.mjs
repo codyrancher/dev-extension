@@ -190,13 +190,13 @@ const service = extPersonGithub({
 // Jira and Confluence read the person's store by the same rule, through the same reads.
 const jira = jiraService({
   fetch:  countedFetch,
-  store:  (owner) => people.storeOf(owner),
+  store:  people.storeOf,
   asking: () => asking.getStore() || {},
   base:   () => devSettings().jiraBase,
 });
 const confluence = confluenceService({
   fetch:  countedFetch,
-  store:  (owner) => people.storeOf(owner),
+  store:  people.storeOf,
   asking: () => asking.getStore() || {},
   base:   () => devSettings().confluenceBase,
 });
@@ -219,8 +219,12 @@ async function personOf(owner) {
   if (local || !owner) {
     return local;
   }
-  if (!usersHeld.value || Date.now() - usersHeld.at > 60_000) {
-    usersHeld = { at: Date.now(), value: await k8s('/apis/management.cattle.io/v3/users').catch(() => ({ items: [] })) };
+  if (Date.now() - usersHeld.at > 60_000) {
+    // One failed read keeps the users known before it, and is made again in a few seconds: held as nobody, it left
+    // every such owner with no token for a minute.
+    const read = await k8s('/apis/management.cattle.io/v3/users').catch(() => null);
+
+    usersHeld = { at: Date.now() - (read ? 0 : 55_000), value: read || usersHeld.value };
   }
 
   return personIdOf(owner, usersHeld.value);

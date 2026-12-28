@@ -249,7 +249,7 @@ test('agents-api from the seed as it ships starts a stream-json and an acp conve
   write(path.join(seed, 'rancher-credential.sh'), `#!/bin/sh\necho "$1" >> ${ logs }/credential.log\n`);
   write(path.join(seed, 'claude-credentials.mjs'), '', 0o644);
   write(path.join(seed, 'shell.sh'), '#!/bin/sh\nexit 0\n');
-  write(path.join(bin, 'tmux'), '#!/bin/sh\nexit 1\n');
+  write(path.join(bin, 'tmux'), '#!/bin/sh\necho "no server running on /tmp/tmux-1000/default" >&2\nexit 1\n');
   write(path.join(bin, 'kubectl'), "#!/bin/sh\necho 'Error from server (NotFound): not found' >&2\nexit 1\n");
   write(path.join(home, '.local/bin/claude'), FAKE_CLAUDE);
   write(path.join(home, '.local/bin/agy'), FAKE_AGY);

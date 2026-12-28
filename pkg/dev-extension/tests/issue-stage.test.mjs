@@ -6,7 +6,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { issueStage, stageIndex, FIX_STAGES } from '../issue-stage.mjs';
+import { issueStage, stageIndex } from '../issue-stage.mjs';
+import { FIX_ORDER } from '../stage-derive.mjs';
 
 const ISSUE = { number: 19524, state: 'open' };
 
@@ -80,7 +81,7 @@ test('a status with no stage falls through rather than blanking the answer', () 
 
 test('the pipeline is the one the stepper draws', () => {
   // Approved before Merged since 2026-11-18: a pull request approved and not yet merged is not done.
-  assert.deepEqual(FIX_STAGES, ['assess', 'code', 'draft', 'review', 'feedback', 'approved', 'merged']);
+  assert.deepEqual(FIX_ORDER, ['assess', 'code', 'draft', 'review', 'feedback', 'approved', 'merged']);
   assert.equal(stageIndex('assess'), 0);
   assert.equal(stageIndex('merged'), 6);
 });

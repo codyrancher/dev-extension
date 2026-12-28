@@ -25,7 +25,7 @@ process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 
 const fail = (status) => Promise.reject(Object.assign(new Error(`HTTP ${ status }`), { status }));
 /** What a read of a kind Finish has not moved answers since R2 (P2.15): design B2's words, as dev-api's person routes. */
-const NOT_MOVED = 'Workbench\'s update isn\'t finished, so it shows nobody\'s work yet. An administrator finishes it on any Workbench page.';
+const NOT_MOVED = 'Workbench\'s data here is from before multi-user, and this version can\'t take it over yet. Nothing on this Rancher has been changed or deleted.';
 const ME = {
   owner: 'local---u-abc12', userId: 'u-abc12', name: 'Dana', agentPod: '', moved: [],
 };
@@ -68,6 +68,7 @@ const devFetch = (u: string, init: Json = {}) => { it.calls.push([init.method ||
 const currentOwner = async() => ${ JSON.stringify(owner) };
 const personDocOwner = async(kind: string, prefix: string) => { it.docOwners.push(kind + ' ' + prefix); return ${ JSON.stringify(legacyName || owner) }; };
 const forgetSecretStore = () => { it.forgot++; };
+const devApiSaid = (e: Json, status: number) => e?.status === status && e?.answeredBy === 'dev-api';
 const note = (k: string, t: string) => it.notes.push(t);
 const encodeSecret = (v: string) => 'b64:' + v;
 const decodeSecret = (v: string) => v.replace(/^b64:/, '');
@@ -115,7 +116,9 @@ test('GET /me is read once and kept; a 404 or a 403 is known as nobody\'s; a 5xx
   status = 503;
   assert.equal((await readMe(true)).owner, ME.owner);
   status = 404;
-  assert.equal(await readMe(true), null);
+  assert.equal((await readMe(true)).owner, ME.owner, 'Kubernetes has no such API for a moment: what was known stays');
+  rig.answer = () => Promise.reject(Object.assign(new Error('HTTP 404'), { status: 404, answeredBy: 'dev-api' }));
+  assert.equal(await readMe(true), null, 'dev-api has no such route');
   assert.equal(meNow.known, true);
   const fresh = await apiRig(() => fail(500));
 
@@ -123,6 +126,35 @@ test('GET /me is read once and kept; a 404 or a 403 is known as nobody\'s; a 5xx
   assert.equal(fresh.meNow.known, false, 'a failure is not an answer: the next ask reads again');
   await fresh.readMe();
   assert.equal(fresh.rig.calls.length, 2);
+});
+
+test('the tab that sets Workbench up asked before there was a dev-api: Kubernetes\' 404 is no answer, and it has its record without a reload', async() => {
+  let answer = () => fail(404);
+  const { rig, readMe, meNow, personDocPlace } = await apiRig((u) => (u === '/api/me' ? answer() : Promise.resolve({ data: {} })));
+
+  assert.equal(await readMe(), null);
+  assert.equal(meNow.known, false);
+  // An ask still under way when setup makes the record must not be the one a forced read is given.
+  let end;
+
+  answer = () => new Promise((resolve, reject) => {
+    end = () => reject(Object.assign(new Error('HTTP 409'), { status: 409, finish: 'setup' }));
+  });
+  const early = readMe();
+
+  await Promise.resolve();
+  answer = () => Promise.resolve({ ...ME, moved: ['secrets', 'prefs'] });
+  const forced = readMe(true);
+
+  end();
+  assert.equal(await early, null);
+  assert.equal((await forced).owner, ME.owner);
+  assert.equal((await personDocPlace('secrets')).namespace, 'dev-u-u-abc12');
+  assert.equal(rig.calls.filter(([, u]) => u === '/api/me').length, 3);
+  // Setup's end makes the record, then has the page read it and the store again (install-setup.ts adoptInstaller).
+  const done = read('install-setup.ts').split('export async function adoptInstaller(')[1].split('\n}\n')[0];
+
+  assert.match(done, /\/system\/adopt`[\s\S]*\n  await readMe\(true\);\n  forgetSecretStore\(\);$/);
 });
 
 test('the store and preferences: their own namespace once moved, and before then nowhere: R2 answers 409 (P2.15)', async() => {
@@ -155,24 +187,27 @@ test('the store and preferences: their own namespace once moved, and before then
   assert.deepEqual(moved.rig.docOwners, []);
   await moved.readSecretStoreNow();
   assert.equal(moved.rig.calls.at(-1)[1], '/k8s/clusters/local/v1/secrets/dev-u-u-abc12/secrets');
-  // R2's GET /me answers 409 before Finish, and a dev-api from before phase 2 404: neither names a place.
-  for (const status of [409, 404]) {
-    const before = await apiRig((u) => (u === '/api/me' ? fail(status) : Promise.resolve({ data: {} })));
+  // GET /me answers 409 `needed` to an installation from before multi-user. No other failure says that of the data here.
+  const unsaid = (e) => e.status === 409 && /^Workbench's API has not said where your settings are kept\./.test(e.message);
+
+  for (const [answer, said] of [[{ status: 409, finish: 'needed' }, unfinished], [{ status: 404 }, unsaid], [{ status: 503 }, unsaid]]) {
+    const { status } = answer;
+    const before = await apiRig((u) => (u === '/api/me' ? Promise.reject(Object.assign(new Error('no'), answer)) : Promise.resolve({ data: {} })));
 
     await before.readMe();
-    await assert.rejects(before.personDocPlace('prefs'), unfinished, String(status));
-    await assert.rejects(before.readSecretStoreNow(), unfinished, String(status));
+    await assert.rejects(before.personDocPlace('prefs'), said, String(status));
+    await assert.rejects(before.readSecretStoreNow(), said, String(status));
     // R2's 409 is not an answer (readMe asks again next time); a 404 is, and is kept. Nothing but GET /me is read.
     assert.deepEqual([...new Set(before.rig.calls.map(([, u]) => u))], ['/api/me'], 'only GET /me');
   }
-  // Moved, and the store missing or unreadable: an empty one, and any failure but a 404 is said.
+  // Moved, and the store missing: an empty one. Any other failure is thrown and noted: unread is not empty.
   const old = await apiRig((u) => (u === '/api/me' ? Promise.resolve(me) : fail(404)));
 
   assert.deepEqual(await old.readSecretStoreNow(), {}, 'no store is an empty one');
   assert.deepEqual(old.rig.notes, [], 'and is not a problem');
   const broken = await apiRig((u) => (u === '/api/me' ? Promise.resolve(me) : fail(500)));
 
-  assert.deepEqual(await broken.readSecretStoreNow(), {});
+  await assert.rejects(broken.readSecretStoreNow(), /HTTP 500/);
   assert.deepEqual(broken.rig.notes, ['The store could not be read: 500'], 'any other failure is said');
 });
 
@@ -219,13 +254,12 @@ test('viaMe: the person\'s copy at /me<path>, the route before phase 2 only on a
 
 test('Settings\' writes: each through viaMe, a skill\'s Save and commit on the cluster\'s route, preferences by their place\'s owner', () => {
   assert.match(read('launch-defaults.ts'), /await devApi\('\/me\/agent-defaults', \{ method: 'PUT'/);
-  assert.match(read('comment-style.ts'), /viaMe\('\/comment-style'/);
+  assert.doesNotMatch(read('comment-style.ts'), /method:/, 'the page only reads it');
   assert.match(read('actions-store.ts'), /viaMe\('\/actions'/);
   const skills = read('skills.ts');
 
   assert.match(skills, /return commit \? send\(`\/skills\/\$\{ encodeURIComponent\(name\) \}`\) : viaMe\(`\/skills\/\$\{ encodeURIComponent\(name\) \}`, send\);/);
   assert.match(skills, /return viaMe\(`\/skills\/\$\{ encodeURIComponent\(name\) \}\/reset`/);
-  assert.match(skills, /await viaMe\(`\/prompts\/\$\{ encodeURIComponent\(key\) \}`, \(path\) => devApi\(path, \{\n\s+method: 'PUT'/);
   assert.match(skills, /await viaMe\(`\/prompts\/\$\{ encodeURIComponent\(key\) \}`, \(path\) => devApi\(path, \{ method: 'DELETE' \}\)\);/);
   const prefs = read('prefs.ts');
 

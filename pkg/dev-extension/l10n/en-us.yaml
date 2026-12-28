@@ -102,6 +102,7 @@ appsPlus:
     templates: Templates
     provided: Provided automatically, in every template
     addTemplate: Create
+    removeTemplate: "Remove {name}"
     importTemplate: Import
     collectHint: 'You do not have to start from an empty file: the App builder (the box icon in the header) collects live resources as templates - use Add to Application on any resource list.'
     fileName: File Name
@@ -136,6 +137,7 @@ appsPlus:
     provision: Provision a new cluster for this installation
     provisionHint: Instead of deploying to a cluster that already exists, create one and deploy to that.
     provisionWarning: This installation owns its cluster. Deleting the installation deletes the cluster and everything running on it.
+    provisionKept: 'The cluster {name} keeps running, and is still this installation''s. Deleting the installation deletes the cluster and everything running on it.'
     clusterName: Cluster Name
     clusterNameHint: Defaults to the installation name.
     clusterNamePlaceholder: same as the installation

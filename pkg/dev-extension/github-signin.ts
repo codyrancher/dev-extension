@@ -24,21 +24,6 @@ type Json = any;
 
 export const GITHUB_SIGNIN_PATH = '/github/signin';
 
-export interface GithubSigninAsk {
-  /** The workspace that asked, or what said it was asking. */
-  who: string;
-  reason: string;
-  at: string;
-}
-
-export interface GithubSigninStatus {
-  signedIn: boolean;
-  reachable: boolean;
-  detail: string;
-  /** Things waiting for the browser to be signed in, newest last. Empty once it is. */
-  asks: GithubSigninAsk[];
-}
-
 export function githubSigninDismiss(): Promise<Json> {
   return devFetch(`${ DEV_API }/github/signin/dismiss`, { method: 'POST', body: '{}' });
 }

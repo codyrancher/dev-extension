@@ -180,5 +180,4 @@ test('what the control says, politely, and how a press keeps the focus where it 
   assert.match(read('ui/base/UiCopyText.vue'), /await copyOrSelect\(this\.text, \{ select: this\.\$refs\.text \}\)/);
   // Tool output copies the whole result, not the cut that is shown.
   assert.match(read('components/chat/ChatToolRow.vue'), /:copy="call\.result" copy-label="Copy output"/);
-  assert.equal((read('components/ChatPane.vue').match(/:copy="t\.result"\n\s+copy-label="Copy output"/g) || []).length, 2);
 });

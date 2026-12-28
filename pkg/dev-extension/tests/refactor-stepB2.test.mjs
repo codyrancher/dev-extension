@@ -25,7 +25,8 @@ import { fileURLToPath } from 'node:url';
 import { jiraService, jiraIssueKey, jiraFileName, JIRA_ATTACHMENT_MAX_BYTES } from '../ext-api/jira-service.mjs';
 import { confluenceService } from '../ext-api/confluence-service.mjs';
 import { devSettingsMissing } from '../dev-settings.mjs';
-import { atlassianToken, atlassianRestPath } from '../ext-api/atlassian.mjs';
+import { atlassianRestPath } from '../ext-api/atlassian.mjs';
+import { personToken } from '../ext-api/github-service.mjs';
 import {
   extHttpHandler, extHttpRoutes, EXT_HTTP_VERSION, EXT_HTTP_JIRA_BYTES, EXT_HTTP_JIRA_ATTACH,
 } from '../ext-api/ext-http.mjs';
@@ -271,7 +272,7 @@ test('a token is held a minute per person, never one for everybody, and nobody\'
   const clock = { now: 0 };
   const ctx = { current: {} };
   const store = storeOf(['alice', 'bob']);
-  const reader = atlassianToken({
+  const reader = personToken({
     key:   'JIRA_TOKEN',
     store: async(owner) => {
       lists++;
@@ -694,7 +695,9 @@ function devApiJira({ extServices, owner = '', disk = {} }) {
     fs:                 disk.fs || fs,
     path,
     WORKSPACES_ROOT:    '/nowhere',
-    workspaceMediaPath: disk.media || (() => ''),
+    workspacesReadable: () => ['lte-sure-1'],
+    artifactTrees:      { file: disk.media || (() => '') },
+    artifactRead:       (file) => disk.fs.readFileSync(file),
     console:            { error: () => {} },
     // The cluster's settings as this cluster would have them: placeholders for the team's field, value and triage lead.
     devSettings:        () => ({
@@ -824,6 +827,7 @@ test('a file from a workspace goes to the service as bytes with its name; one to
   assert.equal(sent[0].what, 'jira');
   assert.equal(String(sent[0].bytes), 'VIDEO');
   assert.equal(disk['/store/.jira/changes.json'].changes[0].comment, 'attached repro.webm', 'recorded in dev-api\'s own log, as before');
+  await assert.rejects(fns.attachJiraFile('SURE-1', 'lte-theirs', 'jira/repro.webm'), (e) => e.status === 404, 'nor a file of a workspace that is not theirs');
 
   disk.fs.statSync = () => ({ size: fns.JIRA_ATTACHMENT_MAX + 1 });
   disk.fs.readFileSync = () => assert.fail('a file too long was read');
@@ -901,10 +905,10 @@ test('the page: a queue already drawn stays drawn when the service is not answer
   // 401 that dev-api could not prove the caller of says to reload instead of dev-api's words.
   // Since multi-user R2 (P2.15) the 409's `finish` is taken between the two (multiuser-p2-gate).
   assert.match(api, /const message = resp\.status === 401 && data\?\.unproven \? UNPROVEN_MESSAGE : data\.message \|\| data\.error \|\| `HTTP \$\{ resp\.status \}`;\n(?:[^\n]*\n){0,3}\n\s+throw Object\.assign\(new Error\(message\), \{ status: resp\.status, /);
-  // Since step B4b the queue is assembled by jira-queue.mjs, in dev-api and (for a dev-api older than
-  // its route) in the page: a refusal of myself (4xx) is "no token", anything else is thrown.
+  // Since step B4b the queue is assembled by jira-queue.mjs, in dev-api: a refusal of myself (4xx) is "no token",
+  // anything else is thrown, and the page's read throws it on.
   assert.match(read('jira-queue.mjs'), /if \(e\?\.unavailable \|\| !\(Number\(e\?\.status\) >= 400 && Number\(e\?\.status\) < 500\)\) \{\n\s+throw e;\n\s+\}\n\n\s+return null;/);
-  assert.match(jira, /if \(Number\(\(e as \{ status\?: number \}\)\?\.status\) !== 404\) \{\n\s+throw e;\n\s+\}/);
+  assert.match(jira, /export async function jiraQueue\(fresh = false\): Promise<JiraQueue> \{\n\s+return devApi\(`\/my-work\/jira\/queue\$\{ fresh \? '\?fresh=1' : '' \}`\);\n\}/);
   assert.doesNotMatch(refresh, /home\.jira\.queue = null/, 'an error does not throw away what was drawn');
   assert.match(refresh, /home\.jira\.error = \(e as Error\)\?\.message \|\| String\(e\);/);
   assert.match(page, /v-if="jira\.error"\n\s+color="warning"\n\s+data-testid="my-work-jira-error"/);
@@ -936,7 +940,7 @@ test('both size budgets hold, and Jira and Confluence moved from one bundle to t
 
   assert.ok(dev < 900_000, `dev-api as the PUT carries it: ${ dev }`);
   assert.ok(ext < 350_000, `external-services-api as the PUT carries it: ${ ext }`);
-  for (const name of ['function jiraService(', 'function confluenceService(', 'function atlassianToken(', 'function searchCql(', 'function pageText(']) {
+  for (const name of ['function jiraService(', 'function confluenceService(', 'function personToken(', 'function searchCql(', 'function pageText(']) {
     assert.ok(extSource.includes(name), name);
   }
   // B1 shipped dev-api at 688,823 bytes: B2 took Confluence's helpers and both clients out of it.

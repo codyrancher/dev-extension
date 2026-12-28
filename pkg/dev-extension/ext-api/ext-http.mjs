@@ -21,6 +21,7 @@
 // `extHttpSecret`, which nothing logs.
 //
 // Inlined into server.mjs; its top-level names start with `extHttp`/`EXT_HTTP`.
+import { pipeline } from 'node:stream/promises';
 import { GH_RAW_MAX_BYTES, failure } from './github-service.mjs';
 import { JIRA_ATTACHMENT_MAX_BYTES } from './jira-service.mjs';
 import { EXT_PERSON_NOBODY } from './person-store.mjs';
@@ -64,7 +65,7 @@ export const EXT_HTTP_REFUSED = 'x-caller-refused';
 export const EXT_HTTP_BEAT_MS = 25_000;
 const EXT_HTTP_REQUEST_MS = 150_000;
 
-/** A request's body as bytes, refused past `max`. */
+/** A request's body as bytes, refused past `max`: read to its end all the same, so there is a connection to say so on. */
 function extHttpBytes(req, max) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -72,15 +73,11 @@ function extHttpBytes(req, max) {
 
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > max) {
-        reject(failure(413, 'That body is too large.'));
-        req.destroy();
-
-        return;
+      if (size <= max) {
+        chunks.push(chunk);
       }
-      chunks.push(chunk);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('end', () => (size > max ? reject(failure(413, 'That body is too large.')) : resolve(Buffer.concat(chunks))));
     req.on('error', reject);
   });
 }
@@ -168,23 +165,21 @@ export const EXT_HTTP_JIRA_BYTES = /^\/jira\/attachments\/(\d+)$/;
 export const EXT_HTTP_JIRA_ATTACH = /^\/jira\/issues\/([A-Z]+-\d+)\/attachments$/;
 
 /**
- * A body passed on as it comes, cut off past `max`: what a caller that goes away mid-body, or an
- * answer longer than it said, costs is this one response.
+ * A body passed on no faster than its reader takes it, and cut off past `max`: what a caller that goes away mid-body,
+ * or an answer longer than it said, costs is this one response.
  */
 async function extHttpPipe(res, body, max) {
   let sent = 0;
 
-  for await (const chunk of body) {
-    sent += chunk.length;
-    if (sent > max || res.destroyed) {
-      res.destroy();
-      await body.cancel?.().catch?.(() => {});
-
-      return;
+  await pipeline(body, async function* upTo(chunks) {
+    for await (const chunk of chunks) {
+      sent += chunk.length;
+      if (sent > max) {
+        throw failure(502, `That is more than the ${ max } bytes passed on.`);
+      }
+      yield chunk;
     }
-    res.write(chunk);
-  }
-  res.end();
+  }, res);
 }
 
 /**
@@ -237,7 +232,8 @@ export function extHttpHandler({
       res.write(`data: ${ text }\n\n`);
       beat = Date.now();
     };
-    const close = service.stream(write);
+    // Ended when there is no store to follow, or it is made again elsewhere: the follower opens it again.
+    const close = service.stream(write, () => res.end());
     const timer = setInterval(() => {
       if (Date.now() - beat >= EXT_HTTP_BEAT_MS) {
         beat = Date.now();
@@ -330,8 +326,6 @@ export function extHttpHandler({
   }
 
   return async function handle(req, res) {
-    const url = new URL(req.url || '/', 'http://external-services-api');
-
     res.setTimeout?.(EXT_HTTP_REQUEST_MS, () => {
       try {
         res.destroy();
@@ -339,6 +333,8 @@ export function extHttpHandler({
     });
 
     try {
+      const url = new URL(req.url || '/', 'http://external-services-api');
+
       // The readiness probe, and the spec: neither says anything a caller could use.
       if (req.method === 'GET' && url.pathname === '/') {
         return send(res, 200, {

@@ -240,7 +240,7 @@ test('P4.4: per-person tool limits name only caller workspaces; cluster ceiling 
 });
 
 test('P4.4: server.mjs filters GET /tools by owner, strips passwords, exposes clusterFull, and keeps rancher-master writes admin-only', () => {
-  assert.match(serverSrc, /tools\.push\(toolStripPassword\(item\)\);/);
+  assert.match(serverSrc, /tools\.push\(seen\(toolStripPassword\(item\)\)\);/);
   assert.match(serverSrc, /limits:\s*\{ perPerson: configured\.perPerson, cluster: configured\.cluster \},\s*clusterFull,/);
   assert.match(serverSrc, /\['PUT', \/\^\\\/rancher-master\$\/[\s\S]*?'a'\],/);
   assert.match(serverSrc, /\['DELETE', \/\^\\\/rancher-master\$\/[\s\S]*?'a'\],/);

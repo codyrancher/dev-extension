@@ -11,14 +11,9 @@
  * make a control big enough for a thumb.
  */
 @media (max-width: 760px) {
-  /*
-   * The column moves in a step. 20px of margin on either side of a 390px screen is a tenth of
-   * it spent on nothing, and everything that draws to this inset - the bar, the headings, the
-   * page - follows from the one declaration. See design/tokens.css.
-   */
+  /* The outer inset is halved, and everything that draws to it follows (design/tokens.css). */
   .dev-root,
-  .dev-modal,
-  .mc-agent {
+  .dev-modal {
     --dev-inset:       var(--dev-space-4);
     /* Centers the 20px nav glyph slot at x=22px, directly under the 44px mobile menu toggle (cx=22px). */
     --dev-nav-pad-l:   12px;
@@ -28,18 +23,9 @@
     --dev-transcript-inset: 10px;
   }
 
-  /* ── The page's own box ── */
-  .dev-root .main-layout { min-width: 0; }
-
   /*
-   * The viewport does not scroll; the thing being read does.
-   *
-   * On a phone the document was scrolling in both directions with a conversation scrolling
-   * inside it - two scrollbars going three ways, and an address bar sliding in and out over
-   * the top of the composer while you typed. The dashboard's own shell is a full-height
-   * column already; what it was missing is being told not to grow past the viewport, and that
-   * its children may shrink below their content. A flex child's default is to refuse to, which
-   * is how one wide terminal made the whole document wide.
+   * The viewport does not scroll; the thing being read does. The shell's column may not grow past the screen, and its
+   * children may shrink below their content, which a flex child otherwise refuses to.
    */
   .dev-root,
   .dev-root .dashboard-content,
@@ -52,39 +38,13 @@
   .dev-root .dashboard-content,
   .dev-root .main-layout { min-width: 0; }
 
-  /*
-   * ...and `main` is the one that scrolls.
-   *
-   * Pinning the shell without this was half a fix and a regression: the viewport stopped
-   * scrolling, and so did every page that was relying on it to. A page with its own scroller -
-   * the conversation - fills this box exactly and never overflows it, so it is unaffected; a
-   * page that is simply long - My Work, five tables of it - scrolls here instead of scrolling
-   * the document, which is what was wanted in the first place.
-   */
+  /* `main` is the one that scrolls: a long page scrolls in it, and a page with a scroller of its own fills it. */
   .dev-root .dashboard-content > main {
     min-height:                 0;
     min-width:                  0;
     overflow-y:                 auto;
     overflow-x:                 hidden;
     -webkit-overflow-scrolling: touch;
-  }
-
-  /*
-   * A page that scrolled itself now lets `main` do it.
-   *
-   * Two nested scrollers with only the outer one bounded is a page that scrolls a few pixels
-   * and stops. The pages that genuinely own their height - the conversation - set it
-   * explicitly and are not in this list.
-   */
-  .dev-root .dev-page {
-    overflow-y: visible;
-    height:     auto;
-  }
-
-  .dev-root .dev-page,
-  .dev-root .workspace-share,
-  .dev-root .workspace-preview {
-    padding: var(--dev-inset) var(--dev-inset) var(--dev-space-6);
   }
 
   /* ── The shell's tab strip: one row that scrolls, never a second row of tabs ── */
@@ -106,32 +66,10 @@
     padding: 0;
   }
 
-  /*
-   * The floor belongs on the tab, not only on the anchor inside it.
-   *
-   * The rule below sizes `li.tab a`, which is the shell's own markup - a line of text in an
-   * anchor. A strip whose tab is drawn by a slot instead has no anchor, so nothing sized it:
-   * measured on the conversations page at 390px, `ul.tabs` was **4px** tall and each `li.tab`
-   * **3px**, while the header component inside each one was a correct 44px and simply hung out
-   * of it. What that looks like on a phone is a thin blue line where the conversation switcher
-   * should be - every tab present in the page, none of them visible or reachable, so there is no
-   * way to see which conversation you are in or move to another.
-   *
-   * On the tab itself, so it holds whatever draws the header; `stretch` is what makes the row
-   * take the height rather than leaving the tab to float in a 4px strip.
-   */
+  /* The floor is on the tab, not only on the anchor in it: a tab whose header a slot draws was 3px tall without it. */
   .dev-root .tabs { align-items: stretch; min-height: 44px; }
   .dev-root .tabs li.tab { min-height: 44px; }
 
-  /*
-   * 44px, because the rule this replaces made the strip 18px.
-   *
-   * The shell's anchor has no height of its own - it is padding around a line of text - and the
-   * rule that cut its side padding to fit five tabs across a phone cut the vertical padding to
-   * zero with it. What was left was five hairline labels stacked against the header, about a
-   * third of the touch guideline, with the next tab's text 8px away. A minimum rather than
-   * padding, so the row is the same height whichever tab is selected and whatever is in it.
-   */
   .dev-root .tabs li.tab a {
     min-height: 44px;
     padding: 0 var(--dev-space-4);
@@ -139,17 +77,7 @@
     border-radius: var(--dev-r-ctl) var(--dev-r-ctl) 0 0;
   }
 
-  /*
-   * Selected is the tab that is filled in, not a 2px rule under a hairline of text.
-   *
-   * The shell says selected with `--active` text over a 2px underline, and in this theme
-   * `--active` differs from the link blue the other four tabs are already painted in by nine
-   * values of red: at 18px the underline was carrying the whole signal, and at arm's length it
-   * was carrying none. Inverting the product's own accent - defined in tokens.css against the
-   * page background, so it holds in both themes - is legible without looking for it. The
-   * underline goes, since a 2px line flush under a filled tab adds nothing to it; the square
-   * bottom corners are what keep this a tab strip rather than a row of pills.
-   */
+  /* Selected is the tab that is filled in: `--active` is almost the link blue, so an underline alone said nothing. */
   .dev-root .tabs li.tab:not(.active) a { color: var(--input-label); }
 
   .dev-root .tabs li.tab.active { border-bottom: 0; }
@@ -160,38 +88,9 @@
     font-weight: 600;
   }
 
-  /* ── Tables: the row is what is wide, so the box scrolls and the page does not ── */
-  .dev-root .sortable-table-wrapper {
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .dev-root table.sortable-table { min-width: 640px; }
-
-  /* ── Controls a thumb has to hit ── */
-  .dev-root .btn.btn-sm,
-  .dev-root .btn.role-tertiary { min-height: 32px; }
-
-  /* A dialog is the screen: every one is a DevModal, which says so itself. */
-
   /*
-   * Rancher's growls sit over the terminal drawer's keys otherwise - and the container keeps
-   * its own width, so it has to be told to fit rather than just where to sit.
-   *
-   * `top: auto` and `pointer-events: none` are the important half, and their absence made this
-   * rule the worst bug in the whole mobile pass. Setting `left`, `right` and `bottom` without
-   * `top` left Rancher's own `top` in place, so the container stretched the full height of the
-   * page: measured at 374x781 on a 390x844 screen, `z-index: 1000`, `pointer-events: auto`,
-   * with one empty child. An invisible sheet of glass over the entire content area. Every
-   * button on the workspace page did nothing, and nothing about it was visible in a screenshot
-   * - the page looked completely correct and simply ignored you.
-   *
-   * Found with `elementFromPoint` on the middle of a button that would not respond. That is
-   * the tool for "this is right there and does nothing", and it should have been the first
-   * thing I reached for rather than the last.
-   *
-   * A container that only positions things must never take the pointer; the things it
-   * positions take it back.
+   * Rancher's growls, clear of the terminal drawer's keys. `top: auto` and `pointer-events: none`, or the container
+   * is an unseen sheet over the whole page that takes every press.
    */
   .dev-root .growl-container {
     top: auto;
@@ -209,18 +108,7 @@
   .dev-root .growl-list,
   .dev-root .growl { max-width: 100%; }
 
-  /* ── The composer, which is the one control you hold a conversation with ── */
-
-  /*
-   * Sixteen pixels, and the reason is not legibility.
-   *
-   * Mobile Safari zooms the whole page when a text field smaller than 16px takes focus, and it
-   * does not zoom back out - so tapping the message box on an iPhone left the conversation
-   * magnified and scrolled sideways, and the only way back was a reload. The field is `--t-sm`
-   * (13px) everywhere else, which is right on a desktop and is exactly the trigger here.
-   *
-   * On the field only. Making the whole view 16px would reflow every turn.
-   */
+  /* Mobile Safari zooms the page when a field under 16px takes focus, and does not zoom back out. */
   .dev-root textarea,
   .dev-root input[type='text'],
   .dev-root input[type='search'],
@@ -233,37 +121,10 @@
 }
 
 /*
- * ── Touch targets ───────────────────────────────────────────────────────────────────────────
- *
- * `pointer: coarse`, not a width, and that is the whole point of this block.
- *
- * Everything above is laid out by width, because layout is about how much room there is. How
- * big a control has to be is a different question with a different answer: it depends on what
- * is pointing at it. A desktop window dragged narrow is still being driven by a mouse and wants
- * the 22px toolbar buttons it was designed with - raising those by width would have changed the
- * desktop experience, which is exactly what this pass is not for.
- *
- * 44px is the number because it is roughly a fingertip, and it is what WCAG 2.5.5 asks for.
- * Several of the controls here were deliberately made small for a toolbar - PrButton overrides
- * Rancher's own 40px minimum and says why - so none of these numbers is a mistake being
- * corrected. They are a second answer for a second kind of pointer.
- *
- * Height alone, not padding: these are flex rows with centred labels, so a taller box keeps the
- * text where it was and only grows the area you can hit.
- */
-/*
  * ── Targets a thumb can hit ─────────────────────────────────────────────────────────────────
  *
- * Keyed to WIDTH, and that is a correction. These rules were under `pointer: coarse`, which is
- * the technically right question - is the pointer a finger - and the wrong one in practice. It
- * is false in every desktop browser narrowed to a phone, which is how anybody checks this, so
- * the whole pass looked like it had never shipped. A window under 760px is a phone-shaped
- * window; at the width anyone really works at, none of this applies.
- *
- * `!important`, which is not decoration. A component's scoped styles carry a `[data-v-...]`
- * attribute, so `.dev-top__burger[data-v-x]` outranks any plain class selector this sheet can
- * write, and the polite version of these rules lost every single time: measured on one page,
- * 29 of 29 interactive elements were still under 44px. With these, 0 of 81.
+ * 44px is about a fingertip (WCAG 2.5.5). By width rather than `pointer: coarse`, which is false in a desktop browser
+ * narrowed to a phone. `!important`, because a component's scoped styles outrank any plain class selector here.
  */
 @media (max-width: 760px) {
   .dev-root button,
@@ -295,34 +156,13 @@
   .dev-modal .ui-chip--icon-only {
     min-width: 44px !important;
   }
-
-  /* Keep circular color swatches and inline input clear buttons at their visual shape. */
-  .dev-root .ui-chip--swatch,
-  .dev-modal .ui-chip--swatch,
-  .dev-popover .ui-chip--swatch {
-    min-width:  24px !important;
-    min-height: 24px !important;
-  }
-
-  .dev-root .ui-input__clear,
-  .dev-modal .ui-input__clear,
-  .dev-popover .ui-input__clear {
-    min-width:  22px !important;
-    min-height: 22px !important;
-  }
 }
 
 /*
  * ── A table is not a phone layout ───────────────────────────────────────────────────────────
  *
- * Every row becomes a card, labelled from its own header.
- *
- * The rules further up let a 640px table scroll sideways inside its own box, which keeps the
- * page from scrolling and leaves the reader dragging a table around a 390px window to read one
- * pull request - "Open" wrapped to "Ope/n", "#1098" to "#109/8". Rancher's SortableTable
- * already writes the column name onto every cell as `data-title`, so the header row can go and
- * each cell can carry its own label. Which is what a table IS on a phone: labelled records,
- * one card each.
+ * Every row becomes a card. SortableTable writes the column's name onto each cell as `data-title`, so the header row
+ * can go and a cell can carry its own label.
  */
 @media (max-width: 760px) {
   .dev-root table.sortable-table {
@@ -400,10 +240,7 @@
 
   .dev-root table.sortable-table tbody tr:last-child { margin-bottom: 0; }
 
-  /*
-   * A table or boxed Facts inside an already-boxed Section does not draw a second card border
-   * around every row — use clean hairline dividers inside the Section instead of double borders.
-   */
+  /* In a boxed Section, dividers between the rows rather than a second border round each. */
   .dev-root .dev-section--boxed table.sortable-table tbody tr {
     border:        0 !important;
     border-top:    1px solid var(--border) !important;
@@ -415,13 +252,6 @@
 
   .dev-root .dev-section--boxed table.sortable-table tbody tr:last-child {
     padding-bottom: 0;
-  }
-
-  .dev-root .dev-section--boxed .dev-facts--boxed {
-    border:        0;
-    border-top:    1px solid var(--border);
-    border-radius: 0;
-    padding:       10px 0 0;
   }
 
   .dev-root table.sortable-table tbody td {
@@ -449,18 +279,8 @@
   }
 
   /*
-   * Which cells need naming, and how.
-   *
-   * A coloured "Open" and a sentence say what they are by looking like what they are, so cells
-   * one and three go bare. The id does NOT: this product has two id columns that look
-   * identical - a PR number and an issue number, both `#16169` in blue - so dropping that
-   * label made the card ambiguous about which one you were looking at. It comes back as an
-   * inline prefix rather than a 64px gutter, which was the thing worth removing.
-   *
-   * From the fourth cell on the label is worth having, inline, so two short facts share a line
-   * instead of owning one each. Unless the cell is a button: a blue box reading "Review" has
-   * never needed to be told it is an ACTION, and the gutter it was given pushed it into the
-   * middle of an otherwise empty row.
+   * The first cell (a state) and the third (a title) say what they are, and so does a button. The second is an id, and
+   * the rest are short facts, so those keep their label, inline.
    */
   .dev-root table.sortable-table tbody td:nth-child(1)::before,
   .dev-root table.sortable-table tbody td:nth-child(3)::before { content: none !important; }
@@ -468,43 +288,18 @@
   .dev-root table.sortable-table tbody td:has(button)::before,
   .dev-root table.sortable-table tbody td:has(.btn)::before { content: none !important; }
 
-  /*
-   * A cell of buttons takes its own row.
-   *
-   * Left to flow with the facts, "Start workspace" ended up right-aligned on the end of the
-   * CI/UPDATED line and "Review" dropped underneath it with nothing to its left - two controls
-   * that read as accidentally placed rather than as the row's actions. Each on its own line is
-   * what the rest of the phone layout already does with buttons, and it is the shape a thumb
-   * expects.
-   *
-   * What this deliberately does NOT do is decide which of them is primary. They are the same
-   * blue at the same weight and a designer is right that they should not be - but which verb
-   * outranks which is the product's call, not a stylesheet's, and a mobile sheet quietly
-   * recolouring buttons is how a design system stops meaning anything.
-   */
+  /* A cell of buttons takes a row of its own, left whatever the column's `align` says. */
   .dev-root table.sortable-table tbody td:has(button),
   .dev-root table.sortable-table tbody td:has(.btn) {
     flex:            1 1 100% !important;
     margin-top:      4px;
     padding-top:     8px !important;
     border-top:      1px solid var(--border) !important;
-    /*
-     * Left, whatever the column said. An actions column is declared `align: 'right'` because
-     * on a wide table its buttons belong at the far end of the row; as a full-width block on a
-     * phone that just strands them against the right edge, under nothing.
-     */
     justify-content: flex-start !important;
     text-align:      left !important;
   }
 
-  /*
-   * Down through the wrapper, not just onto it.
-   *
-   * The buttons in an actions cell sit inside a flex box of their own that right-aligns them,
-   * so setting the cell's width and justification reached the wrapper and stopped there -
-   * "Start workspace" went full width while "Review", one level deeper, stayed a small block
-   * against the right edge. Both the row and what is in it have to be told.
-   */
+  /* The buttons sit in a flex box of their own in the cell, which is told the same. */
   .dev-root table.sortable-table tbody td:has(button) > *,
   .dev-root table.sortable-table tbody td:has(.btn) > * {
     width:           100%;
@@ -579,47 +374,11 @@
   .dev-root table.sortable-table tbody tr.group-row,
   .dev-root table.sortable-table tbody tr:empty { display: none !important; }
 
-  .dev-root .paging {
-    display:         flex !important;
-    flex-wrap:       nowrap !important;
-    align-items:     center !important;
-    justify-content: center !important;
-    gap:             var(--dev-space-2) !important;
-  }
-
-  .dev-root .paging .btn {
-    flex:       0 0 auto;
-    min-width:  40px !important;
-    height:     40px !important;
-    min-height: 40px !important;
-    padding:    0 8px !important;
-  }
-
-  .dev-root .paging > span {
-    flex:      0 1 auto;
-    min-width: 0 !important;
-    padding:   0 var(--dev-space-2) !important;
-  }
-
-  /*
-   * What was making the page wider than the phone.
-   *
-   * `min-width: fit-content` on the tab container keeps the tab STRIP from squashing, and drags
-   * the content under it to the same width - which is how a 390px screen came to hold a 501px
-   * page. Found by walking a table cell's ancestors and reading each one's width: everything
-   * from the cell up measured 459px, and this was the first box wider than the screen.
-   *
-   * The strip keeps its own scroll from the rules above, so the tabs still do not squash. They
-   * just stop deciding how wide the article is.
-   */
+  /* Tabbed's `min-width: fit-content` drags the content under the strip as wide as the strip. */
   .dev-root .tabbed-container,
   .dev-root .tab-container { min-width: 0 !important; }
 
-  /*
-   * Remove the shell's outer box around tab content on phones: every table row is already a
-   * bordered card, so keeping `.tab-container`'s border created double borders down both sides
-   * of My Work and Automations. A single top divider under the tab strip is enough.
-   */
+  /* No box round a tab's content: each row in it is already a card. */
   .dev-root .tab-container {
     border:     0 !important;
     border-top: 1px solid var(--border) !important;
@@ -629,30 +388,8 @@
   }
 }
 
-/*
- * The rest of the touch sizing, on the same width trigger as the block above and for the same
- * reason. What is here is what that block does not already say: the product's own control
- * classes, and the two things a finger is worst at - a checkbox, and anything icon-only.
- */
 @media (max-width: 760px) {
-  .dev-root .prb { min-height: 44px !important; }
-
-  /*
-   * An icon-only control needs the width too, or it is a 44px-tall sliver. `min-width` rather
-   * than `width` so a labelled button is not stretched into a square.
-   */
-  .dev-root button.role-link:empty { min-width: 44px !important; }
-
-  /* The chat's own two, which have their own variables so they cannot drift apart. */
-  .dev-root .mc-chat {
-    --mc-chat-btn: 44px;
-    --mc-chat-nav: 44px;
-  }
-
-  /*
-   * Checkboxes and radios are the smallest thing anybody is asked to hit, and the label beside
-   * them is usually the easier target - so the label gets the height as well.
-   */
+  /* A checkbox is the smallest thing anybody is asked to hit, so the label beside it gets the height as well. */
   .dev-root input[type='checkbox'],
   .dev-root input[type='radio'] {
     min-width:  22px !important;
@@ -670,18 +407,8 @@
 /*
  * ── Nothing makes the page itself wide ──────────────────────────────────────────────────────
  *
- * The rules above name the two table classes the shell renders. A few components still draw a
- * `<table>` of their own - a file listing, a diff, rendered markdown - and several more draw
- * `<pre>`, and either will happily be wider than a phone - at which point the whole document
- * scrolls sideways. That is the single most annoying thing a page can do on a phone: every
- * vertical scroll drifts, and the thing you were reading slides out from under your thumb.
- *
- * So anything that is legitimately wider than the screen scrolls inside its own box instead.
- * `display: block` on a table is what lets it have its own scrollbar; the rows and cells inside
- * still lay out as a table, so columns keep their alignment.
- *
- * `overflow-wrap` on the prose is the other half: a URL or a branch name with no spaces in it
- * is one unbreakable word, and one of those is enough to widen a page on its own.
+ * What is legitimately wider than the screen (a table, a `<pre>`) scrolls inside its own box, and a word with no
+ * spaces in it breaks.
  */
 @media (max-width: 760px) {
   .dev-root table {
@@ -703,18 +430,7 @@
     word-break:    break-word;
   }
 
-  /*
-   * The backstop, and deliberately the last word.
-   *
-   * Everything above is a specific fix for a specific box. This catches whatever is left -
-   * something new, something nobody measured on a phone - and costs nothing when there is
-   * nothing to catch. It is on the product's own root rather than on `body`, so it cannot
-   * clip something the rest of Rancher meant to overflow.
-   *
-   * Not the overlay host, which wears the same class and is a bare div holding a fixed drawer:
-   * it has no width of its own to contain, so there is nothing here for it to do and no reason
-   * to have an opinion about what a fixed child may paint over.
-   */
+  /* The backstop, for whatever is left. The overlay hosts wear the class too, and hold a fixed drawer. */
   .dev-root:not(.dev-overlay) { overflow-x: hidden; }
 }
 
@@ -752,42 +468,11 @@
   }
 }
 
-/*
- * ── The workspace page's strips, on a screen that has no gutter to spare ─────────────────────
- *
- * Actions, Tools and For review are inline Sections (design/Section.vue): a 96px caption column
- * and the things beside it. On a phone that column was 130px of a 390px screen gone before the
- * content started, and the content is buttons with a 150px minimum - so the page's primary
- * action floated into the right half beside an empty gutter. Section puts the caption over the
- * things at this width; what is left here is the things themselves taking the width back.
- */
-/*
- * ── A scrolling tab strip has to look like one ──────────────────────────────────────────────
- *
- * Seven tabs in 390px: the strip scrolls, and nothing said so - no fade, no peek, no chevron -
- * so two of them read as simply absent. The fade is the cheapest honest signal there is.
- */
 @media (max-width: 760px) {
-  .dev-root .tabs {
-    scroll-snap-type:            x proximity;
-    -webkit-overflow-scrolling:  touch;
-    mask-image:                  linear-gradient(to right, #000 calc(100% - 28px), transparent);
-  }
-
+  .dev-root .tabs { scroll-snap-type: x proximity; }
   .dev-root .tabs li.tab { scroll-snap-align: start; }
-}
 
-/*
- * ── Polish, at phone width ──────────────────────────────────────────────────────────────────
- */
-@media (max-width: 760px) {
-  /*
-   * Nothing here paints a surface it did not have.
-   *
-   * The rules above give height to things that were text, and a few of them carry a background
-   * for a state - a disabled "Refreshing", say - which at 44px tall becomes a grey slab around
-   * a link. Height, never a box.
-   */
+  /* The height given to a link never shows as a box: a disabled one carries a ground of its own. */
   .dev-root a.role-link,
   .dev-root button.role-link { background: none !important; }
 }

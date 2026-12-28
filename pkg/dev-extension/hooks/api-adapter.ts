@@ -29,43 +29,12 @@ import type {
   HookToolsApi,
   HookWatchOptions,
   HookWorkspacesApi,
-  KeptMenuId,
-  StockBarId,
-  StockMenuId,
   WorkbenchHookApi,
 } from './surface';
 
 export const HOOK_API_MAJOR = 1;
 export const HOOK_API_MINOR = 2;
 export const HOOK_API_VERSION: HookApiVersion = '1.2';
-
-/** Locked bar entry ids (`live-hooks/spec.md` §5.2, `N-5`). */
-export const STOCK_BAR_IDS: readonly StockBarId[] = Object.freeze([
-  'my-work',
-  'workspaces',
-  'notes',
-  'automations',
-  'tools',
-  'releases',
-  'settings',
-]);
-
-/** Locked Workbench menu entry ids (`live-hooks/spec.md` §5.2, `N-5`). */
-export const STOCK_MENU_IDS: readonly StockMenuId[] = Object.freeze([
-  'home',
-  'whats-new',
-  'tour',
-  'interrupt-duty',
-  'live',
-  'login',
-  'back-to-rancher',
-]);
-
-/** Workbench menu entries that a `nav` hook can never hide, remove, or rename. */
-export const KEPT_MENU_IDS: readonly KeptMenuId[] = Object.freeze([
-  'live',
-  'back-to-rancher',
-]);
 
 /** All 14 stock child routes under `dev-c-cluster` (`config/constants.ts`, `routing/index.ts`). */
 export const STOCK_ROUTES: HookStockRoutes = deepFreeze({

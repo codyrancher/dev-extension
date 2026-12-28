@@ -6,18 +6,20 @@
  * A row with `children` (Snooze…) swaps the rows in place for its children and a Back row, rather than
  * opening a second sheet over the first: one surface, the thumb in the same place.
  *
- * The host mounts it with v-if and returns focus to the control that opened it on `close`; this takes
- * focus to its first row as it opens and keeps Tab inside itself while it is open. It goes on the
+ * The host mounts it with v-if; this takes focus to its first row as it opens, keeps Tab inside itself
+ * while it is open and returns the focus to the control that opened it. It goes on the
  * shared layer pile (components/layers.ts), so Escape reaches it before anything under it, and it sits
  * above the drawer, any dialog and any popover already open.
  */
+import { focusBack, focusPath, keepTab } from '../../components/focus';
 import { depthOf, openLayer, pressBegan } from '../../components/layers';
+import CliMark from './CliMark.vue';
 import UiBadge from './UiBadge.vue';
 
 export default {
   name: 'UiActionSheet',
 
-  components: { UiBadge },
+  components: { CliMark, UiBadge },
 
   props: {
     /** What the actions are for: the card's title. Names the dialog. */
@@ -37,7 +39,8 @@ export default {
      * reached, so its description (what it waits on) is read out, but a press does nothing. `{ id, divider: true }`
      * is a rule between two groups, as a split button's menu draws one; a row's `caption` names the group it starts,
      * in small muted words over it, not a control (Snooze's "Until it changes" and "For a while", 2026-12-02). A row's
-     * `count` is a badge after its label, in its `countTone`. A `danger` row (a remove) is in the error color, as a
+     * `count` is a badge after its label, in its `countTone`; a `note` is small words there (`noteTone: 'asking'` in that
+     * color). `mark` is a CLI's mark in place of the icon. A `danger` row (a remove) is in the error color, as a
      * desktop menu draws it.
      */
     items: {
@@ -77,6 +80,11 @@ export default {
       return this.opened ? (this.opened.children || []) : this.items;
     },
 
+    /** Whether any row has a glyph (Back has one), so the ones without keep its room and the labels line up. */
+    glyphs() {
+      return !!this.opened || this.rows.some((row) => row.icon || row.mark);
+    },
+
     /**
      * The popover's tier, not a dialog's. On a desktop a caret's rows are a popover menu; on a phone they are this
      * sheet, and it opens from inside popovers too (the inbox's sheet, whose version item has a caret). On the
@@ -104,7 +112,7 @@ export default {
           return true;
         }
         if (e.key === 'Tab') {
-          this.keepTab(e);
+          keepTab(e, this.$refs.panel);
 
           return true;
         }
@@ -120,11 +128,13 @@ export default {
     };
     this.closeLayer = openLayer(this.layer);
     this.depth = depthOf(this.layer);
+    this.returnTo = focusPath();
     this.$nextTick(() => this.focusFirst());
   },
 
   beforeUnmount() {
     this.closeLayer?.();
+    focusBack(this.returnTo);
   },
 
   methods: {
@@ -151,26 +161,6 @@ export default {
       const at = stops.indexOf(document.activeElement);
 
       stops[(at + by + stops.length) % stops.length].focus({ preventScroll: true });
-    },
-
-    keepTab(e) {
-      const stops = this.stops();
-
-      if (!stops.length) {
-        e.preventDefault();
-
-        return;
-      }
-      const first = stops[0];
-      const last = stops[stops.length - 1];
-
-      if (e.shiftKey && (document.activeElement === first || !this.$refs.panel.contains(document.activeElement))) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && (document.activeElement === last || !this.$refs.panel.contains(document.activeElement))) {
-        e.preventDefault();
-        first.focus();
-      }
     },
 
     choose(row) {
@@ -287,8 +277,15 @@ export default {
                 :aria-current="current && row.id === current ? 'true' : undefined"
                 @click="choose(row)"
               >
+                <CliMark
+                  v-if="row.mark"
+                  class="ui-action-sheet__icon"
+                  :mark="row.mark"
+                  :size="16"
+                  untitled
+                />
                 <i
-                  v-if="row.icon"
+                  v-else-if="glyphs"
                   class="icon ui-action-sheet__icon"
                   :class="row.icon"
                   aria-hidden="true"
@@ -297,6 +294,11 @@ export default {
                   v-if="row.description"
                   class="ui-action-sheet__description"
                 >{{ row.description }}</span></span>
+                <span
+                  v-if="row.note"
+                  class="ui-action-sheet__note"
+                  :class="{ 'ui-action-sheet__note--asking': row.noteTone === 'asking' }"
+                >{{ row.note }}</span>
                 <UiBadge
                   v-if="row.count"
                   size="sm"
@@ -522,6 +524,14 @@ export default {
   font-size:   13px;
   line-height: 18px;
   color:       var(--muted);
+}
+
+.ui-action-sheet__note {
+  flex:      0 0 auto;
+  color:     var(--muted);
+  font-size: 13px;
+
+  &--asking { color: var(--status-asking); }
 }
 
 .ui-action-sheet__cancel {

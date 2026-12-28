@@ -24,7 +24,6 @@
 
 export const GH_VERSION = '2.76.1';
 export const JQ_VERSION = '1.7.1';
-export const TOOLS_WANTED = `gh-${ GH_VERSION },jq-${ JQ_VERSION }`;
 
 // Paths inside the workspace, as the pod's shell sees them: `$WS` is set by the wrappers below.
 export const BIN = '$WS/bin';

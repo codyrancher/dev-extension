@@ -658,7 +658,7 @@ export async function devFetch(path: string, init?: RequestInit & { timeoutMs?: 
     const message = resp.status === 401 && data?.unproven ? UNPROVEN_MESSAGE : data.message || data.error || `HTTP ${ resp.status }`;
 
     // Multi-user R2: a person's route before Finish answers 409 with the form of Finish it waits on (route-guard.mjs).
-    const finish = { ...(typeof data?.finish === 'string' ? { finish: data.finish } : {}), ...held };
+    const finish = { ...(typeof data?.finish === 'string' ? { finish: data.finish } : {}), ...(data?.unproven ? { unproven: true } : {}), ...held };
 
     throw Object.assign(new Error(message), { status: resp.status, ...finish, ...fields, ...(answeredBy ? { [UI_AGG_ANSWERED_BY]: answeredBy } : {}) });
   }
@@ -763,13 +763,6 @@ function decodeSecret(value: string): string {
 // every GitHub read and write is dev-api's, made by external-services-api, which holds the token.
 // Settings reads it to show it (secretValue); tests/refactor-stepB4b.test.mjs fails on a read anywhere
 // else. Since C4b nothing else does: the migration that read the old `github-token` Secret is gone.
-
-/** What the shared claude login is, without the tokens: enough to say whose it is. */
-export interface ClaudeIdentity {
-  subscriptionType: string;
-  expiresAt: number;
-  scopes: string[];
-}
 
 /**
  * The one Secret this extension keeps, per user.
@@ -897,20 +890,8 @@ async function personDocOwner(kind: 'secrets' | 'configmaps', prefix: string): P
  * The promise is shared, not the value, so calls that arrive together make one request. Short,
  * because a token the person has just pasted into Settings has to work on the next call - and
  * `saveSecrets` forgets it outright, so the window only matters for a change made somewhere else.
- *
- * An empty store is never remembered: the read below swallows its own failure and answers `{}`,
- * so a Rancher that blinked would otherwise pin "no token is set" for the whole window - which is
- * the one wrong answer here that looks like a finished setup rather than a fault. That is the
- * `keep` rule in source-cache.mjs.
  */
-// The cast is because source-cache.mjs is JavaScript: TypeScript reads the option's default,
-// `keep = () => true`, as the option's type, so a predicate is not assignable to it. The same
-// reason chat-conversation.ts casts chat-state.mjs's arguments.
-const secretStore = source(() => readSecretStoreNow(), {
-  name: 'secret-store',
-  ttl:  30_000,
-  keep: (got: Record<string, string>) => !!Object.keys(got).length,
-} as any) as (() => Promise<Record<string, string>>) & { forget: () => void }; // eslint-disable-line @typescript-eslint/no-explicit-any
+const secretStore = source(() => readSecretStoreNow(), { name: 'secret-store', ttl: 30_000 }) as (() => Promise<Record<string, string>>) & { forget: () => void };
 
 /** GET /me's answer (multi-user P2.2): who the person is to dev-api, where their documents are, and whether Finish is done. */
 export interface MeRecord {
@@ -945,12 +926,16 @@ export function lastMeStatus(): number {
 let meReading: Promise<MeRecord | null> | null = null;
 
 /**
- * GET /me, read once per page and again with `force` (when Finish is done, or the gate looks again). A failure that is
- * not an answer (a 5xx, a timeout, R2's 409 before Finish) keeps what was known, and is asked again next time.
+ * GET /me, read once per page and again with `force` (when setup has made the person's record, or the gate looks again),
+ * which first lets a read already under way end: its answer may be from before. A failure that is not an answer (a 5xx,
+ * a timeout, a 409, or Kubernetes' 404 while there is no dev-api yet) keeps what was known, and is asked again next time.
  */
 export async function readMe(force = false): Promise<MeRecord | null> {
   if (meNow.known && !force) {
     return meNow.record;
+  }
+  if (force) {
+    await meReading;
   }
   meReading ||= devFetch(`${ DEV_API }/me`, { timeoutMs: 8_000 }).then((me: Json) => {
     meStatus = 200;
@@ -961,7 +946,7 @@ export async function readMe(force = false): Promise<MeRecord | null> {
     return meNow.record;
   }, (e: Json) => {
     meStatus = Number(e?.status) || 0;
-    if (e?.status === 404 || e?.status === 403) {
+    if (devApiSaid(e, 404) || e?.status === 403) {
       meNow.record = null;
       meNow.known = true;
       meNow.finish = '';
@@ -978,12 +963,14 @@ export async function readMe(force = false): Promise<MeRecord | null> {
   return meReading;
 }
 
-/** What a read of the person's own documents says before Finish moved them (design B2's words, multi-user R2). */
-export const NOT_MOVED_YET = 'Workbench\'s update isn\'t finished, so it shows nobody\'s work yet. An administrator finishes it on any Workbench page.';
+/** What an installation from before multi-user is told, as dev-api tells it (route-guard.mjs ROUTE_GUARD_UNFINISHED.needed). */
+export const NOT_MOVED_YET = 'Workbench\'s data here is from before multi-user, and this version can\'t take it over yet. Nothing on this Rancher has been changed or deleted.';
 
-/** The error a read of a kind Finish has not moved answers: 409, as dev-api's person routes answer before Finish. */
+/** The error of a read of the person's own documents while GET /me names no place for them: 409, as dev-api's person routes. */
 export function notMovedYet(): Error {
-  return Object.assign(new Error(NOT_MOVED_YET), { status: 409 });
+  const old = meNow.finish === 'needed' || !!meNow.record;
+
+  return Object.assign(new Error(old ? NOT_MOVED_YET : 'Workbench\'s API has not said where your settings are kept. It may still be starting: try again in a moment.'), { status: 409 });
 }
 
 /**
@@ -1023,7 +1010,7 @@ export function forgetSecretStore(): void {
   secretStore.forget();
 }
 
-/** The store as it is, or an empty one. Values included, since the caller is the browser. */
+/** The store as it is, empty for somebody who saved nothing; one that could not be read throws. Values included, since the caller is the browser. */
 export async function readSecretStore(): Promise<Record<string, string>> {
   return secretStore();
 }
@@ -1034,13 +1021,14 @@ async function readSecretStoreNow(): Promise<Record<string, string>> {
   // cluster, not a per-workspace thing. BASE follows whatever workspace was last opened, so a page
   // read after a downstream workspace would look for the token on that cluster and find none - the
   // "No GitHub token" that a refresh (which resets BASE to local) then cleared. See saveSecrets.
-  // No store (404) is an empty one; any other failure is too, for this read, and is noted, never kept (the keep rule above).
+  // No store (404) is an empty one. Any other failure is the caller's: taken for an empty store, a save put the commit
+  // author back to its default and Remove left the token where it was.
   const secret = await devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/v1/secrets/${ namespace }/${ name }`).catch((e: Json) => {
-    if (e?.status !== 404) {
-      note('secret-store', `The store could not be read: ${ e?.status || e?.message || e }`);
+    if (e?.status === 404) {
+      return null;
     }
-
-    return null;
+    note('secret-store', `The store could not be read: ${ e?.status || e?.message || e }`);
+    throw e;
   });
   const out: Record<string, string> = {};
 

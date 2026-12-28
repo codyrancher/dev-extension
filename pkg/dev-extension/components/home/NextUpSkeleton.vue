@@ -72,7 +72,7 @@ export default {
   </Stack>
   <!--
     The filter bar (NextUpFilterBar): the type of work's tabs, then the view, the filter and the two pickers on one line;
-    on a phone the tabs are one switcher, the three buttons share a line and the filter field is a line of its own.
+    on a phone the tabs are one switcher and the four buttons share a line.
   -->
   <Stack
     v-else-if="part === 'filters'"
@@ -89,29 +89,12 @@ export default {
     </Row>
     <Row
       gap="2"
-      :wrap="narrow"
     >
       <UiSkeleton
+        v-for="width in narrow ? ['21%', '21%', '21%', '21%'] : ['96px', '100%', '128px', '112px']"
+        :key="width"
         size="control"
-        :width="narrow ? '28%' : '96px'"
-      />
-      <UiSkeleton
-        v-if="!narrow"
-        size="control"
-        width="100%"
-      />
-      <UiSkeleton
-        size="control"
-        :width="narrow ? '28%' : '128px'"
-      />
-      <UiSkeleton
-        size="control"
-        :width="narrow ? '28%' : '112px'"
-      />
-      <UiSkeleton
-        v-if="narrow"
-        size="control"
-        width="100%"
+        :width="width"
       />
     </Row>
   </Stack>

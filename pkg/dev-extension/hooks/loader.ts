@@ -9,24 +9,19 @@ import { reactive } from 'vue';
 import {
   listMyHooks,
   getMyHook,
-  putMyHook,
   reportMyHookStatus,
   setMyHookEnabled,
   restoreMyHookVersion,
   openMyHooksWorkspace,
   setClusterHooksEnabled,
   deleteMyHook,
-  devFetch,
   OUR_VERSION,
 } from '../api';
-import { devApi as devApiHttp } from '../http';
-import {
-  allTools, workspaceTools, startTool, renewTool, stopTool,
-} from '../tools';
 import { watch as watchApi } from '../events';
 import { settingsSource } from '../settings-source';
 import { openAgentPanel } from '../overlay';
-import { createHookApi, STOCK_ROUTES } from './api-adapter';
+import { STOCK_ROUTES } from './api-adapter';
+import { hostHookApi } from './host-api';
 import { registerNavHook } from './nav-surface.mjs';
 import {
   clearHookPages,
@@ -39,32 +34,21 @@ import {
   setHooksTabState,
 } from './tab-state.mjs';
 import { hookUpdateToastMessage } from './ui-state.mjs';
-import type { HookRecord } from './runtime';
+import type {
+  CompiledHook, HookCompileContext, HookCompileError, HookModuleRun, HookRecord,
+} from './runtime';
 import type { WorkbenchHookApi } from './surface';
 
-export interface CompiledChatHookEntry {
-  id:                string;
-  sigil:             string;
-  title:             string;
-  version:           number;
-  renderKey:         number;
-  sourceHash:        string;
-  component:         Record<string, unknown>;
-  rawComponent:      Record<string, unknown>;
-  api:               WorkbenchHookApi;
-  supportsStreaming: boolean;
+/** A page, chat or widget hook compiled: what its host draws. `renderKey` counts the times it compiled to something new. */
+export interface CompiledHookEntry extends CompiledHook {
+  id:        string;
+  title:     string;
+  version:   number;
+  renderKey: number;
+  api:       WorkbenchHookApi;
 }
 
-export interface CompiledWidgetHookEntry {
-  id:           string;
-  title:        string;
-  version:      number;
-  renderKey:    number;
-  sourceHash:   string;
-  component:    Record<string, unknown>;
-  rawComponent: Record<string, unknown>;
-  api:          WorkbenchHookApi;
-}
+const HOOK_KINDS = ['nav', 'page', 'module', 'tool', 'chat', 'widget'] as const;
 
 const BOOTING_KEY = 'dev.hooks.booting';
 const ORIGINAL_PREFIX = 'dev.hooks.original.';
@@ -150,19 +134,24 @@ let lastInteractionAt = 0;
 let deferTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingRecords: HookRecord[] | null = null;
 let toastSeq = 0;
-let appliedVersions = new Map<string, number>();
-const chatHooksBySigil = new Map<string, CompiledChatHookEntry>();
-const lastWorkingChatHooks = new Map<string, CompiledChatHookEntry>();
-const chatHookRenderKeys = new Map<string, { sig: string; key: number }>();
-const widgetHooksById = new Map<string, CompiledWidgetHookEntry>();
-const lastWorkingWidgetHooks = new Map<string, CompiledWidgetHookEntry>();
-const widgetHookRenderKeys = new Map<string, { sig: string; key: number }>();
+/** Whether the person is an administrator, as DevShell knows it: what a hook's `me()` says of them. */
+let forAdmin = false;
+const appliedVersions = new Map<string, number>();
 /**
- * Each page hook's compiled component and what it was compiled from. A snapshot that changes neither keeps the same
- * component, so DevShell patches the page rather than mounting it again: a page that throws in setup is mounted once
- * per version, not once per push of /me/hooks.
+ * What running each hook's code gave, or threw, and the text it was of: the hook's own, and every module's, since any hook
+ * may import any. A hook's code runs once per text and not once per push of /me/hooks, which every status report sends:
+ * a widget keeps what is on it, a page that throws in setup is mounted once, and a timer started at a script's top is one
+ * timer. A hook that is turned off or gone is forgotten, so turning it on again runs it afresh.
  */
-const compiledPages = new Map<string, { sig: string; compiled: { component: Record<string, unknown>; scopedCss: string; unstable: boolean } }>();
+const hookRuns = new Map<string, { sig: string; value?: unknown; error?: unknown }>();
+/** The modules' own runs, for the texts of `modulesRunSig`. */
+let moduleRuns = new Map<string, HookModuleRun>();
+let modulesRunSig = '';
+/** Each page, chat and widget hook's last working compile: what a chat block or a widget shows while a newer one fails. */
+const compiledHooks = new Map<string, CompiledHookEntry>();
+/** The chat and widget hooks drawn now, by sigil and by id; pages and the nav hook have registries of their own. */
+const chatHooksBySigil = new Map<string, CompiledHookEntry>();
+const widgetHooksById = new Map<string, CompiledHookEntry>();
 /**
  * What this tab last told dev-api of each hook. Every status POST makes dev-api publish /me/hooks, which every open tab
  * applies, so telling it the same failure again was a loop (10031: about 1,680 POSTs in 25 s on a failing page).
@@ -191,6 +180,10 @@ function loadRuntimeChunk(): Promise<typeof import('./runtime')> {
       loadedRuntime = mod;
 
       return mod;
+    }).catch((err) => {
+      // A chunk the network lost is asked for again by the next snapshot, not refused for the life of the tab.
+      runtimePromise = null;
+      throw err;
     });
   }
 
@@ -282,29 +275,9 @@ export function isInputBusy(now = Date.now()): boolean {
     return false;
   }
   const active = document.activeElement as HTMLElement | null;
+  const tag = String(active?.tagName || '').toUpperCase();
 
-  if (active) {
-    const tag = String(active.tagName || '').toUpperCase();
-
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || active.isContentEditable) {
-      return true;
-    }
-  }
-  try {
-    const fields = document.querySelectorAll('textarea, input[type="text"], input:not([type])');
-
-    for (const el of fields) {
-      const val = String((el as HTMLInputElement).value || '').trim();
-
-      if (val && el === document.activeElement) {
-        return true;
-      }
-    }
-  } catch {
-    // Ignore selector issues in non-DOM test environments.
-  }
-
-  return false;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || Boolean(active?.isContentEditable);
 }
 
 /** Record user key/pointer activity for `W-9` redraw deferral. */
@@ -312,16 +285,32 @@ export function noteHookUserActivity(now = Date.now()): void {
   lastInteractionAt = now;
 }
 
-/** Clear all active hook registrations and in-memory state (`S-5` on sign-out / owner switch). */
-export function clearHooksCache(): void {
+/** Take away every hook's stylesheet but those of the ids in `keep`. */
+function dropHookStyles(keep: Set<string> = new Set()): void {
+  if (typeof document === 'undefined' || !document.head) {
+    return;
+  }
+  for (const el of document.head.querySelectorAll('style[data-hook-style]')) {
+    if (!keep.has(el.getAttribute('data-hook-style') || '')) {
+      el.remove();
+    }
+  }
+}
+
+/** Nothing of the person's hooks drawn: Workbench's own bar, menu and pages, and no style of a hook left behind. */
+function drawNoHooks(): void {
   registerNavHook(null);
   clearHookPages();
   chatHooksBySigil.clear();
-  lastWorkingChatHooks.clear();
-  chatHookRenderKeys.clear();
   widgetHooksById.clear();
-  lastWorkingWidgetHooks.clear();
-  widgetHookRenderKeys.clear();
+  dropHookStyles();
+  hookRuns.clear();
+  moduleRuns.clear();
+  hooksState.versionBump++;
+}
+
+/** Clear all active hook registrations and in-memory state (`S-5` on sign-out / owner switch). */
+export function clearHooksCache(): void {
   hooksState.hooks = [];
   hooksState.statuses = {};
   hooksState.originalPaths = {};
@@ -331,7 +320,7 @@ export function clearHooksCache(): void {
   hooksState.adminNotices = [];
   hooksState.toast = null;
   appliedVersions.clear();
-  compiledPages.clear();
+  compiledHooks.clear();
   reportedStatus.clear();
   seenFailures.clear();
   appliedWrites.clear();
@@ -340,14 +329,7 @@ export function clearHooksCache(): void {
     clearTimeout(deferTimer);
     deferTimer = null;
   }
-  if (typeof document !== 'undefined' && document.head) {
-    const styles = document.head.querySelectorAll('style[data-hook-style]');
-
-    for (const el of styles) {
-      el.remove();
-    }
-  }
-  hooksState.versionBump++;
+  drawNoHooks();
 }
 
 /** What a hook was compiled from: its version and its whole source. */
@@ -381,10 +363,37 @@ function reportStatusOnce(id: string, status: { state: string; version?: number;
   });
 }
 
-/** Write a hook's failure: seen if the person has seen this version fail, however it failed then. */
-function setFailure(id: string, next: HookRuntimeStatus): void {
-  next.seenFailure = seenFailures.get(id) === next.version;
-  hooksState.statuses[id] = next;
+/** A hook that did not compile: kept for the page to show, seen if the person has seen this version fail, and told. */
+function noteCompileFailure(h: HookRecord, err: unknown, showing?: CompiledHookEntry): void {
+  const e = err as HookCompileError;
+  const version = Number(h.version || 1);
+  const error = e?.message || String(err);
+
+  hooksState.statuses[h.id] = {
+    state:              'failed',
+    version,
+    showingVersion:     showing?.version,
+    error,
+    apiVersionMismatch: Boolean(e?.apiVersionMismatch),
+    requiredApiVersion: e?.requiredApiVersion,
+    reason:             e?.reason || '',
+    missingModule:      e?.missingModule || '',
+    workbenchVersion:   OUR_VERSION,
+    seenFailure:        seenFailures.get(h.id) === version,
+  };
+  reportStatusOnce(h.id, { state: 'failed', version, error });
+}
+
+/** A hook that compiled and is drawn from now on. A live update to another version is said in a toast. */
+function noteCompiled(h: HookRecord, isLiveUpdate = false): void {
+  const version = Number(h.version || 1);
+  const before = appliedVersions.get(h.id);
+
+  hooksState.statuses[h.id] = compiledStatus(h);
+  if (isLiveUpdate && before !== undefined && before !== version) {
+    hooksState.toast = { id: ++toastSeq, message: hookUpdateToastMessage(h) };
+  }
+  appliedVersions.set(h.id, version);
 }
 
 /**
@@ -404,7 +413,7 @@ function noteRuntimeError(h: HookRecord, err: Error): void {
     state: 'runtime-error', version, runtimeError: message, dismissed: false, seenFailure: seenFailures.get(h.id) === version,
   };
   hooksState.versionBump++;
-  reportStatusOnce(h.id, { state: 'runtime-error', version: h.version, error: message });
+  reportStatusOnce(h.id, { state: 'runtime-error', version, error: message });
 }
 
 /**
@@ -417,7 +426,7 @@ function compiledStatus(h: HookRecord): HookRuntimeStatus {
   const prev = hooksState.statuses[h.id];
 
   if (prev && prev.state === 'runtime-error' && prev.version === version) {
-    reportStatusOnce(h.id, { state: 'runtime-error', version: h.version, error: prev.runtimeError });
+    reportStatusOnce(h.id, { state: 'runtime-error', version, error: prev.runtimeError });
 
     return prev;
   }
@@ -489,151 +498,216 @@ export function normalizeHooksList(raw: unknown): HookRecord[] {
     .map((item) => {
       const meta = (item.meta && typeof item.meta === 'object' ? item.meta : {}) as Record<string, unknown>;
       const pick = (key: string): unknown => (item[key] !== undefined ? item[key] : meta[key]);
-      const rawKind = pick('kind');
-      const kind = rawKind === 'nav' || rawKind === 'module' || rawKind === 'tool' || rawKind === 'chat' || rawKind === 'widget' ? rawKind : 'page';
-      const rawPath = pick('path');
-      const path = typeof rawPath === 'string' ? normalizeHookPath(rawPath) : '';
-      const rawSigil = pick('sigil');
-      const rawScope = pick('scope');
-      const rawDescription = pick('description');
-      const rawContext = pick('context');
-      const rawInjectContext = pick('injectContext');
-      const rawTitle = pick('title');
-      const rawVersion = pick('version');
-      const rawEnabled = pick('enabled');
-      const rawUnstable = pick('unstable');
-      const rawApiVersion = pick('apiVersion');
-      const rawSource = pick('source');
-      const rawOriginallyNew = pick('originallyNew');
-      const rawSavedBy = pick('savedBy');
-      const rawFormat = pick('format');
-      const rawToolName = pick('toolName');
-      const rawToolKind = pick('toolKind');
-      const rawImage = pick('image');
-      const rawPort = pick('port');
-      const rawScheme = pick('scheme');
-      const rawWhat = pick('what');
-      const rawAdminDisabled = pick('adminDisabled');
-      const rawAdminDisabledBy = pick('adminDisabledBy');
-      const rawAdminDisabledReason = pick('adminDisabledReason');
-      const rawAdminDisabledAt = pick('adminDisabledAt');
-      const rawUpdatedAt = pick('updatedAt');
+      const text = (key: string): string => {
+        const value = pick(key);
+
+        return typeof value === 'string' ? value : '';
+      };
+      const kind = HOOK_KINDS.find((k) => k === pick('kind')) || 'page';
+      const path = normalizeHookPath(text('path'));
+      const scope = text('scope');
 
       return {
         id:                  String(item.id),
         kind,
-        title:               typeof rawTitle === 'string' && rawTitle ? rawTitle : String(item.id),
+        title:               text('title') || String(item.id),
         path,
-        sigil:               typeof rawSigil === 'string' ? rawSigil.trim() : '',
-        scope:               rawScope === 'personal' ? 'personal' : (rawScope === 'workspace' ? 'workspace' : ''),
-        description:         typeof rawDescription === 'string' ? rawDescription : '',
-        context:             typeof rawContext === 'string' ? rawContext : '',
-        injectContext:       rawInjectContext === 'manual' ? 'manual' : 'auto',
-        version:             Number(rawVersion || 1),
-        enabled:             rawEnabled !== false && !rawAdminDisabled,
-        unstable:            Boolean(rawUnstable),
-        apiVersion:          rawApiVersion !== undefined ? Number(rawApiVersion) : 1,
-        source:              typeof rawSource === 'string' ? rawSource : String(rawSource || ''),
-        replaces:            kind === 'page' ? isReplacingStockPath(path) : false,
-        originallyNew:       Boolean(rawOriginallyNew),
-        savedBy:             typeof rawSavedBy === 'string' ? rawSavedBy : '',
-        format:              typeof rawFormat === 'string' ? rawFormat : '',
-        toolName:            typeof rawToolName === 'string' ? rawToolName : '',
-        toolKind:            typeof rawToolKind === 'string' ? rawToolKind : '',
-        image:               typeof rawImage === 'string' ? rawImage : '',
-        port:                rawPort !== undefined ? Number(rawPort) : 0,
-        scheme:              typeof rawScheme === 'string' ? rawScheme : '',
-        what:                typeof rawWhat === 'string' ? rawWhat : '',
-        adminDisabled:       Boolean(rawAdminDisabled),
-        adminDisabledBy:     typeof rawAdminDisabledBy === 'string' ? rawAdminDisabledBy : '',
-        adminDisabledReason: typeof rawAdminDisabledReason === 'string' ? rawAdminDisabledReason : '',
-        adminDisabledAt:     typeof rawAdminDisabledAt === 'string' ? rawAdminDisabledAt : '',
-        updatedAt:           typeof rawUpdatedAt === 'string' ? rawUpdatedAt : '',
+        sigil:               text('sigil').trim(),
+        scope:               scope === 'personal' || scope === 'workspace' ? scope : '',
+        description:         text('description'),
+        context:             text('context'),
+        skill:               text('skill'),
+        injectContext:       pick('injectContext') === 'manual' ? 'manual' : 'auto',
+        version:             Number(pick('version') || 1),
+        enabled:             pick('enabled') !== false && !pick('adminDisabled'),
+        unstable:            Boolean(pick('unstable')),
+        apiVersion:          Number(pick('apiVersion') ?? 1),
+        source:              String(pick('source') || ''),
+        replaces:            kind === 'page' && isReplacingStockPath(path),
+        originallyNew:       Boolean(pick('originallyNew')),
+        savedBy:             text('savedBy'),
+        format:              text('format'),
+        toolName:            text('toolName'),
+        toolKind:            text('toolKind'),
+        image:               text('image'),
+        port:                Number(pick('port') ?? 0),
+        scheme:              text('scheme'),
+        what:                text('what'),
+        adminDisabled:       Boolean(pick('adminDisabled')),
+        adminDisabledBy:     text('adminDisabledBy'),
+        adminDisabledReason: text('adminDisabledReason'),
+        adminDisabledAt:     text('adminDisabledAt'),
+        updatedAt:           text('updatedAt'),
       };
     });
 }
 
-/** Hydrate `source` (and missing `path`) via `GET /me/hooks/:id` for enabled hooks omitted from the list payload. */
-async function hydrateMissingSources(records: HookRecord[]): Promise<HookRecord[]> {
-  const missing = records.filter((h) => h.enabled !== false && h.kind !== 'tool' && !h.source);
+/** The source of a record whose list left it out, read by itself. A read that fails leaves none, which does not compile. */
+async function hydrateMissingSources(records: HookRecord[]): Promise<void> {
+  await Promise.all(records.filter((h) => !h.source).map(async(hook) => {
+    const detail = await getMyHook(hook.id).catch(() => null);
 
-  if (missing.length === 0) {
-    return records;
-  }
-
-  await Promise.all(missing.map(async(hook) => {
-    try {
-      const detail = await getMyHook(hook.id);
-      const body = (detail && typeof detail === 'object' && (detail as { hook?: unknown }).hook && typeof (detail as { hook?: unknown }).hook === 'object'
-        ? (detail as { hook: Record<string, unknown> }).hook
-        : detail) as Record<string, unknown> | null;
-
-      if (!body || typeof body !== 'object') {
-        return;
-      }
-      const meta = (body.meta && typeof body.meta === 'object' ? body.meta : {}) as Record<string, unknown>;
-      const src = body.source !== undefined ? body.source : meta.source;
-
-      if (typeof src === 'string' && src) {
-        hook.source = src;
-      }
-      if (!hook.path) {
-        const p = body.path !== undefined ? body.path : meta.path;
-
-        if (typeof p === 'string' && p) {
-          hook.path = normalizeHookPath(p);
-          hook.replaces = hook.kind === 'page' ? isReplacingStockPath(hook.path) : false;
-        }
-      }
-      if (hook.kind === 'chat') {
-        const sig = body.sigil !== undefined ? body.sigil : meta.sigil;
-        const desc = body.description !== undefined ? body.description : meta.description;
-        const ctxText = body.context !== undefined ? body.context : meta.context;
-        const inject = body.injectContext !== undefined ? body.injectContext : meta.injectContext;
-
-        if (!hook.sigil && typeof sig === 'string') {
-          hook.sigil = sig.trim();
-        }
-        if (!hook.description && typeof desc === 'string') {
-          hook.description = desc;
-        }
-        if (!hook.context && typeof ctxText === 'string') {
-          hook.context = ctxText;
-        }
-        if (inject === 'manual' || inject === 'auto') {
-          hook.injectContext = inject;
-        }
-      }
-    } catch {
-      // Leave source empty so compile reports a clean failure if needed.
-    }
+    hook.source = normalizeHooksList([{ ...(detail?.hook || detail), id: hook.id }])[0].source;
   }));
-
-  return records;
 }
 
-function showUpdateToast(hook: HookRecord): void {
-  const message = hookUpdateToastMessage(hook);
+/** Where Workbench looks for a hook of this kind once it is compiled, or null for one with no place to be. */
+function placeOf(h: HookRecord): ((entry: CompiledHookEntry) => void) | null {
+  if (h.kind === 'page' && h.path) {
+    return (entry) => void registerHookPage(String(h.path), {
+      id: h.id, title: h.title || h.id, version: h.version || 1, replaces: Boolean(h.replaces), component: entry.component,
+    });
+  }
+  if (h.kind === 'chat' && h.sigil) {
+    return (entry) => void chatHooksBySigil.set(String(h.sigil), entry);
+  }
+  if (h.kind === 'widget') {
+    return (entry) => void widgetHooksById.set(h.id, entry);
+  }
 
-  if (!message) {
+  return null;
+}
+
+/** What `run` gives for this hook's code, from the last time when its text was the same: thrown again if it threw. */
+function runOnce<T>(h: HookRecord, sig: string, run: () => T): T {
+  let kept = hookRuns.get(h.id);
+
+  if (kept?.sig !== sig) {
+    try {
+      kept = { sig, value: run() };
+    } catch (error) {
+      kept = { sig, error };
+    }
+    hookRuns.set(h.id, kept);
+  }
+  if ('error' in kept) {
+    throw kept.error;
+  }
+
+  return kept.value as T;
+}
+
+/**
+ * Run what changed and put each enabled hook in its place. One that does not compile takes nothing else with it: the bar,
+ * the menu or the page it replaces are Workbench's own, and a chat block or a widget shows its last working version.
+ */
+function drawHooks(runtime: typeof import('./runtime'), records: HookRecord[], enabled: HookRecord[], ui: Record<string, unknown>, isLiveUpdate = false): void {
+  const all = records.filter((h) => h.kind === 'module');
+  // One nav hook at most: two would each be handed the other's entries.
+  const nav = enabled.find((h) => h.kind === 'nav');
+  const modules = Object.fromEntries(all.map((m) => [m.id, m]));
+  const modulesSig = all.map((m) => `${ m.id }@${ m.enabled !== false && hookSig(m) }`).sort().join(',');
+
+  if (modulesSig !== modulesRunSig) {
+    modulesRunSig = modulesSig;
+    moduleRuns = new Map();
+  }
+  const apiOf = (id: string): WorkbenchHookApi => hostHookApi(id, ui, forAdmin);
+  const contextOf = (h: HookRecord): HookCompileContext => ({
+    vue:         VueRuntime as unknown as Record<string, unknown>,
+    api:         apiOf(h.id),
+    apiOf,
+    modules,
+    moduleCache: moduleRuns,
+    onError:     (err) => noteRuntimeError(h, err),
+  });
+  const styled = new Set<string>();
+
+  registerNavHook(null);
+  clearHookPages();
+  chatHooksBySigil.clear();
+  widgetHooksById.clear();
+  // Modules first: one that does not run is said of it, and not only of what imports it.
+  for (const h of [...enabled].sort((a, b) => Number(b.kind === 'module') - Number(a.kind === 'module'))) {
+    const last = compiledHooks.get(h.id);
+    const place = placeOf(h);
+
+    if (!place && h !== nav && h.kind !== 'module') {
+      continue;
+    }
+    const sig = `${ h.kind }|${ hookSig(h) }|${ modulesSig }`;
+
+    try {
+      if (h.kind === 'module') {
+        h.unstable = runOnce(h, sig, () => runtime.evaluateHookModule(h, contextOf(h))).unstable;
+      } else if (h === nav) {
+        const { transform, unstable } = runOnce(h, sig, () => runtime.evaluateNavHook(h, contextOf(h)));
+
+        h.unstable = unstable;
+        registerNavHook({ ...transform, onError: (err: Error) => noteRuntimeError(h, err) });
+      } else if (place) {
+        const entry = runOnce<CompiledHookEntry>(h, sig, () => {
+          const ctx = contextOf(h);
+
+          return {
+            ...runtime.compileHook(h, ctx),
+            id: h.id, title: h.title || h.id, version: Number(h.version || 1), renderKey: (last?.renderKey || 0) + 1, api: ctx.api,
+          };
+        });
+
+        place(entry);
+        compiledHooks.set(h.id, entry);
+        h.unstable = entry.unstable;
+        runtime.injectHookStyle(h.id, entry.scopedCss);
+        styled.add(h.id);
+      }
+      noteCompiled(h, isLiveUpdate && h.kind !== 'module');
+    } catch (err) {
+      const showing = h.kind === 'chat' || h.kind === 'widget' ? last : undefined;
+
+      if (showing) {
+        place?.(showing);
+        styled.add(h.id);
+      }
+      noteCompileFailure(h, err, showing);
+    }
+  }
+  dropHookStyles(styled);
+  forgetHooks(records, enabled);
+  hooksState.versionBump++;
+}
+
+/** Keep nothing of a hook that is gone but its last write (`appliedWrites`), which an older snapshot is told by. */
+function forgetHooks(records: HookRecord[], enabled: HookRecord[] = []): void {
+  const on = new Set(enabled.map((h) => h.id));
+  const listed = new Set(records.map((h) => h.id));
+  const prune = (map: Map<string, unknown>, keep: Set<string>): void => [...map.keys()].filter((id) => !keep.has(id)).forEach((id) => map.delete(id));
+
+  prune(hookRuns, on);
+  for (const map of [compiledHooks, appliedVersions, reportedStatus, seenFailures]) {
+    prune(map, listed);
+  }
+  for (const id of Object.keys(hooksState.statuses)) {
+    if (!listed.has(id)) {
+      delete hooksState.statuses[id];
+    }
+  }
+}
+
+/** Take the boot marker down once this frame is drawn. */
+function clearBootingSoon(): void {
+  const clear = (): void => writeSession(BOOTING_KEY, '');
+
+  if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+    clear();
+
     return;
   }
-  hooksState.toast = { id: ++toastSeq, message };
+  // Mobile browsers pause rAF while backgrounded; also clear on a macrotask so a background
+  // poll followed by a reload does not false-trip the hang guard into "Hooks off".
+  const fallback = setTimeout(clear, 0);
+
+  window.requestAnimationFrame(() => {
+    clearTimeout(fallback);
+    clear();
+  });
 }
 
 /**
  * Compile and apply a snapshot of hooks.
  * Never loads `hooks/runtime.ts` when hooks are off or no enabled hooks exist (`R-1`, `S-8`).
  */
-export async function applyHooksSnapshot(
-  records: HookRecord[],
-  opts: {
-    activePath?: string;
-    isLiveUpdate?: boolean;
-    router?: unknown;
-    store?: unknown;
-  } = {},
-): Promise<void> {
+export async function applyHooksSnapshot(records: HookRecord[], opts: { isLiveUpdate?: boolean } = {}): Promise<void> {
   if (olderThanApplied(records)) {
     return;
   }
@@ -641,46 +715,37 @@ export async function applyHooksSnapshot(
     appliedWrites.set(h.id, { version: Number(h.version || 1), at: savedAt(h) });
   }
   const seq = ++snapshotsBegun;
-
-  hooksState.hooks = records;
-
-  const canRun = hooksState.clusterEnabled
-    && hooksState.tabState === 'on'
-    && !hooksState.cannotRun
-    && !hooksState.adminOffBy;
-
   const enabled = records.filter((h) => h.enabled !== false && !h.adminDisabled && h.kind !== 'tool');
 
-  if (!canRun || enabled.length === 0) {
+  hooksState.hooks = records;
+  // One still waiting for the person to stop typing is older than this: drawn after it, it would bring back what this drops.
+  pendingRecords = null;
+
+  if (!hooksCanRun() || enabled.length === 0) {
     snapshotDrawn = seq;
-    registerNavHook(null);
-    clearHookPages();
-    chatHooksBySigil.clear();
-    widgetHooksById.clear();
-    hooksState.versionBump++;
+    drawNoHooks();
+    forgetHooks(records);
 
     return;
   }
 
-  // W-9: defer live redraw while the person is actively typing on the affected page.
-  if (opts.isLiveUpdate && isInputBusy()) {
+  // W-9: defer live redraw while the person is actively typing on the affected page. Only a new version waits: a hook
+  // turned off, held or deleted goes at once.
+  const drops = [...hookRuns.keys()].some((id) => !enabled.some((h) => h.id === id));
+
+  if (opts.isLiveUpdate && !drops && isInputBusy()) {
     pendingRecords = records;
-    if (!deferTimer) {
-      deferTimer = setTimeout(() => {
-        deferTimer = null;
-        if (pendingRecords) {
-          const next = pendingRecords;
-
-          pendingRecords = null;
-          void applyHooksSnapshot(next, opts);
-        }
-      }, INPUT_IDLE_MS);
-    }
+    deferTimer ||= setTimeout(() => {
+      deferTimer = null;
+      if (pendingRecords) {
+        void applyHooksSnapshot(pendingRecords, opts);
+      }
+    }, INPUT_IDLE_MS);
 
     return;
   }
 
-  await hydrateMissingSources(records);
+  await hydrateMissingSources(enabled);
 
   try {
     const runtime = await loadRuntimeChunk();
@@ -688,24 +753,11 @@ export async function applyHooksSnapshot(
 
     if (!probe.ok) {
       hooksState.cannotRun = probe.reason || 'csp';
-      registerNavHook(null);
-      clearHookPages();
-      chatHooksBySigil.clear();
-      widgetHooksById.clear();
-      hooksState.versionBump++;
+      drawNoHooks();
 
       return;
     }
-
-    const modulesById: Record<string, HookRecord> = {};
-
-    for (const h of enabled) {
-      if (h.kind === 'module') {
-        modulesById[h.id] = h;
-      }
-    }
-
-    const uiMod = await import('../ui').catch(() => ({} as Record<string, unknown>));
+    const ui = await import('../ui');
 
     // A later snapshot was drawn while this one waited for its sources or the runtime: it is the newer.
     if (seq < snapshotDrawn) {
@@ -715,296 +767,9 @@ export async function applyHooksSnapshot(
     // F-6: up only for the hooks' own evaluation and mount, which wait on nothing, and down on the frame after. Up
     // during the chunk fetches above, a load stalled on the network (an outage, then a reload) would count as a hang.
     writeSession(BOOTING_KEY, '1');
-    const api = createHookApi({
-      vue:          VueRuntime,
-      rancherStore: opts.store ?? null,
-      rancherFetch: (path, init) => devFetch(path, init as Parameters<typeof devFetch>[1]),
-      devApi:       (path, init) => devApiHttp(path, init),
-      watch:        (path, cb, watchOpts) => watchApi(path, cb, watchOpts as Parameters<typeof watchApi>[2]),
-      tools:        {
-        list:          (workspace?: string) => (workspace ? workspaceTools(workspace) : allTools()),
-        start:         (workspace: string, kind: string, minutes?: number, values?: Record<string, unknown>) => startTool(workspace, kind as Parameters<typeof startTool>[1], minutes, values),
-        renew:         (workspace: string, kind: string, minutes?: number) => renewTool(workspace, kind as Parameters<typeof renewTool>[1], minutes),
-        stop:          (workspace: string, kind: string) => stopTool(workspace, kind as Parameters<typeof stopTool>[1]),
-        startPersonal: (kind: string, values?: Record<string, unknown>) => startTool('me', kind as Parameters<typeof startTool>[1], undefined, values),
-        stopPersonal:  (kind: string) => stopTool('me', kind as Parameters<typeof stopTool>[1]),
-      },
-      settings:     settingsSource.settings as Record<string, unknown>,
-      ui:           uiMod as Record<string, unknown>,
-    });
-
-    const ctxBase = {
-      vue:     VueRuntime as unknown as Record<string, unknown>,
-      api,
-      modules: modulesById,
-    };
-
-    // Compile modules first so any errors are recorded.
-    for (const h of enabled) {
-      if (h.kind !== 'module') {
-        continue;
-      }
-      try {
-        const res = runtime.evaluateHookModule(h, ctxBase);
-
-        h.unstable = res.unstable;
-        hooksState.statuses[h.id] = { state: 'ok', version: Number(h.version || 1) };
-      } catch (err) {
-        const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number; reason?: string; missingModule?: string };
-
-        setFailure(h.id, {
-          state:              'failed',
-          version:            Number(h.version || 1),
-          error:              e.message || String(err),
-          apiVersionMismatch: Boolean(e.apiVersionMismatch),
-          requiredApiVersion: e.requiredApiVersion,
-          reason:             e.reason || '',
-          missingModule:      e.missingModule || '',
-          workbenchVersion:   OUR_VERSION,
-          seenFailure:        false,
-        });
-      }
-    }
-
-    // Compile nav hook (at most one active).
-    const navHook = enabled.find((h) => h.kind === 'nav');
-
-    if (navHook) {
-      try {
-        const res = runtime.evaluateNavHook(navHook, ctxBase);
-
-        navHook.unstable = res.unstable;
-        registerNavHook(res.transform);
-        hooksState.statuses[navHook.id] = { state: 'ok', version: Number(navHook.version || 1) };
-        const prevVer = appliedVersions.get(navHook.id);
-
-        if (opts.isLiveUpdate && prevVer !== undefined && prevVer !== Number(navHook.version || 1)) {
-          showUpdateToast(navHook);
-        }
-        appliedVersions.set(navHook.id, Number(navHook.version || 1));
-      } catch (err) {
-        const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number; reason?: string; missingModule?: string };
-
-        registerNavHook(null);
-        setFailure(navHook.id, {
-          state:              'failed',
-          version:            Number(navHook.version || 1),
-          error:              e.message || String(err),
-          apiVersionMismatch: Boolean(e.apiVersionMismatch),
-          requiredApiVersion: e.requiredApiVersion,
-          reason:             e.reason || '',
-          missingModule:      e.missingModule || '',
-          workbenchVersion:   OUR_VERSION,
-          seenFailure:        false,
-        });
-        reportStatusOnce(navHook.id, { state: 'failed', version: navHook.version, error: e.message });
-      }
-    } else {
-      registerNavHook(null);
-    }
-
-    // Compile page hooks. A page may import any module, so a module that changed compiles every page again.
-    clearHookPages();
-    const modulesSig = enabled.filter((h) => h.kind === 'module').map((h) => `${ h.id }@${ hookSig(h) }`).sort().join(',');
-
-    for (const h of enabled) {
-      if (h.kind !== 'page' || !h.path) {
-        continue;
-      }
-      try {
-        const sig = `${ hookSig(h) }|${ modulesSig }`;
-        const kept = compiledPages.get(h.id);
-        const compiled = kept && kept.sig === sig ? kept.compiled : runtime.compileHookPage(h, {
-          ...ctxBase,
-          onError: (runtimeErr: Error) => noteRuntimeError(h, runtimeErr),
-        });
-
-        compiledPages.set(h.id, { sig, compiled });
-        h.unstable = compiled.unstable;
-        runtime.injectHookStyle(h.id, compiled.scopedCss);
-        registerHookPage(h.path, {
-          id:        h.id,
-          title:     h.title || h.id,
-          version:   h.version || 1,
-          replaces:  Boolean(h.replaces),
-          component: compiled.component,
-        });
-        hooksState.statuses[h.id] = compiledStatus(h);
-        const prevVer = appliedVersions.get(h.id);
-
-        if (opts.isLiveUpdate && prevVer !== undefined && prevVer !== Number(h.version || 1)) {
-          showUpdateToast(h);
-        }
-        appliedVersions.set(h.id, Number(h.version || 1));
-      } catch (err) {
-        const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number; reason?: string; missingModule?: string };
-
-        runtime.removeHookStyle(h.id);
-        setFailure(h.id, {
-          state:              'failed',
-          version:            Number(h.version || 1),
-          error:              e.message || String(err),
-          apiVersionMismatch: Boolean(e.apiVersionMismatch),
-          requiredApiVersion: e.requiredApiVersion,
-          reason:             e.reason || '',
-          missingModule:      e.missingModule || '',
-          workbenchVersion:   OUR_VERSION,
-          seenFailure:        false,
-        });
-        reportStatusOnce(h.id, { state: 'failed', version: h.version, error: e.message });
-      }
-    }
-
-    // Compile chat hooks (keyed by sigil, with per-sigil renderKey bump and last-working fallback).
-    chatHooksBySigil.clear();
-    for (const h of enabled) {
-      if (h.kind !== 'chat' || !h.sigil) {
-        continue;
-      }
-      const sigil = h.sigil.trim();
-
-      try {
-        const compiled = runtime.compileHookChat(h, {
-          ...ctxBase,
-          onError: (runtimeErr: Error) => noteRuntimeError(h, runtimeErr),
-        });
-
-        h.unstable = compiled.unstable;
-        runtime.injectHookStyle(h.id, compiled.scopedCss);
-        const sig = `${ Number(h.version || 1) }:${ h.source.length }:${ h.source.slice(0, 64) }:${ h.source.slice(-64) }`;
-        const prevKey = chatHookRenderKeys.get(sigil);
-        const renderKey = !prevKey ? 1 : (prevKey.sig === sig ? prevKey.key : prevKey.key + 1);
-
-        chatHookRenderKeys.set(sigil, { sig, key: renderKey });
-        const entry: CompiledChatHookEntry = {
-          id:                h.id,
-          sigil,
-          title:             h.title || h.id,
-          version:           Number(h.version || 1),
-          renderKey,
-          sourceHash:        sig,
-          component:         compiled.component,
-          rawComponent:      compiled.rawComponent,
-          api,
-          supportsStreaming: compiled.supportsStreaming,
-        };
-
-        chatHooksBySigil.set(sigil, entry);
-        lastWorkingChatHooks.set(h.id, entry);
-        hooksState.statuses[h.id] = compiledStatus(h);
-        const prevVer = appliedVersions.get(h.id);
-
-        if (opts.isLiveUpdate && prevVer !== undefined && prevVer !== Number(h.version || 1)) {
-          showUpdateToast(h);
-        }
-        appliedVersions.set(h.id, Number(h.version || 1));
-      } catch (err) {
-        const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number; reason?: string; missingModule?: string };
-        const fallback = lastWorkingChatHooks.get(h.id) || null;
-
-        if (fallback) {
-          chatHooksBySigil.set(sigil, fallback);
-        } else {
-          runtime.removeHookStyle(h.id);
-        }
-        setFailure(h.id, {
-          state:              'failed',
-          version:            Number(h.version || 1),
-          showingVersion:     fallback ? fallback.version : undefined,
-          error:              e.message || String(err),
-          apiVersionMismatch: Boolean(e.apiVersionMismatch),
-          requiredApiVersion: e.requiredApiVersion,
-          reason:             e.reason || '',
-          missingModule:      e.missingModule || '',
-          workbenchVersion:   OUR_VERSION,
-          seenFailure:        false,
-        });
-        reportStatusOnce(h.id, { state: 'failed', version: h.version, error: e.message });
-      }
-    }
-
-    // Compile widget hooks (keyed by hook id, with renderKey bump and last-working fallback).
-    widgetHooksById.clear();
-    for (const h of enabled) {
-      if (h.kind !== 'widget') {
-        continue;
-      }
-      try {
-        const compiled = runtime.compileHookWidget(h, {
-          ...ctxBase,
-          onError: (runtimeErr: Error) => noteRuntimeError(h, runtimeErr),
-        });
-
-        h.unstable = compiled.unstable;
-        runtime.injectHookStyle(h.id, compiled.scopedCss);
-        const sig = `${ Number(h.version || 1) }:${ h.source.length }:${ h.source.slice(0, 64) }:${ h.source.slice(-64) }`;
-        const prevKey = widgetHookRenderKeys.get(h.id);
-        const renderKey = !prevKey ? 1 : (prevKey.sig === sig ? prevKey.key : prevKey.key + 1);
-
-        widgetHookRenderKeys.set(h.id, { sig, key: renderKey });
-        const entry: CompiledWidgetHookEntry = {
-          id:           h.id,
-          title:        h.title || h.id,
-          version:      Number(h.version || 1),
-          renderKey,
-          sourceHash:   sig,
-          component:    compiled.component,
-          rawComponent: compiled.rawComponent,
-          api,
-        };
-
-        widgetHooksById.set(h.id, entry);
-        lastWorkingWidgetHooks.set(h.id, entry);
-        hooksState.statuses[h.id] = compiledStatus(h);
-        const prevVer = appliedVersions.get(h.id);
-
-        if (opts.isLiveUpdate && prevVer !== undefined && prevVer !== Number(h.version || 1)) {
-          showUpdateToast(h);
-        }
-        appliedVersions.set(h.id, Number(h.version || 1));
-      } catch (err) {
-        const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number; reason?: string; missingModule?: string };
-        const fallback = lastWorkingWidgetHooks.get(h.id) || null;
-
-        if (fallback) {
-          widgetHooksById.set(h.id, fallback);
-        } else {
-          runtime.removeHookStyle(h.id);
-        }
-        setFailure(h.id, {
-          state:              'failed',
-          version:            Number(h.version || 1),
-          showingVersion:     fallback ? fallback.version : undefined,
-          error:              e.message || String(err),
-          apiVersionMismatch: Boolean(e.apiVersionMismatch),
-          requiredApiVersion: e.requiredApiVersion,
-          reason:             e.reason || '',
-          missingModule:      e.missingModule || '',
-          workbenchVersion:   OUR_VERSION,
-          seenFailure:        false,
-        });
-        reportStatusOnce(h.id, { state: 'failed', version: h.version, error: e.message });
-      }
-    }
-
-    hooksState.versionBump++;
+    drawHooks(runtime, records, enabled, ui as Record<string, unknown>, opts.isLiveUpdate);
   } finally {
-    const clearBooting = (): void => {
-      writeSession(BOOTING_KEY, '');
-    };
-
-    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-      // Mobile browsers pause rAF while backgrounded; also clear on a macrotask so a background
-      // poll followed by a reload does not false-trip the hang guard into "Hooks off".
-      const fallback = setTimeout(clearBooting, 0);
-
-      window.requestAnimationFrame(() => {
-        clearTimeout(fallback);
-        clearBooting();
-      });
-    } else {
-      clearBooting();
-    }
+    clearBootingSoon();
   }
 }
 
@@ -1015,7 +780,7 @@ export async function toggleHooksInTab(on: boolean): Promise<void> {
     const view = setHooksTabState(typeof window !== 'undefined' ? window : null, on ? 'on' : 'off');
 
     hooksState.tabState = view.state as 'on' | 'off';
-    hooksState.tabSource = on ? 'api' : 'api';
+    hooksState.tabSource = 'api';
     await applyHooksSnapshot(hooksState.hooks);
   } finally {
     hooksState.switching = false;
@@ -1111,15 +876,6 @@ export async function restoreSingleHookVersion(id: string, version: number): Pro
   await refreshMyHooks(true);
 }
 
-/** Save a hook (`PUT /me/hooks/:id`) and refresh live state. */
-export async function saveSingleHook(id: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const res = await putMyHook(id, payload);
-
-  await refreshMyHooks(true);
-
-  return (res && typeof res === 'object' ? res : {}) as Record<string, unknown>;
-}
-
 /** Delete one hook and refresh. */
 export async function deleteSingleHook(id: string): Promise<void> {
   await deleteMyHook(id);
@@ -1181,20 +937,10 @@ export function hasActiveChatHooks(): boolean {
   return hooksState.hooks.some((h) => h.kind === 'chat' && Boolean(h.sigil) && h.enabled !== false && !h.adminDisabled);
 }
 
-/** Reactive list of compiled, active `chat` hook entries in this tab. */
-export function activeChatHooks(): CompiledChatHookEntry[] {
-  void hooksState.versionBump;
-  if (!hooksCanRun()) {
-    return [];
-  }
-
-  return [...chatHooksBySigil.values()];
-}
-
 /** Resolve an active `chat` hook by its `sigil` (respecting `?dev-hooks=off` and admin kill switches). */
 export function resolveChatHookBySigil(sigil: string): {
   hook:   HookRecord | null;
-  entry:  CompiledChatHookEntry | null;
+  entry:  CompiledHookEntry | null;
   status: HookRuntimeStatus | null;
 } {
   void hooksState.versionBump;
@@ -1221,23 +967,10 @@ export function resolveChatHookBySigil(sigil: string): {
   return { hook, entry, status };
 }
 
-/** Alias for `resolveChatHookBySigil`. */
-export const resolveChatHook = resolveChatHookBySigil;
-
-/** Reactive list of compiled, active `widget` hook entries in this tab. */
-export function activeWidgetHooks(): CompiledWidgetHookEntry[] {
-  void hooksState.versionBump;
-  if (!hooksCanRun()) {
-    return [];
-  }
-
-  return [...widgetHooksById.values()];
-}
-
 /** Resolve an active `widget` hook by its `id` (respecting `?dev-hooks=off` and admin kill switches). */
 export function resolveWidgetHookById(id: string): {
   hook:   HookRecord | null;
-  entry:  CompiledWidgetHookEntry | null;
+  entry:  CompiledHookEntry | null;
   status: HookRuntimeStatus | null;
 } {
   void hooksState.versionBump;
@@ -1264,11 +997,6 @@ export function resolveWidgetHookById(id: string): {
   return { hook, entry, status };
 }
 
-/** Convenience accessor for a compiled `widget` hook entry by id. */
-export function getCompiledWidgetHook(id: string): CompiledWidgetHookEntry | null {
-  return resolveWidgetHookById(id).entry;
-}
-
 /**
  * Wrap a modal component opened by a chat hook in `createHookErrorBoundary` when the lazy
  * runtime chunk is already loaded (keeps `hooks/runtime.ts` lazy for zero-hook tabs).
@@ -1293,6 +1021,7 @@ export function wrapHookModalComponent(
  * Returns a cleanup function.
  */
 export function startHooksLoader(opts: { owner?: string; admin?: boolean } = {}): () => void {
+  forAdmin = opts.admin === true;
   // S-5: clear caches if owner changed.
   const owner = String(opts.owner || '');
 

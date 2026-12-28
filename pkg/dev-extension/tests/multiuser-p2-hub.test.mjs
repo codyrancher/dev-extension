@@ -11,6 +11,7 @@ import { objectOwnerFor } from '../dev-api/object-owner.mjs';
 import { credentialAskList } from '../dev-api/credential-asks.mjs';
 import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
 import { agentsListingKey } from '../dev-api/agents-listing.mjs';
+import { openCapacity } from './capacity-open.mjs';
 import { serverPods } from './server-pods-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -36,7 +37,8 @@ function line(prefix) {
   return server.slice(at, server.indexOf('\n', at));
 }
 
-function built(stubs, code, names) {
+function built(given, code, names) {
+  const stubs = { capacity: openCapacity, ...given };
   const keys = Object.keys(stubs);
 
   // eslint-disable-next-line no-new-func

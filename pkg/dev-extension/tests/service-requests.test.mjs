@@ -161,25 +161,26 @@ test('readiness waits five seconds for an answer and lets a pod go after a minut
   }
 });
 
-test('the shared browser\'s probe: gone is a miss at once and restarted in about a minute; silent is a miss only while the machine is not overloaded', () => {
+test('the shared browser\'s probe: gone is a miss at once and restarted in about a minute; silent is a miss unless the node was busy all the while', () => {
   const { livenessProbe, startupProbe } = SHARED_BROWSER_PROBES;
   const [shell, flag, script] = livenessProbe.exec.command;
   const bin = fs.mkdtempSync(path.join(dir, 'bin-'));
   const tool = (name, text) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${ text }\n`, { mode: 0o755 });
-  const run = (curl, load) => {
-    tool('curl', `exit ${ curl }`);
-    tool('cut', `echo ${ load }`);
-    tool('nproc', 'echo 12');
+  const stat = path.join(bin, 'stat');
+  // What the processors do while curl waits: `used` ticks of a hundred.
+  const run = (curl, used) => {
+    fs.writeFileSync(stat, 'cpu  5000 0 0 9000 0 0 0 0 0 0\n');
+    tool('curl', `echo 'cpu  ${ 5000 + used } 0 0 ${ 9100 - used } 0 0 0 0 0 0' > ${ stat }\nexit ${ curl }`);
 
-    return spawnSync(`/bin/${ shell }`, [flag, script], { env: { PATH: `${ bin }:/usr/bin:/bin` }, encoding: 'utf8' }).status;
+    return spawnSync(`/bin/${ shell }`, [flag, script.replaceAll('/proc/stat', stat)], { env: { PATH: `${ bin }:/usr/bin:/bin` }, encoding: 'utf8' }).status;
   };
 
   assert.deepEqual([shell, flag], ['sh', '-c']);
-  assert.equal(run(0, 200), 0, 'it answers');
-  assert.equal(run(7, 200), 7, 'refused: gone, whatever the load');
-  assert.equal(run(28, 3), 28, 'silent on a machine with time to spare: hung');
-  assert.equal(run(28, 23), 28);
-  assert.equal(run(28, 24), 0, 'silent on a full one: starved');
+  assert.equal(run(0, 100), 0, 'it answers');
+  assert.equal(run(7, 100), 7, 'refused: gone, however busy the node');
+  assert.equal(run(28, 24), 28, 'silent on a node with time to spare: hung, whatever the load average says');
+  assert.equal(run(28, 89), 28);
+  assert.equal(run(28, 90), 0, 'silent on a full one: starved');
   assert.equal(livenessProbe.periodSeconds * livenessProbe.failureThreshold, 60);
   assert.ok(livenessProbe.timeoutSeconds > Number(/-m (\d+)/.exec(script)[1]) + 5, 'the probe outlasts curl, or a silent one is a miss anyway');
   assert.equal(startupProbe.periodSeconds * startupProbe.failureThreshold, 300, 'five minutes to start in on a slow machine');

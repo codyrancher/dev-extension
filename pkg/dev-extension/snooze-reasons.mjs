@@ -231,13 +231,6 @@ export function wokeParts(list) {
   return parts.map((w, i) => ({ text: w.text, url: w.url || '', after: i === parts.length - 1 ? '' : i === parts.length - 2 ? ' and ' : ', ' }));
 }
 
-/** wokeBy's reasons in one clause: "a new comment by @ana, new commits and @bo approved". */
-export function sayWoke(list) {
-  const texts = [...new Set((list || []).map((w) => w.text))];
-
-  return texts.length > 1 ? `${ texts.slice(0, -1).join(', ') } and ${ texts[texts.length - 1] }` : (texts[0] || '');
-}
-
 /** Whether a card may be snoozed for a reason: anything but an agent waiting (a question is never held for long). */
 export function reasonSnoozable(item) {
   return !!item?.key && !String(item.task || '').startsWith('agent-') && item.task !== 'discussion-question';

@@ -171,7 +171,7 @@ function goToNotes() {
     <Section
       variant="label"
       level="4"
-      title="Colour"
+      title="Color"
     >
       <ColorPicker
         :model-value="label.color"

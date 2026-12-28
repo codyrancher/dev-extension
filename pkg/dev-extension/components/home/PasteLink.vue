@@ -135,7 +135,8 @@ export default {
           repo: link.repo, number: link.number, title: answer?.title || '', url: answer?.html_url || '',
         });
 
-        this.result = done && !done.ok && done.error ? { tone: 'error', text: done.error } : null;
+        // What it started waits in line: `said` is its place, since nothing opens to show it.
+        this.result = done?.said ? { tone: 'secondary', text: done.said } : (done && !done.ok && done.error ? { tone: 'error', text: done.error } : null);
         if (done?.ok) {
           this.text = '';
         }

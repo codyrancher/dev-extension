@@ -2,6 +2,7 @@
 //
 // Inlined into dev-api/server.mjs by scripts/gen-dev-api.mjs.
 // Every top-level identifier starts with `hooksGuide` or `HOOKS_GUIDE_`.
+import { HOOKS_VALIDATE_TOOL_DEFAULT_IMAGES } from './hooks-validate.mjs';
 
 /** Hook API surface version documented by HOOKS.md. */
 export const HOOKS_GUIDE_VERSION = '1.1';
@@ -30,8 +31,9 @@ export function hooksGuideMarkdown() {
     '',
     '## Hook kinds',
     '',
-    '- `nav`: JavaScript module exporting a default function `({ bar, menu }) => ({ bar, menu })`.',
-    '  Kept menu entries (`hooks`, `live`, `back-to-rancher`) cannot be removed or renamed.',
+    '- `nav`: A YAML list (`kind: nav`, with `bar:` and `menu:`), or a JavaScript module exporting `bar(entries, ctx)`,',
+    '  `menu(entries, ctx)` or both, each returning the entries to show in the order to show them.',
+    '  Kept menu entries (`live`, `back-to-rancher`) cannot be removed or renamed.',
     '- `page`: Vue Single File Component (`<template>`, `<script>`, optional `<style>`) with a required `title` and route `path`.',
     '  Protected paths (`hooks`, `hooks/*`, `setup`) cannot be replaced.',
     '- `module`: Shared JavaScript module imported by your other hooks via `./<id>`.',
@@ -64,7 +66,8 @@ export function hooksGuideMarkdown() {
     '',
     'A personal tool (`scope: personal`) can keep a disk with `mounts: [data]`: a folder in your home on the node, mounted at `/data`. It belongs to group `fsGroup` (default 1000), which the container\'s user is given too, so the tool can write there whatever user its image runs as. It keeps a sign-in or a profile across Update and pod restarts. Stop and deleting the hook clear it, and a Start begins with it empty. `dataSize` (default 1Gi, at most 5Gi) is a request, not a limit: a folder on the node has no size of its own, so keep what the tool writes small. It is set when the disk is made, and changing it later does not change it.',
     '',
-    '- Images must match a cluster-allowed registry/repository prefix.',
+    `- Images must match a cluster-allowed registry/repository prefix; unless an administrator changed them, ${ HOOKS_VALIDATE_TOOL_DEFAULT_IMAGES.map((image) => `\`${ image }\``).join(', ') }.`,
+    '- The container runs as a non-root user, so the image must run as one: its `USER` a number other than 0. One that runs as root is saved, and never starts.',
     '- Resources and lease duration must stay within cluster ceilings.',
     '- `env` takes literal values only: **env is not for secrets** (members of a shared workspace can inspect the pod spec).',
     '- Privileged containers, `hostPath`, `serviceAccount`, `secret`, `envFrom`, and host namespaces are refused (`422`).',
@@ -76,6 +79,8 @@ export function hooksGuideMarkdown() {
     '- `apiVersion`: `1` (required).',
     '- Size limits: 256 KiB per hook, 900 KiB total per user.',
     '- Plain JavaScript and CSS only: `<script setup>`, TypeScript (`lang="ts"`), and CSS preprocessors are not supported.',
+    '- A script that does not compile is refused when it is saved, with its line.',
+    '- **A hook runs with your whole Rancher session**: it can do whatever you can. Read a hook somebody else wrote before you save it.',
     '- Allowed imports: `vue`, `@workbench/hooks`, `@workbench/hooks/unstable/<path>`, and `./<module>`.',
     '- Emergency escape: open any Workbench URL with `?dev-hooks=off` to disable hooks in that tab.',
     '',

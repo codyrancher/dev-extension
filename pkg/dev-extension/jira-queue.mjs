@@ -2,15 +2,11 @@
  * My Work's Jira queue: the SURE bugs a team owns, by the saved filters the team keeps. Which filters, and the
  * team's dashboard, are the cluster's `jiraQueue` setting (dev-settings.mjs); with none set there is no queue.
  *
- * One definition for both ends since step B4b of the data-model refactor. dev-api assembles the queue
- * (GET /my-work/jira/queue, held sixty seconds and shared by every page, pushed on the hub when it
- * changes) from `myself` and one search per filter, which external-services-api makes with the token;
- * the page reads that, and assembles it itself through dev-api's `/jira/rest/...` only when it meets
- * a dev-api older than the route. Both build it with `jiraQueueFrom`, so the two cannot disagree about
- * what a row says.
+ * dev-api assembles the queue (GET /my-work/jira/queue, held sixty seconds and shared by every page, pushed on the hub
+ * when it changes) from `myself` and one search per filter, which external-services-api makes with the token.
  *
  * Pure. Inlined into dev-api by gen-dev-api.mjs, so every top-level name starts with `jiraQueue`/
- * `JIRA_QUEUE`; the business-day count is passed in (`daysSince`), since each end already has one.
+ * `JIRA_QUEUE`; the business-day count is passed in (`daysSince`).
  */
 import { devSettingsMissing } from './dev-settings.mjs';
 

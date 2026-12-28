@@ -157,7 +157,11 @@ async function uiAggUninstall({ name, as }) {
     }
   }
 
-  return as({ method: 'DELETE', path: at, note: 'delete' });
+  // One that brought a cluster takes it along first (foreground): the finalizer is held until the cluster has gone, and a
+  // plain delete would collect the cluster only after the Installation, so neither went and its machine ran on.
+  const body = got.body?.spec?.provisionCluster?.enabled ? { kind: 'DeleteOptions', apiVersion: 'v1', propagationPolicy: 'Foreground' } : undefined;
+
+  return as({ method: 'DELETE', path: at, body, note: 'delete' });
 }
 
 /** Whether an Installation carries this product's mark for itself, as uiAggUninstall requires. */

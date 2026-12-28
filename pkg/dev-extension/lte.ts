@@ -1498,36 +1498,3 @@ function fingerprint(text: string): string {
 
   return (h >>> 0).toString(16);
 }
-
-/** One tool, as the tools page and an agent both need it. See toolMeta. */
-export interface ToolDefinition {
-  /** The App's name, `lte-dev-server` and so on. */
-  app: string;
-  /** The kind the namespace is built from: `dev-<workspace>-<kind>`. */
-  kind: string;
-  description: string;
-  /** Whether two pieces of work can hold one at once. */
-  multitenant: boolean;
-  /** How to talk to it, as OpenAPI. */
-  openapi: string;
-}
-
-/**
- * The tools this product defines, read off the Apps themselves rather than listed twice.
- *
- * `lteApps()` is where they are written; this reads what it wrote, so a tool added there shows
- * up here without a second edit - which is the only way a list like this stays true.
- */
-export function toolDefinitions(): ToolDefinition[] {
-  const byApp = new Map(Object.entries(TOOL_APPS).map(([kind, app]) => [app, kind]));
-
-  return lteApps()
-    .filter((app) => byApp.has(app.metadata?.name))
-    .map((app) => ({
-      app:         app.metadata.name,
-      kind:        byApp.get(app.metadata.name) as string,
-      description: app.spec?.description || '',
-      multitenant: (app.metadata?.annotations || {})['dev.rancher.io/multitenant'] !== 'false',
-      openapi:     (app.metadata?.annotations || {})['dev.rancher.io/openapi'] || '',
-    }));
-}

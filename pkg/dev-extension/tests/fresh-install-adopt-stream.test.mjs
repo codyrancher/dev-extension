@@ -101,7 +101,7 @@ function harnessAdopt({
       return null;
     },
     peopleRecordsNow:        async() => state.records,
-    meNothingHeld:           { get: async() => state.nothing, forget: () => { state.forgot++; } },
+    meNothingHeld:           { get: async() => (typeof state.nothing === 'function' ? state.nothing() : state.nothing), forget: () => { state.forgot++; } },
     routeGuard:              { caller: async() => caller },
     meNameOf:                async() => displayName,
     people:                  { adopted: async() => personScopeAdopted(state.records || []) },
@@ -190,6 +190,12 @@ test('POST /system/adopt refuses upgraded clusters with legacy data, restored re
 
   await assert.rejects(unread.systemAdoptFresh({}), (e) => e.status === 503);
 
+  // What the cluster holds not read is not data found: the page asks again after a 503, and never after a 409.
+  const unsaid = harnessAdopt({ nothing: () => Promise.reject(failure(503, 'ask again')) });
+
+  await assert.rejects(unsaid.systemAdoptFresh({}), (e) => e.status === 503);
+  assert.equal(unsaid.state.ensured.length, 0);
+
   const nonUser = harnessAdopt({ caller: { class: 'person', admin: true, username: '' } });
 
   await assert.rejects(nonUser.systemAdoptFresh({}), (e) => e.status === 400);
@@ -251,7 +257,7 @@ test('wiring: POST /system/adopt is registered as admin, documented in OpenAPI, 
   assert.match(openapi, /'\/system\/adopt': \{/);
   assert.equal(uiAggDevApiAllowed('POST', '/system/adopt'), true);
   assert.match(installSetup, /devFetch\(`\$\{ DEV_API \}\/system\/adopt`, \{ method: 'POST'/);
-  assert.match(installReadiness, /await markSetupDone\(\)\.catch\(\(\) => undefined\);\s*\}\s*installState\.setupDoneAt = Date\.now\(\);\s*installState\.setUp = true;\s*installState\.readyCard = true;\s*releaseSetupHold\(\);/);
+  assert.match(installReadiness, /await markSetupDone\(\);[\s\S]{0,420}?return true;\s*\}\s*\}\s*installState\.setupDoneAt = Date\.now\(\);\s*installState\.setUp = true;\s*installState\.readyCard = true;\s*releaseSetupHold\(\);/);
 });
 
 test('followGithub exits quietly without logging or retrying when an ownerless stream hits a v8+ external-services-api', async() => {

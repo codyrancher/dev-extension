@@ -37,7 +37,8 @@
 //   --live   dev-api, whose /live says what is verified (default $CLAUDE_HARNESS_API)
 //   --staging  a staging site, never the public one: skips the verified check, for builds that never ran here
 //   --skills-repo owner/name   the skills repository a new installation's agents follow, written into the chart
-//            (DEFAULT_SKILLS_REPO does the same); required, or --no-skills-repo to publish a chart without one
+//            (DEFAULT_SKILLS_REPO does the same); required, or --no-skills-repo to publish a chart without one. Refused
+//            when the workspaces it lays out would be refused by this release's services (release-seed.mjs)
 //
 // With --github, the bundle may name the workspace image the release published, `ghcr.io/<owner>/dev-workspace` by
 // digest, `<owner>` being the public repository's (lower case, as ghcr.io names it, by the release runner's own
@@ -60,6 +61,7 @@ import {
   RELEASE_PROMOTE_BRANCH, RELEASE_PROMOTE_PLUGIN_BRANCH,
 } from '../pkg/dev-extension/release-promote.mjs';
 import { releaseNotesTsvLine } from '../pkg/dev-extension/release-notes.mjs';
+import { releaseSeedRepoProblem } from '../pkg/dev-extension/release-seed.mjs';
 import { releaseRunnerImageRepo } from '../pkg/dev-extension/dev-api/release-runner.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -138,9 +140,10 @@ const skills = String(args['skills-repo'] === true ? '' : (args['skills-repo'] |
 const release = args.staging ? null : await fetch(`${ live }/live`).then((r) => r.json()).then((l) => l.release).catch(() => null);
 const refusal = releasePromoteRefusal({ release, version, staging: !!args.staging }) || releasePromoteSkillsRefusal({ skills, without: !!args['no-skills-repo'] }) ||
   (github ? releasePromoteTagsRefusal({ repo: github, tags: publicTags(github) }) : '');
+const seedProblem = refusal || !skills || args.staging ? '' : releaseSeedRepoProblem(skills);
 
-if (refusal) {
-  said('refused', refusal);
+if (refusal || seedProblem) {
+  said('refused', refusal || `the skills repository ${ skills } is behind this release: ${ seedProblem }. Bring its seed up to date first.`);
   process.exit(1);
 }
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'promote-'));

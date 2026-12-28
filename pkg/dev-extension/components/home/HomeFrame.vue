@@ -15,6 +15,8 @@ import { firstStepsNow } from '../../home/first-steps';
 import { widgetDescription } from '../../first-run-copy.mjs';
 import { NarrowMixin } from '../../design/narrow';
 import { readKept, writeKept } from '../../page-memory.mjs';
+import { useNow } from '../../now';
+import { agoWords } from '../../time-format.mjs';
 import {
   HEIGHTS_KEPT, heightsFromKept, withHeight, keptHeights, reserveFor,
 } from '../../my-work-cache.mjs';
@@ -58,6 +60,8 @@ export default {
   },
 
   emits: ['update:open', 'hide'],
+
+  setup: () => ({ now: useNow(30_000) }),
 
   data() {
     return {
@@ -125,7 +129,7 @@ export default {
       return widgetDescription(this.widget);
     },
 
-    /** "GitHub as of 2 min ago", in Next up's header rather than a line of its own (the audit's N6). */
+    /** "GitHub as of 25 minutes ago", in Next up's header, once that is old enough to matter: My Work's own "updated" says the rest. */
     githubAge() {
       if (this.widget.type !== 'next-up' || ['todo', 'failed'].includes(serviceState('github'))) {
         return '';
@@ -135,10 +139,8 @@ export default {
       if (!at) {
         return '';
       }
-      const min = Math.round((Date.now() - at) / 60_000);
-      const age = min < 1 ? 'just now' : (min < 60 ? `${ min } min ago` : `${ Math.round(min / 60) } h ago`);
 
-      return `GitHub as of ${ age }`;
+      return this.now - at < 10 * 60_000 ? '' : `GitHub as of ${ agoWords(new Date(at).toISOString(), this.now) }`;
     },
   },
 

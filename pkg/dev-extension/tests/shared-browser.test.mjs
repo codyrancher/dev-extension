@@ -364,7 +364,7 @@ test('the Deployment the installer writes has the probes and keeps Chromium aliv
 
   assert.match(CLI, / --keep-alive-for-test$/);
   // What the command answers, and how long the probes wait, is tests/service-requests.test.mjs's.
-  assert.match(livenessProbe.exec.command.join(' '), /^sh -c curl -sf -m 15 -o \/dev\/null http:\/\/127\.0\.0\.1:9222\/json\/version; /);
+  assert.match(livenessProbe.exec.command.join(' '), /^sh -c [\s\S]*\ncurl -sf -m 15 -o \/dev\/null http:\/\/127\.0\.0\.1:9222\/json\/version; /);
   assert.deepEqual(startupProbe.exec, livenessProbe.exec);
   assert.match(read('api-bootstrap.ts'), /image: GITHUB_BROWSER_IMAGE,[\s\S]{0,1200}\.\.\.SHARED_BROWSER_PROBES,\n\s+ports: \[/);
 });

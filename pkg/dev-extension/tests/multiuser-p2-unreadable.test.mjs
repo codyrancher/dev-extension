@@ -68,8 +68,9 @@ async function followedFor(followed, readable, down = []) {
     slice(read('github.ts'), 'export async function issuesByNumberRead('),
     // home-data.ts's readFollowed, over the page's home as it starts.
     `const home: Json = { prefs: { trackedIssues: ${ JSON.stringify(followed) } }, queue: { work: { issues: [] } }, followed: [], followedUnreadable: 0 };`,
-    slice(read('home/home-data.ts'), 'let followedKeys = \'\';', '\n'),
-    slice(read('home/home-data.ts'), 'export async function readFollowed('),
+    slice(read('home/home-data.ts'), 'let followedKeys = \'\';', '\n\n'),
+    slice(read('home/home-data.ts'), 'export function readFollowed('),
+    slice(read('home/home-data.ts'), 'async function readIssues('),
     'export { home };',
   ].join('\n'));
   const mod = await import(pathToFileURL(file).href);

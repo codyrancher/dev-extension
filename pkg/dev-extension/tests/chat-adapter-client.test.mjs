@@ -213,6 +213,12 @@ async function makeAdapterRig() {
     'const keepNow = () => {};',
     'const devNote = (...args: any[]) => rig.calls.push(["devNote", ...args]);',
     'const checkAgain = new Map();',
+    'const typing = new Set<string>();',
+    // Not in line for room (chat-line.ts; tests/chat-line.test.mjs has that).
+    'const chatLine = { waits: { value: false }, say: () => {}, settle: () => {} };',
+    'const workspaceWake = { sent: async() => {} };',
+    'const pendingKey = () => `pending-${ Date.now().toString(36) }-${ Math.random() }`;',
+    'const onItsWay = new Map<string, Promise<boolean>>();',
     'const sentCheckWait = () => 5000;',
     'const wasStable = () => true;',
     'const uiAggStreamProbe = async() => ({ absent: false, status: 500, why: "" });',
@@ -754,6 +760,14 @@ test('ACP kind, title fallback, resultIsError, terminal empty output, structured
   assert.equal(group.breakdown, '1 read, 1 run, 1 search');
   assert.equal(group.failed, 1);
   assert.equal(group.running, null);
+  // Commands alone are not counted twice; one kind the label does not name still is said.
+  const alone = (kind) => {
+    const { label, breakdown } = toolGroup([{ id: '1', kind, result: '' }, { id: '2', kind, result: '' }]);
+
+    return [label, breakdown];
+  };
+
+  assert.deepEqual([alone('run'), alone('read')], [['2 commands', ''], ['2 steps', '2 read']]);
 });
 
 test('thoughts survive tool_call events and mid-turn adapter_state snapshots without vanishing', async() => {
@@ -847,7 +861,7 @@ test('structured reconnect never calls readByAsking(), exposes reconnecting stat
   assert.match(chatPaneSource, /thoughtPreview\(m\.thinking/);
   assert.match(chatPaneSource, /g\.breakdown/);
   assert.match(workspaceRailSource, /REATTACH_GRACE_MS\s*=\s*8_000/);
-  assert.match(workspaceRailSource, /return !!c && !!\(c\.alive \|\| this\.recentLive\[c\.id\] \|\| this\.keptChats\[c\.id\]\);/);
+  assert.match(workspaceRailSource, /return !!c && !!\(c\.alive \|\| this\.recentLive\[c\.id\] \|\| this\.keptChats\[c\.id\] \|\| chatInLine\(c\.id\)\);/);
   assert.match(workspaceRailSource, /shownConversation\.id === c\.id && chatMounted\(c\) && !popped/);
   assert.match(workspaceRailSource, /phoneChatConversation && chatMounted\(phoneChatConversation\)/);
   assert.match(chatPaneSource, /chat-turn-interrupted/);

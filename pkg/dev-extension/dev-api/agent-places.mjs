@@ -15,8 +15,6 @@ export const AGENT_PLACES_OLD = {
   credential: { namespace: 'dev-agents', name: 'agent-credential' },
   login:      { namespace: 'dev-system', name: 'claude-credentials' },
 };
-/** The migration that moves each, by kind (2.10). */
-export const AGENT_PLACES_MIGRATIONS = { credential: 'agent-credential', login: 'agent-login' };
 
 /** Whether a record is the adopted person's: the one whose pod is `dev-agents/agent`, as person-adopt wrote it. */
 export function agentPlacesAdopted(record) {

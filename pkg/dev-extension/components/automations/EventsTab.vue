@@ -5,9 +5,9 @@
  * A table like every other list in this product - DevTable, which design/mobile.css turns into one
  * card per row on a phone - with the columns ordered for that card: where it came from and what
  * happened on the first line, what it is about on the second, then when, by whom, and what it set
- * off. A row opens into the whole event: its payload, which is what a constraint reads, and every
- * automation that listens to it with what happened there - it ran, or the list or the constraint
- * that stopped it.
+ * off. An event that repeats through a day is one row (automation-fold.mjs). A row opens into the whole
+ * event: its payload, which is what a constraint reads, every automation that listens to it with what
+ * happened there - it ran, or the list or the constraint that stopped it - and the day's others.
  *
  * How each source is doing, and which workspaces are muted, is the Sources tab. A muted workspace's
  * events are still recorded here, hidden until Show muted.
@@ -30,8 +30,11 @@ import {
   UiTable,
   UiText,
 } from '../../ui';
-import RunLog from './RunLog.vue';
+import { daySay, dayOf } from '../../assistant-feed.mjs';
+import { foldEvents } from '../../automation-fold.mjs';
 import { watch } from '../../events';
+import { subscribeNow } from '../../now';
+import { agoWords } from '../../time-format.mjs';
 import { NarrowMixin } from '../../design/narrow';
 import { narrowed } from '../../issue-table';
 import {
@@ -69,6 +72,14 @@ const HEADERS = [
 /** What a phone keeps: the card's first line, what it is about, when, and what it set off. */
 const NARROW = ['source', 'event', 'about', 'at', 'automations'];
 
+/** The others of a repeating event, in the panel of the newest. */
+const MORE_HEADERS = [
+  {
+    name: 'at', label: 'When', value: 'at', width: 110
+  },
+  { name: 'title', label: 'What', value: 'title' },
+];
+
 const SOURCES = [
   { value: '', label: 'Every source' },
   { value: 'github', label: 'GitHub' },
@@ -98,12 +109,11 @@ export default {
     UiModal,
     UiTable,
     UiText,
-    RunLog,
   },
 
   mixins: [NarrowMixin],
 
-  emits: ['status'],
+  emits: ['run'],
 
   data() {
     return {
@@ -111,14 +121,14 @@ export default {
       source:      '',
       showMuted:   false,
       onlyMatched: false,
-      /** The event whose whole is open, with its payload once read, or null. */
+      /** The event whose whole is open: `summary` as the list has it, `event` with its payload once read. */
       open:        null,
-      runId:       '',
       error:       '',
       defs:        [],
       runOn:       '',
       starting:    false,
-      unwatch:     null,
+      now:         Date.now(),
+      MORE_HEADERS,
       SOURCES,
       BADGES,
       OUTCOME_WORDS,
@@ -143,11 +153,12 @@ export default {
     },
 
     rows() {
-      return this.events
-        .filter((e) => (this.showMuted || !e.muted) && (!this.source || e.source === this.source) && (!this.onlyMatched || e.matches?.length))
+      return foldEvents(this.events
+        .filter((e) => (this.showMuted || !e.muted) && (!this.source || e.source === this.source) && (!this.onlyMatched || e.matches?.length)))
         .map((e) => ({
           ...e,
           key:         e.id,
+          times:       e.more.length ? `${ e.more.length + 1 } times ${ daySay(dayOf(e.at), this.now) }` : '',
           atMs:        Date.parse(e.at) || 0,
           aboutText:   `${ e.subject } ${ e.title }`,
           outcomeText: (e.matches || []).map((m) => `${ m.automation } ${ OUTCOME_WORDS[m.outcome] || m.outcome }`).join(' '),
@@ -155,12 +166,8 @@ export default {
     },
 
     /** The automations a person might run on the open event, for trying one out on it. */
-    runnable() {
-      return this.defs;
-    },
-
     runnableOptions() {
-      return this.runnable.map((d) => ({ value: d.name, label: d.name }));
+      return this.defs.map((d) => ({ value: d.name, label: d.name }));
     },
 
     openFacts() {
@@ -187,38 +194,54 @@ export default {
   mounted() {
     this.unwatch = watch(EVENTS_PATH, (value) => {
       this.data = value;
-      this.$emit('status', value);
     }, { every: 5000 });
+    this.stopClock = subscribeNow(30_000, (t) => {
+      this.now = t;
+    });
   },
 
   beforeUnmount() {
     this.unwatch?.();
+    this.stopClock?.();
   },
 
   methods: {
+    agoWords,
+    dayOf,
+    daySay,
     stamp,
 
     workspaceTo(name) {
       return { name: WORKSPACE_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: name } };
     },
 
-    async show(row) {
-      const summary = this.events.find((e) => e.id === row.id) || row;
+    /** Open an event by its id: at once when it is in the list, else (a run's event, gone from it) once it is read. */
+    async show(id) {
+      const row = this.rows.find((e) => e.id === id) || this.events.find((e) => e.id === id);
+      const about = (rest) => ({ event: null, more: row?.more || [], error: '', ...rest });
 
-      this.open = { summary, event: null, error: '' };
+      this.open = row ? about({ summary: row }) : null;
+      this.error = '';
       this.runOn = '';
       listAgents().then((defs) => {
         this.defs = defs;
       }).catch(() => {});
-      try {
-        const event = await readEvent(row.id);
+      const opened = this.open;
 
-        if (this.open?.summary.id === row.id) {
-          this.open = { ...this.open, event };
+      try {
+        const event = await readEvent(id);
+
+        if (this.open === opened) {
+          this.open = about({ summary: row || { ...event, self: !!event.payload?.self }, event });
         }
       } catch (e) {
-        if (this.open?.summary.id === row.id) {
-          this.open = { ...this.open, error: e.message || String(e) };
+        if (this.open !== opened) {
+          return;
+        }
+        if (row) {
+          this.open = about({ summary: row, error: e.message || String(e) });
+        } else {
+          this.error = `That event could not be read: ${ e.message || e }`;
         }
       }
     },
@@ -253,26 +276,24 @@ export default {
       if (!this.runOn || !this.open) {
         return;
       }
+      const opened = this.open;
+
       this.starting = true;
       try {
-        const run = await runAutomation(this.runOn, { eventId: this.open.summary.id });
+        const run = await runAutomation(this.runOn, { eventId: opened.summary.id });
 
-        this.open = null;
-        this.runId = run?.id || '';
+        if (this.open === opened) {
+          this.open = null;
+        }
+        if (run?.id) {
+          this.$emit('run', run.id);
+        }
       } catch (e) {
-        this.open = { ...this.open, error: e.message || String(e) };
+        if (this.open === opened) {
+          this.open = { ...opened, error: e.message || String(e) };
+        }
       } finally {
         this.starting = false;
-      }
-    },
-
-    /** From a run back to the event that started it. */
-    focusEvent(id) {
-      this.runId = '';
-      const e = this.events.find((x) => x.id === id);
-
-      if (e) {
-        this.show(e);
       }
     },
 
@@ -376,7 +397,7 @@ export default {
           href="#"
           :tone="row.muted ? 'muted' : 'default'"
           :data-testid="`automation-event-${ row.id }`"
-          @click.prevent="show(row)"
+          @click.prevent="show(row.id)"
         >
           <Row
             gap="2"
@@ -396,6 +417,14 @@ export default {
             >
               {{ row.title }}
             </UiText>
+            <UiText
+              v-if="row.times"
+              size="xs"
+              tone="muted"
+              nowrap
+            >
+              {{ row.times }}
+            </UiText>
           </Row>
         </UiLink>
       </template>
@@ -403,9 +432,9 @@ export default {
         <UiText
           size="sm"
           tone="muted"
-          :title="row.at"
+          :title="stamp(row.at)"
         >
-          {{ stamp(row.at) }}
+          {{ agoWords(row.at, now) }}
         </UiText>
       </template>
       <template #cell:by="{ row }">
@@ -574,7 +603,7 @@ export default {
                 <UiLink
                   v-if="m.runId"
                   href="#"
-                  @click.prevent="open = null; runId = m.runId"
+                  @click.prevent="open = null; $emit('run', m.runId)"
                 >
                   See the run
                 </UiLink>
@@ -598,7 +627,7 @@ export default {
             </Stack>
 
             <Row
-              v-if="runnable.length"
+              v-if="defs.length"
               gap="2"
               align="center"
             >
@@ -629,6 +658,39 @@ export default {
           </UiText>
 
           <Section
+            v-if="open.more.length"
+            level="4"
+            :title="`The others ${ daySay(dayOf(open.summary.at), now) }`"
+            :count="open.more.length"
+            gap="3"
+          >
+            <UiTable
+              :headers="MORE_HEADERS"
+              :rows="open.more"
+              :rows-per-page="10"
+              data-testid="automation-event-others"
+            >
+              <template #cell:at="{ row }">
+                <UiText
+                  size="sm"
+                  tone="muted"
+                >
+                  {{ stamp(row.at) }}
+                </UiText>
+              </template>
+              <template #cell:title="{ row }">
+                <UiLink
+                  href="#"
+                  tone="default"
+                  @click.prevent="show(row.id)"
+                >
+                  {{ row.title }}
+                </UiLink>
+              </template>
+            </UiTable>
+          </Section>
+
+          <Section
             level="4"
             title="Payload"
             gap="3"
@@ -647,18 +709,6 @@ export default {
           </Section>
         </Stack>
       </Box>
-    </UiModal>
-
-    <UiModal
-      v-if="runId"
-      size="wide"
-      title="Run"
-      @close="runId = ''"
-    >
-      <RunLog
-        :run-id="runId"
-        @event="focusEvent"
-      />
     </UiModal>
   </Stack>
 </template>

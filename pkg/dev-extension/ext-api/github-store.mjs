@@ -298,7 +298,7 @@ export const PART_SHAPE = {
 export const GH_THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: 100) { nodes { isResolved isOutdated comments(last: 1) { nodes { author { login } createdAt } } } }
+      reviewThreads(last: 100) { nodes { isResolved isOutdated comments(last: 1) { nodes { author { login } createdAt } } } }
     }
   }
 }`;
@@ -318,6 +318,29 @@ export function threadsFrom(data) {
       resolved: !!t?.isResolved, outdated: !!t?.isOutdated, lastAuthor: last.author?.login || '', lastAt: last.createdAt || null,
     };
   });
+}
+
+/** A page of a list from GitHub, and how many of them one part is read to: a thousand comments, or files. */
+const PART_PAGE = 100;
+export const PART_PAGES_MAX = 10;
+
+/** A part's list, when it is one: its own value, or the check runs' under their name. */
+const partList = (value) => (Array.isArray(value) ? value : value?.check_runs);
+const partOfList = (like, list) => (Array.isArray(like) ? list : { check_runs: list });
+
+/** Page `at` of a part held whole, as that page alone would have come; a part that is no list is its own only page. */
+export function partPage(value, at) {
+  return partList(value) ? partOfList(value, partList(value).slice(at * PART_PAGE, (at + 1) * PART_PAGE)) : value;
+}
+
+/** Whether there may be a page after this one. */
+export function partFull(value) {
+  return partList(value)?.length === PART_PAGE;
+}
+
+/** A part from its pages. */
+export function partJoin(pages) {
+  return pages.length > 1 ? partOfList(pages[0], pages.flatMap(partList)) : pages[0];
 }
 
 export function partShape(name) {
@@ -827,11 +850,6 @@ export function clockParts(before, after) {
   }
 
   return partsUnion(parts);
-}
-
-/** Whether a clock says the item moved since the last one. No last clock is a yes: read it once. */
-export function clockMoved(before, after) {
-  return clockParts(before, after).length > 0;
 }
 
 // ── The event feed ───────────────────────────────────────────────────────────────────────────

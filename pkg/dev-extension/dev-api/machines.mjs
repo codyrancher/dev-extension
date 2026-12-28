@@ -714,7 +714,6 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
     }
   }
 
-  /** The caller's machine workspace `name` as its ConfigMap (for its resourceVersion) and as a record, or a 404. */
   /**
    * The host key `machine` offers now (agents-api's /machines/scan). One the agent pod could not reach (its 422 with
    * `unreachable`) is a 502 in section 1's words, "No answer from home.lan: timed out.", which Add a machine says as

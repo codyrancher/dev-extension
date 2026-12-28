@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  snoozeReasons, reasonNamed, newReasonId, fingerprintOf, wokeBy, sayWoke, reasonSnoozable, snoozeForOps, clearSnoozeOps,
+  snoozeReasons, reasonNamed, newReasonId, fingerprintOf, wokeBy, reasonSnoozable, snoozeForOps, clearSnoozeOps,
   editReasonsOps, editReasonsProblem, reasonRows, withReasonRows, snoozedGroups, reasonName, REASON_COLORS, nextReasonColor, wokeParts, wokeExcerpt, doneFromSnoozedOps,
 } from '../snooze-reasons.mjs';
 import { nextUp, nextUpRowActions } from '../next-up.mjs';
@@ -73,8 +73,7 @@ test('a pull request wakes on new commits, a comment or review by someone else, 
   }), mark, 'me');
 
   assert.deepEqual(woke.map((w) => w.kind), ['commit', 'comment', 'review', 'draft']);
-  assert.equal(sayWoke(woke), 'new commits, a new comment by @ana, @cy asked for changes and it is ready for review');
-  assert.equal(sayWoke(woke.slice(0, 1)), 'new commits');
+  assert.deepEqual(woke.map((w) => w.text), ['new commits', 'a new comment by @ana', '@cy asked for changes', 'it is ready for review']);
   // Drawn in parts, a comment's with its link.
   const parts = wokeParts(wokeBy(prCard({ draft: true, pushedAt: later(3), heardAt: later(4), heardBy: 'ana', heardUrl: 'https://github.com/o/r/pull/1#issuecomment-9' }), mark, 'me'));
 

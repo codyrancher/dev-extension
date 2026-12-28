@@ -261,7 +261,7 @@ test('every kind of layer is one ☰ closes or covers: each on the pile says whi
     'components/DevModal.vue', 'components/DevPopover.vue', 'components/WorkspaceReview.vue', 'ui/base/UiActionSheet.vue', 'ui/layout/AppShell.vue',
   ]);
   for (const file of ['components/DevPopover.vue', 'ui/base/UiActionSheet.vue']) {
-    assert.match(source(file), /dismiss: +\(\) => this\.\$emit\('close', 'menu'\),/, `${ file } closes on ☰`);
+    assert.match(source(file), /dismiss: +\(\) => (\(this\.hoverMode \? this\.dismiss\('menu'\) : )?this\.\$emit\('close', 'menu'\)\)?,/, `${ file } closes on ☰`);
     // Its scrim leaves a phone's top bar in reach, as a dialog does (DevModal's belowHeader), so ☰ can be pressed.
     assert.match(source(file), /@media \(max-width: 760px\) \{\n {2}\.(dev-popover-scrim|ui-action-sheet) \{ top: var\(--header-height, 55px\); \}\n\}/, `${ file }'s scrim`);
   }

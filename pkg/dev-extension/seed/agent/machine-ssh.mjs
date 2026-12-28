@@ -380,10 +380,9 @@ export function machinesService({
     where = { ...where, ...sent };
     delete where.id;
     JSON.stringify(where) === was || writeOwn(file(id, 'where.json'), JSON.stringify(where));
-    if (where.host && where.user && where.signIn && (JSON.stringify(where) !== was || !fs.existsSync(file(id, 'config')))) {
+    if (where.host && where.user && where.signIn) {
       const type = readOr(file(id, 'known_hosts')).split(' ')[1] || 'ssh-ed25519';
-
-      writeOwn(file(id, 'config'), `Host wb-${ id }
+      const config = `Host wb-${ id }
 HostName ${ where.host }
 Port ${ where.port || 22 }
 User ${ where.user.includes(' ') ? `"${ where.user }"` : where.user }
@@ -401,7 +400,10 @@ ControlPath none
 ClearAllForwardings yes
 EscapeChar none
 LogLevel ERROR
-`);
+`;
+
+      // By its text, so a machine from an earlier release has this one's config too.
+      config === readOr(file(id, 'config')) || writeOwn(file(id, 'config'), config);
     }
 
     return where;
@@ -804,7 +806,7 @@ LogLevel ERROR
       await stopMasters(m);
       writeOwn(file(m.id, 'known_hosts'), `wb-${ m.id } ${ input.type } ${ input.key }\n`);
       writeOwn(file(m.id, 'pinned'), fingerprint);
-      for (const name of ['config', 'state.json', 'refusal.json']) {
+      for (const name of ['state.json', 'refusal.json']) {
         fs.rmSync(file(m.id, name), { force: true });
       }
       machines.delete(m.id);

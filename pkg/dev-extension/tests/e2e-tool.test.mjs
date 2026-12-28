@@ -33,7 +33,7 @@ test('dev-api knows the kind, and answers how to exec into it rather than an add
 
   assert.match(server, /firefox: 'lte-firefox', e2e: 'lte-e2e', \[LIVE_SLOT_KIND\]: 'lte-extension-live',/);
   assert.match(server, /const TOOL_EXEC_CONTAINERS = \{ e2e: 'e2e' \};/);
-  assert.match(server, /url: {6}'',\n\s+exec: {5}\{ namespace, deployment: namespace, container: TOOL_EXEC_CONTAINERS\[kind\] \},/);
+  assert.match(server, /if \(TOOL_EXEC_CONTAINERS\[kind\]\) \{\n\s+return \{ \.\.\.tool, url: '', exec: \{ namespace, deployment: namespace, container: TOOL_EXEC_CONTAINERS\[kind\] \} \};/);
 });
 
 test('the page lists it on the Tools page, not on the workspace strip, and two run at once at most', () => {

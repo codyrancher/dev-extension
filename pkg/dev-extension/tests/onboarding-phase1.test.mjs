@@ -52,7 +52,7 @@ test('every key the patch route accepts comes back out of prefsOf, and a key thi
     discussions: { 'r#1:2': { session: 's', at: 't' } },
     setupDone: 'done', githubUser: 'octo', notesBackup: 'disabled', setupLater: ['jira'], interruptDuty: 'on', inbox: { github: { fp: 'none', dismissed: 1 } }, firstSteps: { since: '2026-11-29T00:00:00.000Z' },
     closedConversations: { 'p-ws-1': '2026-12-01T00:00:00.000Z' },
-    chatAdapter: 'structured',
+    chatAdapter: 'structured', playedTours: ['new-here'],
     fromANewerRelease: { kept: true, deep: { x: 1 } },
   };
   const out = prefsFromStored(stored);
@@ -258,7 +258,7 @@ test('the route is served, read for everyone at most every 15 s, watched on the 
 
   // An administrator's since multi-user R2 (P2.15), which it was in effect before: read before Finish too.
   // With `cli` the caller's own pod's since multi-user P3.7, from their reading as held, never a fresh exec.
-  assert.match(server, /\['GET', \/\^\\\/system\\\/health\$\/, async\(m, url, body, req\) => systemHealthForCaller\(await systemHealth\.get\(\), \(await planUsageFor\(await personOf\(req\)\.catch\(\(\) => null\), \{ read: false \}\)\)\.value\), 'a'\],/);
+  assert.match(server, /\['GET', \/\^\\\/system\\\/health\$\/, async\(m, url, body, req\) => \(\{ \.\.\.systemHealthForCaller\(await systemHealth\.get\(\), \(await planUsageFor\(await personOf\(req\)\.catch\(\(\) => null\), \{ read: false \}\)\)\.value\), capacity: capacity\.health\(\) \}\), 'a'\],/);
   assert.match(server, /\[\/\^\\\/system\\\/health\$\/, 30_000\],/);
   assert.match(read('dev-api/openapi.mjs'), /'\/system\/health': \{/);
   assert.match(server, /const systemHealth = heldFor\(SYSTEM_HEALTH_HOLD_MS, readSystemHealth\);/);
@@ -468,9 +468,9 @@ test('admin is asked once management has loaded, never assumed; only an admin\'s
   assert.match(product, /whenInstallAllowed\(\(\) => \{\n\s+installDevResources\(store\)/);
   // P2's R11: the agent waits for the Cluster check (the dry run of its pod) before it is created.
   // Outside a setup it waits for the services first, so an update rolls the agent pod last (release-agent-last.test.mjs).
-  assert.match(read('main.ts'), /whenInstallAllowed\(async\(\) => \{\n[\s\S]*?if \(!\(await whenClusterChecked\(\)\)\) \{\n\s+return;\n\s+\}\n[\s\S]*?if \(!setupRunning\(\)\) \{\n\s+await whenServicesInstalled\(AGENT_AFTER_SERVICES_MS\);\n\s+\}\n\s+setInstallStep\('agent', 'running'\);\n\s+ensureAgent\(\)/);
+  assert.match(read('main.ts'), /whenInstallAllowed\(async\(\) => \{\n[\s\S]*?if \(!\(await whenClusterChecked\(\)\)\) \{\n\s+return;\n\s+\}\n[\s\S]*?if \(!setupRunning\(\)\) \{\n\s+await whenServicesInstalled\(AGENT_AFTER_SERVICES_MS\);\n\s+\}\n\s+setInstallStep\('agent', 'running'\);\n\s+await ensureAgent\(\)/);
   assert.doesNotMatch(read('main.ts'), /whenLoggedIn\(\(\) => \{\n\s+setInstallStep\('agent'/);
-  assert.match(gate, /return Number\(e\?\.status\) !== 404;/, 'only a missing dev-api Deployment asks for consent');
+  assert.match(gate, /dev-api`, \{ timeoutMs: 10_000 \}\);\n\n\s+return true;\n\s+\} catch \{\n\s+return false;/, 'only a dev-api Deployment that was read is an install to bring up to date');
   // P2 / Phase 5 F2.2: the consent card's items come from install-objects.mjs, which the installers' own builders feed.
   assert.match(read('install-objects.mjs'), /An agent pod for each person, while they use it/);
   assert.match(read('install-objects.mjs'), /full control of this cluster/);
@@ -547,7 +547,7 @@ test('live differs when its checkout has uncommitted changes or its commit is no
   assert.equal(liveReleaseSha(release, '0.3.862'), 'aaa');
   assert.equal(liveReleaseSha(release, '0.3.863'), 'bbb');
   assert.equal(liveDiffers(live({ sha: 'aaa', dirty: false }), '0.3.862').differs, false, 'live is the installed release');
-  assert.match(liveDiffers(live({ sha: 'aaa', dirty: true }), '0.3.862').why, /uncommitted changes/);
+  assert.match(liveDiffers(live({ sha: 'aaa', dirty: true }), '0.3.862').why, /not released yet/);
   assert.match(liveDiffers(live({ sha: 'bbb', dirty: false }), '0.3.862').why, /commits after 0\.3\.862/);
   assert.equal(liveDiffers(live({ sha: 'zzz', dirty: false }), '0.3.700').differs, false, 'an installed release whose commit is unknown says nothing');
   assert.equal(liveDiffers({ build: { serving: 0, dirty: true }, release }, '0.3.862').differs, false, 'nothing served, nothing to try');
@@ -561,7 +561,7 @@ test('live differs when its checkout has uncommitted changes or its commit is no
 test('every agent-starting entry point asks for setup first, and forks say why they do not', () => {
   for (const [file, re] of [
     ['components/WorkspaceRail.vue', /async focusAsk\(\) \{\n\s+if \(!this\.conversations\.length\) \{\n[^\n]*\n\s+if \(!await requireSetup\(\['agent'\]/],
-    ['components/code/CodeDiscussion.vue', /requireSetup\(\['agent'\]/], ['components/DevSidebar.vue', /promptAgentWith\(/],
+    ['components/code/CodeDiscussion.vue', /requireSetup\(\['agent'\]/],
     ['overlay.ts', /export async function promptAgentWith\([\s\S]*?requireSetup\(\['agent'\]/],
   ]) {
     assert.match(read(file), re, file);

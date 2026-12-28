@@ -51,21 +51,13 @@ export const NarrowMixin = {
     return { narrow: isNarrow() };
   },
 
-  mounted(this: { onNarrow?: (event: MediaQueryListEvent) => void; narrow: boolean }) {
-    if (!media) {
-      return;
-    }
-    this.onNarrow = (event: MediaQueryListEvent) => {
-      this.narrow = event.matches;
-    };
-    media.addEventListener('change', this.onNarrow);
+  mounted(this: { stopNarrow?: () => void; narrow: boolean }) {
+    this.stopNarrow = onNarrowChange((now) => {
+      this.narrow = now;
+    });
   },
 
-  beforeUnmount(this: { onNarrow?: (event: MediaQueryListEvent) => void }) {
-    if (media && this.onNarrow) {
-      media.removeEventListener('change', this.onNarrow);
-    }
+  beforeUnmount(this: { stopNarrow?: () => void }) {
+    this.stopNarrow?.();
   },
 };
-
-export default NarrowMixin;

@@ -13,18 +13,12 @@
  * Node builtins only: runs directly from the agent pod's /seed ConfigMap mount.
  */
 
-import { spawn as nodeSpawn } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { StringDecoder } from 'node:string_decoder';
 
 import {
-  ADAPTER_EVENT_TYPES,
-  ProviderAdapter,
-  truncateToolOutput,
-  writeSessionId,
+  ADAPTER_EVENT_TYPES, CliAdapter, endTurn, newTurn, newTurns, truncateToolOutput,
 } from './provider-adapter.mjs';
 import { AGY_CONTEXT, hydrateAgyTurns } from './adapter-history.mjs';
 
@@ -65,23 +59,23 @@ const DEFAULT_RPC_TIMEOUT_MS = 30_000;
  */
 const OPEN_TIMEOUT_MS = 120_000;
 const DEFAULT_CLOSE_RPC_TIMEOUT_MS = 2_000;
-const DEFAULT_EXIT_GRACE_MS = 2_500;
-const DEFAULT_KILL_GRACE_MS = 1_500;
+/** How long agy has to answer a Stop: it ends what its turn runs first. */
+const STOP_GRACE_MS = 15_000;
 const DEFAULT_LOCK_TIMEOUT_MS = 5_000;
 const DEFAULT_LOCK_POLL_MS = 50;
 
-const PERMISSION_METHODS = new Set([
-  'session/request_permission',
-  'request_permission',
-]);
-
-const QUESTION_METHODS = new Set([
-  'session/ask_question',
-  'ask_question',
-  'session/request_user_input',
-  'request_user_input',
-  'client/ask_question',
-]);
+/** What agy asks the person with, by what each is: `kind` in the chat. */
+const ASKS = {
+  'session/request_permission': 'permission',
+  request_permission:           'permission',
+  'session/ask_question':       'question',
+  ask_question:                 'question',
+  'session/request_user_input': 'question',
+  request_user_input:           'question',
+  'client/ask_question':        'question',
+};
+/** The answer to a request nobody will answer. */
+const CANCELLED = { outcome: { outcome: 'cancelled' } };
 
 /**
  * Compute the expected agy presence lock file path for a conversation/session id.
@@ -308,57 +302,45 @@ export function buildRolloverContext(turns, maxTurns = 12, maxChars = 12_000) {
   return lines.join('\n\n');
 }
 
-export class AgyAcpAdapter extends ProviderAdapter {
+export class AgyAcpAdapter extends CliAdapter {
   /**
    * @param {object} opts
    * @param {string} opts.id Workbench conversation id
    * @param {string} [opts.sessionId] Existing agy session id to resume/load
-   * @param {string} [opts.cwd] Working directory for the ACP session
    * @param {string} [opts.bin] Path to `agy` binary (defaults to `process.env.AGY_BIN || 'agy'`)
    * @param {Array<string>} [opts.extraArgs] Extra CLI flags for `agy acp`
-   * @param {object} [opts.env] Environment variables for the child process
    * @param {boolean} [opts.dangerouslySkipPermissions]
    * @param {string} [opts.home] Home directory (for presence lock resolution)
    * @param {string} [opts.geminiDir] Gemini directory name (default `.gemini`)
    * @param {string} [opts.appDataDir] App data directory name (default `antigravity-cli`)
    * @param {string} [opts.lockPath] Explicit presence lock path (useful in tests)
    * @param {(lockPath: string) => boolean | Promise<boolean>} [opts.isLockHeld] Injectable lock check
-   * @param {typeof nodeSpawn} [opts.spawn] Injectable child_process.spawn for deterministic tests
-   * @param {object} [opts.transport] Injectable stdio transport `{ stdin, stdout, stderr, kill, on, pid }`
    * @param {number} [opts.rpcTimeoutMs] Timeout for control RPCs (default 30000ms)
-   * @param {number} [opts.exitGraceMs] Grace period before SIGTERM (default 2500ms)
-   * @param {number} [opts.killGraceMs] Grace period before SIGKILL (default 1500ms)
    * @param {number} [opts.lockTimeoutMs] Max wait for presence lock release (default 5000ms)
    * @param {number} [opts.lockPollMs] Poll interval for presence lock release (default 50ms)
    */
   constructor(opts = {}) {
-    super({ ...opts, adapter: 'acp' });
-    this.opts = opts;
+    super(opts, { adapter: 'acp' });
     this.bin = opts.bin || process.env.AGY_BIN || 'agy';
-    this.cwd = opts.cwd || process.cwd();
-    this.spawnFn = opts.spawn || nodeSpawn;
+    this.notWritable = 'ACP transport stdin is not writable';
     this.rpcTimeoutMs = Number.isFinite(opts.rpcTimeoutMs) ? opts.rpcTimeoutMs : DEFAULT_RPC_TIMEOUT_MS;
-    this.exitGraceMs = Number.isFinite(opts.exitGraceMs) ? opts.exitGraceMs : DEFAULT_EXIT_GRACE_MS;
-    this.killGraceMs = Number.isFinite(opts.killGraceMs) ? opts.killGraceMs : DEFAULT_KILL_GRACE_MS;
     this.lockTimeoutMs = Number.isFinite(opts.lockTimeoutMs) ? opts.lockTimeoutMs : DEFAULT_LOCK_TIMEOUT_MS;
     this.lockPollMs = Number.isFinite(opts.lockPollMs) ? opts.lockPollMs : DEFAULT_LOCK_POLL_MS;
+    this.stopGraceMs = Number.isFinite(opts.stopGraceMs) ? opts.stopGraceMs : STOP_GRACE_MS;
 
-    this.proc = null;
     this.capabilities = null;
     this.agentInfo = null;
     this.authMethods = [];
-    this.stderrChunks = [];
 
     this._nextRpcId = 1;
     this._pendingRpc = new Map();
     this._activePrompt = null;
     this._currentTurn = null;
-    this._lineBuf = '';
-    this._decoder = new StringDecoder('utf8');
-    this._shuttingDown = false;
-    this._exited = false;
-    this._exitPromise = null;
-    this._resolveExit = null;
+  }
+
+  /** With what a prompt it is answering needs to be taken up by the next agents-api (startSession). */
+  _kept() {
+    return super._kept({ rpc: this._nextRpcId, prompt: this._activePrompt?.rpc, init: this._init });
   }
 
   _buildArgs(opts = {}) {
@@ -403,72 +385,39 @@ export class AgyAcpAdapter extends ProviderAdapter {
    * @param {object} [opts]
    */
   async startSession(opts = {}) {
-    if (this.proc && !this._exited && this.started && !this.paused) {
-      return {
-        sessionId:    this.state.sessionId,
-        capabilities: this.capabilities,
-        agentInfo:    this.agentInfo,
-        state:        this.snapshot(),
-      };
-    }
-
-    this._shuttingDown = false;
-    this._exited = false;
-    this.closed = false;
-    this.paused = false;
-    this._lineBuf = '';
-    this._decoder = new StringDecoder('utf8');
-    this._exitPromise = new Promise((resolve) => {
-      this._resolveExit = resolve;
+    const opened = () => ({
+      sessionId:    this.state.sessionId,
+      capabilities: this.capabilities,
+      agentInfo:    this.agentInfo,
     });
 
-    const cwd = opts.cwd || this.cwd;
-    const args = this._buildArgs(opts);
-    const transport = opts.transport || this.opts.transport;
-
-    if (transport) {
-      this.proc = transport;
-    } else {
-      const wrap = typeof opts.asPaneUser === 'function' ? opts.asPaneUser : (typeof this.opts.asPaneUser === 'function' ? this.opts.asPaneUser : null);
-      const argv = wrap ? wrap([this.bin, ...args]) : [this.bin, ...args];
-
-      this.proc = this.spawnFn(argv[0], argv.slice(1), {
-        cwd,
-        env:   opts.env || this.opts.env || process.env,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
+    if (this._up()) {
+      return opened();
     }
+    this.sessionsDir = opts.sessionsDir || this.sessionsDir;
+    this._keptFollowUps();
+    const cwd = opts.cwd || this.cwd;
 
-    this._attachProcessListeners(this.proc);
-    // What a machine's transport still holds of the person's messages (machine-transport.mjs, `held`).
-    // Said when it changes: the lines of a start it holds say nothing new, and a state each would end the page's waking.
-    this.proc.on?.('held', (texts) => JSON.stringify(texts) === JSON.stringify(this.state.machineHeld || []) || this.updateState({ machineHeld: texts }));
-    this.proc.on?.('keep', (save) => save(this._kept({ rpc: this._nextRpcId, prompt: this._activePrompt?.rpc, init: this._init })));
+    this._launch(this._buildArgs(opts), opts);
     // A prompt agy was answering when the last agents-api let go (C9): its turn takes the frames after the kept byte, and
     // its answer ends it. Ids go on from the last one's, so none of its answers is taken for one of this one's.
     const { rpc, prompt } = this.opts.kept || {};
 
     rpc && (this._nextRpcId = rpc);
     if (prompt && this.state.turnId && !this._activePrompt) {
-      const end = (r) => {
-        const turn = this._currentTurn;
-        const stopReason = r instanceof Error ? 'error' : r?.stopReason || 'end_turn';
-
-        // An exit is agy gone mid-turn, as said for a turn it cancelled itself: the person did not stop it (10045).
-        turn && (turn.status = stopReason === 'cancelled' || this._exited ? this._cancelled(this._activePrompt) : stopReason === 'error' ? 'error' : 'completed');
-        this._activePrompt = this._currentTurn = null;
-        this.updateState({ phase: this.state.activeRequests[0]?.kind || 'idle', turnId: null });
-        this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, { turnId: turn?.id, stopReason, text: turn?.text });
-        this._scheduleQueueFlush();
+      const assistantTurn = this.state.turns.findLast((t) => t.id === this.state.turnId) || this._ensureAssistantTurn();
+      const active = {
+        turnId: this.state.turnId, assistantTurn, handed: true, rpc: prompt,
       };
 
-      this._currentTurn = this.state.turns.findLast((t) => t.id === this.state.turnId);
-      this._activePrompt = { turnId: this.state.turnId, handed: true, rpc: prompt };
-      this._pendingRpc.set(prompt, { method: 'session/prompt', resolve: end, reject: end });
+      this._currentTurn = assistantTurn;
+      this._activePrompt = active;
+      this._pendingRpc.set(prompt, {
+        method: 'session/prompt', resolve: (r) => this._promptEnded(active, r), reject: (e) => this._promptFailed(active, e).catch(() => {}),
+      });
     }
     // Until the start is over, an exit is its failure (the catch below), not a chat that went.
     this._starting = true;
-    this.stderrChunks = [];
 
     try {
       // That prompt's agy still running on the machine has its session open, and is asked nothing again: agy 1.6.1
@@ -498,8 +447,6 @@ export class AgyAcpAdapter extends ProviderAdapter {
       const open = (method, more = {}) => this._sendRpc(method, at(more), { timeoutMs: Math.max(1, by - Date.now()) }).catch((e) => {
         throw Date.now() < by ? e : new Error(`ACP RPC "${ method }" timed out after ${ OPEN_TIMEOUT_MS }ms`);
       });
-      let sessionResult = null;
-      let resolvedSessionId = requestedSessionId;
       /*
        * `createIfMissing: false` is a conversation that already has a session: it is that session, or it stops,
        * `closedReason: 'resume-failed'` with agy's own words as the error. A new, empty one in its place would be
@@ -518,71 +465,41 @@ export class AgyAcpAdapter extends ProviderAdapter {
       if (mustReopen && !requestedSessionId) {
         throw notReopened();
       }
-      if (live) {
-        // The session agy has open is this chat's: requestedSessionId, as the last agents-api had it.
-      } else if (requestedSessionId) {
-        const sessionCaps = this.capabilities.sessionCapabilities || this.capabilities.session_capabilities || {};
-        const canResume = Boolean(sessionCaps.resume);
-        const canLoad = Boolean(this.capabilities.loadSession || this.capabilities.load_session || sessionCaps.load);
+      const sessionCaps = this.capabilities.sessionCapabilities || this.capabilities.session_capabilities || {};
+      const ways = requestedSessionId ? [
+        sessionCaps.resume && opts.preferLoad !== true && 'session/resume',
+        (this.capabilities.loadSession || this.capabilities.load_session || sessionCaps.load) && 'session/load',
+      ].filter(Boolean) : [];
+      let sessionResult = null;
+      let refused = null;
 
-        if (canResume && opts.preferLoad !== true) {
-          try {
-            sessionResult = await open('session/resume', { sessionId: requestedSessionId });
-          } catch (resumeErr) {
-            if (canLoad) {
-              try {
-                sessionResult = await open('session/load', { sessionId: requestedSessionId });
-              } catch (loadErr) {
-                if (mustReopen) {
-                  throw notReopened(loadErr);
-                }
-                sessionResult = await open('session/new');
-                resolvedSessionId = sessionResult?.sessionId || '';
-              }
-            } else if (mustReopen) {
-              throw notReopened(resumeErr);
-            } else {
-              sessionResult = await open('session/new');
-              resolvedSessionId = sessionResult?.sessionId || '';
-            }
-          }
-        } else if (canLoad) {
-          try {
-            sessionResult = await open('session/load', { sessionId: requestedSessionId });
-          } catch (loadErr) {
-            if (mustReopen) {
-              throw notReopened(loadErr);
-            }
-            sessionResult = await open('session/new');
-            resolvedSessionId = sessionResult?.sessionId || '';
-          }
-        } else if (mustReopen) {
-          throw notReopened();
-        } else {
-          sessionResult = await open('session/new');
-          resolvedSessionId = sessionResult?.sessionId || '';
+      // The session a live agy has open is this chat's: requestedSessionId, as the last agents-api had it.
+      for (const method of live ? [] : ways) {
+        try {
+          sessionResult = await open(method, { sessionId: requestedSessionId });
+          refused = null;
+          break;
+        } catch (err) {
+          refused = err;
         }
-      } else {
+      }
+      const isNew = !live && (refused || !ways.length);
+
+      if (isNew && mustReopen) {
+        throw notReopened(refused);
+      }
+      if (isNew) {
         sessionResult = await open('session/new');
-        resolvedSessionId = sessionResult?.sessionId || '';
       }
+      const resolvedSessionId = isNew ? sessionResult?.sessionId || '' : requestedSessionId;
 
-      const sessionsDir = opts.sessionsDir || this.sessionsDir || this.opts.sessionsDir || '';
-
-      if (resolvedSessionId && sessionsDir && this.id) {
-        writeSessionId(sessionsDir, this.id, resolvedSessionId);
-      }
-
+      this._persistSessionId(resolvedSessionId);
       if (resolvedSessionId && this.state.turns.length === 0) {
-        const hydrated = hydrateAgyTurns(resolvedSessionId, {
+        this.state.turns = hydrateAgyTurns(resolvedSessionId, {
           home:       opts.home || this.opts.home,
           geminiDir:  opts.geminiDir || this.opts.geminiDir,
           appDataDir: opts.appDataDir || this.opts.appDataDir,
         });
-
-        if (hydrated.length > 0) {
-          this.state.turns = hydrated;
-        }
       }
 
       const patch = {
@@ -620,16 +537,14 @@ export class AgyAcpAdapter extends ProviderAdapter {
         await this.setMode(desiredMode).catch(() => {});
       }
 
-      return {
-        sessionId:    resolvedSessionId,
-        capabilities: this.capabilities,
-        agentInfo:    this.agentInfo,
-        state:        this.snapshot(),
-      };
+      // What was queued when the last agy went, or the last agents-api did.
+      this._scheduleQueueFlush();
+
+      return opened();
     } catch (err) {
       this._starting = false;
       // agy's last words, if it said any; a session it cannot reopen says why in its answer (CC-2).
-      const words = err?.code === RESUME_FAILED ? '' : this.stderrChunks.join('').trim().split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 400);
+      const words = err?.code === RESUME_FAILED ? '' : this._lastWords();
       const failed = err?.code === RESUME_FAILED ? err : Object.assign(new Error(words || err?.message || String(err)), { code: START_FAILED, cause: err });
 
       this.updateState({
@@ -644,69 +559,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
     }
   }
 
-  _attachProcessListeners(proc) {
-    // A write to an agy that has closed its stdin fails with EPIPE. The write's own callback rejects the request
-    // waiting on it (_sendRpc); unheard here, the stream's error would be thrown out of agents-api.
-    if (typeof proc.stdin?.on === 'function') {
-      proc.stdin.on('error', () => {});
-    }
-    if (proc.stdout) {
-      proc.stdout.on('data', (chunk) => {
-        this._onStdoutData(chunk);
-      });
-    }
-    if (proc.stderr) {
-      proc.stderr.on('data', (chunk) => {
-        const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-
-        this.stderrChunks.push(text);
-        if (this.stderrChunks.length > 50) {
-          this.stderrChunks.shift();
-        }
-      });
-    }
-    if (typeof proc.on === 'function') {
-      proc.on('error', (err) => {
-        this._handleProcessExit(null, null, err);
-      });
-      proc.on('exit', (code, signal) => {
-        this._handleProcessExit(code, signal, null);
-      });
-      proc.on('close', (code, signal) => {
-        this._handleProcessExit(code, signal, null);
-      });
-    }
-  }
-
-  _onStdoutData(chunk) {
-    const str = typeof chunk === 'string' ? chunk : this._decoder.write(chunk);
-
-    this._lineBuf += str;
-    let nl = this._lineBuf.indexOf('\n');
-
-    while (nl !== -1) {
-      const line = this._lineBuf.slice(0, nl).replace(/\r$/, '').trim();
-
-      this._lineBuf = this._lineBuf.slice(nl + 1);
-      if (line) {
-        this._handleLine(line);
-      }
-      nl = this._lineBuf.indexOf('\n');
-    }
-  }
-
-  _handleLine(line) {
-    let msg;
-
-    try {
-      msg = JSON.parse(line);
-    } catch {
-      // Ignore non-JSON diagnostic output on stdout.
-      return;
-    }
-    if (!msg || typeof msg !== 'object') {
-      return;
-    }
+  _message(msg) {
     // agy answering after the prompt was written has it, even when its line is read before the write's callback.
     if (this._activePrompt && !this._activePrompt.handed) {
       this.turnHanded(this._activePrompt);
@@ -751,55 +604,28 @@ export class AgyAcpAdapter extends ProviderAdapter {
 
   _handleIncomingRequest(msg) {
     const { id: rpcId, method, params = {} } = msg;
-    const requestId = String(rpcId);
+    const kind = ASKS[method];
 
-    if (PERMISSION_METHODS.has(method)) {
-      const toolCall = params.toolCall || null;
-      const options = Array.isArray(params.options) ? params.options.map((o) => ({
-        optionId:    o.optionId || o.id || '',
-        name:        o.name || o.label || '',
-        kind:        o.kind || '',
-        description: o.description || '',
-      })) : [];
-      const req = {
-        requestId,
+    if (kind) {
+      const asks = kind === 'question';
+      const questions = asks && Array.isArray(params.questions) ? params.questions : [];
+      const toolCall = (!asks && params.toolCall) || null;
+      const options = Array.isArray(params.options) ? params.options : (questions[0]?.options || []);
+
+      this._ask({
+        requestId: String(rpcId),
         rpcId,
-        kind:      'permission',
+        kind,
         method,
-        title:     params.title || toolCall?.title || 'Permission requested',
-        prompt:    params.prompt || params.message || toolCall?.title || '',
-        options,
-        questions: [],
+        title:     params.title || (asks ? questions[0]?.header || 'Question' : toolCall?.title || 'Permission requested'),
+        prompt:    params.prompt || (asks ? params.question || questions[0]?.question : params.message || toolCall?.title) || '',
+        options:   asks ? options : options.map((o) => ({
+          optionId: o.optionId || o.id || '', name: o.name || o.label || '', kind: o.kind || '', description: o.description || '',
+        })),
+        questions,
         toolCall,
         createdAt: Date.now(),
-      };
-
-      this.state.activeRequests = [...this.state.activeRequests, req];
-      this.updateState({ phase: 'permission' });
-      this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_OPEN, { request: { ...req } });
-
-      return;
-    }
-
-    if (QUESTION_METHODS.has(method)) {
-      const questions = Array.isArray(params.questions) ? params.questions : [];
-      const options = Array.isArray(params.options) ? params.options : (questions[0]?.options || []);
-      const req = {
-        requestId,
-        rpcId,
-        kind:      'question',
-        method,
-        title:     params.title || questions[0]?.header || 'Question',
-        prompt:    params.prompt || params.question || questions[0]?.question || '',
-        options,
-        questions,
-        toolCall:  null,
-        createdAt: Date.now(),
-      };
-
-      this.state.activeRequests = [...this.state.activeRequests, req];
-      this.updateState({ phase: 'question' });
-      this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_OPEN, { request: { ...req } });
+      });
 
       return;
     }
@@ -819,42 +645,10 @@ export class AgyAcpAdapter extends ProviderAdapter {
     const update = params.update || params;
     const kind = update.sessionUpdate || update.type || '';
 
-    if (kind === 'agent_message_chunk') {
+    if (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') {
       const text = extractChunkText(update.content ?? update.text);
 
-      if (!text) {
-        return;
-      }
-      const turn = this._ensureAssistantTurn();
-
-      turn.text += text;
-      this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, {
-        turnId:  turn.id,
-        channel: 'text',
-        text,
-      });
-
-      return;
-    }
-
-    if (kind === 'agent_thought_chunk') {
-      const text = extractChunkText(update.content ?? update.text);
-
-      if (!text) {
-        return;
-      }
-      const turn = this._ensureAssistantTurn();
-      const prefix = turn._needsThoughtSeparator && turn.thought && !turn.thought.endsWith('\n') ? '\n\n' : '';
-
-      turn._needsThoughtSeparator = false;
-      const chunk = prefix + text;
-
-      turn.thought = (turn.thought || '') + chunk;
-      this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, {
-        turnId:  turn.id,
-        channel: 'thought',
-        text:    chunk,
-      });
+      text && this._say(this._ensureAssistantTurn(), kind === 'agent_message_chunk' ? 'text' : 'thought', text);
 
       return;
     }
@@ -863,6 +657,8 @@ export class AgyAcpAdapter extends ProviderAdapter {
       const text = extractChunkText(update.content ?? update.text).replace(AGY_CONTEXT, '');
 
       if (text) {
+        // A session being loaded says its turns again: what agy says next answers this one.
+        this._activePrompt || (this._currentTurn = null);
         this.state.turns.push({
           id:        `replayed-${ this.state.turns.length + 1 }`,
           role:      'user',
@@ -874,68 +670,37 @@ export class AgyAcpAdapter extends ProviderAdapter {
       return;
     }
 
-    if (kind === 'tool_call') {
-      const turn = this._ensureAssistantTurn();
+    if (kind === 'tool_call' || kind === 'tool_call_update') {
+      // A late word on a call goes to the turn that made it, which may be over.
+      const turn = (kind === 'tool_call_update' && this._turnOfCall(update.toolCallId)) || this._ensureAssistantTurn();
+      let call = kind === 'tool_call_update' && turn.toolCalls.find((c) => c.toolCallId === update.toolCallId);
 
-      if (turn.thought) {
-        turn._needsThoughtSeparator = true;
-      }
-      const call = {
-        toolCallId: update.toolCallId || `tool-${ Date.now() }`,
-        title:      update.title || update.name || '',
-        kind:       update.kind || '',
-        status:     update.status || 'in_progress',
-        rawInput:   update.rawInput ?? update.input ?? null,
-        rawOutput:  truncateToolOutput(update.rawOutput ?? update.output ?? null),
-        textAt:     turn.text.length,
-        startedAt:  Date.now(),
-      };
-
-      turn.toolCalls.push(call);
-      this.emitEvent(ADAPTER_EVENT_TYPES.TOOL_CALL, {
-        turnId:   turn.id,
-        toolCall: { ...call },
-      });
-
-      return;
-    }
-
-    if (kind === 'tool_call_update') {
-      const turn = this._ensureAssistantTurn();
-
-      if (turn.thought) {
-        turn._needsThoughtSeparator = true;
-      }
-      const callId = update.toolCallId || '';
-      let call = turn.toolCalls.find((c) => c.toolCallId === callId);
-
+      turn._thoughtApart = Boolean(turn.thought);
       if (!call) {
         call = {
-          toolCallId: callId || `tool-${ Date.now() }`,
-          title:      update.title || '',
+          toolCallId: update.toolCallId || `tool-${ Date.now() }`,
+          title:      update.title || update.name || '',
           kind:       update.kind || '',
-          status:     update.status || 'completed',
-          rawInput:   update.rawInput ?? null,
+          status:     update.status || (kind === 'tool_call' ? 'in_progress' : 'completed'),
+          rawInput:   update.rawInput ?? update.input ?? null,
           rawOutput:  null,
           textAt:     turn.text.length,
+          startedAt:  Date.now(),
         };
         turn.toolCalls.push(call);
       }
-      if (update.title !== undefined) {
-        call.title = update.title;
+      if (kind === 'tool_call') {
+        call.rawOutput = truncateToolOutput(update.rawOutput ?? update.output ?? null);
+        this._sayCall(ADAPTER_EVENT_TYPES.TOOL_CALL, turn, call);
+
+        return;
       }
-      if (update.status !== undefined) {
-        call.status = update.status;
+      call.title = update.title ?? call.title;
+      call.status = update.status ?? call.status;
+      if (update.rawOutput !== undefined || update.content !== undefined) {
+        call.rawOutput = truncateToolOutput(update.rawOutput !== undefined ? update.rawOutput : extractChunkText(update.content));
       }
-      if (update.rawOutput !== undefined) {
-        call.rawOutput = truncateToolOutput(update.rawOutput);
-      } else if (update.content !== undefined) {
-        call.rawOutput = truncateToolOutput(extractChunkText(update.content));
-      }
-      this.emitEvent(ADAPTER_EVENT_TYPES.TOOL_RESULT, {
-        turnId:   turn.id,
-        toolCall: { ...call },
-      });
+      this._sayCall(ADAPTER_EVENT_TYPES.TOOL_RESULT, turn, call);
 
       return;
     }
@@ -958,33 +723,14 @@ export class AgyAcpAdapter extends ProviderAdapter {
     }
   }
 
+  /** The turn what agy says now belongs to. Said with no prompt running (a session loaded, a word after its turn), it is of one that is over. */
   _ensureAssistantTurn() {
-    if (this._currentTurn) {
-      return this._currentTurn;
+    if (!this._currentTurn) {
+      this._currentTurn = newTurn(this.state.turnId || undefined, this._activePrompt || this.state.turnId ? 'working' : 'completed');
+      this.state.turns.push(this._currentTurn);
     }
-    const turnId = this.state.turnId || `turn-${ crypto.randomBytes(6).toString('hex') }`;
-    const turn = {
-      id:        turnId,
-      role:      'assistant',
-      text:      '',
-      thought:   '',
-      toolCalls: [],
-      status:    'working',
-      createdAt: Date.now(),
-    };
 
-    this._currentTurn = turn;
-    this.state.turns.push(turn);
-
-    return turn;
-  }
-
-  /** One NDJSON line to agy's stdin. `written(err)`, when given, is the write's callback: err when it failed. */
-  _writeJson(obj, written) {
-    if (!this.proc?.stdin || this.proc.stdin.destroyed || this._exited) {
-      throw new Error('ACP transport stdin is not writable');
-    }
-    this.proc.stdin.write(`${ JSON.stringify(obj) }\n`, written);
+    return this._currentTurn;
   }
 
   /**
@@ -1045,7 +791,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
    * @param {Array<object>} [attachments]
    * @param {{ handed?: (info: object) => void }} [opts]
    */
-  async sendTurn(text, attachments = [], { handed } = {}) {
+  async sendTurn(text, attachments = [], { handed, messageId = '' } = {}) {
     if (!this.started || this.closed || this._exited) {
       throw new Error('ACP session is not active');
     }
@@ -1055,237 +801,115 @@ export class AgyAcpAdapter extends ProviderAdapter {
     if (blocks.length === 0) {
       throw new Error('Cannot send an empty turn');
     }
-    if (this._activePrompt) {
-      return this.enqueueFollowUp(text, attachments);
+    // A start here is one of its own (_stopHere): the manager waits for any other.
+    if (this._activePrompt || this._starting) {
+      return this.enqueueFollowUp(text, attachments, messageId);
     }
     // agy runs no hooks over ACP, so the context chat-hook.mjs hands a terminal's agy goes here, with whichever message
     // is sent first after it was staged; the turn drawn is the person's words.
-    const context = takeContext(this.sessionsDir || this.opts?.sessionsDir, this.id);
+    const context = takeContext(this.sessionsDir, this.id);
 
     context.text && blocks.push({ type: 'resource', resource: { uri: CONTEXT_URI, mimeType: 'text/markdown', text: context.text } });
 
-    const turnId = `turn-${ crypto.randomBytes(6).toString('hex') }`;
-    const userTurn = {
-      id:          `user-${ turnId }`,
-      role:        'user',
-      text:        String(text || ''),
-      attachments: Array.isArray(attachments) ? attachments.map((a) => ({ ...a })) : [],
-      createdAt:   Date.now(),
-    };
-    const assistantTurn = {
-      id:        turnId,
-      role:      'assistant',
-      text:      '',
-      thought:   '',
-      toolCalls: [],
-      status:    'working',
-      createdAt: Date.now(),
+    const { turnId, userTurn, assistantTurn } = newTurns(text, attachments);
+    const active = {
+      turnId, userTurn, assistantTurn, handed: false, onHanded: handed, context,
     };
 
     this.state.turns.push(userTurn, assistantTurn);
-    this._currentTurn = assistantTurn;
     this.updateState({ phase: 'working', turnId, error: '' });
-
-    // Active before the write, so an answer read during it finds the turn it belongs to.
-    const active = {
-      turnId, userTurn, handed: false, onHanded: handed, rpc: this._nextRpcId,
-    };
-
-    this._activePrompt = active;
-    // session/prompt can run for minutes; disable short control timeout (timeoutMs: 0).
-    active.promise = this._sendRpc('session/prompt', {
-      sessionId: this.state.sessionId,
-      prompt:    blocks,
-    }, { timeoutMs: 0, onWritten: () => this.turnHanded(active) });
-    const promptPromise = active.promise;
-
     try {
-      const result = await promptPromise;
-      const stopReason = result?.stopReason || 'end_turn';
-
-      assistantTurn.status = stopReason === 'cancelled' ? this._cancelled(active) : 'completed';
-      assistantTurn.stopReason = stopReason;
-      delete assistantTurn._needsThoughtSeparator;
-      if (result?.usage || result?._meta?.usage) {
-        this.state.usage = result.usage || result._meta.usage;
-      }
-
-      this._activePrompt = null;
-      this._currentTurn = null;
-      const nextPhase = this.state.activeRequests.length > 0
-        ? this.state.activeRequests[0].kind
-        : 'idle';
-
-      this.updateState({ phase: nextPhase, turnId: null });
-      this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, {
-        turnId,
-        stopReason,
-        text:  assistantTurn.text,
-        usage: this.state.usage,
-      });
-
-      this._scheduleQueueFlush();
-
-      return {
-        queued:     false,
-        turnId,
-        stopReason,
-        text:       assistantTurn.text,
-        state:      this.snapshot(),
-      };
+      return this._promptEnded(active, await this._prompt(active, blocks));
     } catch (err) {
-      this._activePrompt = null;
-      this._currentTurn = null;
-      const cancelled = err?.code === -32800 || /cancel/i.test(err?.message || '');
-
-      // agy gone mid-turn (its exit rejects the prompt, _handleProcessExit) is interrupted, not an error agy answered.
-      assistantTurn.status = cancelled || this._exited ? this._cancelled(active) : 'error';
-      delete assistantTurn._needsThoughtSeparator;
-      if (cancelled) {
-        this.updateState({ phase: this._exited ? 'gone' : 'idle', turnId: null });
-        this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, {
-          turnId,
-          stopReason: 'cancelled',
-          text:       assistantTurn.text,
-        });
-
-        return {
-          queued:     false,
-          turnId,
-          stopReason: 'cancelled',
-          text:       assistantTurn.text,
-          state:      this.snapshot(),
-        };
+      if (this._exited || !isInlineMediaLimitError(err)) {
+        return this._promptFailed(active, err);
       }
-
-      const message = err?.message || String(err);
-
-      if (!this._exited && !this._retryingRollover && isInlineMediaLimitError(err)) {
-        return this._rolloverSessionForMediaLimit(turnId, userTurn, assistantTurn, blocks);
-      }
-      // A prompt agy never got is no turn of the conversation's, and its context is still the next one's.
-      if (!active.handed) {
-        this.forgetTurns(userTurn, assistantTurn);
-        context.back?.();
-      }
-
-      this.updateState({
-        phase:  this._exited ? 'gone' : 'idle',
-        turnId: null,
-        error:  message,
-      });
-      this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { turnId, error: message });
-      throw err;
+    }
+    try {
+      return this._promptEnded(active, await this._rollOver(active, blocks), { rolledOver: true });
+    } catch (err) {
+      return this._promptFailed(active, err);
     }
   }
 
-  /**
-   * Recover from Gemini's 24 MB inline media limit by opening a fresh ACP session with recent
-   * text-only context (dropping accumulated binary media from history) and retrying the turn once.
-   */
-  async _rolloverSessionForMediaLimit(turnId, userTurn, assistantTurn, blocks) {
-    let active;
+  /** `active`'s session/prompt, the running one until agy answers it: minutes, so it has no timeout. */
+  _prompt(active, blocks) {
+    // Active before the write, so an answer read during it finds the turn it belongs to.
+    this._activePrompt = Object.assign(active, { rpc: this._nextRpcId });
+    this._currentTurn = active.assistantTurn;
 
-    this._retryingRollover = true;
-    try {
-      const priorTurns = this.state.turns.filter((t) => t !== userTurn && t !== assistantTurn);
-      const handoff = buildRolloverContext(priorTurns);
-      const mcpServers = Array.isArray(this.opts.mcpServers) ? this.opts.mcpServers : [];
-      const created = await this._sendRpc('session/new', { cwd: this.cwd, mcpServers });
-      const nextSessionId = created?.sessionId || '';
+    return this._sendRpc('session/prompt', { sessionId: this.state.sessionId, prompt: blocks }, { timeoutMs: 0, onWritten: () => this.turnHanded(active) });
+  }
 
-      if (!nextSessionId) {
-        throw new Error('Could not open a fresh session after hitting the 24 MB inline media limit');
-      }
-      this.updateState({ sessionId: nextSessionId, phase: 'working', turnId, error: '' });
-      const sessionsDir = this.sessionsDir || this.opts?.sessionsDir || '';
+  /** A turn agy has answered: over, and the next queued message goes. */
+  _promptEnded(active, result, more = {}) {
+    const { turnId, assistantTurn: turn } = active;
+    const stopReason = result?.stopReason || 'end_turn';
 
-      if (sessionsDir && this.id) {
-        writeSessionId(sessionsDir, this.id, nextSessionId);
-      }
+    // `cancelled` when Stop asked for it, else `interrupted`: a turn agy ended by itself, which the page says
+    // (chat-conversation.ts normalizeAdapterTurn) rather than going quietly idle.
+    endTurn(turn, stopReason !== 'cancelled' ? 'completed' : (active.stop ? 'cancelled' : 'interrupted'));
+    turn.stopReason = stopReason;
+    this.state.usage = result?.usage || result?._meta?.usage || this.state.usage;
+    this._activePrompt = this._currentTurn = null;
+    this.updateState({ phase: this._exited ? 'gone' : this.state.activeRequests[0]?.kind || 'idle', turnId: null });
+    this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, {
+      turnId, stopReason, text: turn.text, usage: this.state.usage, ...more,
+    });
+    this._scheduleQueueFlush();
 
-      assistantTurn.status = 'working';
-      assistantTurn.text = '';
-      assistantTurn.thought = '';
-      this._currentTurn = assistantTurn;
+    return {
+      queued: false, turnId, stopReason, text: turn.text, ...more,
+    };
+  }
 
-      const retryBlocks = handoff
-        ? [{ type: 'text', text: handoff }, ...blocks]
-        : blocks;
-      // The turn started when its first prompt was handed over; this one is its retry, not another start. Active
-      // before the write, as in sendTurn, so an answer read during it finds the turn.
-      active = { turnId, userTurn, handed: true };
-      this._activePrompt = active;
-      active.promise = this._sendRpc('session/prompt', {
-        sessionId: nextSessionId,
-        prompt:    retryBlocks,
-      }, { timeoutMs: 0 });
-      const result = await active.promise;
-      const stopReason = result?.stopReason || 'end_turn';
+  /** A prompt that failed: agy's answer to a Stop, or the turn's error, thrown. The next queued message goes all the same. */
+  async _promptFailed(active, err) {
+    const error = err?.message || String(err);
 
-      assistantTurn.status = stopReason === 'cancelled' ? this._cancelled(active) : 'completed';
-      assistantTurn.stopReason = stopReason;
-      delete assistantTurn._needsThoughtSeparator;
-      if (result?.usage || result?._meta?.usage) {
-        this.state.usage = result.usage || result._meta.usage;
-      }
-
-      this._activePrompt = null;
-      this._currentTurn = null;
-      const nextPhase = this.state.activeRequests.length > 0
-        ? this.state.activeRequests[0].kind
-        : 'idle';
-
-      this.updateState({ phase: nextPhase, turnId: null, error: '' });
-      this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, {
-        turnId,
-        stopReason,
-        text:       assistantTurn.text,
-        usage:      this.state.usage,
-        rolledOver: true,
-      });
-
-      this._scheduleQueueFlush();
-
-      return {
-        queued:     false,
-        turnId,
-        stopReason,
-        text:       assistantTurn.text,
-        rolledOver: true,
-        state:      this.snapshot(),
-      };
-    } catch (retryErr) {
-      this._activePrompt = null;
-      this._currentTurn = null;
-      // As sendTurn's: agy gone during the retry is interrupted.
-      assistantTurn.status = this._exited ? this._cancelled(active) : 'error';
-      const retryMessage = retryErr?.message || String(retryErr);
-
-      this.updateState({
-        phase:  this._exited ? 'gone' : 'idle',
-        turnId: null,
-        error:  retryMessage,
-      });
-      this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { turnId, error: retryMessage });
-      throw retryErr;
-    } finally {
-      this._retryingRollover = false;
+    if (err?.code === -32800 || /cancel/i.test(error)) {
+      return this._promptEnded(active, { stopReason: 'cancelled' });
     }
+    // agy gone mid-turn (its exit rejects the prompt, _handleProcessExit) is interrupted, not an error agy answered.
+    endTurn(active.assistantTurn, !this._exited ? 'error' : (active.stop ? 'cancelled' : 'interrupted'));
+    this._activePrompt = this._currentTurn = null;
+    // A prompt agy never got is no turn of the conversation's, and its context is still the next one's.
+    if (!active.handed) {
+      this.forgetTurns(active.userTurn, active.assistantTurn);
+      active.context?.back?.();
+      err.unsent = true;
+    }
+    this.updateState({ phase: this._exited ? 'gone' : 'idle', turnId: null, error });
+    this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { turnId: active.turnId, error });
+    // An agy that cannot be written to takes no other message either: they wait for the next one.
+    active.handed && this._scheduleQueueFlush();
+    throw err;
+  }
+
+  /**
+   * Recover from Gemini's 24 MB inline media limit: the turn asked once more of a fresh ACP session, with the recent
+   * turns' words before it and none of the pictures the old one had gathered.
+   */
+  async _rollOver(active, blocks) {
+    const { turnId, userTurn, assistantTurn } = active;
+    const handoff = buildRolloverContext(this.state.turns.filter((t) => t !== userTurn && t !== assistantTurn));
+    const mcpServers = Array.isArray(this.opts.mcpServers) ? this.opts.mcpServers : [];
+    const opened = await this._sendRpc('session/new', { cwd: this.cwd, mcpServers });
+    const sessionId = opened?.sessionId || '';
+
+    if (!sessionId) {
+      throw new Error('Could not open a fresh session after hitting the 24 MB inline media limit');
+    }
+    Object.assign(assistantTurn, { status: 'working', text: '', thought: '' });
+    this.updateState({ sessionId, phase: 'working', turnId, error: '' });
+    this._persistSessionId(sessionId);
+
+    return this._prompt(active, handoff ? [{ type: 'text', text: handoff }, ...blocks] : blocks);
   }
 
   turnRunning() {
     return Boolean(this._activePrompt);
   }
-
-  /**
-   * A cancelled turn's status: `cancelled` when Stop asked for it, else `interrupted`, a turn agy ended by itself, which
-   * the page says (chat-conversation.ts normalizeAdapterTurn) rather than going quietly idle.
-   */
-  _cancelled(active) {
-    return active?.stop ? 'cancelled' : 'interrupted';
-  }
-
 
   /**
    * Interrupt the active turn via `session/cancel` notification.
@@ -1296,37 +920,34 @@ export class AgyAcpAdapter extends ProviderAdapter {
       return { interrupted: false };
     }
     // Cancel any open server->client requests first so the server unblocks cleanly.
-    const open = [...this.state.activeRequests];
+    this._cancelRequests((req) => ({ jsonrpc: '2.0', id: req.rpcId, result: CANCELLED }));
 
-    if (open.length > 0) {
-      this.state.activeRequests = [];
-      for (const req of open) {
-        try {
-          this._writeJson({
-            jsonrpc: '2.0',
-            id:      req.rpcId,
-            result:  { outcome: { outcome: 'cancelled' } },
-          });
-        } catch {
-          // Ignore write failures if process already closed.
-        }
-        this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_RESOLVED, {
-          requestId: req.requestId,
-          cancelled: true,
-        });
-      }
-      this.updateState({ phase: this._activePrompt ? 'working' : 'idle' });
-    }
+    // A cancel this asked for is a Stop: any other is agy's own (_promptEnded).
+    const active = this._activePrompt;
 
-    // A cancel this asked for is a Stop: any other is agy's own (_cancelled).
-    this._activePrompt && (this._activePrompt.stop = true);
+    active && (active.stop = true);
     try {
       this._sendNotification('session/cancel', { sessionId: this.state.sessionId });
     } catch {
       return { interrupted: false };
     }
+    active && setTimeout(() => this._stopHere(active).catch(() => {}), this.stopGraceMs).unref?.();
 
     return { interrupted: true };
+  }
+
+  /**
+   * A Stop agy did not answer: its turn would run for good, so agy is ended, which ends the turn as stopped. What was
+   * sent meanwhile waits in the queue, and starts the next agy.
+   */
+  async _stopHere(active) {
+    if (this._activePrompt !== active) {
+      return;
+    }
+    await this._terminateProcess();
+    if (this._exited && this.state.queuedFollowUps.length && !this.closed && !this.paused && !this._shuttingDown) {
+      await this.startSession({ ...this.opts, sessionId: this.state.sessionId, createIfMissing: false });
+    }
   }
 
   /**
@@ -1336,46 +957,22 @@ export class AgyAcpAdapter extends ProviderAdapter {
    * @param {string | object} decision
    */
   async respondToRequest(requestId, decision) {
-    const key = String(requestId);
-    const idx = this.state.activeRequests.findIndex((r) => r.requestId === key);
+    const req = this._asked(requestId);
+    const optionId = typeof decision === 'string' ? decision : decision?.optionId;
+    let result = CANCELLED;
 
-    if (idx === -1) {
-      throw new Error(`No active request with id "${ key }"`);
-    }
-    const req = this.state.activeRequests[idx];
-    let result;
-
-    if (decision === 'cancel' || decision === 'reject' || decision?.cancelled === true) {
-      result = { outcome: { outcome: 'cancelled' } };
-    } else if (typeof decision === 'string') {
-      result = { outcome: { outcome: 'selected', optionId: decision } };
-    } else if (decision && typeof decision === 'object' && decision.optionId) {
-      result = { outcome: { outcome: 'selected', optionId: decision.optionId } };
-    } else if (decision && typeof decision === 'object' && decision.outcome) {
-      result = decision;
-    } else {
-      result = { outcome: { outcome: 'cancelled' } };
+    if (decision !== 'cancel' && decision !== 'reject' && decision?.cancelled !== true) {
+      result = optionId ? { outcome: { outcome: 'selected', optionId } } : (decision?.outcome ? decision : CANCELLED);
     }
 
-    this._writeJson({
-      jsonrpc: '2.0',
-      id:      req.rpcId,
-      result,
-    });
+    return this._answer(req, result);
+  }
 
-    const remaining = this.state.activeRequests.filter((r) => r.requestId !== key);
-    const nextPhase = remaining.length > 0
-      ? remaining[0].kind
-      : (this._activePrompt ? 'working' : 'idle');
+  /** agy's request answered, and the chat past it. */
+  _answer(req, result) {
+    this._writeJson({ jsonrpc: '2.0', id: req.rpcId, result });
 
-    this.updateState({ activeRequests: remaining, phase: nextPhase });
-    this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_RESOLVED, {
-      requestId: key,
-      kind:      req.kind,
-      result,
-    });
-
-    return { requestId: key, result };
+    return this._settle(req, { result });
   }
 
   /**
@@ -1385,36 +982,9 @@ export class AgyAcpAdapter extends ProviderAdapter {
    * @param {object} answers
    */
   async respondToUserInput(requestId, answers) {
-    const key = String(requestId);
-    const idx = this.state.activeRequests.findIndex((r) => r.requestId === key);
+    const req = this._asked(requestId, true);
 
-    if (idx === -1) {
-      throw new Error(`No active user-input request with id "${ key }"`);
-    }
-    const req = this.state.activeRequests[idx];
-    const result = answers && typeof answers === 'object' && ('answers' in answers || 'outcome' in answers)
-      ? answers
-      : { answers: answers ?? {} };
-
-    this._writeJson({
-      jsonrpc: '2.0',
-      id:      req.rpcId,
-      result,
-    });
-
-    const remaining = this.state.activeRequests.filter((r) => r.requestId !== key);
-    const nextPhase = remaining.length > 0
-      ? remaining[0].kind
-      : (this._activePrompt ? 'working' : 'idle');
-
-    this.updateState({ activeRequests: remaining, phase: nextPhase });
-    this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_RESOLVED, {
-      requestId: key,
-      kind:      req.kind,
-      result,
-    });
-
-    return { requestId: key, result };
+    return this._answer(req, answers && typeof answers === 'object' && ('answers' in answers || 'outcome' in answers) ? answers : { answers: answers ?? {} });
   }
 
   async setModel(model, effort) {
@@ -1447,39 +1017,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
     return super.setMode(mode);
   }
 
-  /**
-   * Pause the ACP subprocess cleanly (for Chat -> Terminal tmux hand-off).
-   * Closes the ACP session, terminates the subprocess, and waits for `presence/<id>.lock`
-   * release so `agy --conversation <id>` never hits `already open in another CLI instance`.
-   */
-  async pause() {
-    if (this.paused && this._exited) {
-      return { paused: true, lockReleased: true };
-    }
-    const lockReleased = await this._shutdown({ pause: true });
-
-    this.paused = true;
-    this.updateState({ phase: 'idle', activeRequests: [], turnId: null });
-
-    return { paused: true, lockReleased };
-  }
-
-  /**
-   * Permanently close the ACP session, terminate the subprocess, and wait for lock release.
-   */
-  async close(reason) {
-    if (this.closed && this._exited) {
-      return { closed: true, lockReleased: true };
-    }
-    const lockReleased = await this._shutdown({ pause: false });
-
-    this.closed = true;
-    this.paused = false;
-    this.closedAs(reason);
-
-    return { closed: true, lockReleased };
-  }
-
+  /** With the presence lock's release waited for: `agy --conversation <id>` refuses a session another agy has open. */
   async _shutdown({ pause }) {
     this._shuttingDown = true;
     const sessionId = this.state.sessionId;
@@ -1511,48 +1049,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
     this._currentTurn = null;
     this.proc = null;
 
-    return lockResult.released;
-  }
-
-  async _terminateProcess() {
-    const proc = this.proc;
-
-    if (!proc || this._exited) {
-      return;
-    }
-
-    try {
-      if (proc.stdin && !proc.stdin.destroyed && typeof proc.stdin.end === 'function') {
-        proc.stdin.end();
-      }
-    } catch {
-      // Ignore stdin close errors.
-    }
-
-    const waitWithTimeout = (ms) => Promise.race([
-      this._exitPromise,
-      new Promise((r) => setTimeout(() => r('timeout'), ms)),
-    ]);
-
-    let outcome = await waitWithTimeout(this.exitGraceMs);
-
-    if (outcome === 'timeout' && !this._exited && typeof proc.kill === 'function') {
-      try {
-        proc.kill('SIGTERM');
-      } catch {
-        // Ignore kill error if already exited.
-      }
-      outcome = await waitWithTimeout(this.killGraceMs);
-    }
-
-    if (outcome === 'timeout' && !this._exited && typeof proc.kill === 'function') {
-      try {
-        proc.kill('SIGKILL');
-      } catch {
-        // Ignore kill error.
-      }
-      await waitWithTimeout(500);
-    }
+    return { lockReleased: lockResult.released };
   }
 
   _rejectAllPending(err) {
@@ -1570,10 +1067,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
       return;
     }
     this._exited = true;
-    if (this._resolveExit) {
-      this._resolveExit({ code, signal, err });
-      this._resolveExit = null;
-    }
+    this._resolveExit();
 
     const reason = err
       ? `ACP process error: ${ err.message }`

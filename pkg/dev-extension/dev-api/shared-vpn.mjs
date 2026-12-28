@@ -88,7 +88,8 @@ export function sharedVpnFor({
   /** dev-api's token for the pod's controller: in its Secret, or made now. */
   async function vpnToken() {
     if (!vpnTokenHeld) {
-      const secret = await k8s(`/api/v1/namespaces/${ namespace }/secrets/${ VPN_NAME }-token`).catch(() => null);
+      // Only a Secret that is not there gets a new token: one written over a token that could not be read just then shuts the running pod out.
+      const secret = await k8s(`/api/v1/namespaces/${ namespace }/secrets/${ VPN_NAME }-token`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
 
       vpnTokenHeld = secret?.data?.token ? Buffer.from(secret.data.token, 'base64').toString('utf8') : cryptoApi.randomBytes(24).toString('hex');
     }

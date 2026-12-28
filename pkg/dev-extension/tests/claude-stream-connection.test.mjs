@@ -570,8 +570,9 @@ test('agents-api runs Claude Code\'s structured chat only through the connection
   // And the adapter spawns claude in one place, the start this wraps.
   const adapter = read('seed/agent/claude-stream-adapter.mjs');
 
-  assert.equal((adapter.match(/this\.spawnFn\(/g) || []).length, 1);
-  assert.match(adapter.slice(adapter.indexOf('async startSession('), adapter.indexOf('_attachProcessListeners(proc) {')), /this\.spawnFn\(/);
+  assert.equal((read('seed/agent/provider-adapter.mjs').match(/this\.spawnFn\(/g) || []).length, 1);
+  assert.deepEqual([adapter.match(/this\.spawnFn\(/g), adapter.match(/this\._launch\(/g)?.length], [null, 1]);
+  assert.match(adapter.slice(adapter.indexOf('async startSession('), adapter.indexOf('_readHistory(transcript, tail) {')), /this\._launch\(/);
 });
 
 test('a session restored after agents-api restarts asks again: AWS kept after the choice moved, stopped once its key is gone', async() => {

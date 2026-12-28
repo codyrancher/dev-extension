@@ -30,6 +30,7 @@
 // `RELEASE_RUNNER_`, and nothing is imported but local modules: fs and the clock come in from the caller.
 import { liveSlotRepos } from './live-slot.mjs';
 import { devSettingsMissing } from '../dev-settings.mjs';
+import { NODE_BUSY_SH } from '../node-busy.mjs';
 import { RELEASE_COPY_VERSION, releaseCopyCompare } from './release-copies.mjs';
 import { RELEASE_VERIFY_SETTLING } from './release-verify.mjs';
 
@@ -363,9 +364,9 @@ export const RELEASE_RUNNER_FETCH = [
 export const RELEASE_RUNNER_IMAGE_CONSTANT = 'WORKSPACE_IMAGE_RELEASED';
 
 /**
- * `build` (node): behind the load gate (apps.ts's and the live tool's: the one-minute load over one and a half times the
- * cores), then at nice 19 and idle I/O, the install from the shared cache, every test, and build-pkg, minified, which
- * fails on errors. The branch's code runs here, with no token.
+ * `build` (node): not while the node is busy (node-busy.mjs, as apps.ts and the live tool wait), then at nice 19 and
+ * idle I/O, the install from the shared cache, every test, and build-pkg, minified, which fails on errors. The branch's
+ * code runs here, with no token.
  */
 export const RELEASE_RUNNER_BUILD = [
   'set -uo pipefail',
@@ -375,18 +376,16 @@ export const RELEASE_RUNNER_BUILD = [
   'L="$R/logs"',
   'mkdir -p "$L"',
   'cd "$R/src" || fail "there is no checkout"',
-  'CORES=$(nproc 2>/dev/null || echo 4)',
-  'LOADAVG=${LOADAVG:-/proc/loadavg}',
-  'gate() { load=$(cut -d. -f1 "$LOADAVG" 2>/dev/null || echo 0); [ "$load" -le $((CORES * 3 / 2)) ]; }',
+  NODE_BUSY_SH,
   'GATE_SECONDS=${GATE_SECONDS:-600}',
   'FAST_JOB=""',
   '[ "${YARN_CACHE_FOLDER:-}" = /yarn-cache ] && [ -d /yarn-cache ] && FAST_JOB=1',
   '[ -n "$FAST_JOB" ] && [ "$GATE_SECONDS" = 600 ] && GATE_SECONDS=15',
   'waited=0',
-  'while ! gate; do',
+  'while cpu_busy; do',
   '  if [ "$waited" -ge "$GATE_SECONDS" ]; then say "the node is still busy after $((waited / 60)) minutes: building anyway, at the lowest priority"; break; fi',
-  '  [ "$waited" -eq 0 ] && say "the node is busy (load $(cut -d" " -f1 "$LOADAVG") on $CORES cores): waiting up to $((GATE_SECONDS / 60)) minutes"',
-  '  sleep 10',
+  '  [ "$waited" -eq 0 ] && say "the node is busy ($used% of its processors\' time is in use): waiting up to $((GATE_SECONDS / 60)) minutes"',
+  '  sleep 8',
   '  waited=$((waited + 10))',
   'done',
   'RUN="nice -n 19"',

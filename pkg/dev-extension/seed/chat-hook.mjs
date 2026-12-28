@@ -102,6 +102,15 @@ function isNestedClaudeHook({
   return false;
 }
 
+/** `<pane>.<name>` written whole: renamed into place, so a reader never sees half a file. */
+function keep(name, value) {
+  const file = path.join(DIR, `${ SESSION }.${ name }`);
+
+  fs.mkdirSync(DIR, { recursive: true });
+  fs.writeFileSync(`${ file }.${ process.pid }`, `${ JSON.stringify(value) }\n`);
+  fs.renameSync(`${ file }.${ process.pid }`, file);
+}
+
 if (process.argv[2] !== 'title' && !isAgyHook && isNestedClaudeHook()) {
   process.exit(0);
 }
@@ -127,12 +136,7 @@ if (process.argv[2] === 'status') {
 
   if (Number.isFinite(usd) && usd >= 0) {
     try {
-      const file = path.join(DIR, `${ SESSION }.cost.json`);
-      const tmp = `${ file }.${ process.pid }`;
-
-      fs.mkdirSync(DIR, { recursive: true });
-      fs.writeFileSync(tmp, `${ JSON.stringify({ usd, sessionId: String(payload.session_id || ''), at: new Date().toISOString() }) }\n`);
-      fs.renameSync(tmp, file);
+      keep('cost.json', { usd, sessionId: String(payload.session_id || ''), at: new Date().toISOString() });
     } catch { /* the transcript's own cost-state is the fallback */ }
   }
   process.exit(0);
@@ -172,16 +176,11 @@ if (process.argv[2] === 'title') {
       if ((status.state === 'idle' || status.state === 'error') && status.conversation) {
         status.error = await agyDbError(path.join(HOME, '.gemini', 'antigravity-cli', 'conversations', `${ status.conversation }.db`));
       }
-      fs.mkdirSync(DIR, { recursive: true });
-      fs.writeFileSync(`${ file }.${ process.pid }`, `${ JSON.stringify(status) }\n`);
-      fs.renameSync(`${ file }.${ process.pid }`, file);
+      keep('agy.json', status);
       if (status.cost && status.conversation) {
-        const cost = path.join(DIR, `${ SESSION }.cost.json`);
-
-        fs.writeFileSync(`${ cost }.${ process.pid }`, `${ JSON.stringify({
+        keep('cost.json', {
           usd: status.cost.usd, sessionId: status.conversation, estimated: status.cost.estimated, source: 'agy', at: status.at,
-        }) }\n`);
-        fs.renameSync(`${ cost }.${ process.pid }`, cost);
+        });
       }
       /*
        * Into waiting, and out of it, as an event of agy's own: `AgyWaiting`, which the listing reads as
@@ -212,8 +211,7 @@ if (process.argv[2] === 'title') {
         }
       }
       if (wrote) {
-        fs.writeFileSync(`${ state }.${ process.pid }`, `${ JSON.stringify(wrote) }\n`);
-        fs.renameSync(`${ state }.${ process.pid }`, state);
+        keep('state.json', wrote);
         fs.appendFileSync(path.join(DIR, `${ SESSION }.events.jsonl`), `${ JSON.stringify(wrote) }\n`);
         // Startup token checks emit AgyWaiting(auth) for ~300 ms; skip the immediate ring so agents-api's tick promotes only a sign-in stuck past AGY_AUTH_SETTLE_MS.
         if (!(wrote.event === 'AgyWaiting' && wrote.agyWaiting === 'auth')) {
@@ -296,58 +294,6 @@ function agyTailSteps(file) {
   }
 }
 
-const AGY_MODEL_RATES = [
-  [/claude.*opus/i, { input: 5, cacheRead: 0.5, output: 25 }],
-  [/claude.*sonnet/i, { input: 3, cacheRead: 0.3, output: 15 }],
-  [/claude.*haiku/i, { input: 0.8, cacheRead: 0.08, output: 4 }],
-  [/gemini.*flash/i, { input: 0.3, cacheRead: 0.03, output: 2.5 }],
-  [/gpt-oss/i, { input: 0.5, cacheRead: 0.05, output: 2 }],
-];
-const AGY_DEFAULT_RATE = { input: 1.25, cacheRead: 0.125, output: 10 };
-
-function estimateAgyTranscriptCost(transcriptFile) {
-  if (!transcriptFile) {
-    return null;
-  }
-  let text = '';
-
-  try {
-    text = fs.readFileSync(transcriptFile, 'utf8');
-  } catch {
-    return null;
-  }
-  let total = 0;
-  let steps = 0;
-
-  for (const line of text.split('\n')) {
-    // A compaction (CHECKPOINT) is a model call too, and carries its tokens the same way.
-    if (!(line.includes('"type":"PLANNER_RESPONSE"') || line.includes('"type":"CHECKPOINT"')) || (!line.includes('"input_tokens"') && !line.includes('"output_tokens"'))) {
-      continue;
-    }
-    try {
-      const entry = JSON.parse(line);
-
-      if (entry?.type !== 'PLANNER_RESPONSE' && entry?.type !== 'CHECKPOINT') {
-        continue;
-      }
-      const input = Math.max(0, Number(entry.input_tokens) || 0);
-      const cacheRead = Math.max(0, Number(entry.cache_read_tokens) || 0);
-      const output = Math.max(0, Number(entry.output_tokens) || 0);
-
-      if (!input && !cacheRead && !output) {
-        continue;
-      }
-      const model = String(entry.model || '');
-      const rate = AGY_MODEL_RATES.find(([re]) => re.test(model))?.[1] || AGY_DEFAULT_RATE;
-
-      total += (input * rate.input + cacheRead * rate.cacheRead + output * rate.output) / 1_000_000;
-      steps++;
-    } catch { /* skip partial line */ }
-  }
-
-  return steps > 0 ? Math.round(total * 10000) / 10000 : null;
-}
-
 const rawEvent = payload.hook_event_name || payload.hookEventName || process.argv[2] || 'unknown';
 
 /*
@@ -376,7 +322,7 @@ if (isAgyHook && rawEvent === 'PreInvocation' && SESSION) {
     mappedEvent = 'PreInvocation';
   } else {
     mappedEvent = !last || last.conversation !== payload.conversationId || last.prompt !== prompt ? 'UserPromptSubmit' : 'TurnStart';
-    agyTurn = { file: turnFile, body: { key, conversation: payload.conversationId || '', prompt } };
+    agyTurn = { key, conversation: payload.conversationId || '', prompt };
   }
 } else if (rawEvent === 'PreInvocation') {
   mappedEvent = 'UserPromptSubmit';
@@ -550,9 +496,14 @@ try {
   // Keep the figure monotonically non-decreasing for the same sessionId so a partial read or
   // transcript compaction/trim can never reset the session's cost backwards.
   if (isAgyHook && (rawEvent === 'PostInvocation' || rawEvent === 'Stop') && event.sessionId && event.transcript) {
-    const estimated = estimateAgyTranscriptCost(event.transcript);
+    // agents-api's own estimate, from the module beside this one in /seed; null for a transcript with no tokens in it.
+    const { costIn } = await import('./agent-conversations.mjs').catch(() => ({}));
+    let estimated = null;
 
-    if (Number.isFinite(estimated) && estimated >= 0) {
+    try {
+      estimated = costIn?.(fs.readFileSync(event.transcript, 'utf8')) ?? null;
+    } catch { /* not written yet */ }
+    if (estimated !== null) {
       try {
         const costFile = path.join(DIR, `${ SESSION }.cost.json`);
         let prevUsd = 0;
@@ -574,16 +525,13 @@ try {
           }
         }
         const usd = Math.max(prevUsd, estimated);
-        const costTmp = `${ costFile }.${ process.pid }`;
 
-        fs.writeFileSync(costTmp, `${ JSON.stringify({ usd, sessionId: event.sessionId, estimated: true, at: new Date().toISOString() }) }\n`);
-        fs.renameSync(costTmp, costFile);
+        keep('cost.json', { usd, sessionId: event.sessionId, estimated: true, at: new Date().toISOString() });
       } catch { /* the transcript reader is the fallback */ }
     }
   }
   if (agyTurn) {
-    fs.writeFileSync(`${ agyTurn.file }.${ process.pid }`, `${ JSON.stringify(agyTurn.body) }\n`);
-    fs.renameSync(`${ agyTurn.file }.${ process.pid }`, agyTurn.file);
+    keep('agy-turn.json', agyTurn);
   }
   // The permission a prompt is about, carried onto the Notification that says it is up: the
   // state file holds one event, and that Notification would otherwise put the tool call out of it.
@@ -608,12 +556,7 @@ try {
     delete event.prompt;
     event.prompt = prompt;
   }
-  const tmp = `${ state }.${ process.pid }`;
-
-  // Rename, so a reader never sees half a file.
-  fs.writeFileSync(tmp, `${ JSON.stringify(event) }\n`);
-  fs.renameSync(tmp, state);
-
+  keep('state.json', event);
   const log = path.join(DIR, `${ SESSION }.events.jsonl`);
 
   fs.appendFileSync(log, `${ JSON.stringify(event) }\n`);

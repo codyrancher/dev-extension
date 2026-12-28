@@ -14,20 +14,27 @@
 //
 // Until its pod runs, WorkspaceStart stands in for the rail and says where the start is
 // (designs/workspace-start): the four steps, a start that is taking too long, one it can't
-// finish, a page that can't read the workspace, and a stopped one. `?start-preview=<state>`
-// draws any of those from a fixture (workspace-start-view.mjs START_PREVIEWS) and writes nothing.
+// finish, a page that can't read the workspace, a paused one, and one that waits in line for room on this
+// Rancher (designs/capacity). `?start-preview=<state>` and `?room-preview=<state>` draw any of those from a
+// fixture (workspace-start-view.mjs START_PREVIEWS, room-previews.mjs) and write nothing.
 //
 // From Finish on, a workspace with an owner who is not the viewer is "You can't open this workspace", as one that is
 // not here is (P2.13 part 2): past its Installation, which says whose it is, nothing of it is read, and nothing is
 // started. `?workspace-preview=not-yours` draws that state over any workspace, here and in the workspace modal, for a
 // capture without a second person's data, and writes nothing.
 import {
-  Box, Stack, UiBanner, UiEmptyState, UiLoading, UiModal, UiSplitButton
+  Box, Stack, UiBanner, UiDialog, UiEmptyState, UiLoading, UiModal, UiSplitButton, UiStatusLine
 } from '../ui';
+import ask from '../components/ask';
 import WorkspacePreview from '../components/WorkspacePreview.vue';
 import WorkspaceRail from '../components/WorkspaceRail.vue';
 import WorkspaceStart from '../components/WorkspaceStart.vue';
 import PrViewLoading from '../components/pr/PrViewLoading.vue';
+import {
+  levelNow, openRoom, pause, readRoomAgain, room, ROOM_PREVIEW, roomAct, roomPreviewOf, startAnswered, watchRoom, workspaceLine
+} from '../room';
+import { ROOM_SLOWED, roomCanMake } from '../room-words.mjs';
+import { subscribeNow } from '../now';
 import { linkOf } from '../workspace-link.mjs';
 import { readKept, writeKept } from '../page-memory.mjs';
 import { prTabs, focusTab } from '../components/pr/pr-view.mjs';
@@ -46,7 +53,7 @@ import {
 import { identityOf } from '../workspace-identity.mjs';
 import { noteRole } from '../workspace-status';
 import {
-  setupActive, workspaceSetups, setWorkspaceRunningVia, workspaceStart
+  retrySetup, setupActive, workspaceSetups, setWorkspaceRunningVia, startWorkspaceVia, workspaceStart
 } from '../workspace-service';
 import { promptAgentWith } from '../overlay';
 import {
@@ -57,6 +64,9 @@ import { pageVisit } from '../visit-gate.mjs'; // ── workspace design ──
 
 const REFRESH_MS = 5000;
 
+/** "Slower for now" is said after this long of it, and until this long after it ended, so that it does not blink. */
+const SLOWED_MS = 60_000;
+
 /** `?workspace-preview=not-yours`: the state for someone else's workspace, drawn over this one. */
 const NOT_YOURS_PREVIEW = 'not-yours';
 
@@ -64,8 +74,10 @@ export default {
   name: 'DevWorkspaceDetail',
 
   components: {
-    Box, Stack, UiBanner, UiEmptyState, UiLoading, UiModal, UiSplitButton, WorkspacePreview, WorkspaceRail, WorkspaceStart, PrViewLoading,
+    Box, Stack, UiBanner, UiDialog, UiEmptyState, UiLoading, UiModal, UiSplitButton, UiStatusLine, WorkspacePreview, WorkspaceRail, WorkspaceStart, PrViewLoading,
   },
+
+  mixins: [ask],
 
   props: {
     /** The workspace, when a host draws this page (the workspace modal); else the address's. */
@@ -85,10 +97,17 @@ export default {
     },
   },
 
+  emits: ['deleted'],
+
   async fetch() {
     // GET /me says whether this workspace is the viewer's, so it is known before anything of the workspace is read.
     await readMe().catch(() => null);
-    await this.refresh();
+    // The list's first push can replace that read, which then says nothing: the page waits for the one that did.
+    let read = this.refresh();
+
+    while (await read, read !== this.latest && !this.gone) {
+      read = this.latest;
+    }
   },
 
   data() {
@@ -126,8 +145,17 @@ export default {
       // Whether this open has already spun a stopped workspace back up. Once: the poll re-reads
       // it as `starting`, and a second start would only race the first. See refresh.
       autoStarted:  false,
-      /** The person pressed Stop it: this open never starts it again on its own. */
+      /** The person paused it, or took it out of line: this open never starts it again on its own. */
       heldStopped:  false,
+      /** The room there is on this Rancher (room.ts). */
+      room,
+      /** dev-api's answer when opening it started nothing, `{ level, mayStartNow }`: this Rancher was busy or full. */
+      held:         null,
+      /** Its place in line as a press here was answered, until the list has it. */
+      answeredLine: null,
+      /** Since a minute it is held below its usual speed, and when it last was. */
+      slowed:       false,
+      slowedAt:     0,
       /** Where the start is (workspace-start-view.mjs startRead), while it has no running pod or is not ready yet. */
       start:        null,
       /** When this page asked for the start, or first saw it starting: the first step's clock when dev-api cannot say. */
@@ -303,15 +331,82 @@ export default {
       return START_PREVIEWS.includes(asked) ? startPreviewInput(asked, { name: this.wsName, at: this.previewAt }) : null;
     },
 
+    /** `?room-preview=<state>`: what a made-up reading says of this workspace, or null. */
+    roomPreview() {
+      return roomPreviewOf();
+    },
+
+    setup() {
+      return workspaceSetups.byName[this.wsName] || null;
+    },
+
+    /** Its row in the list, once that is read. */
+    listed() {
+      return (registrarState.list?.workspaces || []).find((w) => w.name === this.wsName) || null;
+    },
+
+    /** Its place in line, by whichever reading has it: the line's, its row in the list, its setup, or a press here. */
+    roomLine() {
+      return this.pod ? null : workspaceLine(this.wsName, this.listed?.line, this.setup?.line, this.answeredLine);
+    },
+
     /**
-     * What WorkspaceStart draws in place of the rail (A to D, F and G), or null while the rail is drawn: a refused
-     * start, a stopped workspace, one the page can't read, or one with no running pod yet.
+     * Why it was not started when it was opened, at the level this Rancher is at now; null once there is room again,
+     * which leaves it paused with its Open it.
+     */
+    heldNow() {
+      const level = levelNow();
+
+      if (!this.held || !this.stopped || (this.room.state === 'read' && !this.room.capacity?.note && level === 'ok')) {
+        return null;
+      }
+
+      return level === 'ok' || level === this.held.level ? this.held : { level, mayStartNow: level === 'busy' };
+    },
+
+    /** H: in line, not started for want of room, or taken out before it was made (room-words.mjs roomWorkspaceView). */
+    roomInput() {
+      const of = { kind: 'room', name: this.wsName, canMake: this.canMakeRoom };
+
+      if (this.roomPreview) {
+        return { ...of, ...this.roomPreview };
+      }
+      if (this.roomLine) {
+        return { ...of, line: this.roomLine, withAgent: !!(this.setup?.conversations?.length || this.setup?.pending?.length) };
+      }
+      if (this.heldNow) {
+        return { ...of, held: this.heldNow };
+      }
+
+      // Its row says so of one never made; its setup says so too of one that was, and that one is only paused.
+      return (this.listed || this.setup)?.takenOut && !this.pod ? { ...of, takenOut: true, mayMake: !this.isSharedViewer } : null;
+    },
+
+    canMakeRoom() {
+      return this.room.state === 'read' && roomCanMake(this.room.capacity);
+    },
+
+    /** Its entry among the workspaces held below their usual speed. */
+    slowedNow() {
+      return (this.room.state === 'read' && (this.room.capacity?.slowed || []).find((it) => !it.tool && [this.wsName, '*'].includes(it.workspace))) || null;
+    },
+
+    slowedWords() {
+      return this.slowed && !this.startInput ? ROOM_SLOWED : '';
+    },
+
+    /**
+     * What WorkspaceStart draws in place of the rail (A to D and F to H), or null while the rail is drawn: no room for
+     * it, a refused start, a paused workspace, one the page can't read, or one with no running pod yet.
      */
     startInput() {
       const name = this.wsName;
 
       if (this.startPreview) {
         return this.startPreview.kind === 'server' ? null : this.startPreview;
+      }
+      if (this.roomInput) {
+        return this.roomInput;
       }
       if (this.refused) {
         return { kind: 'start', name, refused: this.refused };
@@ -324,7 +419,7 @@ export default {
       }
       if (this.notReady) {
         return {
-          kind: 'start', name, verdict: this.start, autoStarted: this.autoStarted, createdAt: this.workspace.createdAt,
+          kind: 'start', name, verdict: this.start, autoStarted: this.autoStarted, createdAt: this.workspace.createdAt, canMake: this.canMakeRoom,
         };
       }
 
@@ -383,6 +478,8 @@ export default {
 
   mounted() {
     rememberWorkspace(this.wsName);
+    this.stopRoom = watchRoom();
+    this.stopClock = subscribeNow(5000, (now) => this.seeSlowed(now));
     /*
      * Where the rest of the product was pointed before this page moved it.
      *
@@ -420,6 +517,8 @@ export default {
     clearTimeout(this.startPoll);
     this.startPoll = null;
     this.stopRegistrar?.();
+    this.stopRoom?.();
+    this.stopClock?.();
     this.startWait?.();
     /*
      * Put it back, but only if this page is still the one that moved it.
@@ -494,9 +593,19 @@ export default {
 
           return;
         }
+        this.pointAt(cluster);
+      } catch { /* leave BASE as it is; a local workspace is found there anyway */ }
+    },
+
+    /**
+     * Every request from here on to `cluster`, recorded so leaving the page puts it back (beforeUnmount). Not once the
+     * page has gone: a read that ended after it was left pointed the whole session at that cluster.
+     */
+    pointAt(cluster) {
+      if (!this.gone) {
         setCluster(cluster);
         this.pointedAtCluster = cluster;
-      } catch { /* leave BASE as it is; a local workspace is found there anyway */ }
+      }
     },
 
     /**
@@ -552,7 +661,7 @@ export default {
 
           return;
         }
-        await this.refresh({ quick: true }).catch(() => {});
+        await this.refresh().catch(() => {});
         if (!this.startPoll && this.startPolling()) {
           this.startPoll = setTimeout(step, delay());
         } else if (!this.startPoll) {
@@ -600,7 +709,20 @@ export default {
       }
     },
 
-    async refresh({ quick = false } = {}) {
+    /** Read the workspace again. `latest` is the newest read, which is the one that answers. */
+    refresh() {
+      this.latest = this.readPage();
+
+      return this.latest;
+    },
+
+    async readPage() {
+      // Reads overlap (the list's push, the start's poll, a press): one that ends after a later one began, or after the
+      // page has gone, says nothing.
+      const read = Symbol('read');
+      const over = () => this.gone || this.reading !== read;
+
+      this.reading = read;
       // Until the workspace is known, BASE may be pointed at the wrong cluster - a downstream
       // workspace is not in `local` - so resolve the cluster from the Installation first, and keep
       // trying each poll until it is known (the first read of the Installation list can miss).
@@ -628,6 +750,10 @@ export default {
       }
 
       const fresh = await getWorkspace(this.wsName);
+
+      if (over()) {
+        return;
+      }
       const resolved = fresh
         ? (this.sharedMeta ? {
           ...this.sharedMeta,
@@ -665,6 +791,9 @@ export default {
         } catch (e) {
           instance = workspaceLookupRefused(e, { canSeeInstallations: appsPlusAvailable(this.$store) }) ? null : undefined;
         }
+        if (over()) {
+          return;
+        }
 
         if (instance !== null) {
           if (!this.workspace && instance) {
@@ -675,8 +804,7 @@ export default {
             this.workspace = workspaceFromInstance(instance);
             this.restarting = false;
             if (this.workspace.cluster) {
-              setCluster(this.workspace.cluster);
-              this.pointedAtCluster = this.workspace.cluster;
+              this.pointAt(this.workspace.cluster);
             }
           } else {
             // A workspace already on screen missed a lookup - a re-render, a flap. Keep it and say
@@ -698,42 +826,37 @@ export default {
       // Point everything that follows at the cluster this workspace is actually on. It is set
       // here rather than by the router because a page is about one workspace and every request
       // it makes is about that workspace's cluster: see setCluster.
-      //
-      // Recorded as well as set, which the other two sites did and this one did not. The restore
-      // on unmount only acts while `activeCluster()` is still what this page pointed it at, so a
-      // move made without recording it is a move that is never undone: leave the page and the
-      // whole session goes on addressing that downstream. That is how two workspaces came to be
-      // created with a downstream's management id as their Fleet target - see
-      // resolveWorkspaceCluster, which no longer reads the session's base for this.
       if (this.workspace?.cluster) {
-        setCluster(this.workspace.cluster);
-        this.pointedAtCluster = this.workspace.cluster;
+        this.pointAt(this.workspace.cluster);
       }
 
-      // Opening a stopped workspace starts it: a workspace is here because someone came to use it,
-      // whoever or whatever stopped it. Once per open; the next poll reads it as `starting`.
+      // Opening a paused workspace starts it: a workspace is here because someone came to use it,
+      // whoever or whatever paused it. Once per open; the next poll reads it as `starting`. On a
+      // Rancher with no room for it, it is only opened (`open`): the page says why it did not start.
       // ── workspace design ── Starting a pod is a write: only once a person is here (visit-gate.mjs),
-      // never under a preview, and never after the person stopped it here.
-      if (!this.autoStarted && !this.heldStopped && !this.startPreview && !this.isSharedViewer && this.workspace?.state === 'stopped' && !this.startWait) {
+      // never under a preview, never after the person paused it here, and never while it waits in line.
+      if (!this.autoStarted && !this.heldStopped && !this.startPreview && !ROOM_PREVIEW && !this.roomLine && !this.isSharedViewer && this.workspace?.state === 'stopped' && !this.startWait) {
         this.startWait = pageVisit().onVisit(() => {
           if (this.gone || this.autoStarted || this.heldStopped || this.workspace?.state !== 'stopped') {
             return;
           }
           this.autoStarted = true;
-          setWorkspaceRunning(this.wsName, true, this.workspace.cluster)
-            .then(() => this.startAsked(), (e) => this.startRefused(e))
-            .then(() => this.refresh())
-            .catch(() => {});
+          this.startIt('open').then(() => this.refresh()).catch(() => {});
         });
       }
       // Someone started it: whatever refused a start before is over.
       if (this.workspace.replicas > 0) {
         this.refused = null;
+        this.held = null;
+        this.answeredLine = null;
       }
 
       // Only ask for the pod when there could be one: a stopped workspace has none.
       const foundPod = this.workspace.replicas > 0 ? await workspacePod(this.wsName).catch(() => '') || '' : '';
 
+      if (over()) {
+        return;
+      }
       this.pod = foundPod || (this.isSharedWorkspace && this.workspace.state === 'running' ? (this.workspace.pod || this.wsName) : '');
       if (!this.pod && this.workspace.replicas > 0) {
         this.startAskedAt = this.startAskedAt || Date.now();
@@ -793,6 +916,47 @@ export default {
       }
     },
 
+    /** Ask for its start: `open` only opens a paused one, `wait` waits in line when there is no room, `now` does not. */
+    async startIt(how) {
+      await startWorkspaceVia(this.wsName, how).then((answer) => this.startTook(answer), (e) => this.startRefused(e));
+    },
+
+    /** What a start came to: taken, in line, or nothing at all because there is no room. This page says which itself. */
+    async startTook(answer) {
+      const came = startAnswered(answer, { press: false });
+
+      this.refused = null;
+      if (came === 'held') {
+        // The level is read before it is said, or the last reading's could deny it.
+        await readRoomAgain();
+      }
+      this.held = came === 'held' ? answer.held : null;
+      this.answeredLine = came === 'in-line' ? answer.line : null;
+      if (came === 'started') {
+        this.startAsked();
+      }
+    },
+
+    /** Start now or Take it out, on its place in line. Taken out, a paused one stays paused while this page is open. */
+    actInLine(id) {
+      return this.run(async() => {
+        if (await roomAct(id, this.roomLine, (question) => this.askText(question)) && id === 'take-out') {
+          this.heldStopped = true;
+          this.answeredLine = null;
+        }
+      }, () => {});
+    },
+
+    /** Said only of what lasts: after a minute of it, and until a minute after it ended. */
+    seeSlowed(now) {
+      if (this.slowedNow) {
+        this.slowed = this.slowed || now - Date.parse(this.slowedNow.since) >= SLOWED_MS;
+        this.slowedAt = now;
+      } else if (now - this.slowedAt >= SLOWED_MS) {
+        this.slowed = false;
+      }
+    },
+
     /** A start was asked for and taken: its first step is timed from now. */
     startAsked() {
       this.refused = null;
@@ -807,12 +971,9 @@ export default {
       this.refused = { message: e?.message || String(e) };
     },
 
-    /**
-     * The one way to start a workspace from this page: G's Start it, and D's Try again after a
-     * refused start.
-     */
-    startStopped() {
-      return this.run(() => setWorkspaceRunning(this.wsName, true).then(() => this.startAsked(), (e) => this.startRefused(e)), () => {});
+    /** The one way to start a workspace from this page: G's Open it, H's answers, and D's Try again after a refused start. */
+    startStopped(how = 'wait') {
+      return this.run(() => this.startIt(how), () => {});
     },
 
     /** The one way on from a workspace this person can't open (phase1-design.md 5.1); in the modal, the route change closes it. */
@@ -827,20 +988,21 @@ export default {
      * The one action that helps a workspace that is up but not answering - a container that
      * OOMed mid-install, a dev server wedged before the port opened - and it is safe: the
      * checkout, the artifacts and the conversations are all outside the pod. The start is sent as
-     * the person's (`manual`), so dev-api does not restart it again on its own.
+     * the person's (`manual`), so dev-api does not restart it again on its own, and as one that
+     * does not wait (`now`): it takes back what it just gave up.
      */
     restartWorkspace() {
       return this.run(async() => {
         await setWorkspaceRunning(this.wsName, false);
-        await setWorkspaceRunningVia(this.wsName, true, { manual: true }).then(() => this.startAsked(), (e) => this.startRefused(e));
+        await setWorkspaceRunningVia(this.wsName, true, { manual: true, room: 'now' }).then((answer) => this.startTook(answer), (e) => this.startRefused(e));
       }, () => {});
     },
 
-    /** D's Stop it: replicas to 0, and this open does not start it again on its own. */
-    stopWorkspace() {
-      this.heldStopped = true;
-
-      return this.run(() => setWorkspaceRunning(this.wsName, false), () => {});
+    /** D's Pause it, asked first when something of it would be lost: this open does not start it again on its own. */
+    pauseWorkspace() {
+      return this.run(() => pause({ workspace: this.wsName, what: this.wsName }, (question) => this.askText(question), () => {
+        this.heldStopped = true;
+      }), () => {});
     },
 
     /** A stuck dev server's restart, from before leasing: the pod stays. */
@@ -857,17 +1019,25 @@ export default {
       if (this.startPreview || this.busy) {
         return;
       }
-      if (id === 'ask') {
+      if (id === 'make-room') {
+        openRoom();
+      } else if (ROOM_PREVIEW) {
+        return;
+      } else if (this.roomLine) {
+        this.actInLine(id);
+      } else if (id === 'make') {
+        this.run(() => retrySetup(this.wsName, 'now'), () => {});
+      } else if (id === 'ask') {
         // A new drawer conversation with the prompt waiting in its box, unsent (overlay.ts), gated on agent setup.
         promptAgentWith(prompt, 'workspace-start', 'Prompting an agent starts your coding agent.').catch((e) => {
           this.error = e?.message || String(e);
         });
       } else if (id === 'restart') {
         this.restartWorkspace();
-      } else if (id === 'stop') {
-        this.stopWorkspace();
-      } else if (id === 'start' || id === 'retry') {
-        this.startStopped();
+      } else if (id === 'pause') {
+        this.pauseWorkspace();
+      } else if (id === 'start' || id === 'wait' || id === 'retry') {
+        this.startStopped(id === 'start' && this.heldNow ? 'now' : 'wait');
       } else if (id === 'restart-dev') {
         this.restartDevServer();
       }
@@ -958,7 +1128,7 @@ export default {
 
     <!--
       Until its pod runs, the start (designs/workspace-start) stands in for the rail: where it is,
-      what is taking too long, why it can't start and what helps, or that it is stopped. Every
+      what is taking too long, why it can't start and what helps, or that it is paused or in line. Every
       button on the rail needs a pod to run in, and a page of buttons that do nothing is worse than
       a card that says why.
     -->
@@ -986,8 +1156,22 @@ export default {
       />
     </Box>
 
+    <Box
+      v-if="slowedWords"
+      inset
+      flush-bottom
+    >
+      <UiStatusLine
+        state="waiting"
+        role="status"
+        data-testid="dev-workspace-slowed"
+      >
+        {{ slowedWords }}
+      </UiStatusLine>
+    </Box>
+
     <WorkspaceRail
-      v-if="!stopped && !notReady && !preview"
+      v-if="!startInput && !stopped && !notReady && !preview"
       :workspace="workspace"
       :pr="prNumber"
       :issue="issueNumber"
@@ -995,15 +1179,22 @@ export default {
       :embedded="embedded"
       :pr-first="prFirst"
       @rest="restShown = true"
+      @deleted="$emit('deleted')"
     />
 
     <!-- A preview: the build, its state and its link. -->
     <Box
-      v-if="!stopped && !notReady && preview"
+      v-if="!startInput && !stopped && !notReady && preview"
       pad="5"
       fill
     >
       <WorkspacePreview :workspace="workspace" />
     </Box>
+    <UiDialog
+      v-if="asking"
+      v-bind="asking.question"
+      @confirm="asking.answer(true, $event)"
+      @cancel="asking.answer(false)"
+    />
   </Stack>
 </template>

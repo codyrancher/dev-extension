@@ -27,7 +27,7 @@ import { EXT_OPENAPI } from '../ext-api/ext-openapi.mjs';
 import { callCounter } from '../call-counter.mjs';
 import { itemSummary, newItem } from '../ext-api/github-store.mjs';
 import {
-  extServicesClient, extServicesRetry, extServicesFrames, EXT_SERVICES_URL, EXT_SERVICES_VERSION, EXT_SERVICES_AUDIENCE, EXT_SERVICES_PATIENCE_MS,
+  extServicesClient, extServicesRetry, EXT_SERVICES_URL, EXT_SERVICES_VERSION, EXT_SERVICES_AUDIENCE, EXT_SERVICES_PATIENCE_MS,
   EXT_SERVICES_RETRY_MS, EXT_SERVICES_RETRY_MAX_MS,
 } from '../dev-api/external-services.mjs';
 import { extApiObjects, EXT_API_NAME, EXT_API_PORT } from '../ext-api-install.mjs';
@@ -496,7 +496,13 @@ test('a path that is not a GitHub API path is refused', () => {
   for (const bad of ['', 'repos/o/r', '//evil.example/x', '/\\evil', '/repos/o/r x', `/${ 'a'.repeat(2001) }`]) {
     assert.throws(() => ghApiPath(bad), (e) => e.status === 400, JSON.stringify(bad.slice(0, 20)));
   }
-  assert.equal(ghApiPath('/repos/o/r/pulls/5?per_page=100'), '/repos/o/r/pulls/5?per_page=100');
+  // A part that climbs out of what the path was made for; `fetch` would send it as the shorter path.
+  for (const bad of ['/repos/../user', '/repos/a/%2E%2e/user', '/repos/a/.%2e/x', '/repos/a\\..\\user', '/repos/o/r/contents/..', '/repos/./user']) {
+    assert.throws(() => ghApiPath(bad), (e) => e.status === 400, bad);
+  }
+  for (const good of ['/repos/o/r/pulls/5?per_page=100', '/repos/o/r/compare/x...y', '/repos/o/r/contents/.github/x.yml?ref=a/../b', '/repos/o/r/git/ref/heads/v1..2', '/repos/o/r/contents/..foo']) {
+    assert.equal(ghApiPath(good), good);
+  }
 });
 
 /** The HTTP handler on a port, with a gate that lets `Bearer good` in. */
@@ -921,7 +927,6 @@ test('following the stream: each frame as it arrives, and why it ended', async()
   } finally {
     await svc.close();
   }
-  assert.deepEqual(extServicesFrames('data: {"a":1}\n\n: beat\n\ndata: {"b"').frames, [{ a: 1 }]);
 });
 
 test('the stream is opened again soon after one that was up, and later each time one fails', () => {

@@ -9,6 +9,7 @@
  * - **Drafts**, by conversation, in localStorage: written a moment after typing stops (and at once when
  *   the box is emptied, so a sent message never comes back), and when the page is put away. Kept two
  *   weeks. A picture in a draft is kept as the path it is sent as.
+ * - **Messages on their way**, by conversation, in localStorage, until the conversation has them.
  * - **What was open**: `session` for this tab alone (a dialog that was open, which a new tab should not
  *   reopen), `local` for this browser (which conversation was picked).
  *
@@ -16,9 +17,10 @@
  * guarded, and a browser that will not remember is a page that behaves as it did before.
  */
 
-import { scopedKey } from './local-scope.mjs';
+import { readBare, readScoped, scopedKey, writeScoped } from './local-scope.mjs';
 
 export const DRAFT_KEY = 'mc-chat.drafts';
+export const SENDING_KEY = 'mc-chat.pending';
 export const DRAFT_KEEP_MS = 14 * 24 * 60 * 60_000;
 export const DRAFT_SAVE_MS = 400;
 /** The most of one draft kept: a long paste is kept, a runaway one is not. */
@@ -32,13 +34,70 @@ function pageStore(kind) {
   }
 }
 
-function draftsIn(store, owner) {
+function byConversation(text) {
   try {
-    const all = JSON.parse(store?.getItem(scopedKey(DRAFT_KEY, owner)) || '{}');
+    const all = JSON.parse(text || '{}');
 
     return all && typeof all === 'object' && !Array.isArray(all) ? all : {};
   } catch {
     return {};
+  }
+}
+
+/** The person's own under `key`, and what an earlier release kept there, a tab of it still open included. */
+function keptMaps(store, key, owner) {
+  return [byConversation(store?.getItem(scopedKey(key, owner))), byConversation(readBare(store, key, { owner }))];
+}
+
+function draftsIn(store, owner) {
+  try {
+    const [all, before] = keptMaps(store, DRAFT_KEY, owner);
+
+    for (const [key, draft] of Object.entries(before)) {
+      if (!all[key] || Number(draft?.at) > Number(all[key].at)) {
+        all[key] = draft;
+      }
+    }
+
+    return all;
+  } catch {
+    return {};
+  }
+}
+
+function sendingIn(store) {
+  const [all, before] = keptMaps(store, SENDING_KEY);
+
+  for (const [key, list] of Object.entries(before)) {
+    const own = Array.isArray(all[key]) ? all[key] : [];
+
+    all[key] = [...(Array.isArray(list) ? list : []).filter((one) => !own.some((p) => p?.key === one?.key)), ...own];
+  }
+
+  return all;
+}
+
+/**
+ * The messages of the conversation `pane` that are on their way, as this browser keeps them for the person signed in: a
+ * view left and opened again still shows what waits, and sends what has not gone.
+ */
+export function readSending(pane, { store = pageStore('local') } = {}) {
+  try {
+    const list = sendingIn(store)[pane];
+
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeSending(pane, list, { store = pageStore('local') } = {}) {
+  try {
+    const { [pane]: was, ...others } = sendingIn(store);
+
+    writeScoped(store, SENDING_KEY, JSON.stringify(list.length ? { ...others, [pane]: list } : others));
+  } catch {
+    // A browser that will not remember is not a view that fails.
   }
 }
 
@@ -67,7 +126,7 @@ export function writeDraft(key, text, { store = pageStore('local'), now = Date.n
     } else {
       delete all[key];
     }
-    store.setItem(scopedKey(DRAFT_KEY, owner), JSON.stringify(all));
+    writeScoped(store, DRAFT_KEY, JSON.stringify(all), { owner });
   } catch {
     // A browser that will not remember is not a box that fails.
   }
@@ -104,25 +163,10 @@ export function draftSaver(save, ms = DRAFT_SAVE_MS) {
 
 /** A value kept across a refresh: `session` for this tab alone, `local` for this browser. '' when none. */
 export function readKept(key, kind = 'local', { owner } = {}) {
-  try {
-    return pageStore(kind)?.getItem(scopedKey(`dev-extension.${ key }`, owner)) || '';
-  } catch {
-    return '';
-  }
+  return readScoped(pageStore(kind), `dev-extension.${ key }`, { owner }) || '';
 }
 
 /** Keep `value` under `key`; '' forgets it. */
 export function writeKept(key, value, kind = 'local', { owner } = {}) {
-  try {
-    const store = pageStore(kind);
-    const full = scopedKey(`dev-extension.${ key }`, owner);
-
-    if (value) {
-      store?.setItem(full, String(value));
-    } else {
-      store?.removeItem(full);
-    }
-  } catch {
-    // Not kept, then.
-  }
+  writeScoped(pageStore(kind), `dev-extension.${ key }`, value || '', { owner });
 }

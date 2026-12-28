@@ -19,9 +19,10 @@ import { reviewDocsFor } from '../dev-api/review-docs.mjs';
 import { browserRelayActorOf, browserRelayTarget } from '../dev-api/browser-relay.mjs';
 import {
   ADMISSION_CONFIG_MAP, ADMISSION_CONFIG_MANAGED_BY_LABEL, ADMISSION_CONFIG_MANAGED_BY_VALUE, ADMISSION_CONFIG_WORKSPACE_LABEL,
-  admissionConfigClusterAdmins, admissionConfigSync, admissionConfigReconcile, admissionConfigEvalS29,
+  admissionConfigClusterAdmins, admissionConfigSync, admissionConfigReconcile,
 } from '../dev-api/admission-config.mjs';
 import { callerClassPlace } from '../dev-api/caller-class.mjs';
+import { askNamespaces } from './admission-cel.mjs';
 
 const SERVER_SRC = fs.readFileSync(new URL('../dev-api/server.mjs', import.meta.url), 'utf8');
 
@@ -327,6 +328,15 @@ test('P6.3 N2.8 & server.mjs wiring: endedByShare, scope=shared, POST /share, F1
 
     assert.equal(ended['p-lte-ws1-7']?.kind, 'downgraded');
     assert.equal(ended['p-lte-ws1-7']?.ownerName, 'Owner A');
+    // Theirs to go on with once they are a collaborator again, and only then.
+    const now = (more, userId = 'u-b') => Object.keys(membersReadEnded({
+      fs, path, homeDir: home, userId, memberships: { byOwner: new Map([['rancher-u-a', { ownerState: 'active', collaborators: ['u-b'], ...more }]]) },
+    }));
+
+    assert.deepEqual(now({}), []);
+    assert.deepEqual(now({ collaborators: [], viewers: ['u-b'] }), ['p-lte-ws1-7'], 'a viewer');
+    assert.deepEqual(now({}, 'u-c'), ['p-lte-ws1-7'], 'somebody else');
+    assert.deepEqual(now({ ownerState: 'removed' }), ['p-lte-ws1-7'], 'an owner who is gone');
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
@@ -577,7 +587,7 @@ test('S29 real-world fix: admissionConfigSync & admissionConfigReconcile populat
   const livePod = { metadata: { name: 'lte-live-0', namespace: 'dev-lte-live', uid: 'uid-live' }, status: { phase: 'Running' }, spec: {} };
 
   assert.equal(callerClassPlace([livePod], { instance: store.get(liveInstUrl), namespaceObj: store.get(liveNsUrl) }).class, 'unproven');
-  assert.equal(admissionConfigEvalS29({
+  assert.equal(askNamespaces({
     object:  { metadata: { name: 'dev-ws1' } },
     request: { userInfo: { username: 'user-z9999', groups: ['system:authenticated'] } },
     params:  store.get(cmUrl),
@@ -594,12 +604,12 @@ test('S29 real-world fix: admissionConfigSync & admissionConfigReconcile populat
   assert.equal(store.get(liveNsUrl).metadata.labels[ADMISSION_CONFIG_WORKSPACE_LABEL], 'lte-live');
 
   // After reconcile, S29 allows user-z9999 (still denying regular users) and callerClassPlace recognizes dev-lte-live.
-  assert.equal(admissionConfigEvalS29({
+  assert.equal(askNamespaces({
     object:  { metadata: { name: 'dev-ws1' } },
     request: { userInfo: { username: 'user-z9999', groups: ['system:authenticated'] } },
     params:  store.get(cmUrl),
   }).allowed, true);
-  assert.equal(admissionConfigEvalS29({
+  assert.equal(askNamespaces({
     object:  { metadata: { name: 'dev-ws1' } },
     request: { userInfo: { username: 'user-regular', groups: ['system:authenticated'] } },
     params:  store.get(cmUrl),
@@ -617,7 +627,7 @@ test('S29 real-world fix: admissionConfigSync & admissionConfigReconcile populat
 
   // Direct admissionConfigSync also merges cluster admins from globalrolebindings.
   await admissionConfigSync({ k8s, projects: { 'p-1': 'u-a' }, admins: ['u-manual'] });
-  assert.deepEqual(JSON.parse(store.get(cmUrl).data.admins), ['u-manual', 'user-admin2', 'user-z9999']);
+  assert.deepEqual(JSON.parse(store.get(cmUrl).data.admins), ['u-existing', 'u-manual', 'user-admin2', 'user-z9999']);
 
   // Without Installation lte-live, dev-lte-live is NOT stamped (S29 stays strict).
   store.delete(liveInstUrl);

@@ -1,21 +1,37 @@
 <script setup lang="ts">
 /**
- * One tool call: what it was, in one line, and what went in and came back if you ask.
+ * One tool call: what it was, in one line, and what went in and came back if you ask. Both chats draw it.
  */
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import {
   Row, Stack, UiCode, UiDisclosure, UiIcon, UiImage, UiRichText, UiText, UiWorking,
 } from '../../ui';
 import ToolTime from './ToolTime.vue';
 import type { ConversationTurn } from '../../chat-conversation';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   call: ConversationTurn['toolRows'][number];
   /** Tool input and output open without being asked: the person's preference. */
   toolIo?: boolean;
+  /** As the drawer draws it: no edge, what runs marked before its name, and an image that opens large. */
+  drawer?: boolean;
+  /** Whether it is open, from a host that remembers it while the group around it is closed; else it is its own. */
+  open?: boolean;
+}>(), { open: undefined });
+
+const emit = defineEmits<{
+  (e: 'toggle'): void;
+  (e: 'view', image: string): void;
 }>();
 
-const open = ref(!!props.toolIo);
+const own = ref(!!props.toolIo);
+const shown = computed(() => props.open ?? own.value);
+const running = computed(() => props.call.result === undefined && !props.call.ended && !props.call.over);
+
+function toggle(): void {
+  own.value = !shown.value;
+  emit('toggle');
+}
 
 /** A result long enough to be a file is cut: the whole of it belongs in the file viewer. */
 const CUT = 6000;
@@ -23,15 +39,22 @@ const CUT = 6000;
 
 <template>
   <UiDisclosure
-    v-model:open="open"
-    bordered
-    :tone="call.resultIsError ? 'error' : call.result === undefined && !call.ended ? 'accent' : 'default'"
+    :open="shown"
+    :bordered="!drawer"
+    :tone="call.resultIsError ? 'error' : running ? 'accent' : 'default'"
+    @toggle="toggle"
   >
     <template #summary>
+      <UiWorking
+        v-if="drawer && running"
+        size="sm"
+        data-testid="chat-tool-running"
+      />
       <UiText
         size="xs"
         weight="semibold"
         mono
+        :nowrap="drawer"
         :tone="call.resultIsError ? 'error' : 'default'"
       >
         {{ call.label || call.name }}
@@ -43,7 +66,7 @@ const CUT = 6000;
       />
       <!-- Still running: the mark that moves while something works, where a still "…" was. -->
       <UiWorking
-        v-if="call.result === undefined && !call.ended && !(call.decided && call.decided.word)"
+        v-if="!drawer && running && !(call.decided && call.decided.word)"
         size="sm"
         data-testid="chat-tool-running"
       />
@@ -78,10 +101,10 @@ const CUT = 6000;
     </template>
     <Stack gap="1">
       <UiText size="xs" weight="semibold" tone="muted">IN</UiText>
-      <UiCode block wrap max-height="240px">{{ JSON.stringify(call.input, null, 2) }}</UiCode>
+      <UiCode block wrap :max-height="drawer ? '320px' : '240px'">{{ JSON.stringify(call.input, null, 2) }}</UiCode>
       <template v-if="call.result !== undefined">
         <UiText size="xs" weight="semibold" tone="muted">OUT</UiText>
-        <UiCode block wrap max-height="240px" :copy="call.result" copy-label="Copy output">{{ call.result.slice(0, CUT) }}{{ call.result.length > CUT ? '\n…' : '' }}</UiCode>
+        <UiCode block wrap :max-height="drawer ? '320px' : '240px'" :copy="call.result" copy-label="Copy output">{{ call.result.slice(0, CUT) }}{{ call.result.length > CUT ? '\n…' : '' }}</UiCode>
       </template>
       <template v-else-if="call.ended">
         <UiText size="xs" weight="semibold" tone="muted">OUT</UiText>
@@ -112,10 +135,7 @@ const CUT = 6000;
       :key="i"
       :src="image"
       alt="image the tool returned"
-      width="180px"
-      height="120px"
-      fit="contain"
-      radius="xs"
+      v-bind="drawer ? { width: '160px', onClick: () => emit('view', image) } : { width: '180px', height: '120px' }"
     />
   </Row>
 </template>

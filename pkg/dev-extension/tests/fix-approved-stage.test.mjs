@@ -61,8 +61,8 @@ test('For review shows the CI and the approval, and an approved fix lets its dev
   // With a pull request, what its view covers is left out of the links, and the Pull request link counts it all.
   assert.match(rail, /\.filter\(\(section\) => !PR_VIEW_SECTIONS\.includes\(section\.id\)\)\n\s+\.map\(\(section\) => \(section\.id === 'pull-request' \? \{ \.\.\.section, attention: section\.covered \|\| undefined \} : section\)\);/);
   assert.match(rail, /label: `Checks \$\{ ci\.failing \} failing\$\{ read\?\.flakesOnly \? ' · known flake' : '' \}`,\n\s+badge: `\$\{ ci\.failing \} failing\$\{ read\?\.flakesOnly \? ' · flake' : '' \}`,\n\s+tone:  'error',/);
-  assert.match(rail, /return this\.status\?\.kind === 'fix' && \['review', 'approved', 'merged'\]\.includes\(this\.status\?\.stage\);/);
-  assert.match(rail, /const idle = \['review', 'approved', 'merged'\];/);
+  assert.match(rail, /return this\.isOwner && this\.status\?\.kind === 'fix' && \['review', 'approved', 'merged'\]\.includes\(this\.status\?\.stage\);/);
+  assert.match(rail, /!this\.devServer\.running \|\| !this\.idleStage\)/);
 });
 
 test('a hover card shuts on a scroll outside it, rather than riding along with the list', () => {

@@ -51,6 +51,8 @@ export default {
       /** The file as read, base64: what Download saves, byte for byte, whatever the view made of it. */
       base64: '',
       loading: true, error: '',
+      /** Which read is the newest: an older one that lands late fills nothing. */
+      reads: 0,
       /** Object URL created for media playback/display, revoked on reload or unmount. */
       blobUrl: '',
       /** Rendered (markdown as a page, code and diffs highlighted) or raw: the shared look's choice. */
@@ -133,6 +135,7 @@ export default {
   },
 
   beforeUnmount() {
+    this.reads++;
     this.revokeBlob();
   },
 
@@ -145,6 +148,8 @@ export default {
     },
 
     async load() {
+      const mine = ++this.reads;
+
       this.revokeBlob();
       this.loading = true;
       this.error = '';
@@ -156,33 +161,54 @@ export default {
       try {
         const stat = await statPodPath(this.target, this.current);
 
+        if (mine !== this.reads) {
+          return;
+        }
         this.kind = stat.kind;
         this.size = stat.size;
 
         if (stat.kind === 'none') {
           this.error = 'not readable from this pod';
         } else if (stat.kind === 'dir') {
-          this.entries = await listPodDir(this.target, this.current);
+          const entries = await listPodDir(this.target, this.current);
+
+          if (mine === this.reads) {
+            this.entries = entries;
+          }
         } else {
           const base64 = await readPodFileBase64(this.target, this.current);
+
+          if (mine !== this.reads) {
+            return;
+          }
+          const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 
           this.base64 = base64;
           if (this.isImage || this.isVideo || this.isAudio || this.isPdf) {
             const type = MIME[this.extension] || 'application/octet-stream';
-            const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 
             this.blobUrl = URL.createObjectURL(new Blob([bytes], { type }));
             this.dataUrl = this.blobUrl;
           } else {
             // Text is the fallback for anything without a media extension, because a file a
             // session printed the path of is far more often readable than not.
-            this.text = decodeURIComponent(escape(atob(base64)));
+            const text = new TextDecoder().decode(bytes);
+
+            if (text.includes('\0')) {
+              this.error = 'This file is not text. Download it to open it.';
+            } else {
+              this.text = text;
+            }
           }
         }
       } catch (e) {
-        this.error = e.message || String(e);
+        if (mine === this.reads) {
+          this.error = e.message || String(e);
+        }
       } finally {
-        this.loading = false;
+        if (mine === this.reads) {
+          this.loading = false;
+        }
       }
     },
 

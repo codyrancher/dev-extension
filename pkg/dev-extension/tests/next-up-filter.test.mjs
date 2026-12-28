@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {
   NEXT_UP_FILTERS, nextUpFilterId, closedIssueKey, issuesWithMyPr, nextUpKindOf, nextUpFilterCounts, filterNextUpGroups,
   nextUpRepoId, nextUpRepoOf, nextUpRepoGroups, nextUpRepoLabel, nextUpKeeps, nextUpHidden, withoutHidden, issueHasMyPr,
-  NEXT_UP_MILESTONE_PREF, NEXT_UP_NO_MILESTONE, nextUpMilestoneChoice, nextUpMilestoneOf, nextUpMilestoneGroups, nextUpMilestoneLabel,
+  NEXT_UP_MILESTONE_PREF, NEXT_UP_NO_MILESTONE, nextUpMilestoneChoice, nextUpMilestoneOf, nextUpMilestoneGroups,
 } from '../next-up-filter.mjs';
 import {
   workspaceItems, mineItems, reviewingItems, otherItems, agentItems,
@@ -324,10 +324,6 @@ test('the picker: by owner, each owner\'s milestones due first then by version, 
   ], 'the repository\'s owner only, and a chosen one out of it at 0, to untick');
   assert.deepEqual(nextUpMilestoneGroups(msCards, msCtx, { search: 'v1.1' }).owners.map((o) => o.milestones.map((m) => m.title)), [['v1.10.0', 'v1.11.0']]);
   assert.equal(nextUpMilestoneGroups(msCards, msCtx, { hidden: ['harvester/*'] }).owners.length, 1, 'left out of Next up, left out here');
-});
-
-test('the button says any milestone, the one chosen, or how many', () => {
-  assert.deepEqual([[], ['harvester/v1.10.0'], ['~none'], ['rancher/v2.17.0', 'harvester/v1.10.0']].map(nextUpMilestoneLabel), ['Any milestone', 'harvester v1.10.0', 'No milestone', '2 milestones']);
 });
 
 test('a teammate\'s PR that links an issue is not the person\'s own PR of it', () => {

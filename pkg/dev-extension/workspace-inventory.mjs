@@ -12,6 +12,7 @@
 import { identityOf } from './workspace-identity.mjs';
 import { attentionRank, ATTENTION_RANK, workspaceAgents } from './stage-derive.mjs';
 import { machineFolderShown, machineStatus, machineWorkspaceState } from './machine-words.mjs';
+import { ROOM_PAUSE, ROOM_UNPAUSE } from './room-words.mjs';
 
 /** What a row says after its stage, the status line's own copy of the stage taken off the front so it is said once. */
 export function wordsAfterStage(words, stage) {
@@ -69,10 +70,14 @@ export function workspaceHits(workspace, status, query) {
   ].filter(Boolean).map(String).some((n) => n.includes(digits));
 }
 
-/** The page's groups, in the order they are drawn: what needs the person, then agents at work, then others' turns. */
+/**
+ * The page's groups, in the order they are drawn: what needs the person, then agents at work, then what waits for room
+ * on this Rancher (the page puts a row with a `line` there), then others' turns.
+ */
 export const INVENTORY_GROUPS = [
   { id: 'needs', label: 'Needs you' },
   { id: 'working', label: 'Agent working' },
+  { id: 'in-line', label: 'In line' },
   { id: 'theirs', label: 'Waiting on others' },
   { id: 'rest', label: 'Nothing waiting' },
 ];
@@ -104,7 +109,8 @@ function liveConversation(conversation) {
 /**
  * Whether a workspace holds memory on the node, and which of its conversations do.
  *
- * - `stopped`: its pod is scaled down (the workspace's Stop).
+ * - `in-line`: it waits for room on this Rancher, or for its turn to be set up (its `line`), and nothing of it runs.
+ * - `stopped`: it is paused, its pod scaled down.
  * - `running`: an agent of it is alive in the agent pod, or the workspace is one from before leasing, whose pod runs
  *   its own dev server.
  * - `resting`: up, with every conversation rested: the transcript is kept, nothing is in memory, and the next message
@@ -118,6 +124,9 @@ function liveConversation(conversation) {
 export function runStateOf(workspace, conversations) {
   const state = workspace?.state || '';
 
+  if (workspace?.line && state !== 'removing') {
+    return { state: 'in-line', live: [] };
+  }
   if (state === 'stopped' || state === 'removing' || state === 'error' || state === 'creating') {
     return { state, live: [] };
   }
@@ -144,14 +153,15 @@ export function runStateOf(workspace, conversations) {
 
 /** What each run state is called, and what it means for the node, for the row and its tooltip. */
 export const RUN_STATES = {
-  running:  { label: 'Running', tone: 'default', what: 'Its agent is running, holding memory on the node' },
-  resting:  { label: 'Resting', tone: 'muted', what: 'Its agent is resting: the conversation is kept, and opening it or sending a message wakes it' },
-  waiting:  { label: 'Waits for your agent', tone: 'waiting', what: 'Its conversation starts once your agent restarts, which happens by itself when nothing else is running. Open it to restart now.' },
-  stopped:  { label: 'Stopped', tone: 'muted', what: 'Its pod is stopped; opening the workspace starts it again' },
-  starting: { label: 'Starting', tone: 'muted', what: 'Its pod is starting' },
-  creating: { label: 'Creating', tone: 'muted', what: 'It is being made' },
-  removing: { label: 'Deleting', tone: 'error', what: 'It is being deleted' },
-  error:    { label: 'Error', tone: 'error', what: 'Its pod is failing; open it to see why' },
+  running:   { label: 'Running', tone: 'default', what: 'Its agent is running, holding memory on the node' },
+  resting:   { label: 'Resting', tone: 'muted', what: 'Its agent is resting: the conversation is kept, and opening it or sending a message wakes it' },
+  waiting:   { label: 'Waits for your agent', tone: 'waiting', what: 'Its conversation starts once your agent restarts, which happens by itself when nothing else is running. Open it to restart now.' },
+  'in-line': { label: 'In line', tone: 'waiting', what: 'It starts by itself when there is room' },
+  stopped:   { label: 'Paused', tone: 'muted', what: 'It is paused; opening it starts it again' },
+  starting:  { label: 'Starting', tone: 'muted', what: 'Its pod is starting' },
+  creating:  { label: 'Creating', tone: 'muted', what: 'It is being made' },
+  removing:  { label: 'Deleting', tone: 'error', what: 'It is being deleted' },
+  error:     { label: 'Error', tone: 'error', what: 'Its pod is failing; open it to see why' },
 };
 
 /** "Running" for a workspace from before leasing says what is running when no agent is. */
@@ -217,24 +227,20 @@ export function inventoryOrder(a, b) {
 /**
  * The caret's rows for a workspace in this run state: the actions the old Workspaces table, the workspace page and a
  * conversation's tab already have, under the names they have there. Stopping the agent rests its conversations;
- * stopping the workspace scales its pod down.
+ * pausing the workspace stops its tools and its pod too.
  */
 export function inventoryActions(run) {
-  if (run.state === 'removing') {
+  if (run.state === 'removing' || run.state === 'in-line') {
     return [];
   }
   const rows = [];
 
   if (run.live.length) {
-    rows.push({ id: 'rest', label: 'Stop the agent', what: 'Stop its agent; the conversation is kept and can be resumed', description: 'The conversation is kept and wakes when you open it' });
+    rows.push({ id: 'rest', label: 'Stop the agent', description: 'The conversation is kept and wakes when you open it' });
   }
-  if (run.state === 'stopped') {
-    rows.push({ id: 'start', label: 'Start the workspace', what: 'Start its pod again', description: 'Starts its pod again' });
-  } else {
-    rows.push({ id: 'stop', label: 'Stop the workspace', what: 'Scale its pod down; opening it starts it again', description: 'Scales its pod down; opening it starts it again' });
-  }
+  rows.push(run.state === 'stopped' ? ROOM_UNPAUSE : ROOM_PAUSE);
   rows.push({ id: 'delete-divider', divider: true });
-  rows.push({ id: 'delete', label: 'Delete the workspace', danger: true, what: "The PR and the conversations' transcripts stay", description: "The PR and the conversations' transcripts stay" });
+  rows.push({ id: 'delete', label: 'Delete the workspace', danger: true, description: "The PR and the conversations' transcripts stay" });
 
   return rows;
 }

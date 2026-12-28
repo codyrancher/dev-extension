@@ -23,7 +23,7 @@ import {
 import { ovpnParse, ovpnSummary, ovpnStoreValues, ovpnFirstHost } from '../../ovpn-profile.mjs';
 import {
   askState, closeAsk, connectContext, checkGithub, checkFromCluster, saveConnection, removeConnection,
-  authorNeed, confirmAuthor, signOutBrowser, revokeMadeToken, checkAws, forgetAwsCredential, awsAskStart, checkAwsReuse,
+  authorNeed, confirmAuthor, signOutBrowser, checkAws, forgetAwsCredential, awsAskStart, checkAwsReuse,
 } from '../../connect';
 import { setSecretKeys, saveSecrets, readSecretStore } from '../../api';
 import { githubSigninLogin, githubSigninOtp } from '../../github-signin';
@@ -242,7 +242,7 @@ export default {
     },
 
     removeText() {
-      return this.removing ? connectionRemoveText(this.connection, { ...this.ctx, token: this.options?.token }) : null;
+      return this.removing ? connectionRemoveText(this.connection, this.ctx) : null;
     },
 
     resultTone() {
@@ -749,7 +749,12 @@ export default {
         this.checking = false;
       }
       // Not now during a check abandons it for good: an answer after the sheet closed saves nothing (sign-off 1).
-      if (this.closed || !outcome) {
+      if (this.closed) {
+        return;
+      }
+      if (!outcome) {
+        this.fail('Workbench could not check it. Nothing was saved. Try again.', 'error');
+
         return;
       }
       this.outcome = outcome;
@@ -775,7 +780,7 @@ export default {
       });
     },
 
-    /** The one call a step makes, by connection. Never throws: a failure is an outcome. */
+    /** The one call a step makes, by connection. Never throws: null when it could not be made. */
     async ask(field, value) {
       const id = this.connection;
 
@@ -871,7 +876,8 @@ export default {
 
     /** The VPN: the profile and login saved, then the code tried; a refusal puts back what was there. */
     async vpnStep(code) {
-      const before = await readSecretStore().catch(() => ({}));
+      // Unread, nothing could be put back after a refusal, so nothing is written.
+      const before = await readSecretStore();
       const fresh = {
         ...(this.profile ? ovpnStoreValues(this.profile) : {}),
         ...(this.values.VPN_USERNAME ? { VPN_USERNAME: String(this.values.VPN_USERNAME).trim() } : {}),
@@ -939,11 +945,7 @@ export default {
     async remove() {
       this.checking = true;
       try {
-        if (this.connection === 'made-token') {
-          await revokeMadeToken(this.options?.token?.id || '');
-        } else {
-          await (this.connection === 'browser' ? signOutBrowser() : removeConnection(this.connection));
-        }
+        await (this.connection === 'browser' ? signOutBrowser() : removeConnection(this.connection));
         this.saved = true;
         this.timer = setTimeout(() => closeAsk(true), 400);
       } catch {
@@ -1167,13 +1169,6 @@ function connectionCheckRefused(id) {
       :data-testid="`connect-ask-${ connection }`"
     >
       <Stack gap="3">
-        <UiText
-          v-if="mode === 'replace'"
-          as="p"
-          tone="secondary"
-        >
-          Your current {{ def.noun || 'token' }} stays in use until the new one passes.
-        </UiText>
         <UiText
           :id="ids.why"
           as="p"
@@ -1402,6 +1397,14 @@ function connectionCheckRefused(id) {
           data-testid="connect-github-fork"
         >
           {{ githubFork }}
+        </UiText>
+        <UiText
+          v-if="mode === 'replace'"
+          as="p"
+          size="sm"
+          tone="muted"
+        >
+          Your current {{ def.noun || 'token' }} stays in use until the new one passes.
         </UiText>
         <UiResultLine
           :id="ids.result"

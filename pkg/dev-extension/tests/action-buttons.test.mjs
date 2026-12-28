@@ -10,12 +10,13 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel) => fs.readFileSync(path.join(here, '..', rel), 'utf8');
 
-test('the action button: the face, every action offered now with the face marked and no kind pill, then Edit actions… last', () => {
+test('the action button: the face, every action offered now with no mark and no kind pill, then Edit actions… last', () => {
   const button = read('components/actions/ActionButton.vue');
 
   assert.match(button, /export const EDIT_ACTIONS_ROW = \{ id: '__edit', label: 'Edit actions…', icon: 'icon-edit', testid: 'edit-actions' \};/);
-  assert.match(button, /id: `a:\$\{ item\.id \}`, label: item\.label, note: item\.isFace \? 'face' : '', testid: `action-\$\{ item\.id \}`,/);
+  assert.match(button, /id: `a:\$\{ item\.id \}`, label: item\.label, testid: `action-\$\{ item\.id \}`,/);
   assert.doesNotMatch(button, /kindLabel|ACTION_KIND_LABELS/, 'no kind in the face or the menu');
+  assert.doesNotMatch(button, /note:|button\\'s face/, '"face" is our word, and means nothing beside a row');
   assert.match(button, /rows\.push\(\{ id: '__last', divider: true \}, EDIT_ACTIONS_ROW\);/, 'always, last, after a rule');
   // An emptied button is Edit actions… alone; a phone's caret is a sheet of the same rows.
   assert.match(button, /: \[\{ id: EDIT_ACTIONS_ROW\.id, label: EDIT_ACTIONS_ROW\.label \}\];/);
@@ -27,9 +28,9 @@ test('the action button: the face, every action offered now with the face marked
 test('every place with automated actions draws its button from the table, with Edit actions… in its caret', () => {
   const places = {
     'components/WorkspaceRail.vue':                 [/<ActionButton\n\s+:button="railButton"/, /railContextId\(this\.status\.kind, this\.shown\)/],
-    'components/home/WorkRow.vue':                  [/<ActionButton\n\s+:button="button"/, /actionButton\(`row-\$\{ this\.kind \}`/],
+    'components/home/WorkRow.vue':                  [/<ActionButton\n\s+v-else\n\s+:button="button"/, /actionButton\(`row-\$\{ this\.kind \}`/],
     'components/home/widgets/NextUpWidget.vue':     [/<ActionButton\n\s+:button="buttonOf\(item\)"/, /actionButton\(`next-\$\{ item\.task \}`/],
-    'components/WorkspacePr.vue':                   [/<ActionButton\n\s+v-if="detail && !sheetNarrow"\n\s+:button="prButton"/, /<ActionButton\n\s+v-if="detail && sheetNarrow"\n\s+:button="prButton"/, /<ActionButton\n\s+v-if="detail\.meta\.ci\?\.failing"\n\s+:button="checksButton"/],
+    'components/WorkspacePr.vue':                   [/<ActionButton\n\s+v-if="detail && !sheetNarrow"\n\s+:button="prButton"/, /<ActionButton\n\s+v-if="detail && sheetNarrow"\n\s+:button="prButton"/, /<ActionButton\n\s+v-if="detail\.meta\.ci\?\.failing && prButton\.face\?\.id !== 'fix-ci'"\n\s+:button="checksButton"/],
   };
 
   for (const [file, patterns] of Object.entries(places)) {

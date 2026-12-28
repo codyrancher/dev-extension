@@ -268,8 +268,9 @@ export function networkPolicyLoopFor({
 
         for (const want of wanted) {
           // One policy the apiserver refuses (a namespace being deleted, a name somebody else took) is that one's.
+          // A 404 is a namespace that is gone, or not made yet: nothing there to guard.
           await one(want, have.get(networkPolicyLoopKey(want)), tools.find((t) => t.namespace === want.metadata.namespace))
-            .catch((e) => failed.push(`${ networkPolicyLoopKey(want) }: ${ String(e?.message || e).slice(0, 120) }`));
+            .catch((e) => (e?.status === 404 ? null : failed.push(`${ networkPolicyLoopKey(want) }: ${ String(e?.message || e).slice(0, 120) }`)));
         }
         if (failed.length) {
           partly = `${ failed.length } could not be written: ${ failed.join('; ') }`.slice(0, 400);

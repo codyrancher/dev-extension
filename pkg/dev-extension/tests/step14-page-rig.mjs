@@ -68,7 +68,7 @@ const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 /** A page module with its imports pointed at the copies and stubs here. */
 const pointed = (text, map) => Object.entries(map).reduce((t, [from, to]) => t.replace(new RegExp(`from '${ from.replace(/[./]/g, '\\$&') }'`, 'g'), `from '${ to }'`), text);
 
-for (const file of ['call-counter.mjs', 'events-retry.mjs', 'versioned-store.mjs', 'pr-frames.mjs', 'dev-api/news.mjs', 'read-pacing.mjs', 'pr-body.mjs', 'time-format.mjs', 'chat-state.mjs', 'chat-dialog.mjs', 'agent-clis.mjs', 'chat-format.mjs', 'agy-state.mjs', 'agy-listing.mjs', 'rail-titles.mjs', 'review-prompt.mjs', 'jira-steps.mjs']) {
+for (const file of ['call-counter.mjs', 'events-retry.mjs', 'versioned-store.mjs', 'pr-frames.mjs', 'dev-api/news.mjs', 'read-pacing.mjs', 'pr-body.mjs', 'time-format.mjs', 'chat-state.mjs', 'chat-dialog.mjs', 'agent-clis.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'chat-format.mjs', 'agy-state.mjs', 'agy-listing.mjs', 'rail-titles.mjs', 'review-prompt.mjs', 'jira-steps.mjs']) {
   copy(file);
 }
 // Every HTTP read the page would make is recorded and refused: the frames must be enough.
@@ -131,7 +131,6 @@ export const hl = (t) => t;
 export const renderMd = (t) => String(t || '');
 export const escapeHtml = (t) => String(t || '');
 `);
-write('conversations.mjs', 'export const latestAgentReport = async() => null;\n');
 write('workspace-status.mjs', "export const isBot = (who) => /\\[bot\\]$/.test(String(who || '')); export const repoOf = () => 'rancher/dashboard'; export const STAGE_LABELS = { agent: 'Agent review', findings: 'Your pass', submitted: 'Submitted', response: 'Developer responded', approved: 'Approved' };\n");
 write('artifact-kind.mjs', "export const artifactKind = () => 'file';\n");
 write('jira.mjs', "export const jiraDetail = async() => null; export const jiraProposal = async() => null; export function jiraBase() { return 'https://jira.test'; }\n");
@@ -140,7 +139,7 @@ write('review-findings.ts', pointed(read('review-findings.ts'), { './reviews': '
 write('workspace-rail.ts', pointed(read('workspace-rail.ts'), {
   './review-findings': './review-findings.ts',
   './components/pr/pr-view.mjs': pathToFileURL(path.join(PKG, 'components', 'pr', 'pr-view.mjs')).href,
-  './reviews': './reviews.ts', './http': './reviews.ts', './github': './github.mjs', './workspace-tools': './workspace-tools.mjs', './components/pr/diff': './diff.mjs', './conversations': './conversations.mjs',
+  './reviews': './reviews.ts', './http': './reviews.ts', './github': './github.mjs', './workspace-tools': './workspace-tools.mjs', './components/pr/diff': './diff.mjs',
   './api': './api.mjs', './workspace-status': './workspace-status.mjs', './artifact-kind': './artifact-kind.mjs', './jira': './jira.mjs',
 }));
 

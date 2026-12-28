@@ -11,7 +11,10 @@
  * run after the stage's actions on one row; on a phone they are the last thing on the page, a list of 44px
  * rows, which is why they are a component the rail draws in either place.
  */
-import { Row, UiLinkAction, UiSpinner, UiText } from '../ui';
+import {
+  Row, UiLinkAction, UiSkeleton, UiSpinner, UiText,
+} from '../ui';
+import { NarrowMixin } from '../design/narrow';
 import WorkspaceTools from './WorkspaceTools.vue';
 import { linkLabelOf } from '../rail-links.mjs';
 
@@ -19,8 +22,10 @@ export default {
   name: 'WorkspaceLinks',
 
   components: {
-    Row, UiLinkAction, UiSpinner, UiText, WorkspaceTools
+    Row, UiLinkAction, UiSkeleton, UiSpinner, UiText, WorkspaceTools
   },
+
+  mixins: [NarrowMixin],
 
   props: {
     /** What came back from the stage: `[{ id, title, parts?, attention? }]`. */
@@ -35,14 +40,6 @@ export default {
     idleStage: {
       type:    Boolean,
       default: false,
-    },
-    server: {
-      type:    Boolean,
-      default: false,
-    },
-    repo: {
-      type:    String,
-      default: '',
     },
     /** `[{ key, label, url }]`: the pull request or issues this work is linked to. */
     linked: {
@@ -60,6 +57,11 @@ export default {
       default: null,
     },
     reading: {
+      type:    Boolean,
+      default: false,
+    },
+    /** Whether the page's first read of what came back is still out: the usual two links' room is held until it is in. */
+    unread: {
       type:    Boolean,
       default: false,
     },
@@ -81,15 +83,15 @@ export default {
       type:    Boolean,
       default: false,
     },
-    adminView: {
-      type:    Boolean,
-      default: false,
-    },
   },
 
   emits: ['open', 'approval', 'notice', 'error', 'prompt'],
 
   computed: {
+    held() {
+      return this.unread && !this.sections.length && !this.nothing;
+    },
+
     isViewer() {
       return this.role === 'viewer' || this.ownerRemoved;
     },
@@ -118,29 +120,7 @@ export default {
 </script>
 
 <template>
-  <UiText
-    v-if="nothing"
-    size="sm"
-    tone="muted"
-  >
-    {{ reading ? 'Reading…' : empty }}
-  </UiText>
-  <WorkspaceTools
-    v-if="nothing && !workspace.preview"
-    :workspace="workspace.name"
-    :idle-stage="idleStage"
-    :server="server"
-    :repo="repo"
-    :role="role"
-    :owner-display-name="ownerDisplayName"
-    :owner-removed="ownerRemoved"
-    :admin-view="adminView"
-    @notice="$emit('notice', $event)"
-    @error="$emit('error', $event)"
-    @prompt="$emit('prompt', $event)"
-  />
   <Row
-    v-if="!nothing"
     gap="4"
     row-gap="0"
     align="center"
@@ -148,6 +128,19 @@ export default {
     role="group"
     aria-label="For review"
   >
+    <UiText
+      v-if="nothing && (reading || empty)"
+      size="sm"
+      tone="muted"
+    >
+      {{ reading ? 'Reading…' : empty }}
+    </UiText>
+    <UiSkeleton
+      v-for="n in (held ? 2 : 0)"
+      :key="`held-${ n }`"
+      size="control"
+      :width="narrow ? '100%' : '88px'"
+    />
     <UiLinkAction
       v-for="link in links"
       :key="link.section.id"
@@ -165,12 +158,9 @@ export default {
       v-if="!workspace.preview"
       :workspace="workspace.name"
       :idle-stage="idleStage"
-      :server="server"
-      :repo="repo"
       :role="role"
       :owner-display-name="ownerDisplayName"
       :owner-removed="ownerRemoved"
-      :admin-view="adminView"
       @notice="$emit('notice', $event)"
       @error="$emit('error', $event)"
       @prompt="$emit('prompt', $event)"
@@ -205,7 +195,7 @@ export default {
       Approved
     </UiLinkAction>
     <UiSpinner
-      v-if="reading"
+      v-if="reading && !nothing && !held"
       size="sm"
     />
   </Row>

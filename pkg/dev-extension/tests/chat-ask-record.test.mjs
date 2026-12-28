@@ -322,8 +322,9 @@ test('both skins draw the records after the tool rows, and the word at the row\'
   const turnView = read('components/chat/ChatTurn.vue');
 
   assert.match(pane, /<\/Stack>\n\s+<!-- What an answered question or plan left[^\n]+-->\n\s+<ChatAskRecord\n\s+v-for="record in m\.records \|\| \[\]"/);
-  assert.equal(pane.match(/data-testid="chat-tool-decided"/g).length, 2, 'in a folded group and out of one');
-  assert.equal(pane.match(/v-for="line in \(t\.decided \? t\.decided\.lines : \[\]\)"/g).length, 2);
+  for (const [view, name] of [[pane, 'the drawer'], [turnView, 'a run log']]) {
+    assert.equal(view.match(/<ChatToolRow\n/g).length, 2, `${ name }: in a folded group and out of one`);
+  }
   assert.match(turnView, /<ChatAskRecord v-for="record in turn\.records \|\| \[\]" :key="record\.key" :record="record" \/>/);
   assert.match(row, /<UiText\n\s+size="xs"\n\s+:tone="call\.decided\.tone"\n\s+nowrap\n\s+data-testid="chat-tool-decided"/);
   assert.match(row, /v-for="line in \(call\.decided \? call\.decided\.lines : \[\]\)"/);

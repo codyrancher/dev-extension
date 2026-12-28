@@ -4,17 +4,17 @@
 // Approve & merge). Read when shown and every 30 s while it stays open; collapsed, it is read once for
 // its count and not again.
 import {
-  Stack, Row, Section, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow,
+  Stack, Section, UiBadge, UiText, UiLink,
 } from '../../../ui';
+import ConnectGithub from '../ConnectGithub.vue';
 import WorkList from '../WorkList.vue';
 import WorkRow from '../WorkRow.vue';
-import { alertRows, rowActions } from '../../../row-actions.mjs';
+import { alertRows, rowActions, checkBadges } from '../../../row-actions.mjs';
 import {
-  home, homeRepo, dependabotOf, readDependabot, liveDependabot, serviceState,
+  home, homeRepo, dependabotOf, liveDependabot, serviceState,
 } from '../../../home/home-data';
-import { requireSetup } from '../../../setup-status';
 import { workspaceRoute } from '../../../home/run-action';
-import { agoCompact as ago } from '../../../time-format.mjs';
+import { agoWords as ago } from '../../../time-format.mjs';
 
 const SEVERITY_TONES = {
   critical: 'error', high: 'error', medium: 'attention', low: 'muted',
@@ -24,7 +24,7 @@ export default {
   name: 'HomeDependabotWidget',
 
   components: {
-    Stack, Row, Section, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, WorkList, WorkRow,
+    Stack, Section, UiBadge, UiText, UiLink, ConnectGithub, WorkList, WorkRow,
   },
 
   props: {
@@ -32,13 +32,6 @@ export default {
       type:     Object,
       required: true,
     },
-  },
-
-  mounted() {
-    if (!this.held.loaded) {
-      readDependabot(this.repo);
-    }
-    this.stop = liveDependabot(this.repo);
   },
 
   beforeUnmount() {
@@ -73,9 +66,27 @@ export default {
     github() {
       return serviceState('github');
     },
+
+    /** The repository to read, '' while GitHub is not connected. */
+    reading() {
+      return this.github === 'todo' ? '' : this.repo;
+    },
+  },
+
+  watch: {
+    /** Read again when GitHub is connected, and when the apps land and name the default repository. */
+    reading: {
+      immediate: true,
+      handler(repo) {
+        this.stop?.();
+        this.stop = repo ? liveDependabot(repo) : null;
+      },
+    },
   },
 
   methods: {
+    checkBadges,
+
     review(pr) {
       return home.botReviews[String(pr.number)] || null;
     },
@@ -90,20 +101,6 @@ export default {
 
     severityTone(severity) {
       return SEVERITY_TONES[severity] || 'muted';
-    },
-
-    ciBadges(ci) {
-      if (!ci || !ci.total) {
-        return [];
-      }
-      if (!ci.failing && !ci.pending) {
-        return [{ label: 'Checks passing', tone: 'done' }];
-      }
-
-      return [
-        ci.failing && { label: `${ ci.failing } failing`, tone: 'error' },
-        ci.pending && { label: `${ ci.pending } running`, tone: 'attention' },
-      ].filter(Boolean);
     },
 
     verdict(pr) {
@@ -128,26 +125,16 @@ export default {
     ago(when) {
       return ago(when);
     },
-
-    connectGithub() {
-      requireSetup(['github'], 'Dependabot\'s advisories and pull requests are read from GitHub with your token.');
-    },
   },
 };
 </script>
 
 <template>
   <Stack gap="4">
-    <!-- Not connected, or disconnected: one quiet line in place of the list (P3, section 7), no error tone. -->
-    <UiNoticeRow
+    <ConnectGithub
       v-if="(github === 'todo' || github === 'failed') && !held.groups.length && !held.prs.length"
-      as="div"
-      tone="muted"
-      quiet-message
-      :message="github === 'failed' ? 'GitHub is disconnected.' : 'Connect GitHub to see this.'"
-      :action="github === 'failed' ? 'Replace token' : ''"
-      data-testid="home-connect-github"
-      @action="connectGithub"
+      :github="github"
+      why="Dependabot's advisories and pull requests are read from GitHub with your token."
     />
     <template v-else>
       <!-- An error, said as one where it happened (the notifications rules, 2026-11-27). -->
@@ -249,7 +236,7 @@ export default {
             >
               <template #meta>
                 <UiBadge
-                  v-for="badge in ciBadges(row.ci)"
+                  v-for="badge in checkBadges(row.ci)"
                   :key="badge.label"
                   :tone="badge.tone"
                   size="xs"

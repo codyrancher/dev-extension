@@ -611,7 +611,7 @@ async function devApiRig(t, { url, token = TOKEN, onExec = () => {} }) {
   const pods = serverPods({ client });
   const code = [
     lineOf(server, 'const terminalsOpen ='), lineOf(server, 'const terminalTally ='), pods.code,
-    ...['terminalAccept', 'serveTerminal', 'refuseTerminal', 'relayTerminal'].map(slice),
+    ...['terminalAccept', 'serveTerminal', 'refuseTerminal', 'socketKey', 'refuseSocket', 'passSocket'].map(slice),
   ].join('\n');
   const made = built({
     ...pods.stubs, terminalProtocols, terminalAsk, terminalRefusal, TERMINAL_V4, handshakeResponse, channelFrame, closeFrame, agentsApiReason, agentsApiLacking, crypto, socketAskParams,
@@ -776,12 +776,12 @@ test('dev-api: the route, documented, and a plain GET of it says it is a websock
   assert.match(read('dev-api/openapi.mjs'), /'\/conversations\/\{id\}\/terminal': \{[\s\S]*?operationId: 'openConversationTerminal'/);
   assert.match(server, /\['GET', convRoute\('\/terminal\(\?:\/\[A-Za-z0-9_-\]\+\)\?'\), async\(\) => \{\n\s+throw failure\(426, /);
   // Bytes, not frames: piped, and no exec into the agent pod for any of it.
-  assert.match(slice('relayTerminal'), /page\.pipe\(upstream\);\n\s+upstream\.pipe\(page\);/);
-  for (const name of ['serveTerminal', 'refuseTerminal', 'relayTerminal']) {
+  assert.match(slice('passSocket'), /socket\.pipe\(upstream\);\n\s+upstream\.pipe\(socket\);/);
+  for (const name of ['serveTerminal', 'refuseTerminal', 'refuseSocket', 'passSocket']) {
     assert.doesNotMatch(slice(name), /podExec|inAgent\(|decodeFrames|encodeFrame\(/, name);
   }
-  assert.match(slice('serveTerminal'), /socket\.setNoDelay\(true\);/);
-  assert.match(slice('relayTerminal'), /upstream\.setNoDelay\(true\);/);
+  assert.match(slice('socketKey'), /socket\.setNoDelay\(true\);/);
+  assert.match(slice('passSocket'), /upstream\.setNoDelay\(true\);/);
   // The socket counted with everything else dev-api calls, and the terminals in /system/agents-api.
   // Since A5c dial is told which kind of socket it opens; a terminal's is still `ws:agents-api terminal`.
   assert.match(server, /dial: {3}\(options, kind = 'terminal'\) => \{\n\s+outboundCalls\.count\(`ws:agents-api \$\{ kind \}`\);/);
@@ -920,7 +920,7 @@ test('the page: a terminal that is not there yet is asked for again for two minu
 
   // A close from here is not one to answer; a person's reconnect starts a fresh spell.
   // Since C5 a socket through the aggregator that never opened asks why first (refactor-stepC5.test.mjs).
-  assert.match(methodOf(terminalVue, '    connect(pod) {'), /if \(target && !socket\.devLeaving\) \{\n\s+if \(!opened && road === 'ui-aggregator-api'\) \{\n\s+this\.afterAggregatorRefused\(socket, url, pod\);\n\s+\} else \{\n\s+this\.afterTerminalClose\(\);/);
+  assert.match(methodOf(terminalVue, '    connect(pod) {'), /if \(socket\.devLeaving\) \{\n\s+return;\n\s+\}\n\s+this\.state = 'closed';\n\s+if \(target\) \{\n\s+if \(!opened && road === 'ui-aggregator-api'\) \{\n\s+this\.afterAggregatorRefused\(socket, url, pod\);\n\s+\} else \{\n\s+this\.afterTerminalClose\(\);/);
   const reconnect = methodOf(terminalVue, '    async reconnect() {');
 
   assert.match(reconnect, /if \(!this\.retrying\) \{\n\s+this\.retrySince = 0;\n\s+this\.retries = 0;\n\s+this\.notice = '';\n\s+this\.gaveUp = false;\n\s+\}/);

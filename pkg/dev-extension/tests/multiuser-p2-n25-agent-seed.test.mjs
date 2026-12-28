@@ -66,7 +66,7 @@ test('N=25: an update writes the agent\'s seed before the services\' sources; it
   assert.match(source, /if \(CHANNEL === 'live'\) \{\s+return Promise\.resolve\(\);\s+\}/, 'a live build writes no agent object');
   assert.match(source, /const all = \[\.\.\.sharedSteps\(\), \.\.\.agentSteps\(\)\];/);
   assert.match(source, /return ensureCurrent\(all\.filter\(\(step\) => step\.id === 'agent-source'\), all\.map\(\(step\) => step\.label\)\.join\(', '\)\);/, 'the seed alone, under the agent\'s whole name');
-  assert.match(read('agent.ts'), /ensureAgentInFlight = ensureAgentRequests\(\)\.catch\(\(\) => undefined\)\n\s+\.then\(\(\) => ensureCurrent\(\[\.\.\.sharedSteps\(\), \.\.\.agentSteps\(\)\]\)\)/, 'the same list ensureAgent names');
+  assert.match(read('agent.ts'), /ensureAgentInFlight \|\|= ensureAgentRequests\(\)\.catch\(\(\) => undefined\)\n\s+\.then\(\(\) => ensureCurrent\(\[\.\.\.sharedSteps\(\), \.\.\.agentSteps\(\)\]\)\)/, 'the same list ensureAgent names');
   const step = body(read('agent.ts'), 'id:          \'agent-source\',', '\n    },');
 
   assert.match(step, /type: {8}'configmaps',[^]*body: {8}agentConfigMapBody,/, 'the step is the seed\'s ConfigMap');

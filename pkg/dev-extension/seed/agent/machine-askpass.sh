@@ -16,6 +16,8 @@ while :; do
   esac
 done
 case $prompt in
+  # A code called a password, and an expired password's replacement, which is the person's to choose.
+  *[Oo][Nn][Ee]-[Tt][Ii][Mm][Ee]\ [Pp]assword: | *OTP\ [Pp]assword: | *[Nn]ew\ [Pp]assword: | *[Nn]ew\ UNIX\ password:) ;;
   *[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]:)
     [ -n "${MACHINE_PASSWORD_FILE:-}" ] && [ -f "$MACHINE_PASSWORD_FILE" ] && exec cat -- "$MACHINE_PASSWORD_FILE"
     exit 1

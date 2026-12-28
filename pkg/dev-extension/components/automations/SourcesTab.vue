@@ -14,20 +14,21 @@ import {
   Stack,
   UiBadge,
   UiBanner,
-  UiButton,
   UiCombobox,
   UiDot,
   UiFacts,
   UiIconButton,
-  UiLink,
+  UiSkeleton,
+  UiSplitButton,
   UiText,
 } from '../../ui';
 import { watch } from '../../events';
 import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../../config/constants';
 import {
-  EVENTS_PATH, pollNow, setMutes, near, stamp
+  EVENTS_PATH, pollNow, setMutes
 } from '../../automations';
 import { subscribeNow } from '../../now';
+import { agoWords } from '../../time-format.mjs';
 
 export default {
   name: 'SourcesTab',
@@ -38,12 +39,12 @@ export default {
     Stack,
     UiBadge,
     UiBanner,
-    UiButton,
     UiCombobox,
     UiDot,
     UiFacts,
     UiIconButton,
-    UiLink,
+    UiSkeleton,
+    UiSplitButton,
     UiText,
   },
 
@@ -54,8 +55,6 @@ export default {
       reading:   false,
       error:     '',
       muteDraft: '',
-      unwatch:   null,
-      clock:     null,
     };
   },
 
@@ -93,6 +92,20 @@ export default {
       }
 
       return this.github.at ? 'Connected' : 'Waiting for first sync';
+    },
+
+    /** The likelier first: with no token, or one GitHub refuses, there is nothing to update until there is one. */
+    githubActions() {
+      const update = { id: 'update', label: 'Update now', icon: 'refresh' };
+      const token = { id: 'token', label: 'Configure token', icon: 'gear' };
+
+      return this.github.ok === false && /token|credential/i.test(this.github.error || '') ? [token, update] : [update, token];
+    },
+
+    nextPoll() {
+      const minutes = Math.round((Date.parse(this.github.next || '') - this.now) / 60_000);
+
+      return Number.isNaN(minutes) ? '—' : minutes < 1 ? 'in a moment' : `in ${ minutes } minute${ minutes === 1 ? '' : 's' }`;
     },
 
     stagesStatus() {
@@ -135,27 +148,23 @@ export default {
       return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([name, n]) => ({ name, n }));
     },
 
-    githubFacts() {
-      return [
-        { k: 'Status', v: this.githubStatus, tone: this.github.ok === false ? 'bad' : '' },
-        { k: 'Last update', v: this.github.at ? `${ stamp(this.github.at) } (${ near(this.github.at, this.now) })` : 'Not yet' },
-        { k: 'Next update', v: this.github.next ? near(this.github.next, this.now) : '—' },
-      ];
-    },
+    /** Each source as its card draws it, its facts left out until the first answer. */
+    sources() {
+      const watches = this.kubernetes.watches || [];
+      const stagesFailed = !this.stages.live && !!this.stages.error;
+      const unresolved = (this.kubernetes.unresolved || []).length > 0;
+      const card = (id, title, failed, live, [status, last, next]) => ({
+        id,
+        title,
+        tone:  !this.data ? 'muted' : failed ? 'error' : 'done',
+        pulse: live,
+        facts: this.data ? [{ k: 'Status', v: status, tone: failed ? 'bad' : '' }, { k: 'Last update', v: last }, { k: 'Next update', v: next }] : null,
+      });
 
-    stagesFacts() {
       return [
-        { k: 'Status', v: this.stagesStatus, tone: !this.stages.live && this.stages.error ? 'bad' : '' },
-        { k: 'Last update', v: this.stages.at ? near(this.stages.at, this.now) : (this.stages.since ? stamp(this.stages.since) : '—') },
-        { k: 'Next update', v: this.stages.live ? 'Real-time' : 'Every minute' },
-      ];
-    },
-
-    k8sFacts() {
-      return [
-        { k: 'Status', v: this.k8sStatus, tone: (this.kubernetes.unresolved || []).length ? 'bad' : '' },
-        { k: 'Last update', v: this.kubernetes.watches.length ? 'Live watch' : '—' },
-        { k: 'Next update', v: this.kubernetes.watches.length ? 'Real-time' : '—' },
+        card('github', 'GitHub', this.github.ok === false, false, [this.githubStatus, agoWords(this.github.at, this.now) || 'Not yet', this.nextPoll]),
+        card('stages', 'Workspace stages', stagesFailed, !!this.stages.live, [this.stagesStatus, agoWords(this.stages.at || this.stages.since, this.now) || '—', this.stages.live ? 'Real-time' : 'Every minute']),
+        card('kubernetes', 'Kubernetes', unresolved, watches.length > 0 && watches.every((w) => w.live), [this.k8sStatus, watches.length ? 'Live watch' : '—', watches.length ? 'Real-time' : '—']),
       ];
     },
 
@@ -171,7 +180,7 @@ export default {
   mounted() {
     this.unwatch = watch(EVENTS_PATH, (value) => {
       this.data = value;
-      this.setNow(Date.now());
+      this.now = Date.now();
     }, { every: 5000 });
     this.stopClock = subscribeNow(15_000, (t) => {
       this.now = t;
@@ -184,11 +193,12 @@ export default {
   },
 
   methods: {
-    near,
-    stamp,
-
-    setNow(t) {
-      this.now = t;
+    pickGithub(id) {
+      if (id === 'token') {
+        this.$router.push(this.githubTokenTo);
+      } else {
+        this.readNow();
+      }
     },
 
     async readNow() {
@@ -244,47 +254,10 @@ export default {
     />
 
     <Section
+      v-for="source in sources"
+      :key="source.id"
       boxed
-      data-testid="source-github"
-    >
-      <template #title>
-        <Row
-          gap="2"
-          align="center"
-        >
-          <UiDot :tone="github.ok === false ? 'error' : 'done'" />
-          <UiText weight="semibold">
-            GitHub
-          </UiText>
-        </Row>
-      </template>
-      <template #actions>
-        <UiLink
-          :to="githubTokenTo"
-          data-testid="source-github-settings"
-        >
-          Configure token
-        </UiLink>
-        <UiButton
-          variant="tertiary"
-          size="small"
-          :left-icon="reading ? 'spinner' : 'refresh'"
-          :disabled="reading"
-          data-testid="automation-poll"
-          @click="readNow"
-        >
-          {{ reading ? 'Updating' : 'Update now' }}
-        </UiButton>
-      </template>
-      <UiFacts
-        layout="tiles"
-        :rows="githubFacts"
-      />
-    </Section>
-
-    <Section
-      boxed
-      data-testid="source-stages"
+      :data-testid="`source-${ source.id }`"
     >
       <template #title>
         <Row
@@ -292,41 +265,39 @@ export default {
           align="center"
         >
           <UiDot
-            :tone="!stages.live && stages.error ? 'error' : 'done'"
-            :pulse="!!stages.live"
+            :tone="source.tone"
+            :pulse="source.pulse"
           />
           <UiText weight="semibold">
-            Workspace stages
+            {{ source.title }}
           </UiText>
         </Row>
       </template>
-      <UiFacts
-        layout="tiles"
-        :rows="stagesFacts"
-      />
-    </Section>
-
-    <Section
-      boxed
-      data-testid="source-kubernetes"
-    >
-      <template #title>
-        <Row
-          gap="2"
-          align="center"
+      <template
+        v-if="source.id === 'github'"
+        #actions
+      >
+        <UiSplitButton
+          variant="secondary"
+          small
+          :options="[githubActions[0]]"
+          :menu="[githubActions[1]]"
+          :label="githubActions[0].label"
+          :busy="reading"
+          testid="automation-poll"
+          @pick="pickGithub"
         >
-          <UiDot
-            :tone="(kubernetes.unresolved || []).length ? 'error' : 'done'"
-            :pulse="!!(kubernetes.watches.length && kubernetes.watches.every((w) => w.live))"
-          />
-          <UiText weight="semibold">
-            Kubernetes
-          </UiText>
-        </Row>
+          {{ githubActions[0].label }}
+        </UiSplitButton>
       </template>
+      <UiSkeleton
+        v-if="!source.facts"
+        width="62%"
+      />
       <UiFacts
+        v-else
         layout="tiles"
-        :rows="k8sFacts"
+        :rows="source.facts"
       />
     </Section>
 

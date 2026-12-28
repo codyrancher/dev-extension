@@ -73,6 +73,9 @@ interface Watch {
   /** A newer value arrived while the tab was hidden and nobody has been told: see `deliver`. */
   held?: boolean;
   timer: ReturnType<typeof setInterval> | null;
+  /** Reads and frames counted as they are asked for or come, and the newest of them delivered: see `ask`. */
+  asked: number;
+  heard: number;
 }
 
 /**
@@ -171,6 +174,24 @@ function deliver(watch: Watch, value: Json) {
   }
 }
 
+/**
+ * Read a path and deliver the answer, unless something newer was heard while it was on its way: a frame, or the answer
+ * to a later read. With the socket up nothing would put the newer one back until the next change. `again` reads once
+ * more instead of giving up, for a page that has just changed something the frame may be from before.
+ */
+function ask(watch: Watch, again = false) {
+  const n = ++watch.asked;
+
+  watch.read().then((value) => {
+    if (n > watch.heard) {
+      watch.heard = n;
+      deliver(watch, value);
+    } else if (again) {
+      ask(watch);
+    }
+  }).catch(() => {});
+}
+
 /** The fallback: ask for the path the way the page used to, on the cadence it used to. */
 function startPolling(watch: Watch) {
   if (watch.timer || setupHeld()) {
@@ -178,10 +199,9 @@ function startPolling(watch: Watch) {
   }
 
   const tick = () => {
-    if (!visible()) {
-      return;
+    if (visible()) {
+      ask(watch);
     }
-    watch.read().then((value) => deliver(watch, value)).catch(() => {});
   };
 
   watch.timer = setInterval(tick, watch.every);
@@ -315,6 +335,7 @@ function onFrame(text: string) {
     return;
   }
   stopPolling(watch);
+  watch.heard = ++watch.asked;
   deliver(watch, message.d);
 }
 
@@ -623,7 +644,7 @@ if (typeof document !== 'undefined') {
       // Back in front of someone with no socket: fetch now rather than at the end of an
       // interval that has been running against a hidden tab.
       for (const watch of watches.values()) {
-        watch.read().then((value) => deliver(watch, value)).catch(() => {});
+        ask(watch);
       }
     }
   });
@@ -652,6 +673,8 @@ export function watch(path: string, onValue: Listener, opts: { every?: number; r
       seen:      false,
       text:      '',
       timer:     null,
+      asked:     0,
+      heard:     0,
     };
     watches.set(path, entry);
   }
@@ -677,13 +700,7 @@ export function watch(path: string, onValue: Listener, opts: { every?: number; r
     // and the next one asked before the subscription went out: the hub never saw it leave, so it sends nothing until
     // the answer changes, and this watcher would be blank till then (the machine page's machines, C11). Read it once.
     if (created && sent.split('\n').includes(path)) {
-      const fresh = entry;
-
-      fresh.read().then((value) => {
-        if (watches.get(path) === fresh && !fresh.seen) {
-          deliver(fresh, value);
-        }
-      }).catch(() => {});
+      ask(entry);
     }
   } else {
     startPolling(entry);
@@ -746,5 +763,5 @@ export function nudge(path: string, opts: { force?: boolean } = {}): void {
     held.seen = false;
     held.text = '';
   }
-  held.read().then((value) => deliver(held, value)).catch(() => {});
+  ask(held, true);
 }

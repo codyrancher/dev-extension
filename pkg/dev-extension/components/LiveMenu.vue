@@ -9,14 +9,14 @@ import { switchToLive, backToStable } from '../channel';
 import { liveMenuView, liveTabOf } from '../live-menu.mjs';
 import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
 import {
-  Box, Stack, UiDot, UiSwitch, UiText,
+  Box, Stack, UiSwitch, UiText,
 } from '../ui';
 
 export default {
   name: 'LiveMenu',
 
   components: {
-    Box, Stack, UiDot, UiSwitch, UiText,
+    Box, Stack, UiSwitch, UiText,
   },
 
   props: {
@@ -73,7 +73,7 @@ export default {
     },
 
     /**
-     * Why Live is ahead, under the switch beside its dot. The bell no longer has an item for it, so without this the
+     * Why Live is ahead, under the switch. The bell no longer has an item for it, so without this the
      * reason was only in the title button's name, which the eye never reads once the title has pulsed.
      */
     liveWhy() {
@@ -138,15 +138,6 @@ export default {
         data-testid="dev-menu-live-switch"
         @update:model-value="toggleLive"
       >
-        <template
-          v-if="liveAvailable"
-          #indicator
-        >
-          <UiDot
-            tone="info"
-            data-testid="dev-menu-live-available"
-          />
-        </template>
         <template
           v-if="liveTab && $slots.tour"
           #action

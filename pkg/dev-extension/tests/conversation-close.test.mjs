@@ -106,7 +106,7 @@ test('sessions.sh rest: the mark first, then the pane; the directory, the id and
   const run = (...args) => execFileSync('/bin/sh', [file, ...args], { env: { ...process.env, PATH: `${ bin }:${ process.env.PATH }` }, encoding: 'utf8' });
 
   assert.equal(run('rest', 'p-ws-1').trim(), 'ok');
-  assert.match(fs.readFileSync(log, 'utf8'), /has-session -t mc-p-ws-1\nkill-session -t mc-p-ws-1\nmarked-first/);
+  assert.match(fs.readFileSync(log, 'utf8'), /has-session -t =mc-p-ws-1\nkill-session -t =mc-p-ws-1\nmarked-first/);
   assert.match(fs.readFileSync(path.join(sessions, 'p-ws-1.resting'), 'utf8'), /^\d{4}-\d\d-\d\dT/);
   assert.ok(fs.existsSync(path.join(sessions, 'p-ws-1')), 'its directory stays');
   assert.equal(fs.readFileSync(path.join(sessions, 'p-ws-1.id'), 'utf8'), 'uuid\n', 'and the transcript it resumes');

@@ -24,7 +24,7 @@ import { readPrefs, patchPrefs, onPrefs } from './prefs';
 import { watch as watchPath } from './events';
 import {
   activityTimes as activityTimesOf, isBot as isBotOf, STAGE_LABELS as SHARED_STAGE_LABELS, isFixWorkspace, attentionRank as attentionRankOf,
-  workspaceAgents,
+  workspaceAgents, CHECKS_LABEL,
 } from './stage-derive.mjs';
 import { workspaceBackground } from './workspace-background.mjs';
 
@@ -134,6 +134,8 @@ export interface WorkspaceStatus {
   manual?: boolean;
   /** A fix's checkout has commits made in it (dev-api's branch-state.mjs); absent from a dev-api older than 0.3.876's. */
   committed?: boolean;
+  /** Commits were pushed since your review, though no comment of it is answered yet (stage-derive.mjs reviewWork). */
+  pushedSince?: boolean;
   /** A fix workspace's issue's state on GitHub (`open`, `closed`), '' until dev-api has read it: a closed one's workspace has no card (next-up.mjs). */
   issueState?: string;
 }
@@ -310,8 +312,8 @@ export function attentionReason(status: Pick<WorkspaceStatus, 'tone' | 'agent'> 
   if (status.agent === 'working') {
     return 'An agent is working';
   }
-  // Checks under a PR waiting for review (stage-derive.mjs's fixWork): the label says how many checks.
-  if (status.stage === 'review' && /^(CI|Checks) \d+ (failing|running)$/.test(status.label || '')) {
+  // A pull request's checks (stage-derive.mjs's fixWork): the label says how many.
+  if (CHECKS_LABEL.test(status.label || '')) {
     return status.tone === 'asking' ? `${ status.label }: restart them or fix them` : `${ status.label }`;
   }
   if (status.stage === 'review' && status.label === 'needs a reviewer') {
@@ -336,7 +338,7 @@ export function attentionReason(status: Pick<WorkspaceStatus, 'tone' | 'agent'> 
  * attentionTone because the order and the dot answer one question - what wants me - and the rules
  * are stage-derive.mjs's, where they are tested.
  */
-export function attentionRank(status: Pick<WorkspaceStatus, 'tone' | 'agent' | 'stage'> | null | undefined): number {
+export function attentionRank(status: (Pick<WorkspaceStatus, 'tone' | 'agent' | 'stage'> & { line?: Json }) | null | undefined): number {
   return attentionRankOf(status);
 }
 
@@ -580,6 +582,10 @@ function fromServer(s: Json): Partial<WorkspaceStatus> {
     manual:     !!s.manual,
     bug:        String(s.bug || ''),
     issueState: String(s.issueState || ''),
+
+    // Left undefined where dev-api did not say: no commits yet is a fact First steps acts on (first-steps.mjs).
+    committed:   s.committed === undefined ? undefined : !!s.committed,
+    pushedSince: !!s.pushedSince,
   };
 }
 
@@ -715,11 +721,6 @@ export function setManualStage(name: string, stage: Stage): Promise<WorkspaceSta
 /** Hand the stage back to the rules: what they say now stands at once. */
 export function clearManualStage(name: string): Promise<WorkspaceStatus | null> {
   return writeStage(name, null);
-}
-
-/** Whether the person is holding a workspace's stage by hand, as dev-api's status says. */
-export function isManual(name: string): boolean {
-  return !!workspaceStatusStore.byName[name]?.manual;
 }
 
 /**

@@ -14,6 +14,7 @@ import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { fileURLToPath } from 'node:url';
 
+import { agentsListingKey } from '../dev-api/agents-listing.mjs';
 import { personScopeFor, PERSON_SCOPE_AGENT_POD } from '../dev-api/person-scope.mjs';
 import { personIdOf } from '../person-id.mjs';
 import {
@@ -86,6 +87,9 @@ function rig({ conversations = {} } = {}) {
     people,
     personIdOf,
     conversationDoc:    async() => ({ items: conversations }),
+    agentsListingKey,
+    // C's conversations run in C's own agent pod, A's in the first one.
+    agentPodNamespaceOf: (person) => (person?.userId === 'u-c' ? 'dev-u-c' : ''),
     hubPublish:         () => {
       said.published++;
     },
@@ -105,7 +109,7 @@ function rig({ conversations = {} } = {}) {
   }, [
     line('const reviewStore = '), slice('partsPerson'), slice('partsAt'), slice('partsRoot'), slice('personOwns'), slice('autoAdopted'), slice('autoTakes'),
     line('const assistantFile = '), slice('assistantChange'), slice('assistantFromEvents'), line('const assistantAsksFile = '), line('const partsOwner = '),
-    slice('assistantCapToday'), slice('assistantAskMade'), line('const AUTO_SKIPPED = '), slice('assistantRunMoved'), slice('readStoreDoc'), slice('writeStoreDoc'),
+    slice('listingPodOf'), slice('conversationRowFor'), slice('assistantCapToday'), slice('assistantAskMade'), line('const AUTO_SKIPPED = '), slice('assistantRunMoved'), slice('readStoreDoc'), slice('writeStoreDoc'),
     `const feed = ${ route("['GET', /^\\/assistant$/,") };`,
   ].join('\n'), ['assistantFromEvents', 'assistantCapToday', 'assistantAskMade', 'assistantRunMoved', 'feed']);
   const loop = (person, fn) => people.run(person, fn);
@@ -150,6 +154,24 @@ test('the cap on asks is each person\'s: C\'s day of asks stops C and leaves A f
   assert.equal((await r.as(recordA, () => r.assistantCapToday())).ok, true);
   await r.as(recordA, () => r.assistantAskMade('agent-99'));
   assert.equal((await r.as(recordA, () => r.assistantCapToday())).runs, 1);
+});
+
+test('an ask costs what its conversation did, whichever pod it ran in: ten cheap ones are not the day\'s dollars', async() => {
+  const asks = Array.from({ length: 10 }, (_, i) => `agent-${ i }`);
+  const r = rig({ conversations: Object.fromEntries(asks.flatMap((id) => [[id, { cost: 0.1 }], [`${ id }@${ C }`, { cost: 0.2 }]])) });
+
+  for (const person of [recordA, recordC]) {
+    for (const id of asks) {
+      await r.as(person, () => r.assistantAskMade(id));
+    }
+  }
+  const spent = async(person) => {
+    const cap = await r.as(person, () => r.assistantCapToday());
+
+    return [cap.ok, cap.spent.toFixed(2)];
+  };
+
+  assert.deepEqual([await spent(recordA), await spent(recordC)], [[true, '1.00'], [true, '2.00']]);
 });
 
 test('GET /assistant: the caller\'s agents asking them; one nobody owns is the adopted person\'s', async() => {

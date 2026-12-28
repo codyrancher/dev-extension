@@ -10,6 +10,7 @@
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with `liveSlot` or
 // `LIVE_SLOT_`. fetch is handed in.
 import { devSettings, devSettingsMissing } from '../dev-settings.mjs';
+import { eventStreamFollow } from './event-stream.mjs';
 
 /** The tool kind the slot is: one for the whole cluster (tool-limits.mjs). */
 export const LIVE_SLOT_KIND = 'extension-live';
@@ -33,7 +34,7 @@ export const LIVE_SLOT_IDLE_MS = 30_000;
 /** The longest wait between attempts while the slot is bound and its server is not answering yet. */
 export const LIVE_SLOT_RETRY_MAX_MS = 10_000;
 /** No status frame is anywhere near this; one that is, is not a status. */
-export const LIVE_SLOT_FRAME_MAX = 256 * 1024;
+const LIVE_SLOT_FRAME_MAX = 256 * 1024;
 /** The states the tool's build is in, and nothing else is passed on as one. */
 export const LIVE_SLOT_STATES = ['starting', 'waiting', 'building', 'ok', 'failed'];
 
@@ -50,33 +51,6 @@ export const LIVE_SLOT_TITLE = 'Live';
 export const LIVE_SLOT_ALWAYS_EVERY_MS = 60_000;
 /** What a start or a stop of the slot from a route is told. */
 export const LIVE_SLOT_ALWAYS_ON = `The live build is always on: dev-api keeps it running on ${ LIVE_SLOT_WORKSPACE }, and nothing starts, stops or moves it. Edit /workspaces/${ LIVE_SLOT_WORKSPACE }/dashboard and it builds; read it with GET /live.`;
-
-/**
- * Server-sent events out of what has arrived so far: each complete event's `data:` lines, joined and read as
- * JSON, and what is left for the next chunk. Comments (the tool's pings) and other fields are skipped, and a
- * data line that is not JSON is dropped rather than ending the stream.
- */
-export function liveSlotFrames(buffer) {
-  const text = String(buffer || '').replace(/\r\n/g, '\n');
-  const events = text.split('\n\n');
-  const rest = events.pop();
-  const frames = [];
-
-  for (const event of events) {
-    const data = event.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5).replace(/^ /, ''));
-
-    if (!data.length) {
-      continue;
-    }
-    try {
-      frames.push(JSON.parse(data.join('\n')));
-    } catch {
-      // Not a status; the next one will be.
-    }
-  }
-
-  return { frames, rest };
-}
 
 /**
  * Who holds the slot, from the tool namespaces: `{ workspace, namespace, since, expires, removing }`, or null.
@@ -232,67 +206,26 @@ export function liveSlotRetry(previousMs, lastedMs) {
  * Follow the tool's /events: `onFrame` with each status until the tool closes it, nothing arrives for
  * `silentMs`, or `signal` aborts. Resolves with why it ended and never throws. `get` is fetch.
  */
-export async function liveSlotFollow({
+export function liveSlotFollow({
   url, get, onFrame, signal, silentMs = LIVE_SLOT_SILENT_MS,
 }) {
-  const stop = new AbortController();
-  const halt = () => stop.abort();
-  let silent = false;
-  let timer = null;
-  const quiet = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      silent = true;
-      stop.abort();
-    }, silentMs);
-  };
+  return eventStreamFollow({
+    onFrame,
+    signal,
+    silentMs,
+    who:      'the tool',
+    frameMax: LIVE_SLOT_FRAME_MAX,
+    open:     async(stop) => {
+      const resp = await get(url, { headers: { accept: 'text/event-stream' }, signal: stop });
 
-  signal?.addEventListener('abort', halt);
-  try {
-    quiet();
-    const resp = await get(url, { headers: { accept: 'text/event-stream' }, signal: stop.signal });
-
-    if (!resp.ok || !resp.body) {
+      if (resp.ok && resp.body) {
+        return resp.body;
+      }
       await resp.body?.cancel().catch(() => {});
 
       return `it answered ${ resp.status }`;
-    }
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    for await (const chunk of resp.body) {
-      quiet();
-      buffer += decoder.decode(chunk, { stream: true });
-      if (buffer.length > LIVE_SLOT_FRAME_MAX) {
-        return `a frame ran past ${ LIVE_SLOT_FRAME_MAX } bytes`;
-      }
-      const { frames, rest } = liveSlotFrames(buffer);
-
-      buffer = rest;
-      for (const frame of frames) {
-        try {
-          onFrame(frame);
-        } catch {
-          // One frame that could not be taken is not a reason to drop the connection.
-        }
-      }
-    }
-
-    return 'the tool closed it';
-  } catch (e) {
-    if (silent) {
-      return `nothing arrived for ${ Math.round(silentMs / 1000) }s`;
-    }
-    if (signal?.aborted) {
-      return 'it was stopped';
-    }
-
-    return `it failed (${ e?.cause?.code || e?.message || e })`;
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', halt);
-    stop.abort();
-  }
+    },
+  });
 }
 
 /**

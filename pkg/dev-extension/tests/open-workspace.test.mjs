@@ -14,6 +14,7 @@ import {
 import { withReasonRows } from '../snooze-reasons.mjs';
 import { ACTIONS, needsOf } from '../row-actions.mjs';
 import * as docsWork from '../docs-work.mjs';
+import * as roomWords from '../room-words.mjs';
 import { ANSWER_FEEDBACK_TEMPLATE } from '../review-prompt.mjs';
 import { editedTemplate } from '../action-registry.mjs';
 
@@ -266,7 +267,8 @@ async function runner({
       startDiscussion:       async(workspace) => log.push(['startDiscussion', workspace]) && { id: 'c1' },
       ownPrRequest:          async(pr, repo) => log.push(['ownPrRequest', pr.number, repo]) && own,
       ensureWorkspace:       async(store, ...args) => {
-        log.push(['ensureWorkspace', ...args]);
+        // But for the last, which hears whether it waits in line (work-in-line.test.mjs).
+        log.push(['ensureWorkspace', ...args.filter((arg) => typeof arg !== 'function')]);
         if (fail) {
           throw fail;
         }
@@ -280,8 +282,9 @@ async function runner({
     '../jira':                { actionForBug: () => '', TRIAGE_ACTIONS: {} },
     '../review-prompt.mjs':   { ANSWER_FEEDBACK_TEMPLATE },
     '../docs-work.mjs':       docsWork,
+    '../room-words.mjs':      roomWords,
     './home-data':            { homeStore: () => ({}), homeRepo: () => 'rancher/dashboard', noteWorkspace: (row) => log.push(['noteWorkspace', row.name, row.identity]) },
-    './run-action':           { credentialOf: () => '', editedPrompt: () => '' },
+    './run-action':           { editedPrompt: () => '', startFailure: (e) => ({ ok: false, error: e.message }) },
     '../action-registry.mjs': { editedTemplate },
     '../actions-store':       { actionsDoc: () => null },
     '../skills-gate':         { skillsGateCheck: async() => refusal },
@@ -353,7 +356,8 @@ test('the person\'s own pull request whose branch cannot be read gets no workspa
   assert.deepEqual(log.find((l) => l[0] === 'ensureWorkspace')?.slice(1, 2), ['pr-8']);
 });
 
-test('without a press, past a refused gate, or a closed Rancher picker, it makes nothing and says nothing went wrong', async() => {
+// The Rancher picker closed without a choice is start-picker-closed.test.mjs's, with every other press that opens it.
+test('without a press or past a refused gate it makes nothing and says nothing went wrong', async() => {
   const item = card('issue-not-started', { subject: `issue:${ REPO }#5`, number: 5 });
   let made = await runner();
 
@@ -364,8 +368,6 @@ test('without a press, past a refused gate, or a closed Rancher picker, it makes
   assert.ok(!made.log.some((l) => l[0] === 'ensureWorkspace'));
   made = await runner({ refusal: 'Your skills repository is missing.' });
   assert.deepEqual(await made.makeNextUpWorkspace(item, press), { ok: false, error: 'Your skills repository is missing.' });
-  made = await runner({ fail: Object.assign(new Error(''), { name: 'RancherPickCancelled' }) });
-  assert.deepEqual(await made.makeNextUpWorkspace(item, press), { ok: false, cancelled: true });
   made = await runner({ fail: new Error('dev-api said no') });
   assert.equal((await made.makeNextUpWorkspace(item, press)).error, 'dev-api said no');
   // A card that has one is answered with it.

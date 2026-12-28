@@ -39,6 +39,7 @@ import { labVpnApp, VPN_APP } from './apps-vpn';
 import { ensureAppsPlusCrds } from './apps-plus';
 // The product's own log, which Settings shows: a render that failed must be findable.
 import { note } from './dev-log.mjs';
+import { NODE_BUSY_SH } from './node-busy.mjs';
 // The same-origin fetch and cluster path every other Rancher call in this product goes through.
 // Imported rather than reinvented so the CSRF header and the error shape stay in one place.
 import {
@@ -753,10 +754,9 @@ const WORKSPACE_SERVE = [
   // dozen of them on twelve cores, k3s's controllers fail to renew their lease ("context
   // deadline exceeded"), k3s exits, Rancher restarts - and the herd forms again. Seven times in
   // twelve hours. So a server waits, with a little jitter so they do not all wake together,
-  // while the node's one-minute load is above what the cores can carry; a slower first page
+  // while the node is busy (node-busy.mjs); a slower first page
   // is the better failure by a long way.
-  'CORES=$(nproc 2>/dev/null || echo 4)',
-  'gate() { load=$(cut -d. -f1 /proc/loadavg 2>/dev/null || echo 0); [ "$load" -le $(( CORES * 3 / 2 )) ]; }',
+  NODE_BUSY_SH,
   // One dev server per pod, whoever started it. A second webpack is another two gigabytes and
   // more at every rebuild, and the pod's limit is five: an agent that started its own server on
   // another port - to point it at a different Rancher, usually - had the container OOM-killed
@@ -785,7 +785,7 @@ const WORKSPACE_SERVE = [
   '  if held || [ -n "$(foreign)" ]; then sleep 10; continue; fi',
   '  sleep $(( RANDOM % 20 ))',
   '  waited=0',
-  '  while ! gate && [ "$waited" -lt 300 ]; do [ "$waited" -eq 0 ] && echo "[workspace] the node is busy; waiting to start the dev server"; sleep 10; waited=$((waited + 10)); done',
+  '  while [ "$waited" -lt 300 ] && cpu_busy; do [ "$waited" -eq 0 ] && echo "[workspace] the node is busy ($used% of its processors\' time is in use); waiting to start the dev server"; sleep 8; waited=$((waited + 10)); done',
   // Below the cluster's own processes: a compile that takes every core has taken k3s down
   // with it on a busy node, and a slow first page is the better failure. ionice too, where
   // the image has it: etcd's fsyncs are what a slow disk stalls first.

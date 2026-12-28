@@ -6,7 +6,6 @@
  * highlighted, pictures pointed at dev-api, and faded at the bottom when it runs past five lines.
  */
 import { computed } from 'vue';
-import type { Directive } from 'vue';
 import { common, createLowlight } from 'lowlight';
 import { toHtml } from 'hast-util-to-html';
 import LabelChip from './LabelChip.vue';
@@ -25,15 +24,6 @@ const props = defineProps<{ note: Note }>();
 const emit = defineEmits<{ (e: 'open'): void; (e: 'label-click', labelId: string): void }>();
 
 const labelsStore = useLabelsStore();
-
-const vOverflow: Directive<HTMLElement> = {
-  mounted(el) {
-    el.classList.toggle('strata-card__preview--cut', el.scrollHeight > el.clientHeight + 1);
-  },
-  updated(el) {
-    el.classList.toggle('strata-card__preview--cut', el.scrollHeight > el.clientHeight + 1);
-  },
-};
 
 const preview = computed(() => {
   const html = props.note.content;
@@ -68,7 +58,8 @@ const preview = computed(() => {
   // Boxes in a preview are pictures of boxes: the card is the thing that is clicked.
   div.querySelectorAll('input').forEach((input) => input.setAttribute('disabled', ''));
 
-  return div.innerHTML;
+  // strata/style's rules, at a card's size.
+  return `<div class="strata-rich strata-rich--preview">${ div.innerHTML }</div>`;
 });
 
 const labels = computed(() => props.note.label_ids.map((id) => labelsStore.getLabelById(id)).filter(Boolean));
@@ -85,7 +76,7 @@ const labels = computed(() => props.note.label_ids.map((id) => labelsStore.getLa
     :aria-label="note.title || 'Untitled note'"
     data-testid="strata-note-card"
     @click="emit('open')"
-    @keydown.enter="emit('open')"
+    @keydown.enter.self="emit('open')"
   >
     <Row
       gap="4"
@@ -108,10 +99,8 @@ const labels = computed(() => props.note.label_ids.map((id) => labelsStore.getLa
     </Row>
     <UiRichText
       v-if="note.content"
-      v-overflow
       :html="preview"
-      max-height="115px"
-      fade
+      preview="94px"
     />
     <Row
       v-if="labels.length"

@@ -822,14 +822,16 @@ test('dev-api: every upgrade meets the gate first; a claim of nobody is served a
 
   // The dispatcher: the gate before any route, the socket's errors caught while it asks.
   const src = devApiSource();
-  const dispatcher = src.slice(src.indexOf("server.on('upgrade', async (req, socket, head) => {"), src.indexOf('\n});\n', src.indexOf("server.on('upgrade', async")));
+  const dispatcher = fnOf(src, 'async function serveUpgrade(');
 
-  assert.match(dispatcher, /^server\.on\('upgrade', async \(req, socket, head\) => \{\n {2}const url = new URL\(req\.url, 'http:\/\/dev-api'\);\n {2}socket\.on\('error', \(\) => \{\}\);\n {2}if \(!await upgradeCaller\(req, socket, url\)\) \{\n {4}return;\n {2}\}\n {2}const wantsEvents/);
+  assert.equal((src.match(/\.on\('upgrade'/g) || []).length, 1, 'no upgrade is taken anywhere else');
+  assert.match(src, /server\.on\('upgrade', async \(req, socket, head\) => \{\n {2}await serveUpgrade\(req, socket, head\)\.catch\(\(\) => socket\.destroy\(\)\);\n\}\);/, 'a gate that fails lets nobody in');
+  assert.match(dispatcher, /^async function serveUpgrade\(req, socket, head\) \{\n {2}const url = new URL\(req\.url, 'http:\/\/dev-api'\);\n {2}socket\.on\('error', \(\) => \{\}\);\n {2}if \(!await upgradeCaller\(req, socket, url\)\) \{\n {4}return;\n {2}\}\n {2}const wantsEvents/);
 
   // callerOf: a vouched person is nobody's workspace, before any lookup by address (the aggregator's
   // pod is in dev-system, which the lookup read as a workspace "system": C4a's rancher-token hand-over
   // was refused for it).
-  const callerOf = fnOf(src, 'async function callerOf(');
+  const callerOf = fnOf(src, '\nasync function callerOf(');
   // eslint-disable-next-line no-new-func
   const run = new Function('k8s', 'callerByIp', 'INSTANCES', `${ callerOf }\nreturn callerOf;`)(() => assert.fail('no lookup'), new Map(), '/x');
 
@@ -1086,6 +1088,7 @@ test('the page: a chat\'s push opens through the aggregator, falls back only whe
     'const rig = (globalThis as any).c5Chat;',
     'const setTimeout = (fn: any, ms: number) => globalThis.setTimeout(fn, Math.min(ms, 5));',
     'const ref = (value: any) => ({ value });',
+    'const watch = () => {};',
     'const document = rig.document;',
     'const notePageStream = (note: any) => rig.notes.push(note);',
     'const conversationChatUrl = (id: string, query: string, road: string) => rig.chatUrl(id, query, road);',

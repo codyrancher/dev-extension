@@ -4,7 +4,8 @@
  * moves between pages; a workspace page's own visit writes, which it makes by itself once a person is there (POST
  * prepare, presence and status/refresh on /workspaces/<name>/, held by visit-gate.mjs until then), by either road, and
  * prepare only unforced, since `?force=1` comes from a button; the Workbench's preferences answered as saved and never
- * sent; every other write refused, a workspace's other writes included.
+ * sent, but for the player's own note that the tour was played; every other write refused, a workspace's other writes
+ * included.
  *
  * Pure, for tests/tour-writes.test.mjs.
  */
@@ -51,21 +52,33 @@ export function tourWriteRule(method, url) {
   return 'refuse';
 }
 
+/** The preferences a write's body `{ ops }` names, or null when it is not operations. */
+function tourPrefsPaths(body) {
+  try {
+    const { ops } = JSON.parse(String(body || ''));
+
+    return Array.isArray(ops) ? ops.map((o) => String(o?.path || '')) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Whether a preferences write is the player's note that the person played the tour, sent as the tour starts. */
+export function tourWriteIsPlayed(body) {
+  const paths = tourPrefsPaths(body);
+
+  return !!paths?.length && paths.every((path) => path === 'playedTours');
+}
+
 /**
  * Whether a preferences write the guard answers (TOUR_WRITES_ECHO), by its body `{ ops }`, changes one of the person's
  * choices: any operation but the inbox's marks (`inbox.<id>`), which say what the person has seen, not how they set
  * the page up, and which the page makes on its own as items arrive. A body that is not operations counts as a choice.
  */
 export function tourWriteIsChoice(body) {
-  let ops = null;
+  const paths = tourPrefsPaths(body);
 
-  try {
-    ops = JSON.parse(String(body || ''))?.ops;
-  } catch (e) {
-    return true;
-  }
-
-  return !Array.isArray(ops) || ops.some((o) => !/^inbox\./.test(String(o?.path || '')));
+  return !paths || paths.some((path) => !path.startsWith('inbox.'));
 }
 
 /**

@@ -65,7 +65,7 @@ test('the strip scrolls its tabs in a row of their own, with the extras after th
   assert.match(template, /<div\n\s+v-if="!hideTabs"\n\s+class="tab-strip"/);
   assert.match(list, /@scroll\.passive="noteEdges"\n\s+@wheel="onStripWheel"/);
   assert.match(list, /<slot\n\s+v-if="sideTabs"\n\s+name="tab-row-extras"/, 'in the list only for side tabs, as the shell has it');
-  assert.match(template, /<\/ul>\n\s+<div\n\s+v-if="!sideTabs && \$slots\['tab-row-extras'\]"\n\s+class="tab-row-extras"\n\s+>\n\s+<slot name="tab-row-extras" \/>/, 'after the scrolling list, so it never scrolls away');
+  assert.match(template, /<\/ul>\n\s+<div\n\s+v-if="!sideTabs && more"\n\s+class="tab-more"\n[\s\S]*?<\/UiMenu>\n\s+<\/div>\n\s+<div\n\s+v-if="!sideTabs && \$slots\['tab-row-extras'\]"\n\s+class="tab-row-extras"\n\s+>\n\s+<slot name="tab-row-extras" \/>/, 'after the scrolling list and its menu, so it never scrolls away');
 
   assert.match(tabbed, /> \.tabs\.horizontal \{[\s\S]*?--strip-fade: 32px;[\s\S]*?overflow-x: {6}auto;\n\s+overflow-y: {6}hidden;/);
   assert.match(tabbed, /getComputedStyle\(strip\)\.getPropertyValue\('--strip-fade'\)/, 'the open tab is kept clear of the fade the CSS draws');

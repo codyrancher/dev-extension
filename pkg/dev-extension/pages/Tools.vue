@@ -9,7 +9,7 @@
  */
 import LabeledSelect from '@shell/components/form/LabeledSelect';
 import {
-  Box, Divider, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiDialog, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTab, UiTable, UiTabs, UiText
+  Divider, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiDialog, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTab, UiTable, UiTabs, UiText
 } from '../ui';
 import HooksPage from './HooksPage.vue';
 import { readKept, writeKept } from '../page-memory.mjs';
@@ -17,6 +17,9 @@ import { inject } from 'vue';
 import {
   TOOLS, TOOL_ORDER, WORKSPACE_TOOL, toolHref, toolLogsHref, startTool, renewTool, isUserToolKind,
 } from '../tools';
+import { lineLeft, lineNow, startAnswered, watchRoom } from '../room';
+import { roomInLine } from '../room-words.mjs';
+import RoomAction from '../components/room/RoomAction.vue';
 import { promptAgentWith } from '../overlay';
 import { hookPromptHelp } from '../hooks/prompt-help.mjs';
 import { DEV_SOURCES, restSources } from '../ioc';
@@ -89,7 +92,7 @@ export default {
   name: 'DevTools',
 
   components: {
-    Box, Divider, HooksPage, LabeledSelect, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTab, UiTable, UiTabs, UiText, VpnLogin, SharedBrowserState, HookPromptHelp, ToolStartModal
+    Divider, HooksPage, LabeledSelect, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiDialog, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTab, UiTable, UiTabs, UiText, VpnLogin, SharedBrowserState, HookPromptHelp, ToolStartModal, RoomAction
   },
 
   /**
@@ -220,6 +223,11 @@ export default {
 
     runningUserTools() {
       return (this.running || []).filter((t) => t && t.running && !t.memberOpenOnly && (t.userTool || isUserToolKind(t.kind)));
+    },
+
+    /** How many of the tools listed have left the line since they were read. */
+    lineOver() {
+      return (this.running || []).filter((t) => t?.line && lineLeft(t.line)).length;
     },
 
     atUserToolCeiling() {
@@ -539,6 +547,13 @@ export default {
   },
 
   watch: {
+    /** One that waited has started, or was taken out somewhere else: the list is read once, not watched. */
+    lineOver(over) {
+      if (over) {
+        this.refresh();
+      }
+    },
+
     /**
      * The browser arriving (lap 5's R2): its row stopped downloading, or says it is there. What was read of it before
      * stays in the watch, and the hub sends a path again only when its answer changes, so both are read now, forced so
@@ -584,6 +599,7 @@ export default {
   },
 
   mounted() {
+    this.stopRoom = watchRoom();
     this.refresh();
     if (!this.hooksState.ready && !this.hooksState.loading) {
       void refreshMyHooks(false);
@@ -612,6 +628,7 @@ export default {
   },
 
   beforeUnmount() {
+    this.stopRoom?.();
     clearTimeout(this.masterTimer);
     clearInterval(this.browserTimer);
     clearInterval(this.browserCheckTimer);
@@ -679,13 +696,21 @@ export default {
       }
     },
 
+    /** What a tool waits in line as, at its place now, or null once it is not in line (it says `running` either way). */
+    toolLine(row) {
+      return row?.line && !lineLeft(row.line) ? lineNow(row.line) : null;
+    },
+
+    roomInLine,
+
     /** A running instance's state, only when it is not simply ready. */
     instanceState(row) {
       if (row.removing) {
         return 'stopping';
       }
 
-      return row.ready ? '' : (row.detail || 'starting');
+      // What dev-api said of its place is over with the line.
+      return row.ready ? '' : ((!row.line && row.detail) || 'starting');
     },
 
     /** When its lease ends, as `in 42 min`. */
@@ -725,6 +750,9 @@ export default {
 
       if (!inst) {
         return { label: 'Stopped', tone: 'idle' };
+      }
+      if (this.toolLine(inst)) {
+        return { label: roomInLine(this.toolLine(inst)), tone: 'waiting' };
       }
       if (inst.removing) {
         return { label: 'Stopping', tone: 'muted' };
@@ -840,39 +868,14 @@ export default {
       return Number.isFinite(left) && left > 0 && left <= 10 * 60_000;
     },
 
-    userToolRowFace(row) {
-      if (!row.ready) {
-        return { id: 'logs', label: 'Logs' };
-      }
-      if (this.isLeaseEndingSoon(row)) {
-        return { id: 'renew', label: 'Add 90 minutes' };
-      }
-
-      return { id: 'open', label: 'Open' };
-    },
-
+    /** What can be done to a running tool, the likeliest first (its button's face), Stop set apart at the end. */
     userToolRowOptions(row) {
-      if (!row.ready) {
-        return [
-          { id: 'logs', label: 'Logs' },
-          { id: 'stop', label: 'Stop', divider: true },
-        ];
-      }
-      if (this.isLeaseEndingSoon(row)) {
-        return [
-          { id: 'renew', label: 'Add 90 minutes' },
-          { id: 'open', label: 'Open' },
-          { id: 'logs', label: 'Logs' },
-          { id: 'stop', label: 'Stop', divider: true },
-        ];
-      }
+      const open = { id: 'open', label: 'Open' };
+      const renew = { id: 'renew', label: 'Add 90 minutes' };
+      const logs = { id: 'logs', label: 'Logs' };
+      const presses = !row.ready ? [logs] : this.isLeaseEndingSoon(row) ? [renew, open, logs] : [open, renew, logs];
 
-      return [
-        { id: 'open', label: 'Open' },
-        { id: 'renew', label: 'Add 90 minutes' },
-        { id: 'logs', label: 'Logs' },
-        { id: 'stop', label: 'Stop', divider: true },
-      ];
+      return [...presses, { divider: true }, { id: 'stop', label: 'Stop' }];
     },
 
     async onUserToolSectionPick(hook, actionId) {
@@ -883,7 +886,7 @@ export default {
           this.busy = `me/${ tk }`;
           this.error = '';
           try {
-            await startTool('me', tk);
+            startAnswered(await startTool('me', tk));
             await this.refresh();
           } catch (e) {
             this.error = e?.message || String(e);
@@ -1693,13 +1696,20 @@ export default {
                 {{ row.workspace }}
               </UiText>
               <UiText
-                v-if="instanceState(row)"
+                v-if="toolLine(row)"
+                tone="waiting"
+                data-testid="dev-tools-line"
+              >
+                {{ roomInLine(toolLine(row)) }}
+              </UiText>
+              <UiText
+                v-else-if="instanceState(row)"
                 tone="muted"
               >
                 {{ instanceState(row) }}
               </UiText>
               <UiLink
-                v-if="toolHref(row)"
+                v-if="toolHref(row) && !toolLine(row)"
                 :href="toolHref(row)"
                 external
               >
@@ -1722,8 +1732,14 @@ export default {
             </UiText>
           </template>
           <template #cell:actions="{ row }">
+            <RoomAction
+              v-if="toolLine(row)"
+              :line="row.line"
+              @done="refresh"
+              @failed="error = $event"
+            />
             <UiButton
-              v-if="!row.shared"
+              v-else-if="!row.shared"
               variant="secondary"
               size="small"
               :disabled="busy === row.workspace + '/' + row.kind"
@@ -1794,7 +1810,14 @@ export default {
           </template>
 
           <template #actions>
+            <RoomAction
+              v-if="isPersonalTool(hook) && toolLine(personalToolInstance(hook))"
+              :line="personalToolInstance(hook).line"
+              @done="refresh"
+              @failed="error = $event"
+            />
             <UiSplitButton
+              v-else
               variant="secondary"
               small
               fit
@@ -1841,8 +1864,17 @@ export default {
                 </UiText>
               </template>
               <template #cell:state="{ row }">
-                <UiBadge :tone="row.ready ? 'done' : 'muted'">
-                  {{ row.ready ? 'Running' : (row.detail || 'Starting') }}
+                <UiText
+                  v-if="toolLine(row)"
+                  tone="waiting"
+                >
+                  {{ roomInLine(toolLine(row)) }}
+                </UiText>
+                <UiBadge
+                  v-else
+                  :tone="row.ready ? 'done' : 'muted'"
+                >
+                  {{ row.ready ? 'Running' : ((!row.line && row.detail) || 'Starting') }}
                 </UiBadge>
               </template>
               <template #cell:lease="{ row }">
@@ -1860,17 +1892,24 @@ export default {
                 </UiText>
               </template>
               <template #cell:actions="{ row }">
+                <RoomAction
+                  v-if="toolLine(row)"
+                  :line="row.line"
+                  @done="refresh"
+                  @failed="error = $event"
+                />
                 <UiSplitButton
+                  v-else
                   variant="secondary"
                   small
                   fit
                   :options="userToolRowOptions(row)"
                   :disabled="busy === `${ row.workspace }/${ row.kind }`"
-                  :label="userToolRowFace(row).label"
+                  :label="userToolRowOptions(row)[0].label"
                   :testid="`dev-tools-user-row-${ row.workspace }-${ row.kind }`"
                   @pick="(id) => onUserToolRowPick(row, id)"
                 >
-                  {{ userToolRowFace(row).label }}
+                  {{ userToolRowOptions(row)[0].label }}
                 </UiSplitButton>
               </template>
             </UiTable>

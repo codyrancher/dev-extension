@@ -12,12 +12,12 @@
 // Pure, for node tests; inbox.ts reads the sources and keeps what was read and dismissed.
 import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
 import { connectionInboxItem, connectionKnown } from './connections.mjs';
+import {
+  roomEasedWords, roomFailedWords, roomLateAction, roomLateWords, roomMine,
+} from './room-words.mjs';
 
 export const INBOX_GROUPS = ['blocking', 'needs', 'fyi'];
 export const INBOX_GROUP_LABEL = { blocking: 'Blocking', needs: 'Needs you', fyi: 'For your information' };
-
-/** How long before the agents' sign-in expires that it is worth saying. */
-export const INBOX_CREDENTIAL_WARN_MS = 2 * 60 * 60_000;
 
 /**
  * How long after setup finished in this tab a service read down is taken as one still starting (2026-12-01b, N2): the
@@ -37,12 +37,6 @@ export const INBOX_ADMIN_ONLY = /^(service-|setup-|apiservice$|dev-version$|cli$
 
 /** The items that exist only for an agent of one's own (design B3, P4.9): Claude Code and the person's agents' browser. */
 export const INBOX_AGENT_ONLY = ['cli', 'github-signin', 'ask-github-signin'];
-
-/**
- * Legacy export kept empty in phase 4: the GitHub browser is now per person with an agent (INBOX_AGENT_ONLY) and the
- * VPN is administrator-only (INBOX_ADMIN_ONLY).
- */
-export const INBOX_ADOPTED_ONLY = [];
 
 /**
  * The FYI for the person an administrator finished Workbench's update for (design S9, design review R3-B1): GET /me's
@@ -115,11 +109,88 @@ export function inboxLater(a, b) {
   return false;
 }
 
+/**
+ * The Workbench page a hook's ask names, under `/dev/c/_/`. dev-api keeps the address without its first slash, and a hook
+ * may have given all of it, as the browser's address bar has it.
+ */
+export function inboxAskPage(url) {
+  return String(url || '').replace(/^\/*(?:dashboard\/)?(?:dev\/c\/_\/)?/, '');
+}
+
 /** A name cut to fit a sentence: `max` characters at most, with an ellipsis when cut. */
 export function inboxShort(text, max) {
   const t = String(text || '').trim();
 
   return t.length > max ? `${ t.slice(0, max - 1).trimEnd() }…` : t;
+}
+
+/** What has left the line in the last hour of the reader's own (an administrator's reading has everybody's). */
+const roomEnded = (capacity) => (capacity?.ended || []).filter((entry) => entry.mine !== false);
+
+/**
+ * The spell of waiting the bell speaks of, `{ from, to }`, or null: from when the first of the reader's things went into
+ * line, for as long as others joined before the last one left. The bell says each of its words once in a spell, so
+ * `from` is what they are read and dismissed at; `kept` is the spell as last worked out, whose first things may be over
+ * an hour old by now.
+ *
+ * @param {any} capacity
+ * @param {{ from?: number, to?: number } | null} [kept]
+ */
+export function inboxRoomSpell(capacity, kept = null, now = Date.now()) {
+  const clock = Date.parse(capacity?.checkedAt || '') || now;
+  const spans = [
+    ...roomMine(capacity).map((line) => ({ from: Date.parse(line.since) || clock, to: clock })),
+    ...roomEnded(capacity).map((entry) => {
+      const to = Date.parse(entry.at) || clock;
+
+      return { from: to - (Number(entry.waited) || 0) * 1000, to };
+    }),
+  ].sort((a, b) => b.to - a.to);
+
+  if (!spans.length) {
+    return kept?.from ? { from: kept.from, to: kept.to } : null;
+  }
+  const { to } = spans[0];
+  const from = spans.reduce((first, span) => (span.to >= first ? Math.min(first, span.from) : first), spans[0].from);
+
+  return { from: kept?.from && kept.to >= from ? kept.from : from, to };
+}
+
+/** Where Open goes for what left the line: its workspace, or the page that lists it; the Workspaces page for several. */
+function roomOpen(entries) {
+  const [one] = entries;
+  const page = entries.length > 1 ? 'workspaces' : ({ run: 'automations', tool: 'tools' }[one.kind] || 'workspaces');
+  const workspace = entries.length === 1 && one.kind !== 'run' && one.workspace !== 'me' ? one.workspace || '' : '';
+
+  return {
+    id: 'room-open', label: 'Open', page: workspace ? 'workspace' : page, workspace, run: entries.length === 1 ? one.run || '' : '',
+  };
+}
+
+/** The bell's words about room on this Rancher (designs/capacity, section 7): nothing for busy or full alone. */
+function roomItems({ capacity, from, watched = {} }) {
+  const short = (entry) => ({ ...entry, what: inboxShort(entry.what, 48) });
+  const late = roomMine(capacity).filter((line) => line.late).map(short);
+  const eased = roomEnded(capacity).filter((entry) => entry.how === 'started' && entry.by === 'room' && Date.parse(entry.at) >= from && !watched[entry.id]).map(short);
+  const items = [];
+
+  if (late.length) {
+    items.push({
+      id: 'room-late', group: 'needs', title: roomLateWords(late), action: roomLateAction(capacity), fp: String(from),
+    });
+  }
+  for (const entry of roomEnded(capacity).filter((one) => one.how === 'failed')) {
+    items.push({
+      id: `room-failed-${ entry.id }`, group: 'needs', title: inboxShort(roomFailedWords(short(entry)), 120), details: String(entry.why || ''), at: entry.at, action: roomOpen([entry]), fp: String(entry.at),
+    });
+  }
+  if (eased.length) {
+    items.push({
+      id: 'room-eased', group: 'fyi', title: roomEasedWords(eased), at: eased.map((entry) => entry.at).sort().pop(), action: roomOpen(eased), fp: String(from),
+    });
+  }
+
+  return items;
 }
 
 /**
@@ -136,11 +207,11 @@ export function inboxShort(text, max) {
  *   pin           the release pin's line when it holds Dev back, or ''
  *   releaseNews   what this tab's release hand-off said (release-install.ts): `[{ key, kind, title, message, at }]`
  *   announcements announcements.generated.ts's list: `[{ id, title, body, since, until, action }]`
+ *   room          `{ capacity, from, watched }`: the last reading of the room on this Rancher (room.ts), when this spell of
+ *                 waiting began (inboxRoomSpell) and the ids that started with a tab on show; null while nobody can tell
  *   me            GET /me's answer, or null: its `finishedBy` is the FYI that someone else finished the update (S9)
  *   agentOwn      whether the person has an agent of their own (setup-status `agentOwn`): anything but true leaves
  *                 INBOX_AGENT_ONLY out, null (not known yet) included. Left out, as before phase 2: true
- *   adopted       whether that agent is the adopted one (setup-status `adopted`): anything but true leaves
- *                 INBOX_ADOPTED_ONLY out, the same way. Left out: true
  *   now           the time
  *
  * `install.admin === false` leaves INBOX_ADMIN_ONLY out.
@@ -304,6 +375,10 @@ export function inboxItems(src) {
     });
   }
 
+  if (s.room?.capacity) {
+    roomItems(s.room).forEach(add);
+  }
+
   // A person whose secret store Workbench's API that reads stores can't read: their calls fail (design S10). Only an
   // administrator can fix the grant, so only they are told (INBOX_ADMIN_ONLY).
   for (const person of Array.isArray(s.health?.people) ? s.health.people : []) {
@@ -356,9 +431,8 @@ export function inboxItems(src) {
   }
 
   const agentOwn = s.agentOwn === undefined ? true : s.agentOwn;
-  const adopted = s.adopted === undefined ? true : s.adopted;
   const shown = items.filter((item) => !(nonAdmin && INBOX_ADMIN_ONLY.test(item.id))
-    && !(agentOwn !== true && INBOX_AGENT_ONLY.includes(item.id)) && !(adopted !== true && INBOX_ADOPTED_ONLY.includes(item.id)));
+    && !(agentOwn !== true && INBOX_AGENT_ONLY.includes(item.id)));
 
   return shown.sort((a, b) => INBOX_GROUPS.indexOf(a.group) - INBOX_GROUPS.indexOf(b.group));
 }

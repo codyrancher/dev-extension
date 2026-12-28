@@ -13,6 +13,7 @@ import {
   personPodExecRole, personPodExecBinding, PERSON_POD_EXEC,
 } from './person-pod.mjs';
 import { PRIVATE_WORKSPACE_KIND, PRIVATE_WORKSPACE_HOOKS } from './private-workspaces.mjs';
+import { workspaceClassHere } from './workspace-class.mjs';
 import {
   collabExecEnsure, collabExecRemove, collabExecWorkspaceImage, COLLAB_EXEC_KIND,
 } from './collab-exec.mjs';
@@ -119,16 +120,38 @@ export function projectMembersResolveBindings({
 
 /**
  * Load all active person-project PRTBs from each project's `backingNamespace`.
- * Returns `{ byOwner, byOwnerUserId, loadedAt }`.
+ * Returns `{ byOwner, byOwnerUserId, loadedAt, complete, failed }`.
+ *
+ * A read that fails is not a membership: taken as no bindings, one timeout ended every collaborator's conversations in
+ * that owner's workspaces and told them they had been removed. So `previous` (the last load) stands for what could not
+ * be read (`failed`, and `complete` false): all of it without the records (null) or the projects, else that owner's entry.
  */
 export async function projectMembersLoadAll({
-  k8s, records = [], clusterName = PERSON_PROJECT_CLUSTER,
+  k8s, records = [], clusterName = PERSON_PROJECT_CLUSTER, previous = null,
 }) {
+  const kept = (failed) => ({
+    byOwner:       new Map(previous?.byOwner || []),
+    byOwnerUserId: new Map(previous?.byOwnerUserId || []),
+    loadedAt:      String(previous?.loadedAt || ''),
+    complete:      false,
+    failed,
+  });
+
+  if (!Array.isArray(records)) {
+    return kept(['records']);
+  }
   const projectsPath = `/apis/management.cattle.io/v3/namespaces/${ clusterName }/projects?labelSelector=${ encodeURIComponent(`dev.rancher.io/kind=${ PERSON_PROJECT_KIND }`) }`;
-  const list = await k8s(projectsPath).catch(() => ({ items: [] }));
-  const recordByUser = new Map((records || []).map((r) => [String(r?.userId || ''), r]));
+  let list;
+
+  try {
+    list = await k8s(projectsPath);
+  } catch {
+    return kept(['projects']);
+  }
+  const recordByUser = new Map(records.map((r) => [String(r?.userId || ''), r]));
   const byOwner = new Map();
   const byOwnerUserId = new Map();
+  const failed = [];
 
   for (const project of list?.items || []) {
     if (project?.metadata?.deletionTimestamp) {
@@ -145,7 +168,22 @@ export async function projectMembersLoadAll({
     if (!backingNamespace) {
       continue;
     }
-    const prtbList = await k8s(`/apis/management.cattle.io/v3/namespaces/${ backingNamespace }/projectroletemplatebindings`).catch(() => ({ items: [] }));
+    let prtbList;
+
+    try {
+      prtbList = await k8s(`/apis/management.cattle.io/v3/namespaces/${ backingNamespace }/projectroletemplatebindings`);
+    } catch {
+      const had = previous?.byOwnerUserId?.get(ownerUserId);
+
+      failed.push(ownerUserId);
+      if (had) {
+        if (had.owner) {
+          byOwner.set(had.owner, had);
+        }
+        byOwnerUserId.set(ownerUserId, had);
+      }
+      continue;
+    }
     const rec = recordByUser.get(ownerUserId);
     const resolved = projectMembersResolveBindings({
       ownerUserId,
@@ -161,7 +199,9 @@ export async function projectMembersLoadAll({
     byOwnerUserId.set(ownerUserId, resolved);
   }
 
-  return { byOwner, byOwnerUserId, loadedAt: new Date().toISOString() };
+  return {
+    byOwner, byOwnerUserId, loadedAt: new Date().toISOString(), complete: !failed.length, failed,
+  };
 }
 
 /**
@@ -220,30 +260,19 @@ export function projectMembersCallerRole({
   return 'none';
 }
 
-/** Whether an AppInstance is a shareable (non-private, non-preview, non-excluded) workspace owned by `ownerCanonical`. */
-function projectMembersIsSharedWorkspace(inst, ownerCanonical, previewApp = 'rancher-share') {
+/**
+ * Whether an AppInstance is a shareable workspace owned by `ownerCanonical`: a workspace on this cluster
+ * (workspace-class.mjs), not private, not being deleted, and not in a namespace kept out of projects.
+ */
+function projectMembersIsSharedWorkspace(inst, ownerCanonical) {
   const name = String(inst?.metadata?.name || '').trim();
 
-  if (!name || name === PRIVATE_WORKSPACE_HOOKS || name.includes('/')) {
+  if (!workspaceClassHere(inst) || name === PRIVATE_WORKSPACE_HOOKS || inst.metadata.deletionTimestamp) {
     return false;
   }
-  if (inst?.metadata?.deletionTimestamp) {
-    return false;
-  }
-  if (inst?.spec?.app === previewApp) {
-    return false;
-  }
-  const labels = inst?.metadata?.labels || {};
+  const labels = inst.metadata.labels;
 
-  if (labels[PRIVATE_WORKSPACE_KIND.key] === PRIVATE_WORKSPACE_KIND.value) {
-    return false;
-  }
-  const ns = String(inst?.spec?.namespace || `dev-${ name }`);
-
-  if (ns !== `dev-${ name }` || personProjectIsExcludedNamespace(ns)) {
-    return false;
-  }
-  if ((labels['dev.rancher.io/cluster'] || 'local') !== 'local') {
+  if (labels[PRIVATE_WORKSPACE_KIND.key] === PRIVATE_WORKSPACE_KIND.value || personProjectIsExcludedNamespace(inst.spec.namespace)) {
     return false;
   }
 
@@ -255,9 +284,7 @@ function projectMembersIsSharedWorkspace(inst, ownerCanonical, previewApp = 'ran
  * strictly non-private, non-excluded workspaces of owners where `userId` is an active `'collaborator'`
  * (and owner is not `'removed'`). Never includes `<owner>/hooks/` or any private workspace.
  */
-export function projectMembersSharedTreesFor({
-  userId, memberships, instances = [], previewApp = 'rancher-share',
-}) {
+export function projectMembersSharedTreesFor({ userId, memberships, instances = [] }) {
   const uid = String(userId || '').trim();
 
   if (!uid || !memberships?.byOwner) {
@@ -270,7 +297,7 @@ export function projectMembersSharedTreesFor({
       continue;
     }
     for (const inst of instances || []) {
-      if (projectMembersIsSharedWorkspace(inst, entry.owner, previewApp)) {
+      if (projectMembersIsSharedWorkspace(inst, entry.owner)) {
         trees.add(String(inst.metadata.name));
       }
     }
@@ -426,7 +453,6 @@ export async function projectMembersSync({
   audit = () => {},
   log = () => {},
   now = () => new Date().toISOString(),
-  previewApp = 'rancher-share',
 }) {
   const result = {
     syncedOwners:       0,
@@ -439,10 +465,20 @@ export async function projectMembersSync({
   const ownerEntries = memberships?.byOwner ? [...memberships.byOwner.values()] : [];
   const prevByOwner = prevMemberships?.byOwner || new Map();
 
+  // An owner the last sync acted on and this load does not have: a read that succeeded left their project out (a failed
+  // one keeps the entry), so their members went with it.
+  for (const [owner, prev] of prevByOwner) {
+    if (!memberships?.byOwner?.has(owner)) {
+      ownerEntries.push({
+        ...prev, members: [], collaborators: [], viewers: [], stockMembers: [],
+      });
+    }
+  }
+
   for (const entry of ownerEntries) {
     result.syncedOwners += 1;
     const ownerWs = (instances || [])
-      .filter((inst) => projectMembersIsSharedWorkspace(inst, entry.owner, previewApp))
+      .filter((inst) => projectMembersIsSharedWorkspace(inst, entry.owner))
       .map((inst) => String(inst.metadata.name));
     const activeCollabs = entry.ownerState === 'removed' ? new Set() : new Set(entry.collaborators);
 

@@ -1,5 +1,9 @@
 <script>
 // Filterable typeahead combobox with an in-flow scrollable option list (safe inside modals).
+import { openSuggestions } from '../../components/layers';
+
+let combos = 0;
+
 export default {
   name: 'UiCombobox',
 
@@ -79,11 +83,24 @@ export default {
       active:     -1,
       queryTimer: null,
       lastQuery:  '',
+      listId:     `ui-combo-${ ++combos }`,
     };
+  },
+
+  watch: {
+    listVisible(now) {
+      this.closeLayer?.();
+      this.closeLayer = now ? openSuggestions(() => {
+        this.open = false;
+        this.active = -1;
+      }) : null;
+    },
   },
 
   beforeUnmount() {
     clearTimeout(this.queryTimer);
+    clearTimeout(this.blurTimer);
+    this.closeLayer?.();
   },
 
   computed: {
@@ -148,31 +165,36 @@ export default {
       }
     },
 
+    onFocus() {
+      clearTimeout(this.blurTimer);
+      this.open = true;
+    },
+
     onBlur() {
-      setTimeout(() => {
+      this.blurTimer = setTimeout(() => {
         this.open = false;
       }, 150);
+    },
+
+    /** Highlights an option by its place, and keeps it in sight. */
+    highlight(at) {
+      this.open = true;
+      this.active = at;
+      this.$nextTick(() => this.$refs.option?.[at]?.scrollIntoView?.({ block: 'nearest' }));
     },
 
     onKeydown(e) {
       const list = this.filtered;
 
-      if (e.key === 'Escape') {
-        this.open = false;
-
-        return;
-      }
       if (!list.length) {
         return;
       }
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        this.open = true;
-        this.active = (this.active + 1) % list.length;
+        this.highlight((this.active + 1) % list.length);
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        this.open = true;
-        this.active = this.active <= 0 ? list.length - 1 : this.active - 1;
+        this.highlight(this.active <= 0 ? list.length - 1 : this.active - 1);
       } else if (e.key === 'Enter' && this.open && this.active >= 0) {
         e.preventDefault();
         this.pick(list[this.active]);
@@ -193,16 +215,19 @@ export default {
       role="combobox"
       :aria-expanded="listVisible"
       aria-autocomplete="list"
+      :aria-controls="listVisible ? listId : undefined"
+      :aria-activedescendant="listVisible && active >= 0 ? `${ listId }-${ active }` : undefined"
       :aria-label="ariaLabel || placeholder || undefined"
       :data-testid="inputTestId || undefined"
       :disabled="disabled"
-      @focus="open = true"
+      @focus="onFocus"
       @input="onInput"
       @blur="onBlur"
       @keydown="onKeydown"
     >
     <ul
       v-if="listVisible"
+      :id="listId"
       class="ui-combo__list"
       role="listbox"
       :data-testid="listTestId || undefined"
@@ -223,7 +248,9 @@ export default {
       <template v-else>
         <li
           v-for="(opt, idx) in filtered"
+          :id="`${ listId }-${ idx }`"
           :key="opt.value"
+          ref="option"
           role="option"
           :aria-selected="opt.value === modelValue"
           class="ui-combo__option"

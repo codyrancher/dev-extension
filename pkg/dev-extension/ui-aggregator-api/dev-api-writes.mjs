@@ -77,6 +77,9 @@ const UI_AGG_ROUTE_PARTS = {
  * Since machines (designs/machines/p1-plan.md, step B1), the caller's own machines and the workspaces on them: add,
  * scan, pin, password, check, use a key, remove, and a workspace made or removed, each widened in place where it could be;
  * since step B2, a machine workspace's terminal tabs opened, retitled and closed, widened in place too.
+ *
+ * And the line for a full machine: Start now and Take it out (`/capacity/line`), which dev-api refuses without the proof
+ * of who asks that only this way carries.
  */
 export const UI_AGG_DEV_API_WRITES = [
   'POST /conversations', 'POST /conversations/refresh', 'PATCH|DELETE /conversations/:c', 'POST /conversations/:c/(start|rest|type|keys|thinking|image|fork|queue|context)', 'DELETE /conversations/:c/queue',
@@ -93,7 +96,7 @@ export const UI_AGG_DEV_API_WRITES = [
   'POST /me/(machines/:a/(scan|pin|password|check|use-key|workspaces)|machine-workspaces/:a/terminals)', 'PUT /me/(agent-credential|ranchers/ec2)',
   'POST /me/hooks/(workspace|repo/(push|pull))', 'PUT|DELETE /me/hooks/:id', 'POST /me/hooks/:id/(enable|disable|restore|revert|state|status|storage)',
   'POST /access/(users|groups)', 'DELETE /access/(users|groups)/:id',
-  'POST /system/adopt',
+  'POST /(system/adopt|capacity/line)',
   'POST /people', 'DELETE /people/:id', 'POST /people/:id/(restore|stop-agent)', 'POST /people/:id/hooks(/:a)?/(disable|enable)', 'DELETE /people/:id/(data|old-copies/:a)', 'PUT|DELETE /people/group',
   'POST /strata/(notes|labels|backup)', 'PUT|DELETE /strata/(notes|labels)/:id', 'POST /strata/notes/:id/(restore|labels|line-labels|images)', 'DELETE /strata/notes/:id/labels/:id', 'DELETE /strata/(line-labels|images)/:id',
 ].map((entry) => {

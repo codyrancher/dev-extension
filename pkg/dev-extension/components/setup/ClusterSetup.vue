@@ -6,11 +6,6 @@
 //
 // Drawn by DevShell's full-page gate while Dev cannot be used yet, and at the top of the setup page. `?setup-gate=`
 // draws any state from install-previews.mjs and install-checks.mjs's previews, and changes nothing else.
-//
-// Multi-user phase 2 (P2.13 part 3, design review R2-B1, R3.1, R3-B1): the `finish` view, for anyone waiting on Finish
-// (GET /me's `finish`): an administrator's card opens the Finish sheet, with Go back in its caret when there is an
-// earlier version; anyone else's asks an administrator. With `setup` both say so in the setup form's words, and the
-// ready card's Continue opens the sheet in that form before it goes on.
 import {
   Card, Divider, Row, Stack, UiHeading, UiLink, UiProgressBar, UiStatusLine, UiText,
 } from '../../ui';
@@ -39,7 +34,6 @@ import { DEV_PRODUCT, BLANK_CLUSTER, MY_WORK_ROUTE } from '../../config/constant
 import { refreshSetupStatus } from '../../setup-status';
 import { watch as watchApi } from '../../events';
 import { sharedBrowserRow } from '../../shared-browser-status.mjs';
-import { watchUpdates } from '../../release-updates';
 import { subscribeNow } from '../../now';
 import { gateView } from '../../gate-view.mjs';
 
@@ -385,10 +379,6 @@ export default {
           recheckBeforeConsent().catch(() => undefined);
           this.check();
         }
-        // The card's Go back is the version section's: its reads start here, since the gate holds every other page.
-        if (view === 'finish' && !this.preview) {
-          watchUpdates();
-        }
       },
     },
 
@@ -624,7 +614,7 @@ export default {
   >
     <!-- The gate hides Rancher's own header and side menu: the way back, which leaves Dev as it is (a cold reader did
          not know where they were or how to return). -->
-    <Row v-if="['consent', 'progress', 'ready', 'blocked', 'finish'].includes(view)">
+    <Row v-if="['consent', 'progress', 'ready', 'blocked'].includes(view)">
       <UiLink
         href="/dashboard/home"
         data-testid="dev-setup-back"

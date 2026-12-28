@@ -29,6 +29,7 @@ globalThis.KeyboardEvent = dom.window.KeyboardEvent;
 const Vue = await import('vue');
 const { h, createApp } = Vue;
 const layers = await import('../components/layers.ts');
+const focus = await import('../components/focus.ts');
 const modalStackModule = await import('../components/modal-stack.ts');
 const dialogHistoryModule = await import('../dialog-history.mjs');
 const dialogStack = await import('../components/dialog-stack.mjs');
@@ -300,6 +301,7 @@ function devModal() {
     depthOf:          layers.depthOf,
     openLayer:        layers.openLayer,
     pressBegan:       layers.pressBegan,
+    ...focus,
     modalStack:       modalStackModule.modalStack,
     isNarrow:         () => screen.narrow,
     visibleInsets:    viewportInsets.visibleInsets,

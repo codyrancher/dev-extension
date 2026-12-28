@@ -24,7 +24,6 @@ export const LAYOUT_STORE_MAP = 'my-work';
 export const LAYOUT_STORE_CLUSTER = { namespace: 'dev-system', name: 'dev-my-work' };
 /** The key the YAML is under, in both. */
 export const LAYOUT_STORE_KEY = 'layout.yaml';
-export const LAYOUT_STORE_SOURCES = ['own', 'cluster', 'default'];
 /** The largest layout taken: a ConfigMap holds 1 MiB, and the largest layout the registry allows is a few KB. */
 export const LAYOUT_STORE_MAX = 64 * 1024;
 const LAYOUT_STORE_MOVED = 'docs';

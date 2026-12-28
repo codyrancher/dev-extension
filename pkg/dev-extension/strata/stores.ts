@@ -11,19 +11,30 @@
  * array, not a ref of it, so the templates read as they did.
  */
 import { computed, reactive, ref } from 'vue';
-import { api } from './api';
+import { meNow, readMe } from '../api';
+import { api, NO_SUCH_NOTE, STRATA_STORE } from './api';
 import type { Label, LineLabel, Note } from './api';
+import { NOTE_KEPT_PREFIX, noteCopies, noteSaving } from './note-saving.mjs';
 
 /** What went wrong with the last write, for the pages to say; '' when nothing has. */
 export const strataProblem = ref('');
 
 let chain: Promise<unknown> = Promise.resolve();
 
-/** Run writes one after another, in the order they were asked for, and say when one fails. */
-function serial<T>(work: () => Promise<T>): Promise<T> {
+/** Run writes one after another, in the order they were asked for. */
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
   const next = chain.then(work, work);
 
-  chain = next.then(() => {
+  chain = next.catch(() => undefined);
+
+  return next;
+}
+
+/** A write in its turn that says when it fails. */
+function serial<T>(work: () => Promise<T>): Promise<T> {
+  const next = inTurn(work);
+
+  next.then(() => {
     strataProblem.value = '';
   }, (e: Error) => {
     strataProblem.value = e?.message || String(e);
@@ -136,6 +147,7 @@ function notesSetup() {
     includeLabels.value.clear();
     excludeLabels.value.clear();
     filterUnlabeled.value = false;
+    searches++;
     fetchNotes();
   }
 
@@ -152,6 +164,9 @@ function notesSetup() {
 
   const filtering = () => !!(searchQuery.value.trim() || searchLabels.value);
 
+  /** Which search is the latest: one answered after it, or after the filters were cleared, is not drawn. */
+  let searches = 0;
+
   async function fetchNotes() {
     loading.value = true;
     try {
@@ -161,7 +176,8 @@ function notesSetup() {
 
       all.value = fresh;
       if (!filtering()) {
-        notes.value = fresh;
+        // A list of its own: a note made or restored is added to each.
+        notes.value = [...fresh];
       }
       loaded.value = true;
       strataProblem.value = '';
@@ -206,30 +222,21 @@ function notesSetup() {
     return note;
   }
 
-  async function updateNote(id: string, data: Partial<Note>) {
-    const now = nowStamp();
-
-    eachCopy(id, (note) => Object.assign(note, data, { updated_at: now }));
-    await serial(() => api.updateNote(id, data));
-
-    return getNoteById(id);
-  }
-
   async function deleteNote(id: string) {
     notes.value = notes.value.filter((n) => n.id !== id);
     all.value = all.value.filter((n) => n.id !== id);
     await serial(() => api.deleteNote(id));
   }
 
+  /** Asked of dev-api whatever this page lists, where a note deleted elsewhere still is; it is in each list once after. */
   async function restoreNote(id: string) {
-    if (getNoteById(id)) {
-      return getNoteById(id);
-    }
     const restored = await serial(() => api.restoreNote(id));
 
-    if (restored && !getNoteById(id)) {
-      notes.value.unshift(restored);
-      all.value.unshift({ ...restored, label_ids: [...restored.label_ids] });
+    if (restored) {
+      upsert(restored);
+      if (!notes.value.some((n) => n.id === id)) {
+        notes.value.unshift({ ...restored, label_ids: [...restored.label_ids] });
+      }
     }
 
     return restored;
@@ -282,31 +289,81 @@ function notesSetup() {
   }
 
   async function search() {
+    const mine = ++searches;
+
     if (!filtering()) {
       return fetchNotes();
     }
     loading.value = true;
     try {
-      notes.value = await api.search(searchQuery.value.trim() || undefined, searchLabels.value || undefined);
+      // After any write still on its way, as the whole list is read.
+      await settled();
+      const found = await api.search(searchQuery.value.trim() || undefined, searchLabels.value || undefined);
+
+      if (mine === searches) {
+        notes.value = found;
+      }
     } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
-      strataProblem.value = e?.message || String(e);
+      if (mine === searches) {
+        strataProblem.value = e?.message || String(e);
+      }
     } finally {
-      loading.value = false;
-      searchPending.value = false;
+      if (mine === searches) {
+        loading.value = false;
+        searchPending.value = false;
+      }
     }
   }
 
-  /** Put a note read on its own into both lists, replacing what was there. */
+  /** Put a note read on its own into both lists, replacing what was there; one deleted elsewhere leaves them. */
   function upsert(fresh: Note) {
     for (const list of [notes.value, all.value]) {
       const at = list.findIndex((n) => n.id === fresh.id);
+      const copy = fresh.deleted ? [] : [{ ...fresh, label_ids: [...fresh.label_ids] }];
 
       if (at >= 0) {
-        list.splice(at, 1, { ...fresh, label_ids: [...fresh.label_ids] });
-      } else if (list === all.value && !fresh.deleted) {
-        list.unshift({ ...fresh, label_ids: [...fresh.label_ids] });
+        list.splice(at, 1, ...copy);
+      } else if (list === all.value) {
+        list.unshift(...copy);
       }
     }
+  }
+
+  /** What note-saving.mjs calls a save of the note `id`, shown in the lists as it goes. */
+  function textCalls(id: string) {
+    /** A note just made: in the list shown too, unless that is what a search found. */
+    const list = (made: Note) => {
+      upsert(made);
+      if (!filtering() && !notes.value.some((n) => n.id === made.id)) {
+        notes.value.unshift({ ...made, label_ids: [...made.label_ids] });
+      }
+    };
+
+    const read = (which: string) => api.noteNow(which).catch((e) => {
+      if (e?.message === NO_SUCH_NOTE) {
+        return null;
+      }
+      throw e;
+    });
+
+    return {
+      read: () => read(id),
+      async create(text: NoteText) {
+        list(await api.createNote({ id, ...text }));
+      },
+      async write(text: NoteText, over?: string) {
+        eachCopy(id, (note) => Object.assign(note, text, { updated_at: nowStamp() }));
+        await api.updateNote(id, { ...text, ...(over ? { over } : {}) });
+      },
+      async keepOther(text: NoteText, as = '') {
+        // Two pages may keep the same one, or one page twice: made once, never over what has been typed in it since.
+        const other = (as && await read(as)) || await api.createNote({ id: as || crypto.randomUUID(), title: `${ text.title || 'Untitled' } (other version)`, content: text.content });
+
+        list(other);
+
+        return other;
+      },
+    };
   }
 
   function getNoteById(id: string): Note | undefined {
@@ -329,7 +386,6 @@ function notesSetup() {
     searchPending,
     fetchNotes,
     createNote,
-    updateNote,
     deleteNote,
     restoreNote,
     search,
@@ -347,6 +403,7 @@ function notesSetup() {
     setNoteLabels,
     setPinOrder,
     upsert,
+    textCalls,
   };
 }
 
@@ -551,11 +608,83 @@ function lineLabelsSetup() {
 
 export const useLineLabelsStore = once(() => reactive(lineLabelsSetup()));
 
+// ── A note's text ────────────────────────────────────────────────────────────────────────────
+
+/** A note's saving as its page draws it. */
+export interface NoteSavingState {
+  /** The note is made. */
+  exists: boolean;
+  deleted: boolean;
+  /** Why the last save failed, while it is being tried again. */
+  problem: string;
+  /** The note that keeps a version written elsewhere, when one was found under this page's text. */
+  other: Note | null;
+  /** Counts the times there is something to look at again for (`refresh`). */
+  look: number;
+}
+
+type NoteText = { title: string; content: string };
+
+const savings = new Map<string, ReturnType<typeof noteSaving>>();
+
+/** The copies of unsaved notes this browser keeps for the signed-in person; none while it is not known who that is. */
+async function ownCopies() {
+  const owner = (await readMe())?.owner || '';
+  let store: Storage | null = null;
+
+  try {
+    store = meNow.known ? window.localStorage : null;
+  } catch { /* a browser that keeps nothing */ }
+
+  return noteCopies(store, `${ NOTE_KEPT_PREFIX }${ STRATA_STORE }.${ owner }.`);
+}
+
+/** As the tab closes: what is not saved is left for the next page, and what this browser could not keep is asked about. */
+const watchLeaving = once(() => {
+  window.addEventListener('pagehide', () => savings.forEach((its) => its.leave()));
+  window.addEventListener('beforeunload', (e) => {
+    if ([...savings.values()].some((its) => its.atRisk())) {
+      e.preventDefault();
+    }
+  });
+
+  return true;
+});
+
+/** The saving of the note `id`: the one still sending it from a page that has gone, else a new one. */
+export async function savingOf(id: string): Promise<ReturnType<typeof noteSaving>> {
+  const copies = await ownCopies();
+  const held = savings.get(id);
+
+  watchLeaving();
+  if (held?.unsent()) {
+    return held;
+  }
+  const state = reactive<NoteSavingState>({
+    exists: false, deleted: false, problem: '', other: null, look: 0,
+  });
+  const made = noteSaving({
+    id, state, copies, queue: inTurn, ...useNotesStore().textCalls(id),
+  });
+
+  savings.set(id, made);
+
+  return made;
+}
+
+/** Send what a page that has gone could not: a tab closed while offline, or before its last save. */
+export async function sendKept(): Promise<void> {
+  for (const id of (await ownCopies()).left()) {
+    (await savingOf(id)).save();
+  }
+}
+
 /** Notes and labels read, once per visit unless `fresh`: what every Strata page starts from. */
 export async function loadStrata(fresh = false): Promise<void> {
   const notes = useNotesStore();
   const labels = useLabelsStore();
 
+  await sendKept();
   await Promise.all([
     fresh || !notes.loaded ? notes.fetchNotes() : null,
     fresh || !labels.loaded ? labels.fetchLabels() : null,

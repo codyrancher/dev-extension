@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   workspaceRepoOf, parseWorkspaceFilter, workspaceFilterMatches,
-  workspaceRepoGroups, workspaceRoleOptions, workspaceStateOptions,
+  workspaceOptions, workspaceRepoGroups,
 } from '../workspace-filter.mjs';
 
 const makeRow = ({
@@ -37,7 +37,7 @@ test('parseWorkspaceFilter separates repo:, role:, state: qualifiers (including 
 
   assert.deepEqual(parsed.repos, { include: ['rancher/dashboard', 'harvester/*'], exclude: [] });
   assert.deepEqual(parsed.roles, { include: ['developer'], exclude: [] });
-  assert.deepEqual(parsed.states, { include: [], exclude: ['stopped'] });
+  assert.deepEqual(parsed.states, { include: [], exclude: ['paused'] }, 'the word from before it was called Paused still reads');
   assert.equal(parsed.text, 'modal fix');
 });
 
@@ -82,13 +82,13 @@ test('picker groups count within the rest of the active filter (ignoring their o
   assert.equal(repoGroups.total, 2);
   assert.deepEqual(repoGroups.owners.map((o) => [o.owner, o.count]), [['rancher', 1], ['harvester', 1]]);
 
-  const roleOpts = workspaceRoleOptions(rows, 'repo:rancher/*');
+  const roleOpts = workspaceOptions(rows, 'repo:rancher/*', 'role');
 
   assert.equal(roleOpts.total, 2);
   assert.deepEqual(roleOpts.items.map((i) => [i.id, i.count]), [['developer', 2], ['reviewer', 0]]);
 
-  const stateOpts = workspaceStateOptions(rows, 'role:developer state:running');
+  const stateOpts = workspaceOptions(rows, 'role:developer state:running', 'state');
 
   assert.equal(stateOpts.total, 2);
-  assert.deepEqual(stateOpts.items.map((i) => [i.id, i.count, i.chosen]), [['running', 1, true], ['stopped', 1, false]]);
+  assert.deepEqual(stateOpts.items.map((i) => [i.id, i.count, i.chosen]), [['running', 1, true], ['paused', 1, false]]);
 });

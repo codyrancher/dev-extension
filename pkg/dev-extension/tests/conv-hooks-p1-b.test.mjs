@@ -24,7 +24,7 @@ import {
   createHookApi,
 } from '../hooks/api-adapter.ts';
 import {
-  compileHookChat,
+  compileHook,
   createHookErrorBoundary,
 } from '../hooks/runtime.ts';
 
@@ -247,7 +247,7 @@ test('hooks v1.1: api-adapter bumps version to 1.2 and surface.d.ts exports conv
   }
 });
 
-test('hooks runtime: compileHookChat auto-registers api.ui, scopes CSS, and honors supportsStreaming', () => {
+test('hooks runtime: compileHook auto-registers api.ui, scopes CSS, and honors supportsStreaming', () => {
   const vue = fakeVue();
   const FakeUiCard = { name: 'FakeUiCard' };
   const CustomBtn = { name: 'CustomBtn' };
@@ -256,7 +256,7 @@ test('hooks runtime: compileHookChat auto-registers api.ui, scopes CSS, and hono
     ui: { Card: FakeUiCard, UiButton: { name: 'StockBtn' } },
   });
 
-  const compiled = compileHookChat({
+  const compiled = compileHook({
     id:     'mock-review',
     kind:   'chat',
     sigil:  'mock-review',
@@ -467,9 +467,6 @@ test('loader, conversations, and chat host wiring preserve R-1 lazy loading and 
 
   assert.ok(loaderSrc.includes('import(/* webpackChunkName: "hooks-runtime" */ \'./runtime\')'), 'hooks/loader.ts must keep runtime dynamically imported');
   assert.ok(loaderSrc.includes('export function resolveChatHookBySigil'), 'hooks/loader.ts must export resolveChatHookBySigil');
-  assert.ok(loaderSrc.includes('export function activeChatHooks'), 'hooks/loader.ts must export activeChatHooks');
-  assert.ok(loaderSrc.includes('chatHookRenderKeys'), 'hooks/loader.ts must track per-sigil render keys for targeted remount');
-  assert.ok(loaderSrc.includes('lastWorkingChatHooks'), 'hooks/loader.ts must keep last-working chat hook fallback');
 
   const convsSrc = readPkg('conversations.ts');
 

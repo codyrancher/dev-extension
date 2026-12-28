@@ -2,6 +2,7 @@
 // Start a user-defined tool hook for one of the caller's own workspaces (`design.md` §6.3, `LH5.3`).
 // Zero Cancel button (`N4`): header × and Escape close; footer holds one primary Start button.
 import { startTool } from '../../tools';
+import { startAnswered } from '../../room';
 import {
   Stack, UiButton, UiCombobox, UiField, UiModal, UiResultLine, UiText,
 } from '../../ui';
@@ -128,7 +129,8 @@ export default {
       this.busy = true;
       this.error = '';
       try {
-        await startTool(this.workspace, this.toolKind);
+        // In line or started, this closes: the page's own row says which.
+        startAnswered(await startTool(this.workspace, this.toolKind));
         this.$emit('started', { workspace: this.workspace, kind: this.toolKind });
         this.$emit('close');
       } catch (err) {

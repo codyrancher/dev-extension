@@ -3,9 +3,8 @@
 // this decides it.
 //
 // The first column is the point of the rail: at every stage it holds what is needed to judge
-// the work, drawn from where the work actually is - the agent's last report out of its
-// transcript, the branch's commits and diff out of the checkout, the recordings out of the
-// workspace's artifacts, the PR with its body, checklist, CI and comments out of GitHub. Every
+// the work, drawn from where the work actually is - the branch's commits and diff out of the
+// checkout, the recordings out of the workspace's artifacts, the PR with its body, checklist, CI and comments out of GitHub. Every
 // stage can be looked at again after it has passed: the evidence is composed per stage, from
 // what that stage left behind, so a past step on the rail is a way back to its artifacts.
 import {
@@ -22,7 +21,6 @@ import {
   parseHunks, highlightRows, highlightLines, hl, renderMd, escapeHtml
 } from './components/pr/diff';
 import type { DiffRow } from './components/pr/diff';
-import { latestAgentReport } from './conversations';
 import { devFetch, workspaceMediaListUrl, workspaceMediaFileUrl } from './api';
 import { isBot, repoOf, STAGE_LABELS } from './workspace-status';
 import type { WorkspaceStatus, Stage } from './workspace-status';
@@ -723,7 +721,7 @@ export function forgetBranch(workspace: string): void {
 
 /**
  * What there is to look at for one stage of a workspace's work - the current one, or one that
- * has passed. Everything is read fresh: the branch, the recordings, the PR, the agent's report.
+ * has passed. Everything is read fresh: the branch, the recordings, the PR.
  */
 export async function gatherEvidence(workspace: string, status: WorkspaceStatus, stage: Stage, onUpdate?: (sections: EvidenceSection[], done: boolean) => void, out?: { failed: Failed }, issue = 0): Promise<EvidenceSection[]> {
   // Each source arrives when it does - the checkout in a second, GitHub in a few - and the
@@ -739,7 +737,7 @@ export async function gatherEvidence(workspace: string, status: WorkspaceStatus,
   have.failed = {};
   // A read that threw is not a read that found nothing. Caught to null and handed to compose,
   // the two are indistinguishable, and every section helper below drops its section on falsy
-  // data - so one slow minute from the in-cluster API deleted the report, the recordings and
+  // data - so one slow minute from the in-cluster API deleted the recordings and
   // the change out from under whoever was reading them. Each read now says which it was.
   const tried = async<T>(name: string, p: Promise<T>): Promise<{ ok: boolean; v: T | null }> => {
     try {
@@ -748,11 +746,12 @@ export async function gatherEvidence(workspace: string, status: WorkspaceStatus,
       return { ok: false, v: null };
     }
   };
+  const prRead = tried('pr', status.pr ? prDetail(status.pr, repoOf(workspace)) : Promise.resolve(null)).then((r) => {
+    have.d = r.v;
+    have.failed = { ...have.failed, pr: !!status.pr && !r.v };
+  });
   const reads: Promise<void>[] = [
-    tried('report', latestAgentReport(workspace)).then((r) => {
-      have.report = r.v;
-      have.failed = { ...have.failed, report: !r.ok };
-    }),
+    prRead,
     tried('branch', readBranch(workspace)).then((r) => {
       have.branch = r.v;
       have.failed = { ...have.failed, branch: !r.ok };
@@ -762,10 +761,6 @@ export async function gatherEvidence(workspace: string, status: WorkspaceStatus,
     tried('artifacts', readArtifacts(workspace)).then((r) => {
       have.artifacts = r.v;
       have.failed = { ...have.failed, media: !r.ok };
-    }),
-    tried('pr', status.pr ? prDetail(status.pr, repoOf(workspace)) : Promise.resolve(null)).then((r) => {
-      have.d = r.v;
-      have.failed = { ...have.failed, pr: !!status.pr && !r.v };
     }),
     tried('issue', issue && status.kind === 'fix' ? issueBody(repoOf(workspace), issue) : Promise.resolve(null)).then((r) => { have.issue = r.v; }),
     /*
@@ -779,7 +774,10 @@ export async function gatherEvidence(workspace: string, status: WorkspaceStatus,
       have.bug = r.v;
       have.failed = { ...have.failed, bug: !r.ok };
     }),
-    tried('proposal', status.bug ? jiraProposal(status.bug).catch(() => null) : Promise.resolve(null)).then((r) => { have.proposal = r.v; }),
+    tried('proposal', status.bug ? jiraProposal(status.bug) : Promise.resolve(null)).then((r) => {
+      have.proposal = r.v;
+      have.failed = { ...have.failed, proposal: !r.ok };
+    }),
   ];
   let pending = reads.length;
   const emit = (done: boolean) => {
@@ -789,12 +787,10 @@ export async function gatherEvidence(workspace: string, status: WorkspaceStatus,
     onUpdate?.(compose(status, stage, have), done);
   };
 
-  // What the comments' attachments are, once the PR is here: asked in parallel, kept, and
-  // drawn as images or players when the column is composed again.
   // What the comments' attachments are, once the PR is here. Awaited with the rest: the
   // bodies are composed with these, and a compose without them turns a recording back into a
   // link - which is what happened when this chain was left to land on its own.
-  const kindsRead = reads[3].then(async() => {
+  const kindsRead = prRead.then(async() => {
     const d = have.d;
 
     if (!d) {
@@ -845,7 +841,7 @@ const lastSources = new Map<string, { stage: Stage; have: Sources }>();
 /**
  * The column again with a pushed pull request in place of the one the last read had (step 14): the
  * item or the review document moved, and nothing else did, so nothing else is read - not the pull
- * request, the branch, the report or the recordings. What attachments are is asked only for a link not
+ * request, the branch or the recordings. What attachments are is asked only for a link not
  * seen before (ghAssetKind keeps its answers), and the failing checks only when the head or the
  * failing count moved. Null when there is no read of this stage to compose with: read it instead.
  */
@@ -883,14 +879,13 @@ export async function recomposeEvidence(workspace: string, status: WorkspaceStat
 /** Which of the reads behind a column threw, as opposed to finding nothing. */
 export interface Failed {
   pr?: boolean;
-  report?: boolean;
   branch?: boolean;
   media?: boolean;
   bug?: boolean;
+  proposal?: boolean;
 }
 
 interface Sources {
-  report?: Awaited<ReturnType<typeof latestAgentReport>>;
   branch?: Branch | null;
   artifacts?: Awaited<ReturnType<typeof readArtifacts>> | null;
   d?: Json;
@@ -1120,7 +1115,6 @@ async function reviewsFor(d: Json, pr: number, repo: string): Promise<{ key: str
 }
 
 function compose(status: WorkspaceStatus, stage: Stage, have: Sources): EvidenceSection[] {
-  const report = have.report || null;
   const branch = have.branch || null;
   const artifacts = have.artifacts || null;
   const d = have.d || null;
@@ -1139,19 +1133,6 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
   if (have.failed?.bug) {
     sections.push({ id: 'bug-unread', title: 'The ticket could not be read', items: [{ kind: 'empty', text: 'Jira did not answer, or Jira is not connected yet. Trying again in a moment.' }] });
   }
-  /*
-   * The agent's report is not drawn, at any stage.
-   *
-   * It was the agent's prose summary of what it had just done, at the top of the column - and
-   * what it summarised is on the same page in a form you can act on: the findings are cards,
-   * the commits are a list, the recordings are playable, the pull request is below it. The
-   * report restated them at length, so the first screenful of every stage was the part with
-   * nothing to click.
-   *
-   * The report itself is still written and still kept with the conversation; this only stops
-   * the column opening with it.
-   */
-  const reportSection = (_title = '') => undefined;
   /*
    * Everything in the workspace's artifacts directory, as the directory it is. The directories
    * this stage's own work writes into come first; then the loose files; then the rest, the most
@@ -1341,7 +1322,6 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
   if (status.kind === 'fix') {
     switch (stage) {
     case 'assess':
-      reportSection(report && branch?.commits.length ? 'Agent\'s latest report' : 'Agent\'s assessment');
       branchSection();
       artifactsSection('reproduce');
       if (have.issue) {
@@ -1353,19 +1333,15 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
     case 'code':
       branchSection();
       artifactsSection('verify', 'reproduce');
-      reportSection();
       break;
     case 'draft':
       prSection();
       branchSection();
       artifactsSection('verify', 'reproduce');
-      reportSection();
       break;
     case 'review':
-      // The agent's report and the change come first: after feedback, this is what it pushed.
       // No "Reviewers" section: its threads and drafts are the pull request view's feed and
       // tracker, and its people are that view's reviewers strip.
-      reportSection();
       prSection();
       branchSection();
       artifactsSection('verify', 'reproduce');
@@ -1392,7 +1368,6 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       }
       prSection();
       branchSection();
-      reportSection();
       artifactsSection('verify', 'reproduce');
       break;
     case 'approved':
@@ -1439,7 +1414,6 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
 
         sections.push({ id: 'findings-so-far', title: findingsTitle('findings-so-far', itemTally(item)), items: [item] });
       }
-      reportSection(status.agent === 'working' ? 'Where the agent is' : 'Agent\'s report');
       artifactsSection('review');
       prSection();
       branchSection();
@@ -1449,9 +1423,6 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       const item = pending.length ? findings() : null;
 
       sections.push({ id: 'findings', title: findingsTitle('findings', itemTally(item)), items: item ? [item] : [{ kind: 'empty', text: submitted.length ? 'All submitted.' : 'None yet.' }] });
-      // The report under the findings: it is the agent saying what it looked at and why it
-      // filed what it filed, which is half of judging any of them.
-      reportSection(status.reviewed && (Date.parse(report?.at || '') || 0) > submittedAt ? 'What the agent found in the developer\'s changes' : 'Agent\'s report');
       // A pass after a review of yours has a round behind it, and the round is how the
       // findings are read: what the developer changed since you last spoke, and what you and
       // they have already said to each other. Without that, a second pass is judged as if it
@@ -1514,9 +1485,6 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
 
         sections.push({ id: 'since-review', title: sinceTitle(newCommits.length, said), items: [...(newCommits.length ? [{ kind: 'commits' as const, pr: status.pr, items: newCommits, since: 'you last spoke' }] : []), ...(!newCommits.length ? [{ kind: 'empty' as const, text: 'No new commits since you last spoke on it.' }] : []), ...(said ? [said] : [])] });
         sections.push({ id: 'your-threads', ...threadsTitle(mine.filter((c) => c.answered && !c.fresh).length, mine.filter((c) => !c.answered && !c.fresh).length, mine.filter((c) => c.fresh).length), items: mine.length ? [{ kind: 'comments', items: mine }] : [{ kind: 'empty', text: 'You have no threads on this PR.' }] });
-      }
-      if (report) {
-        reportSection((Date.parse(report.at) || 0) > submittedAt ? 'What the agent found in the new commits' : 'Agent\'s review report (before the developer responded)');
       }
       artifactsSection('review');
       prSection();
@@ -1915,87 +1883,15 @@ export interface SkillButton {
   fresh?: boolean;
 }
 
+/**
+ * One stage has any. The others had some and lost them, each because the button offered what the stage's own action
+ * already does (a review's passes, "Verify the fix", "Demonstrate it"), or work nobody asked for while the PR is with
+ * somebody else (Checklist, "Read the diff again"). The skills are still there to be asked for in a conversation.
+ */
 export function skillsFor(kind: WorkspaceStatus['kind'], stage: Stage): SkillButton[] {
-  // `my-pr-checklist` is not here on the review side: the PR template's checklist is the
-  // author's work, and a reviewer ticking it is doing somebody else's job. It belongs to the
-  // fix stages below, where this person is the author.
-  if (kind === 'review') {
-    switch (stage) {
-    case 'agent':
-      // Two, not three. `my-pr-review` ("Comments only") is the first half of what Full review
-      // already does, and offering both at the stage where a review has not started yet is
-      // asking somebody to choose between a review and most of a review.
-      /*
-       * None. The stage's own primary is the review - "Full review", or "Review this PR" before
-       * one has run - and a skill button of the same name beside it started the same pass in a
-       * conversation of its own: two buttons for one thing, on the row a person reads to decide.
-       * "Demo the change" went with it, at the user's word: it is a pass of the review, and the
-       * skill is still there to be asked for from a conversation.
-       */
-      return [];
-    case 'findings':
-      /*
-       * Nothing, on either round. This row is for deciding what happens to the findings, and the
-       * stage's own buttons are those decisions.
-       *
-       * Sharpen the wording and Final pass went first: both rewrite comments that are already
-       * written, and a pass that wants different words edits the finding in the card under it.
-       * Verify the findings went after them, at the user's word: the full review already runs it
-       * on every comment it files before this stage, so the button offered the same proof again.
-       * On a second round all three would rewrite what the developer is already reading, and
-       * `reviewAgain` on the stage is the one question worth asking. The skills are still there
-       * to be run from a conversation.
-       */
-      return [];
-    case 'submitted':
-      // Nothing. The review is filed and it is the developer's turn, so there is no pass over
-      // the diff worth starting here - a second set of pending comments on a PR you have
-      // already submitted on is work nobody asked for. "Read the diff again" lived here on the
-      // theory that it might still be useful; it was not, and an unused button at a stage whose
-      // whole content is "wait, or approve" is just something to read past.
-      return [];
-    case 'response':
-      /*
-       * Nothing, and `my-pr-review` least of all - the stage's own action asks for exactly
-       * that, and two buttons with one meaning is worse than one.
-       *
-       * The developer has answered; the thing worth doing is reading what they changed, which
-       * is `reviewAgain` and is already the first button in the row. Verifying, sharpening and
-       * final-passing all act on PENDING comments, and by this stage there are none - the
-       * review went to the developer a step ago - so the three of them offered to polish
-       * comments somebody else is already reading.
-       */
-      return [];
-    default:
-      return [];
-    }
-  }
-  if (kind === 'fix') {
-    switch (stage) {
-    case 'assess':
-      return [];
-    case 'code':
-      // Only the stage's own action, "Put it up for review" (2026-11-26): verifying and demonstrating
-      // are what my-issue-fix does on the way to a commit, so two more buttons for them were noise.
-      return [];
-    case 'draft':
-      return [];
-    case 'review':
-      // Nothing. The PR is with a reviewer and the stage's own words are "nothing here is yours
-      // until someone comments" - so the one button offered here was Checklist, which ticks
-      // boxes on a body the reviewer is already reading. A pass over your own PR while somebody
-      // else reviews it is work that lands as a force-push under them.
-      return [];
-    case 'feedback':
-      return [
-        { label: 'Address the feedback', skill: 'my-pr-address-feedback', note: 'Fix what has merit, answer what does not, push' },
-      ];
-    default:
-      return [];
-    }
-  }
-
-  return [];
+  return kind === 'fix' && stage === 'feedback' ? [
+    { label: 'Address the feedback', skill: 'my-pr-address-feedback', note: 'Fix what has merit, answer what does not, push' },
+  ] : [];
 }
 
 /**

@@ -11,37 +11,44 @@
  * and the source's brackets have to be counted the same way, and the places they can disagree
  * are the interesting ones:
  *
- *   - a fenced code block holding `- [ ]` renders as text, not a box, so it must not be counted;
- *   - a bracket that is not a task item (`[ ]` mid-sentence, a `[link]`) is not a box either;
- *   - `- [X]`, `* [ ]`, `+ [x]` and an indented sub-item are all task items.
+ *   - a fenced code block or an HTML comment (a template's instructions) holding `- [ ]` draws no
+ *     box, so it must not be counted;
+ *   - a bracket that is not a task item (`[ ]` mid-sentence, `- [x](link)`, a bare `- [ ]`) is not
+ *     a box either;
+ *   - `- [X]`, `* [ ]`, `+ [x]`, `> - [ ]` and an indented sub-item are all task items.
  *
  * So the source is scanned here with those rules, and the renderer's boxes are numbered in the
- * same order - see `numberTaskBoxes`. The Nth box the person pressed is then the Nth position
- * this found, and nothing else in the description is touched: the rewrite replaces one
- * character, which is what makes it safe to PUT back a description somebody else may be editing.
+ * same order - see `numberTaskBoxes`, which leaves every box dead when the two still disagree. The
+ * Nth box the person pressed is then the Nth position this found, and nothing else in the
+ * description is touched: the rewrite replaces one character, which is what makes it safe to PUT
+ * back a description somebody else may be editing.
  *
  * Plain JavaScript and no imports, so `node --test` loads it directly - see tests/pr-body.test.mjs.
  */
 
-/** A task item: list marker, then a bracket holding a space or an x. */
-const TASK = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\])/;
+/** A task item, quoted or not: its list markers, a bracket holding a space or an x, and the item's words. */
+const TASK = /^((?:\s*>)*\s*(?:(?:[-*+]|\d+[.)])\s+)+\[)([ xX])\]\s+(\S.*)/;
+/** A code block's fence, which may open on a list item's own line. */
+const FENCE = /^(?:\s*>)*\s*(?:(?:[-*+]|\d+[.)])\s+)*(```+|~~~+)/;
 
 /**
  * Where each task box is in the source, in the order a renderer would draw them.
  *
- * Returns one entry per box: the index of the character inside the brackets, and whether it is
- * ticked. Lines inside a fenced code block are skipped, because the renderer draws them as code.
+ * One entry per box: the index of the character inside the brackets, whether it is ticked, and the
+ * item's words. Lines the renderer draws as code, or not at all, are skipped.
  */
 export function taskPositions(body) {
-  const text = String(body || '');
   const found = [];
   let at = 0;
   let fence = '';
+  let comment = false;
 
-  for (const line of text.split('\n')) {
-    const open = /^\s*(```+|~~~+)/.exec(line);
+  for (const line of String(body || '').split('\n')) {
+    const open = FENCE.exec(line);
 
-    if (fence) {
+    if (comment) {
+      comment = !line.includes('-->');
+    } else if (fence) {
       // Closed by a fence of the same kind, at least as long as the one that opened it.
       if (open && open[1][0] === fence[0] && open[1].length >= fence.length) {
         fence = '';
@@ -52,8 +59,9 @@ export function taskPositions(body) {
       const task = TASK.exec(line);
 
       if (task) {
-        found.push({ at: at + task[1].length, done: task[2].toLowerCase() === 'x' });
+        found.push({ at: at + task[1].length, done: task[2] !== ' ', label: task[3].trim() });
       }
+      comment = line.lastIndexOf('<!--') > line.lastIndexOf('-->');
     }
     at += line.length + 1;
   }
@@ -62,81 +70,31 @@ export function taskPositions(body) {
 }
 
 /**
- * The description with its Nth box toggled, or unchanged when there is no Nth box.
+ * The description with its Nth box set to a state, or unchanged when there is no Nth box or it is
+ * already so. One character replaced: a rewrite that re-rendered the markdown would also reformat
+ * whatever the author wrote.
  *
- * One character replaced. A rewrite that re-rendered the markdown would also reformat whatever
- * the author wrote - their line breaks, their HTML comments, the template's own spacing - which
- * is a diff nobody asked for on a document several people are editing.
- */
-export function toggleTask(body, n) {
-  const boxes = taskPositions(body);
-  const box = boxes[n];
-
-  if (!box) {
-    return String(body || '');
-  }
-  const text = String(body);
-
-  return text.slice(0, box.at) + (box.done ? ' ' : 'x') + text.slice(box.at + 1);
-}
-
-/**
- * The Nth box set to a state, rather than flipped.
- *
- * What a press is written as, because the description it is written into is read fresh at the
- * moment of writing and may not be the one the press was made on: somebody else - an agent
- * working the checklist - may have ticked the same box in between, and flipping it then would
- * untick what both of them meant ticked. Unchanged if there is no Nth box, or it is already so.
+ * A state rather than a flip, because the description it is written into is read fresh at the
+ * moment of writing: somebody else - an agent working the checklist - may have ticked the same box
+ * in between, and flipping it then would untick what both of them meant ticked. For the same
+ * reason `label`, the words of the box that was pressed, has to be what the Nth box still says:
+ * a box added above it since would have the press land on another one, so that throws.
  *
  * @param {string} body
  * @param {number} n
  * @param {boolean} done
+ * @param {string} [label]
  * @returns {string}
  */
-export function setTask(body, n, done) {
-  const box = taskPositions(body)[n];
-
-  return box && box.done !== !!done ? toggleTask(body, n) : String(body || '');
-}
-
-/**
- * The description with every unchecked task box ticked, or unchanged when none are unchecked.
- *
- * Replaces only the space inside each `[ ]` found by `taskPositions`, so fenced code blocks and
- * non-task brackets are untouched and no other line in the description is reformatted.
- *
- * @param {string} body
- * @returns {string}
- */
-export function tickAllTasks(body) {
+export function setTask(body, n, done, label = undefined) {
   const text = String(body || '');
-  const boxes = taskPositions(text).filter((b) => !b.done);
+  const box = taskPositions(text)[n];
 
-  if (!boxes.length) {
-    return text;
-  }
-  let out = '';
-  let from = 0;
-
-  for (const box of boxes) {
-    out += `${ text.slice(from, box.at) }x`;
-    from = box.at + 1;
+  if (label !== undefined && box?.label !== label) {
+    throw new Error('the description has changed on GitHub since it was read here');
   }
 
-  return out + text.slice(from);
-}
-
-/**
- * Whether the Nth box is ticked, or null when there is no Nth box.
- *
- * @param {string} body
- * @param {number} n
- * @returns {boolean|null}
- */
-export function taskDone(body, n) {
-  const box = taskPositions(body)[n];
-
-  return box ? !!box.done : null;
+  return box && box.done !== !!done ? text.slice(0, box.at) + (done ? 'x' : ' ') + text.slice(box.at + 1) : text;
 }
 
 /**
@@ -144,18 +102,23 @@ export function taskDone(body, n) {
  *
  * A markdown renderer writes `<input type="checkbox" disabled>` for a task item. They are
  * numbered here in document order - the same order `taskPositions` counts - and the `disabled`
- * is dropped, so the column can hand a press back as "box 4".
+ * is dropped, so the column can hand a press back as "box 4". All of them stay `disabled` when they
+ * are not, box for box, the ones found in `body`: a press would rewrite some other line on GitHub.
  *
  * Only the boxes a task list produced: the attribute is added to inputs this finds in the
  * rendered HTML, and a description cannot put an `<input>` of its own in, because the renderer
  * escapes raw HTML it does not trust.
  */
-export function numberTaskBoxes(html) {
+export function numberTaskBoxes(html, body) {
+  const text = String(html || '');
+  const BOX = /<input([^>]*?type="checkbox"[^>]*?)>/g;
+  const drawn = [...text.matchAll(BOX)].map((m) => /\schecked\b/.test(m[1]));
+  const boxes = taskPositions(body);
   let n = 0;
 
-  return String(html || '').replace(/<input([^>]*?type="checkbox"[^>]*?)>/g, (whole, attrs) => {
-    const cleaned = attrs.replace(/\s*disabled(?:="[^"]*")?/g, '');
+  if (drawn.length !== boxes.length || drawn.some((done, i) => done !== boxes[i].done)) {
+    return text;
+  }
 
-    return `<input${ cleaned } data-task="${ n++ }">`;
-  });
+  return text.replace(BOX, (whole, attrs) => `<input${ attrs.replace(/\s*disabled(?:="[^"]*")?/g, '') } data-task="${ n++ }">`);
 }

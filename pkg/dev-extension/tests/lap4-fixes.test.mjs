@@ -119,8 +119,7 @@ test('N1: Tools, its browser state and Settings read the one row, through shared
   // A row with nothing to press draws no button.
   const row = read('components/connect/ConnectionRow.vue');
 
-  assert.match(row, /v-if="activeFace && !narrow"\n\s+#actions/);
-  assert.match(row, /v-else-if="activeFace"\n\s+#detail/);
+  assert.match(row, /v-if="activeFace"\n\s+#\[actionSlot\]/);
 });
 
 // ── N2, N3: a phone's Tools page ─────────────────────────────────────────────────────────────────────────────────────

@@ -274,8 +274,8 @@ test('ChatPane, which the drawer, the Conversations page, the rail and the phone
   assert.match(pane, /stripToggleEl\(\) \{\n\s*return this\.\$el\?\.querySelector\?\.\('\[data-testid="chat-status-work"\] \[data-ui-working-press\]'\) \|\| null;/, 'Escape gives the focus back to the words');
   assert.match(pane, /<template v-if="isThinkingLive\(m\)">\n\s*<UiWorking size="sm" \/>/, 'a live thought');
   assert.match(pane, /<template v-if="g\.running && !groupOpen\(b\.key\)">\n\s*<UiWorking size="sm" data-testid="chat-group-running" \/>/, 'a running tool group, with the id ChatTurn\'s has');
-  assert.equal(pane.match(/<UiWorking\n\s*v-if="t\.result === undefined && !t\.ended"\n\s*size="sm"\n\s*data-testid="chat-tool-running"\n\s*\/>/g)?.length, 2, 'a running tool row, in a group and alone, until its turn ends (C13), with the id ChatToolRow\'s has');
-  assert.equal(pane.match(/<UiWorking\b/g).length, 5, 'the row and the four running items, nothing else');
+  assert.equal(pane.match(/<ChatToolRow\n[^>]*\n\s*drawer\n/g)?.length, 2, 'a tool row, in a group and alone, whose running mark is ChatToolRow\'s');
+  assert.equal(pane.match(/<UiWorking\b/g).length, 3, 'the row, a live thought and a running group, nothing else');
   assert.doesNotMatch(pane, /<UiDot\n\s*tone="working"/, 'no still working disc left');
   assert.match(pane, /<UiDot\n\s*tone="asking"\n\s*:pulse="!askSeen"\n\s*\/>/, 'a question keeps its own disc: something unseen, not work');
   assert.match(pane, /UiTextarea, UiWorking,\n\} from '\.\.\/ui';/);

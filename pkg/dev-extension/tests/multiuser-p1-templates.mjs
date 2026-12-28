@@ -9,6 +9,7 @@ import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 import * as liveTool from '../live-tool.mjs';
+import { NODE_BUSY_SH } from '../node-busy.mjs';
 import { WORKSPACE_REAPER } from '../workspace-reaper.mjs';
 import { renderSourceVolume } from '../render-core.mjs';
 import {
@@ -48,7 +49,7 @@ function names() {
     GITHUB_BROWSER_IMAGE:     one('GITHUB_BROWSER_IMAGE', read('api.ts')),
     // The dev server's configs, its start script and the pattern that finds it running, as the module exports them:
     // the Vite config's own `export default` would not survive the line-start `export ` strip the others take.
-    WORKSPACE_VUE_CONFIG, WORKSPACE_VITE_CONFIG, WORKSPACE_DEV_SERVER, DEV_SERVER_PROCESS,
+    WORKSPACE_VUE_CONFIG, WORKSPACE_VITE_CONFIG, WORKSPACE_DEV_SERVER, DEV_SERVER_PROCESS, NODE_BUSY_SH,
     // What a release the image Job has not published one for ships; each App takes the image as an argument.
     WORKSPACE_IMAGE_RELEASED: '',
     WORKSPACE_REAPER,

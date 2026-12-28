@@ -4,7 +4,7 @@
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with
 // `personProject` or `PERSON_PROJECT_`.
 import { personIdValid, personIdNamespace, PERSON_ID_NAMESPACE_PREFIX } from '../person-id.mjs';
-import { admissionConfigParse, admissionConfigSync, ADMISSION_CONFIG_MAP } from './admission-config.mjs';
+import { admissionConfigSync } from './admission-config.mjs';
 
 export const PERSON_PROJECT_CLUSTER = 'local';
 export const PERSON_PROJECT_KIND = 'person-project';
@@ -216,13 +216,8 @@ export async function personProjectEnsure({
   }
   // Sync dev-system/workbench-admission with this project so S28 protects it immediately.
   if (syncAdmission) {
-    const cm = await k8s(`/api/v1/namespaces/${ systemNamespace }/configmaps/${ ADMISSION_CONFIG_MAP }`).catch(() => null);
-    const parsed = admissionConfigParse(cm);
-
-    parsed.projects[projectId] = userId;
-    await admissionConfigSync({
-      k8s, namespace: systemNamespace, projects: parsed.projects, admins: parsed.admins,
-    }).catch(() => null);
+    await admissionConfigSync({ k8s, namespace: systemNamespace, projects: { [projectId]: userId } })
+      .catch((e) => console.error(`[dev-api] project ${ projectId }: Rancher's own sharing is not refused for it yet:`, e?.message || e));
   }
 
   return {

@@ -77,15 +77,23 @@ export const createApp = () => ({ mount() {} });
 `);
 write('dashboard-app.mjs', 'export const dashboardApp = () => ({ config: { globalProperties: { $router: globalThis.tourRig.router } } });\nexport const adoptDashboardContext = () => {};\n');
 write('http.mjs', 'export const devApi = async() => [];\n');
-// Since multi-user phase 4 a person's played tours are in their preferences (tour-play.ts, P4.8): none read here.
-write('api.mjs', 'export const meNow = { record: null, known: true };\nexport const readMe = async() => null;\n');
-write('prefs.mjs', 'export const readPrefs = async() => ({});\nexport const patchPrefs = async() => ({});\n');
+// A person's played tours are in their preferences (P4.8), which prefs.ts sends a moment after it is asked: the test's
+// `tourRig.prefs` is what is stored, and `tourRig.me` who the person is (nobody's agent, unless a test says).
+write('me-record.mjs', read('me-record.mjs'));
+write('api.mjs', 'export const meNow = { known: true };\nexport const readMe = async() => globalThis.tourRig.me;\n');
+write('prefs.mjs', `export const readPrefs = async() => globalThis.tourRig.prefs;
+export const patchPrefs = async(ops) => {
+  await null;
+
+  return window.fetch('/k8s/clusters/local/apis/ui.dev-extension.internal/v1alpha1/namespaces/dev-system/devapis/prefs/proxy/me', { method: 'PATCH', body: JSON.stringify({ ops }) });
+};
+`);
 write('channel.mjs', "export const CHANNEL = 'stable';\n");
 write('player.mjs', 'export default {};\n');
 write('tour-play.ts', pointed(read('tour-play.ts'), {
   vue: './vue.mjs', './dashboard-app': './dashboard-app.mjs', './http': './http.mjs', './api': './api.mjs', './prefs': './prefs.mjs', './channel': './channel.mjs', './tour-guard': './tour-guard.ts', './components/tour/TourPlayer.vue': './player.mjs',
 }));
-globalThis.tourRig = { router };
+globalThis.tourRig = { router, prefs: {}, me: { owner: 'local---u-dana', agentPod: '' } };
 
 /** The player, as the page loads it; and the guard, the same module it uses. */
 export const player = await import(pathToFileURL(path.join(dir, 'tour-play.ts')).href);

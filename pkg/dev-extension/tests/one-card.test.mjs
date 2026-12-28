@@ -137,10 +137,10 @@ test('the workspace page has one actions row, not captioned strips, and the phon
   assert.doesNotMatch(rail, /'For review' : 'Reading…'/);
   // Desktop lays out in a Row; on a phone the action sits in a bottom StickyBar (F18.8) when steps apply.
   assert.match(rail, /<Row\n\s*v-if="!narrow"\n\s*:gap="5"[\s\S]{0,160}data-testid="dev-stage-row"/, 'the desktop row lays out in a Row');
-  assert.match(rail, /<StickyBar\n\s*v-if="narrow && railShown && steps\.length"\n\s*edge="bottom"[\s\S]{0,160}data-testid="dev-stage-phone-bar"/, 'the phone action sits in a bottom StickyBar');
+  assert.match(rail, /<StickyBar\n\s*v-if="narrow && \(railShown \|\| railReading\) && steps\.length"\n\s*edge="bottom"[\s\S]{0,160}data-testid="dev-stage-phone-bar"/, 'the phone action sits in a bottom StickyBar');
   // No Tools strip (2026-11-26): the static site share is one of the review links (Phase 6 adds a stacked Tools sheet modal, not a strip).
   assert.doesNotMatch(template('components/WorkspaceTools.vue'), /<Section[^>]*title="Tools"/);
-  assert.match(template('components/WorkspaceTools.vue'), /^<template>\n(?:\s*<!--[\s\S]*?-->\n)?\s*<UiLinkAction\n(?:\s*v-if="[^"]*"\n)?\s*:title="sharesEntry\.what"/);
+  assert.match(template('components/WorkspaceTools.vue'), /^<template>\n(?:\s*<!--[\s\S]*?-->\n)?\s*<UiLinkAction\n(?:\s*v-if="[^"]*"\n)?\s*:title="STATIC_SHARE_COPY\.what"/);
 
   for (const file of ['components/WorkspaceRail.vue', 'components/WorkspaceTools.vue', 'design/mobile.css']) {
     assert.doesNotMatch(source(file), /group-label|came-back-label|workspace-tools__label|workspace-tools--inline/, file);
@@ -148,7 +148,9 @@ test('the workspace page has one actions row, not captioned strips, and the phon
 
   const mobile = source('design/mobile.css');
 
-  assert.match(mobile, /\.dev-root \.dev-page \{\n\s*overflow-y: visible;/);
+  // A phone's page scrolls in the shell's main, and Page says so itself: the sheet names no page.
+  assert.match(source('ui/layout/Page.vue'), /@media \(max-width: 760px\) \{[\s\S]{0,200}\.ui-page \{[^}]*overflow-y: visible;/);
+  assert.doesNotMatch(mobile, /\.dev-page\b/);
   assert.doesNotMatch(mobile, /\.dev-my-work\b|\.dev-settings\b|\.agent-cards\b|\.dev-create\b|\.agent-edit\b|\.dev-tools__tool\b/);
 });
 

@@ -42,7 +42,7 @@ export function queuedScript() {
     `for f in ${ AGENT_WORKSPACE }/.queue/*; do`,
     '  [ -f "$f" ] || continue',
     '  id=$(basename "$f")',
-    '  if [ "$(id -u)" = 0 ]; then setpriv --reuid=1000 --regid=1000 --init-groups env HOME=/workspace/.home tmux has-session -t "mc-$id" 2>/dev/null || echo "$id"; else tmux has-session -t "mc-$id" 2>/dev/null || echo "$id"; fi',
+    '  if [ "$(id -u)" = 0 ]; then setpriv --reuid=1000 --regid=1000 --init-groups env HOME=/workspace/.home tmux has-session -t "=mc-$id" 2>/dev/null || echo "$id"; else tmux has-session -t "=mc-$id" 2>/dev/null || echo "$id"; fi',
     'done',
   ].join('\n');
 }

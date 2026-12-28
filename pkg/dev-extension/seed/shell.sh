@@ -85,6 +85,31 @@ MC_QUEUE="$QUEUE_DIR/$SESSION"
 
 export MC_QUEUE
 
+# What a start leaves alone, unless a prompt waits for it: that is a conversation asked for now. Asked before anything
+# below is made, the pane's directory above all.
+if [ "${4:-}" = start ] && [ ! -f "$MC_QUEUE" ]; then
+  # A pane brought back for a workspace that has gone is a claude in a directory that does not
+  # exist, holding half a gigabyte until the pod next restarts and then coming back again. (A prompt
+  # may be ahead of its tree.) Opening it from a page still starts it, for the moment a downstream
+  # mount was late.
+  case "$WORKDIR" in
+    /workspaces/*)
+      TREE_REST=${WORKDIR#/workspaces/}
+      if [ ! -d "/workspaces/${TREE_REST%%/*}" ]; then
+        echo "not restoring $SESSION: /workspaces/${TREE_REST%%/*} is gone"
+        exit 0
+      fi
+      ;;
+  esac
+
+  # A conversation put to rest stays so when the pod comes back: its record is kept for its next start. Only for the
+  # boot scripts, which is what writing to their log says; a person's own start of one finds the mark there too.
+  if [ -f "$(dirname "$HOME_DIR")/sessions/$SESSION.resting" ] && [ /dev/stdout -ef "$(dirname "$HOME_DIR")/.panes.log" ]; then
+    echo "not restoring $SESSION: it is resting"
+    exit 0
+  fi
+fi
+
 # The skills this pod's assistant can use, where claude looks for them.
 #
 # Copied rather than linked, and refreshed on every tab, so an extension picks up
@@ -328,6 +353,7 @@ if [ "$(id -u)" = 0 ]; then
   chown node:node "$(dirname "$MC_RESTART_FLAG")" 2>/dev/null || true
 fi
 
+# The `hooks` command, in the home's own bin.
 if [ -f /seed/hooks-cli.mjs ]; then
   mkdir -p "$HOME_DIR/.local/bin" 2>/dev/null || true
   printf '#!/bin/sh\nexec node /seed/hooks-cli.mjs "$@"\n' > "$HOME_DIR/.local/bin/hooks" 2>/dev/null || true
@@ -337,6 +363,9 @@ if [ -f /seed/hooks-cli.mjs ]; then
   fi
 fi
 
+# The pane's PATH has the home's own bin on the front of it, because that is where the claude
+# CLI now installs itself: natively, into whichever directory outlives this pod, so that it can
+# take an update and so that a restart does not reinstall it. See terminal-tools.sh.
 PANE_PATH="$HOME_DIR/.local/bin:$PATH"
 
 # No pane reaches the pod's own account by falling back to the apiserver's address (multi-user
@@ -386,23 +415,6 @@ else
   fi
 fi
 
-# A pane brought back for a workspace that has gone is a claude in a directory that does not
-# exist, holding half a gigabyte until the pod next restarts and then coming back again. So a
-# start with no tree does nothing, unless it has a prompt waiting: that is a conversation asked for
-# now, which may be ahead of its tree. Opening it from a page still starts it, for the moment a
-# downstream mount was late.
-if [ "$MODE" = start ]; then
-  case "$WORKDIR" in
-    /workspaces/*)
-      TREE_REST=${WORKDIR#/workspaces/}
-      if [ ! -d "/workspaces/${TREE_REST%%/*}" ] && [ ! -f "$(dirname "$HOME_DIR")/.queue/$SESSION" ]; then
-        echo "not restoring $SESSION: /workspaces/${TREE_REST%%/*} is gone"
-        exit 0
-      fi
-      ;;
-  esac
-fi
-
 # Recorded, so that a pod restart brings the pane back: boot.sh reads these and starts each
 # one detached, and the loop inside resumes the conversation by its id. One file per pane,
 # its arguments one per line, beside the sessions; removed when the conversation is ended
@@ -438,10 +450,10 @@ if [ "$MODE" = start ]; then
   # Asked as the pane user: the tmux server is theirs, and root asking its own server was
   # told there was no such session and then failed on the duplicate.
   if [ "$(id -u)" = 0 ]; then
-    if setpriv --reuid=1000 --regid=1000 --init-groups env "HOME=$HOME_DIR" tmux has-session -t "mc-$SESSION" 2>/dev/null; then
+    if setpriv --reuid=1000 --regid=1000 --init-groups env "HOME=$HOME_DIR" tmux has-session -t "=mc-$SESSION" 2>/dev/null; then
       exit 0
     fi
-  elif tmux has-session -t "mc-$SESSION" 2>/dev/null; then
+  elif tmux has-session -t "=mc-$SESSION" 2>/dev/null; then
     exit 0
   fi
 
@@ -458,20 +470,6 @@ fi
 # dev server dropped itself to. Everything in the pane has to be the node user
 # instead: claude refuses --dangerously-skip-permissions as root, and the files
 # it edits are the ones webpack is watching, which boot.sh made node's.
-# The pane's PATH has the home's own bin on the front of it, because that is where the claude
-# CLI now installs itself: natively, into whichever directory outlives this pod, so that it can
-# take an update and so that a restart does not reinstall it. See terminal-tools.sh.
-if [ -f /seed/hooks-cli.mjs ]; then
-  mkdir -p "$HOME_DIR/.local/bin" 2>/dev/null || true
-  printf '#!/bin/sh\nexec node /seed/hooks-cli.mjs "$@"\n' > "$HOME_DIR/.local/bin/hooks" 2>/dev/null || true
-  chmod 755 "$HOME_DIR/.local/bin/hooks" 2>/dev/null || true
-  if [ "$(id -u)" = 0 ]; then
-    chown node:node "$HOME_DIR/.local/bin" "$HOME_DIR/.local/bin/hooks" 2>/dev/null || true
-  fi
-fi
-
-PANE_PATH="$HOME_DIR/.local/bin:$PATH"
-
 # Without the address (I8): a tmux server this starts hands its environment to every pane.
 if [ "$(id -u)" = 0 ]; then
   exec setpriv --reuid=1000 --regid=1000 --init-groups \

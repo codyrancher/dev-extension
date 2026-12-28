@@ -5,8 +5,9 @@ plus a clean-Rancher fresh-install validator and optional presentation video rec
 
 ## 1. Validate Standard-Mode Features (Live or Installed)
 
-Uses the cluster's shared Chromium (`github-browser` over CDP) in an isolated browser context, or
-any local Chrome started with `--remote-debugging-port=9222`.
+Uses the cluster's shared Chromium in an isolated browser context, through dev-api's proof-checked relay
+(`$DEV_PROOF_API/browser/cdp`, which a command run with `dev-shell` has), or any Chrome named in `E2E_CDP`
+(for example one started with `--remote-debugging-port=9222`). The shared browser itself admits only dev-api.
 
 ```bash
 # Against this cluster's Rancher using your live token (~/.rancher/env)

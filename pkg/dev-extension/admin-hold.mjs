@@ -81,6 +81,8 @@ export const PERSON_ROUTES = [
   'GET /me/machines/{x}/folders',
   'GET /me/machine-workspaces/{x}', 'DELETE /me/machine-workspaces/{x}', 'POST /me/machine-workspaces/{x}/terminals',
   'PATCH /me/machine-workspaces/{x}/terminals/{x}', 'DELETE /me/machine-workspaces/{x}/terminals/{x}', 'GET /me/machine-workspaces/{x}/terminals/{x}/terminal',
+  // Whether there is room on this Rancher (designs/capacity): the person's own line, and what pausing would lose.
+  'GET /capacity', 'POST /capacity/line', 'GET /workspaces/{x}/pause', 'GET /workspaces/me/pause',
 ];
 
 /** dev-api's words for an administrator's route, which a refusal here repeats. */

@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1070",
+    "date": "2026-12-28",
+    "summary": "When this Rancher is nearly full, Workbench says so, puts new work in line and lets you pause a workspace to make room. Chats, notes, machines and updates have many fixes."
+  },
+  {
     "version": "0.3.1069",
     "date": "2026-12-28",
     "summary": "Saved tokens are checked daily: Settings shows when each one expires, and the bell warns a week before, or at once when one stops working. Workspaces keep their Rancher sign-in."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1041",
     "date": "2026-12-21",
     "summary": "A discussion started as a structured Antigravity chat gets its finding again: the comment, file and line go to the agent with your first message, without showing in the chat."
-  },
-  {
-    "version": "0.3.1040",
-    "date": "2026-12-21",
-    "summary": "A conversation is no longer put to sleep for being idle while a helper agent it started is still working, so long checks are not cut off."
   }
 ];
 

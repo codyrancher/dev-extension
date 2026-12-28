@@ -7,7 +7,7 @@
  * has feedback, a pass's findings are there to post, and "CI n failing" is a red CI. Everything else waits for the read.
  */
 import { reviewerStates, requestedNow, rerequestEligible } from './components/pr/pr-view.mjs';
-import { feedbackOf } from './stage-derive.mjs';
+import { feedbackOf, CHECKS_LABEL } from './stage-derive.mjs';
 import { ciStateOf } from './action-applies.mjs';
 import { docsWorkCodeRepoOf } from './docs-work.mjs';
 
@@ -30,7 +30,7 @@ export function stageFacts({
   return {
     pr:         Number(s.pr) || 0,
     open:       m ? !m.merged && String(m.state || '').toUpperCase() !== 'CLOSED' : undefined,
-    ci:         m ? ciStateOf(m.ci ?? null) : (/^(CI|Checks) \d+ failing$/.test(label) ? 'failing' : ''),
+    ci:         m ? ciStateOf(m.ci ?? null) : (CHECKS_LABEL.test(label) && label.endsWith('failing') ? 'failing' : ''),
     cancelled:  Number(m?.ci?.cancelled) || 0,
     draft:      !!m?.draft,
     approved:   !!m?.approved,

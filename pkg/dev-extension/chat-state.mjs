@@ -1357,24 +1357,6 @@ export const UNRECORDED_AFTER = 20000;
 export const SENT_SLACK_MS = 60_000;
 
 /**
- * Reconcile the copies this view is holding against claude's own record of them.
- *
- * The copies exist for one reason: the seconds between Enter and the transcript line, where a
- * log that showed only what claude had written down would be missing the thing just sent. So
- * the moment there is a record, the copy goes - and what is left on screen is the transcript,
- * once, which is the only version of a message that can be trusted to be what claude read.
- *
- * Matched in two passes, because matching on the text alone is what kept going wrong. First by
- * what was said: each record is spent on at most one copy, so saying the same thing twice
- * retires one and leaves the other showing. Then, for anything still outstanding, by order:
- * an unclaimed prompt claude recorded after this one was sent retires the oldest copy waiting
- * on one. That second pass is the part that does not rot. The CLI reshapes a prompt on its way
- * to the transcript whenever it likes - `[Image #1]` yesterday, `<pasted_content>` today - and
- * every one of those has shown up here as a delivered message wearing "not delivered". Order
- * survives all of it: nothing but this box and the terminal beside it can put a prompt into
- * that pane, and if the person typed one there directly, the message did go in.
- */
-/**
  * Compare a recorded or screen-queued prompt key against a sent prompt key.
  *
  * A queued line read off a narrow pane (`▸ ...`) is often truncated at the right margin with `...`
@@ -1400,6 +1382,24 @@ export function matchesPromptKey(recordKey, wantedKey) {
   return shorter >= 18 && (a.startsWith(b.slice(0, shorter)) || b.startsWith(a.slice(0, shorter)));
 }
 
+/**
+ * Reconcile the copies this view is holding against claude's own record of them.
+ *
+ * The copies exist for one reason: the seconds between Enter and the transcript line, where a
+ * log that showed only what claude had written down would be missing the thing just sent. So
+ * the moment there is a record, the copy goes - and what is left on screen is the transcript,
+ * once, which is the only version of a message that can be trusted to be what claude read.
+ *
+ * Matched in two passes, because matching on the text alone is what kept going wrong. First by
+ * what was said: each record is spent on at most one copy, so saying the same thing twice
+ * retires one and leaves the other showing. Then, for anything still outstanding, by order:
+ * an unclaimed prompt claude recorded after this one was sent retires the oldest copy waiting
+ * on one. That second pass is the part that does not rot. The CLI reshapes a prompt on its way
+ * to the transcript whenever it likes - `[Image #1]` yesterday, `<pasted_content>` today - and
+ * every one of those has shown up here as a delivered message wearing "not delivered". Order
+ * survives all of it: nothing but this box and the terminal beside it can put a prompt into
+ * that pane, and if the person typed one there directly, the message did go in.
+ */
 export function reconcilePending(pending, {
   entries = [], hook = null, queue = [], gone = false, busy = false, queuedCount = 0, now = Date.now(),
 } = {}) {
@@ -1614,10 +1614,12 @@ export function queuedTitle(agent) {
  * the agent is waking, a message already on its way is still `queued`: it waits for the start, and "sending" for
  * twenty seconds would say something is stuck.
  *
+ * One typed while its conversation waits in line for room (`lined`, chat-line.ts) goes when that starts.
+ *
  * A machine chat's message the machine has not taken yet (`machineHeld`, machineHeldTurn) is queued too, waiting for
  * the machine rather than for the socket.
  *
- * @param {{ failed?: boolean, inQueue?: boolean, held?: boolean, machineHeld?: boolean, queued?: boolean }} turn
+ * @param {{ failed?: boolean, lined?: string, inQueue?: boolean, held?: boolean, machineHeld?: boolean, queued?: boolean }} turn
  * @param {string} agent "Claude" or "Antigravity".
  * @param {{ waking?: boolean }} [opts]
  * @returns {{ word: string, tone: string, title: string } | null}
@@ -1628,6 +1630,10 @@ export function heldBadge(turn, agent = 'the agent', { waking = false } = {}) {
   }
   if (turn.failed) {
     return { word: 'not sent', tone: 'error', title: `${ agent } didn't get this message.` };
+  }
+  if (turn.lined) {
+    // The status row says what it waits for (roomChatWords).
+    return { word: 'queued', tone: 'waiting', title: '' };
   }
   if (turn.inQueue) {
     return { word: `in ${ agent }'s queue`, tone: 'waiting', title: queuedTitle(agent) };
@@ -1769,22 +1775,18 @@ export const TOOL_GROUP_AT = 2;
 export function toolGroup(rows) {
   const list = Array.isArray(rows) ? rows : [];
   // A call its ended turn left without a result is not running, and is counted by how the turn ended (chat-interrupted.mjs, callEnded).
-  const running = [...list].reverse().find((row) => row && row.result === undefined && !row.ended) || null;
+  const running = [...list].reverse().find((row) => row && row.result === undefined && !row.ended && !row.over) || null;
   const unfinished = list.filter((row) => row && row.result === undefined && row.ended);
   const failed = list.filter((row) => row && (row.resultIsError || row.isError)).length;
   const images = list.flatMap((row) => (row && Array.isArray(row.images) ? row.images : []));
   const counts = new Map();
-  let hasKind = false;
-  let hasNonRun = false;
+  let steps = false;
 
   for (const row of list) {
     const k = typeof row?.kind === 'string' && row.kind ? row.kind.toLowerCase() : '';
 
     if (k) {
-      hasKind = true;
-      if (k !== 'run') {
-        hasNonRun = true;
-      }
+      steps = steps || k !== 'run';
       const verb = k === 'other' ? 'tool' : k;
 
       counts.set(verb, (counts.get(verb) || 0) + 1);
@@ -1792,12 +1794,13 @@ export function toolGroup(rows) {
   }
   // When the last of them began: whether a long run is still getting on, without opening it.
   const latest = list.reduce((at, row) => (row?.at && row.at > at ? row.at : at), '');
-  const breakdown = [...counts.entries()]
+  // Commands alone are what the label counts already: "4 commands · 4 run" said it twice.
+  const breakdown = !steps ? '' : [...counts.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, 3)
     .map(([verb, n]) => `${ n } ${ verb }`)
     .join(', ');
-  const unit = hasKind && hasNonRun
+  const unit = steps
     ? (list.length === 1 ? 'step' : 'steps')
     : (list.length === 1 ? 'command' : 'commands');
 
@@ -1811,37 +1814,6 @@ export function toolGroup(rows) {
     ended: unfinished.length ? `${ unfinished.length } ${ unfinished[0].ended.part }` : '',
     latest,
     images,
-  };
-}
-
-/** Up to this many subagents at work get a row each under claude's own working row. */
-export const AGENTS_EACH = 2;
-/** At most this many rows when the summary line is opened; the rest are in the subagents list. */
-export const AGENTS_OPEN = 5;
-
-/**
- * How the subagents at work are said under claude's own working row.
- *
- * A row each while there are a few; past that, one line that names the first two and opens in
- * place to a handful, with the rest left to the subagents list. One row each for every subagent
- * filled the bottom of the history with fifteen of them, up to the composer (2026-11-27).
- *
- * @param {{ id: string, description?: string, last?: string }[]} agents The ones at work.
- * @param {boolean} open Whether the summary line has been opened.
- * @returns {{ summary: string, rows: typeof agents, more: number }} `summary` is '' while each
- *   has a row; `more` is how many an opened line leaves out.
- */
-export function workingAgentsLine(agents, open = false) {
-  if (agents.length <= AGENTS_EACH) {
-    return { summary: '', rows: agents, more: 0 };
-  }
-
-  const names = agents.slice(0, 2).map((a) => a.description || 'A subagent');
-
-  return {
-    summary: `${ agents.length } subagents working · ${ names.join(', ') }, …`,
-    rows:    open ? agents.slice(0, AGENTS_OPEN) : [],
-    more:    open ? Math.max(0, agents.length - AGENTS_OPEN) : 0,
   };
 }
 

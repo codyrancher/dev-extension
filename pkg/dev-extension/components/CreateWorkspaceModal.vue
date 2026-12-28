@@ -24,6 +24,9 @@ import {
 } from '../config/constants';
 import { identityLeasedName } from '../workspace-identity.mjs';
 import { requireSetup } from '../setup-status';
+import { workspaceLine } from '../room';
+import { roomToolNotice } from '../room-words.mjs';
+import { workspaceSetups } from '../workspace-service';
 
 /**
  * What the two kinds of workspace are, in the fewest words that say which to pick.
@@ -190,6 +193,13 @@ export default {
       return identityLeasedName(this.name, this.app);
     },
 
+    /** What became of the one it just made: on its way, or its place in line when this Rancher has no room for it now. */
+    madeWords() {
+      const line = workspaceLine(this.made, workspaceSetups.byName[this.made]?.line);
+
+      return line ? roomToolNotice(this.made, line) : `${ this.made } is starting.`;
+    },
+
     /** The workspace this dialog just made, for the banner's button. */
     madeTo() {
       return {
@@ -297,7 +307,7 @@ export default {
         wrap
         role="status"
       >
-        <UiText>{{ made }} is starting. It is on the Workspaces page; this stayed open so you can make another.</UiText>
+        <UiText>{{ madeWords }} It is on the Workspaces page; this stayed open so you can make another.</UiText>
         <UiButton
           variant="secondary"
           size="small"

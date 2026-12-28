@@ -142,7 +142,7 @@ before(async() => {
   write(path.join(seed, 'shell.sh'), '#!/bin/sh\nexit 0\n');
   write(path.join(seed, 'pty-relay.py'), 'import sys\nsys.exit(0)\n');
   // No tmux server is ever asked: every pane is absent, and a real one on this machine is never touched.
-  write(path.join(bin, 'tmux'), '#!/bin/sh\nexit 1\n');
+  write(path.join(bin, 'tmux'), '#!/bin/sh\necho "no server running on /tmp/tmux-1000/default" >&2\nexit 1\n');
   write(path.join(tmp, 'proc/stat'), `cpu 1 2 3\nbtime ${ Math.floor(Date.now() / 1000) - 3600 }\n`);
   write(path.join(tmp, 'token'), TOKEN, 0o600);
 

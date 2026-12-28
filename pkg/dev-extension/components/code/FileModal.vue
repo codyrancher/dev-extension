@@ -15,9 +15,7 @@
  * comes from a pull request at a ref, a workspace checkout, or a pod. `load` is called when it
  * opens and its result is drawn; a failure is said rather than left as an empty frame.
  */
-import {
-  onMounted, nextTick, ref, watch
-} from 'vue';
+import { onMounted, nextTick, ref } from 'vue';
 import CodeView from './CodeView.vue';
 import { UiModal as DevModal } from '../../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 import { Box, UiCode, UiText } from '../../ui';
@@ -95,8 +93,6 @@ function show() {
 }
 
 onMounted(read);
-
-watch(() => [props.path, props.mark?.[0]], read);
 </script>
 
 <template>

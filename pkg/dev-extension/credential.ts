@@ -164,16 +164,6 @@ async function writeSecret(minted: MintedToken): Promise<void> {
 }
 
 /**
- * Make sure the agent pod is holding a usable credential for this person, and return who it
- * now acts as.
- *
- * Called when the panel opens, before any pane is started, because the pane reads the Secret on
- * the way up and a pane that started first would be the one without an identity. Minting every
- * time rather than checking is deliberate: checking would cost a call that can only answer
- * "there is a token here", which is not the question - the question is whether it still works,
- * and the cheapest honest answer to that is a fresh one.
- */
-/**
  * Whether this person mints the agent's credential: GET /me names the agent pod as theirs, or there is no record (a
  * dev-api older than phase 2). GET /me not answering (a 5xx, R2 before Finish) mints nothing: the agent is nobody's yet.
  */
@@ -199,6 +189,16 @@ function pauseRetry(ms: number): Promise<void> {
   return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
 }
 
+/**
+ * Make sure the agent pod is holding a usable credential for this person, and return who it
+ * now acts as.
+ *
+ * Called when the panel opens, before any pane is started, because the pane reads the Secret on
+ * the way up and a pane that started first would be the one without an identity. Minting every
+ * time rather than checking is deliberate: checking would cost a call that can only answer
+ * "there is a token here", which is not the question - the question is whether it still works,
+ * and the cheapest honest answer to that is a fresh one.
+ */
 export async function ensureAgentCredential({ force = false, retryDelayMs = TRANSIENT_RETRY_DELAY_MS }: { force?: boolean; retryDelayMs?: number } = {}): Promise<string> {
   const last = lastMint();
 

@@ -4,19 +4,20 @@
 // through the same ask as the first time (connect.ts), and every row is drawn from the metadata kept beside
 // the value, never from the value.
 //
-// Three groups, each left out when empty: "Yours" (in section 3's order, with "Not connected yet (N)" folded
-// under it), "Shared on this Rancher", and "Made by Dev on your behalf" (the Rancher tokens Dev minted).
+// Grouped by service, with "Not connected yet (N)" folded under them; the setup page draws one group, "Yours".
 import {
-  Stack, Row, Section, UiText, UiList, UiListRow, UiDisclosure, UiNoticeRow, UiSkeleton, UiSplitButton, UiSwitch,
+  Stack, Row, Section, UiText, UiList, UiListRow, UiDisclosure, UiNoticeRow, UiSkeleton, UiSwitch,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
+import { readKept, writeKept } from '../../page-memory.mjs';
+import VpnLogin from '../VpnLogin.vue';
 import ConnectionRow from './ConnectionRow.vue';
 import {
   connectionGroups, connectionRemoveText, connectionOf, connectionInlineFields, connectionSuseLabOn, CONNECTION_SUSE_LAB_COPY,
   CONNECTION_AGENT_EDIT_HASH, connectionAgentKey, connectionProblemText,
 } from '../../connections.mjs';
 import {
-  ask, readConnectionStates, readMadeTokens, checkSaved, connectContext, onConnectionSaved, readConnectionSecret,
+  ask, readConnectionStates, checkSaved, connectContext, onConnectionSaved,
   readConnectionInlineInit, saveConnectionInline, saveClusterSetting,
 } from '../../connect';
 import { watchSetupStatus, setupHealth, refreshSetupStatus } from '../../setup-status';
@@ -27,7 +28,7 @@ import {
   installBrowserAccount, installBrowserPhase, installBrowserArrived, installBrowserReading, INSTALL_BROWSER_ASK_EVERY_MS,
 } from '../../install-messages.mjs';
 import { previewBrowserRow } from '../../install-previews.mjs';
-import { vpnLogout } from '../../vpn';
+import { vpnLogout, vpnPhaseWord } from '../../vpn';
 import { homeRepo } from '../../home/home-data';
 import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../../config/constants';
 import { askAgentSignin } from '../../agent-signin';
@@ -39,7 +40,7 @@ export default {
   name: 'ConnectionsSection',
 
   components: {
-    Stack, Row, Section, UiText, UiList, UiListRow, UiDisclosure, UiNoticeRow, UiSkeleton, UiSplitButton, UiSwitch, ConnectionRow,
+    Stack, Row, Section, UiText, UiList, UiListRow, UiDisclosure, UiNoticeRow, UiSkeleton, UiSwitch, ConnectionRow, VpnLogin,
   },
 
   mixins: [NarrowMixin],
@@ -56,7 +57,6 @@ export default {
       problem:  '',
       status:   null,
       ctx:      connectContext(),
-      made:     [],
       foldOpen: false,
       busy:     '',
       done:     '',
@@ -66,7 +66,9 @@ export default {
       /** A row's own sentence after Check now failed: the status changes to Needs attention with it. */
       checked:  {},
       stops:    [],
-      madeAll:  false,
+      /** dev-api's GET /vpn as last read, and whether its one-time code is being asked for. */
+      vpn:      null,
+      vpnOpen:  false,
       /** Checks passed in this visit (Check now), so a row is Connected at once: `{ <id>: { identity, checkedAt } }`. */
       passed:   {},
       /** Auto-checked once on mount for saved items that have never been checked yet. */
@@ -138,8 +140,17 @@ export default {
       // Without an agent of one's own (design B3), and until that is known, the agent-only rows are absent; the shared
       // browser and the VPN are the adopted agent's person's alone until phase 4 (decision 12).
       return connectionGroups(states, {
-        admin: this.ctx.admin, settings: this.ctx.settings, lab: this.labOn, agentOwn: this.status ? this.status.agentOwn : null, adopted: this.status ? this.status.adopted : null,
+        admin: this.ctx.admin, settings: this.ctx.settings, lab: this.labOn, agentOwn: this.status ? this.status.agentOwn : null,
       });
+    },
+
+    /** The headed lists drawn above the fold: one per service, or the setup page's one. */
+    sections() {
+      if (!this.bare) {
+        return this.groups.services;
+      }
+
+      return this.groups.yours.length ? [{ id: 'yours', label: 'Yours', rows: this.groups.yours }] : [];
     },
 
     /**
@@ -154,6 +165,21 @@ export default {
 
     loading() {
       return !this.states && !this.problem;
+    },
+
+    /** How many rows stand in while the connections are read: as many as this browser last saw, so what is under them stays put. */
+    rowsHeld() {
+      return Math.min(20, Number(readKept(this.rowsKey)) || 3);
+    },
+
+    /** Where a ConnectionRow has its button: under the row on a phone. */
+    actionSlot() {
+      return this.narrow ? 'detail' : 'actions';
+    },
+
+    /** Settings and the setup page draw different rows, so each keeps its own count. */
+    rowsKey() {
+      return this.bare ? 'connection-rows.setup' : 'connection-rows';
     },
   },
 
@@ -188,7 +214,6 @@ export default {
     }));
     this.stops.push(onConnectionSaved(() => this.load()));
     this.load();
-    this.readMade();
     this.applyHash();
     this.timer = setInterval(() => {
       if (this.browserSetup.state) {
@@ -222,7 +247,8 @@ export default {
         devFetch('/v3/authconfigs/github').catch(() => null),
         devFetch('/v1/secrets/cattle-global-data/githubconfig-clientsecret').catch(() => null),
       ]);
-      // A session that could not be read is said as before (Signed out), not as a browser still starting.
+      this.vpn = vpn;
+      // Read, even when it failed: a browser that is up and did not answer is not one still starting.
       this.browserSignin = signin || {};
       this.browserAskedAt = askedAt;
       const rancherOauthClientId = ghAuth?.enabled && ghAuth?.clientId ? String(ghAuth.clientId) : '';
@@ -246,7 +272,9 @@ export default {
             agentClaude:          health?.cli?.claude || {},
             browserSignedIn:      !!signin?.signedIn,
             browserLogin:         String(signin?.login || ''),
+            browserUnread:        !signin,
             vpnConnected:         vpn?.phase === 'connected',
+            vpnWords:             vpn ? vpnPhaseWord(vpn.phase) : 'Could not be checked',
             rancherOauthClientId,
             rancherOauthSecretHint,
             passed:               this.passed,
@@ -256,6 +284,7 @@ export default {
 
         this.states = states;
         this.problem = '';
+        writeKept(this.rowsKey, String(this.sections.reduce((n, group) => n + group.rows.length, 0) || ''));
         if (!this.autoChecked) {
           this.autoChecked = true;
           this.checkUnchecked();
@@ -313,15 +342,6 @@ export default {
       if (changed) {
         await this.load();
       }
-    },
-
-    async readMade() {
-      this.made = await readMadeTokens().catch(() => []);
-    },
-
-    /** More than five fold to "Show all N" (the design's 3.7). */
-    madeShown() {
-      return this.madeAll || this.made.length <= 5 ? this.made : this.made.slice(0, 5);
     },
 
     /** `#connections/<id>` opens the fold when the row is in it, and puts the row in view. */
@@ -395,6 +415,17 @@ export default {
         await ask('author', { mode: 'replace', repo: homeRepo() });
       } else if (action === 'switch') {
         this.$router?.push({ hash: '#cli' }).catch(() => {});
+      } else if (action === 'read-again') {
+        this.busy = id;
+        await refreshSetupStatus(true).catch(() => {});
+        await this.load();
+        this.busy = '';
+
+        return;
+      } else if (action === 'login') {
+        this.vpnOpen = true;
+
+        return;
       } else if (action === 'logout') {
         await vpnLogout().catch(() => {});
       } else if (action === 'cert-email') {
@@ -471,7 +502,8 @@ export default {
       this.busy = id;
       this.editOutcome = { ...this.editOutcome, [id]: null };
       try {
-        const outcome = await saveConnectionInline(id, this.editValues[id] || {}, currentLogin);
+        const outcome = await saveConnectionInline(id, this.editValues[id] || {}, currentLogin)
+          .catch(() => ({ state: 'failed', tone: 'error', sentence: 'Workbench could not save it. Nothing was saved. Try again.' }));
 
         if (outcome.state === 'ok' && (outcome.canSave || outcome.signedIn)) {
           this.cancelInlineEdit(id);
@@ -501,7 +533,7 @@ export default {
     async check(id) {
       this.busy = id;
       try {
-        const outcome = await checkSaved(id);
+        const outcome = await checkSaved(id).catch(() => null);
 
         // The agent's sign-in, the shared browser and the VPN are read live: checking them is reading them again.
         if (!outcome) {
@@ -543,11 +575,10 @@ export default {
       }
     },
 
-    /** Revoke one token Dev made, after the sheet says what loses its access. */
-    async revoke(token) {
-      if (await ask('made-token', { mode: 'remove', token: { id: token.id, name: token.name } })) {
-        await this.readMade();
-      }
+    /** The VPN's code was taken or put off: its row is read again either way. */
+    async closeVpn() {
+      this.vpnOpen = false;
+      await this.load();
     },
 
     openRevokePage() {
@@ -578,18 +609,39 @@ export default {
         @action="openRevokePage"
       />
 
-      <Stack
+      <!-- A ConnectionRow's own lines and button, so each row lands where it stood. -->
+      <UiList
         v-if="loading"
-        gap="3"
+        boxed
+        label="Connections, loading"
         aria-busy="true"
+        data-testid="connections-loading"
       >
-        <UiSkeleton
-          v-for="n in 3"
+        <UiListRow
+          v-for="n in rowsHeld"
           :key="n"
-          size="control"
-          width="100%"
-        />
-      </Stack>
+          pad="4"
+        >
+          <template #title>
+            <UiSkeleton width="35%" />
+          </template>
+          <template #meta>
+            <Stack gap="2">
+              <UiSkeleton :width="narrow ? '45%' : '70%'" />
+              <UiSkeleton
+                v-if="narrow"
+                width="90%"
+              />
+            </Stack>
+          </template>
+          <template #[actionSlot]>
+            <UiSkeleton
+              size="control"
+              :width="narrow ? '100%' : '168px'"
+            />
+          </template>
+        </UiListRow>
+      </UiList>
       <UiNoticeRow
         v-else-if="problem"
         as="div"
@@ -601,24 +653,24 @@ export default {
 
       <template v-else>
         <Stack
-          v-if="bare && (groups.yours.length || groups.fold.length)"
+          v-for="group in sections"
+          :key="group.id"
           gap="2"
-          data-testid="connections-yours"
+          :data-testid="`connections-group-${ group.id }`"
         >
           <UiText
             size="sm"
             tone="muted"
             uppercase
           >
-            Yours
+            {{ group.label }}
           </UiText>
           <UiList
-            v-if="groups.yours.length"
             boxed
-            label="Your connections"
+            :label="group.label"
           >
             <ConnectionRow
-              v-for="row in groups.yours"
+              v-for="row in group.rows"
               :key="row.id"
               :row="row"
               :busy="busy === row.id"
@@ -634,224 +686,63 @@ export default {
               @cancel-inline="cancelInlineEdit(row.id)"
             />
           </UiList>
-          <UiDisclosure
-            v-if="groups.fold.length"
-            :open="foldOpen"
-            boxed
-            data-testid="connections-fold"
-            @update:open="(v) => { foldOpen = v; }"
-          >
-            <template #summary>
-              Not connected yet ({{ groups.fold.length }})
-            </template>
-            <UiList label="Not connected yet">
-              <ConnectionRow
-                v-for="row in groups.fold"
-                :key="row.id"
-                :row="row"
-                :busy="busy === row.id"
-                @pick="(action) => pick(row.id, action)"
-              />
-            </UiList>
-          </UiDisclosure>
         </Stack>
 
-        <template v-else-if="!bare">
-          <Stack
-            v-for="group in groups.services"
-            :key="group.id"
-            gap="2"
-            :data-testid="`connections-group-${ group.id }`"
-          >
-            <UiText
-              size="sm"
-              tone="muted"
-              uppercase
-            >
-              {{ group.label }}
-            </UiText>
-            <UiList
-              boxed
-              :label="group.label"
-            >
-              <ConnectionRow
-                v-for="row in group.rows"
-                :key="row.id"
-                :row="row"
-                :busy="busy === row.id"
-                :done="done === row.id"
-                :done-label="doneLabel"
-                :editing="!!editing[row.id]"
-                :edit-values="editing[row.id] ? (editValues[row.id] || {}) : (inlineInit[row.id] || {})"
-                :edit-outcome="editOutcome[row.id] || null"
-                @pick="(action) => pick(row.id, action)"
-                @reveal-field="revealInlineField(row.id)"
-                @update-field="(payload) => updateInlineField(row.id, payload)"
-                @save-inline="saveInlineEdit(row.id)"
-                @cancel-inline="cancelInlineEdit(row.id)"
-              />
-            </UiList>
-          </Stack>
-
-          <UiDisclosure
-            v-if="groups.fold.length"
-            :open="foldOpen"
-            boxed
-            data-testid="connections-fold"
-            @update:open="(v) => { foldOpen = v; }"
-          >
-            <template #summary>
-              Not connected yet ({{ groups.fold.length }})
-            </template>
-            <UiList label="Not connected yet">
-              <ConnectionRow
-                v-for="row in groups.fold"
-                :key="row.id"
-                :row="row"
-                :busy="busy === row.id"
-                @pick="(action) => pick(row.id, action)"
-              />
-            </UiList>
-          </UiDisclosure>
-
-          <!-- C7: the SUSE lab group, shown and asked for only while this is on. -->
-          <Stack
-            gap="1"
-            data-testid="connections-suse-lab"
-          >
-            <UiSwitch
-              :model-value="labOn"
-              :label="labCopy.label"
-              :busy="busy === 'suse-lab'"
-              data-testid="connections-suse-lab-switch"
-              @update:model-value="setLab"
-            />
-            <UiText
-              size="sm"
-              tone="muted"
-            >
-              {{ labCopy.what }}
-            </UiText>
-            <UiText
-              v-if="labError"
-              size="sm"
-              tone="error"
-              role="alert"
-            >
-              {{ labError }}
-            </UiText>
-          </Stack>
-        </template>
-
-        <Stack
-          v-if="false && !bare && made.length"
-          gap="2"
-          data-testid="connections-made"
+        <UiDisclosure
+          v-if="groups.fold.length"
+          :open="foldOpen"
+          boxed
+          data-testid="connections-fold"
+          @update:open="(v) => { foldOpen = v; }"
         >
+          <template #summary>
+            Not connected yet ({{ groups.fold.length }})
+          </template>
+          <UiList label="Not connected yet">
+            <ConnectionRow
+              v-for="row in groups.fold"
+              :key="row.id"
+              :row="row"
+              :busy="busy === row.id"
+              @pick="(action) => pick(row.id, action)"
+            />
+          </UiList>
+        </UiDisclosure>
+
+        <!-- C7: the SUSE lab group, shown and asked for only while this is on. -->
+        <Stack
+          v-if="!bare"
+          gap="1"
+          data-testid="connections-suse-lab"
+        >
+          <UiSwitch
+            :model-value="labOn"
+            :label="labCopy.label"
+            :busy="busy === 'suse-lab'"
+            data-testid="connections-suse-lab-switch"
+            @update:model-value="setLab"
+          />
           <UiText
             size="sm"
             tone="muted"
-            uppercase
           >
-            Made by Workbench on your behalf
+            {{ labCopy.what }}
           </UiText>
-          <UiList
-            boxed
-            label="Made by Workbench on your behalf"
+          <UiText
+            v-if="labError"
+            size="sm"
+            tone="error"
+            role="alert"
           >
-            <UiListRow
-              v-for="token in madeShown()"
-              :key="token.id"
-              pad="4"
-              :data-testid="`made-${ token.id }`"
-            >
-              <template #title>
-                <Stack
-                  v-if="narrow"
-                  gap="1"
-                >
-                  <UiText weight="semibold">
-                    {{ token.name }}
-                  </UiText>
-                  <UiText
-                    size="md"
-                    tone="secondary"
-                  >
-                    {{ token.endText }}
-                  </UiText>
-                </Stack>
-                <Row
-                  v-else
-                  gap="3"
-                  align="baseline"
-                  wrap
-                >
-                  <UiText weight="semibold">
-                    {{ token.name }}
-                  </UiText>
-                  <UiText
-                    size="md"
-                    tone="secondary"
-                  >
-                    {{ token.endText }}
-                  </UiText>
-                </Row>
-              </template>
-              <template #meta>
-                <UiText
-                  size="sm"
-                  tone="muted"
-                >
-                  {{ token.line.join(' · ') }}
-                </UiText>
-              </template>
-              <template
-                v-if="!narrow"
-                #actions
-              >
-                <UiSplitButton
-                  variant="danger"
-                  :options="[{ id: 'revoke', label: 'Revoke' }]"
-                  face-min="168px"
-                  value="revoke"
-                  :label="`Revoke: ${ token.name }`"
-                  :busy="busy === token.id"
-                  @pick="revoke(token)"
-                >
-                  Revoke
-                </UiSplitButton>
-              </template>
-              <template
-                v-else
-                #detail
-              >
-                <UiSplitButton
-                  variant="danger"
-                  block
-                  :options="[{ id: 'revoke', label: 'Revoke' }]"
-                  value="revoke"
-                  :label="`Revoke: ${ token.name }`"
-                  :busy="busy === token.id"
-                  @pick="revoke(token)"
-                >
-                  Revoke
-                </UiSplitButton>
-              </template>
-            </UiListRow>
-          </UiList>
-          <UiDisclosure
-            v-if="made.length > 5 && !madeAll"
-            :open="false"
-            boxed
-            data-testid="connections-made-all"
-            @update:open="madeAll = true"
-          >
-            <template #summary>
-              Show all {{ made.length }}
-            </template>
-          </UiDisclosure>
+            {{ labError }}
+          </UiText>
         </Stack>
       </template>
+      <VpnLogin
+        v-if="vpnOpen"
+        :status="vpn || {}"
+        @close="closeVpn"
+      />
     </Stack>
   </Section>
 </template>

@@ -152,7 +152,7 @@ test('R2: Tools reads both again as the browser arrives, forced, and draws only 
   assert.doesNotMatch(tools, /!browserContexts\.reachable|browserContextsShown/);
   // While it starts, read every few seconds, and stop once it answers or is down.
   assert.match(tools, /browserStarting\(on\) \{\n\s+clearInterval\(this\.browserTimer\);\n\s+this\.browserTimer = on \? setInterval\(\(\) => \{\n\s+this\.browserNow = Date\.now\(\);\n\s+nudge\(BROWSER_CONTEXTS_PATH\);\n\s+nudge\(BROWSER_SESSION_PATH\);\n\s+\}, INSTALL_BROWSER_ASK_EVERY_MS\) : null;/);
-  assert.match(tools, /beforeUnmount\(\) \{\n\s+clearTimeout\(this\.masterTimer\);\n\s+clearInterval\(this\.browserTimer\);/);
+  assert.match(tools, /beforeUnmount\(\) \{\n(?:\s+this\.\w+\?\.\(\);\n)*\s+clearTimeout\(this\.masterTimer\);\n\s+clearInterval\(this\.browserTimer\);/);
   assert.match(read('components/setup/SharedBrowserState.vue'), /return installBrowserAccount\(this\.row, this\.now, \{ starting: this\.starting \}\);/);
 });
 

@@ -1,12 +1,13 @@
 <script>
 import ResourceTabs from '@shell/components/form/ResourceTabs';
 import Tab from '@shell/components/Tabbed/Tab';
-import { Section, UiBanner as Banner } from '../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
+import { Section, UiBanner as Banner, UiCode, UiText } from '../ui';
 import {
   FLEET_BUNDLE, FLEET_BUNDLE_DEPLOYMENT, APP, PROVISIONING_CLUSTER, REGISTRATION_TOKEN, steveType
 } from '../config/types';
 import { undeclaredWarnings } from '../render';
 import DevTable from '../components/ui/DevTable.vue';
+import RenderedFiles from '../components/RenderedFiles.vue';
 import ValuesTable from '../components/ValuesTable.vue';
 
 /**
@@ -20,7 +21,7 @@ export default {
   name: 'DetailAppInstance',
 
   components: {
-    ResourceTabs, Tab, Banner, DevTable, ValuesTable, Section
+    ResourceTabs, Tab, Banner, DevTable, RenderedFiles, ValuesTable, Section, UiCode, UiText
   },
 
   props: {
@@ -222,7 +223,13 @@ export default {
         <p class="text-muted">
           {{ t('appsPlus.instance.registrationHint') }}
         </p>
-        <pre class="rendered__body">{{ nodeCommand }}</pre>
+        <UiCode
+          block
+          :copy="nodeCommand"
+          copy-label="Copy the command"
+        >
+          {{ nodeCommand }}
+        </UiCode>
       </template>
     </Section>
 
@@ -237,12 +244,7 @@ export default {
         :label="t('appsPlus.instance.clusterPreview')"
         :weight="11"
       >
-        <div class="rendered">
-          <div class="rendered__name">
-            {{ value.clusterName }}
-          </div>
-          <pre class="rendered__body">{{ value.renderedClusterTemplate }}</pre>
-        </div>
+        <RenderedFiles :files="[{ name: value.clusterName, content: value.renderedClusterTemplate }]" />
       </Tab>
 
       <Tab
@@ -259,9 +261,9 @@ export default {
           :paging="true"
         >
           <template #cell:state="{row}">
-            <span :class="row.ready ? 'deployed__state--ready' : 'deployed__state--not'">
+            <UiText :tone="row.ready ? 'done' : 'attention'">
               {{ row.stateLabel }}
-            </span>
+            </UiText>
             <div
               v-if="row.message"
               class="text-muted text-small"
@@ -343,16 +345,7 @@ export default {
         :label="t('appsPlus.instance.preview')"
         :weight="10"
       >
-        <div
-          v-for="file in resources"
-          :key="file.name"
-          class="rendered"
-        >
-          <div class="rendered__name">
-            {{ file.name }}
-          </div>
-          <pre class="rendered__body">{{ file.content }}</pre>
-        </div>
+        <RenderedFiles :files="resources" />
         <Banner
           v-if="!resources.length"
           color="warning"
@@ -362,39 +355,3 @@ export default {
     </ResourceTabs>
   </div>
 </template>
-
-<style lang="scss" scoped>
-.deployed__state {
-  font-weight: 600;
-}
-
-.deployed__state--ready {
-  color: var(--success);
-}
-
-.deployed__state--not {
-  color: var(--warning);
-}
-
-.rendered {
-  margin-bottom: 16px;
-
-  &__name {
-    font-family: monospace;
-    font-size: 12px;
-    padding: 6px 10px;
-    background: var(--nav-bg);
-    border: 1px solid var(--border);
-    border-bottom: none;
-    border-radius: var(--border-radius) var(--border-radius) 0 0;
-  }
-
-  &__body {
-    margin: 0;
-    padding: 10px;
-    border: 1px solid var(--border);
-    border-radius: 0 0 var(--border-radius) var(--border-radius);
-    overflow-x: auto;
-  }
-}
-</style>

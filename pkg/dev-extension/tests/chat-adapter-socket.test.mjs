@@ -22,6 +22,7 @@ import {
   chatSocketAdapterAck,
   chatSocketIsAdapterFrame,
 } from '../chat-socket.mjs';
+import { decodeFrames } from '../dev-api/ws-frame.mjs';
 import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -625,6 +626,41 @@ test('state-api.mjs: multi-tab reconnect replays canonical state (seq, turns, ac
 
   tabA.ws.close();
   tabB2.ws.close();
+});
+
+test('state-api.mjs: a page that takes nothing for a while is sent the newest state once it does, not every one it missed', async() => {
+  const id = 'agent-90';
+  const quick = chatClient(chatUrl(id, { cli: 'claude', adapter: 'stream-json' }));
+
+  await quick.first((f) => f.kind === 'adapter_state', 'the chat');
+  const url = new URL(chatUrl(id, { cli: 'claude', adapter: 'stream-json' }));
+  const slow = net.connect({ port, host: '127.0.0.1' });
+  const frames = [];
+  let held = null;
+
+  slow.write(`GET ${ url.pathname }${ url.search } HTTP/1.1\r\nhost: x\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-version: 13\r\nsec-websocket-key: ${ 'A'.repeat(22) }==\r\nx-state-token: ${ TOKEN }\r\n\r\n`);
+  slow.on('data', (chunk) => {
+    // What follows the 101, which comes in one piece.
+    const read = decodeFrames(held ? Buffer.concat([held, chunk]) : chunk.subarray(chunk.indexOf('\r\n\r\n') + 4));
+
+    held = read.rest;
+    frames.push(...read.frames.map((f) => JSON.parse(f.payload.toString('utf8'))));
+  });
+  const states = (list) => list.filter((f) => f.kind === 'adapter_state');
+
+  // It comes when the chat's CLI has started, which a busy machine takes more than the usual wait for.
+  await until(() => states(frames).length, 'the slow page\'s first state', 30_000);
+  slow.pause();
+  for (let i = 0; i < 10; i++) {
+    quick.send({ cmd: 'send_turn', cmdId: `big-${ i }`, text: `${ i } ${ 'x'.repeat(300_000) }` });
+    await quick.first((f) => f.kind === 'adapter_event' && f.event.type === 'turn_end' && quick.frames.filter((g) => g.event?.type === 'turn_end').length === i + 1, `turn ${ i }`);
+  }
+  slow.resume();
+  await until(() => states(frames).at(-1)?.state.turns?.length === 20, 'the newest state');
+  assert.equal(states(frames).at(-1).state.phase, 'idle');
+  assert.ok(states(frames).length < states(quick.frames).length / 2, `${ states(frames).length } of ${ states(quick.frames).length }`);
+  slow.destroy();
+  quick.ws.close();
 });
 
 test('state-api.mjs: active structured adapter reports alive=true on /conversations/pane even without a tmux pane', async() => {

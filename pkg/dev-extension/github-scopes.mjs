@@ -68,11 +68,6 @@ export function githubScopeHas(scopes, wanted) {
   return (scopes || []).some((s) => s === wanted || (GITHUB_SCOPE_COVERS[s] || []).includes(wanted));
 }
 
-/** The scopes asked for that `scopes` lacks, in the list's order. */
-export function githubScopesMissing(scopes) {
-  return GITHUB_SCOPE_NAMES.filter((name) => !githubScopeHas(scopes, name));
-}
-
 /** "repo", "repo and project", "workflow, read:org and project". */
 export function githubScopeList(names) {
   const list = [...(names || [])];

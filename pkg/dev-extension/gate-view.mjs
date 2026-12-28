@@ -9,7 +9,6 @@
  * - `drawer`: GET /me answered a record and the person is not an administrator (decision 17, design review §12): the
  *   drawer is theirs and the pages are not yet, so every route draws one state that opens it.
  * - `blocked`: dev-api not answering a page that is not an administrator's (`needs-admin`).
- * - `finish`: waiting on Finish (multi-user P2.13 part 3).
  * - `consent`, `progress`, `ready`, `removing`, `removed`: setup and removal (P2's design 1.2 to 2.5).
  * - `checking`: a page that is not an administrator's, before dev-api has said whether it may open Workbench. Its
  *   pages are not drawn on a guess, so nothing of theirs is read or shown first (R4-M1's "Checking").

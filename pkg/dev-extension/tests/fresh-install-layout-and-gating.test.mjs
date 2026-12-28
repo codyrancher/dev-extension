@@ -325,8 +325,10 @@ test('N=2 P1: releaseRecordRecentlyAbsent caches 404 within TTL and clears on wr
 
 test('N=2 P1: Dependabot does not poll before GitHub is connected', () => {
   assert.match(read('home/home-data.ts'), /if \(held\.loading \|\| serviceState\('github'\) === 'todo'\) \{/, 'readDependabot skips when GitHub is not connected');
-  assert.match(read('components/home/widgets/NextUpWidget.vue'), /if \(serviceState\('github'\) === 'done' && !dependabotOf\(homeRepo\(\)\)\.loaded\) \{/, 'NextUpWidget only reads Dependabot once GitHub is connected');
-  assert.match(read('components/home/widgets/NextUpWidget.vue'), /githubState\(state\) \{\n\s+if \(state === 'done' && !dependabotOf\(homeRepo\(\)\)\.loaded\) \{/, 'NextUpWidget loads Dependabot when GitHub connects later');
+  const next = read('components/home/widgets/NextUpWidget.vue');
+
+  assert.match(next, /const state = serviceState\('github'\);\n\n\s+return state === 'done' \|\| \(this\.headless && state !== 'todo'\) \? homeRepo\(\) : '';/, 'NextUpWidget only reads Dependabot once GitHub is connected');
+  assert.match(next, /dependabotRepo: \{\n\s+immediate: true,\n\s+handler\(repo\) \{\n\s+if \(repo && !dependabotOf\(repo\)\.loaded\) \{/, 'and when GitHub connects later');
 });
 
 // ── 6. N=2 P2: Strata backup modal button copy when GitHub is not connected ──────────────────────

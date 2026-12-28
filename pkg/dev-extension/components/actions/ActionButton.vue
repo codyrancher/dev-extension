@@ -1,7 +1,7 @@
 <script>
 /**
  * Every automated action as one split button (the person, 2026-12-01): the face is the place's most likely press, the
- * caret holds every action the place can run now in the person's order with the face marked, then the place's own
+ * caret holds every action the place can run now in the person's order, then the place's own
  * rows that are not actions (Next up's Snooze, Done, look first, leave), and always, last, Edit actions….
  *
  * `button` is action-registry.mjs's `actionButton()` for the place; the host decides what a press does (`run` with
@@ -163,10 +163,10 @@ export default {
       return (this.lead || []).map((row) => ({ ...row, id: `x:${ row.id }` }));
     },
 
-    /** The caret: the place's leading rows, every action offered now (the face marked), the place's own rows, then Edit actions…. */
+    /** The caret: the place's leading rows, every action offered now, the place's own rows, then Edit actions…. */
     menu() {
       const actions = (this.button?.items || []).map((item) => ({
-        id: `a:${ item.id }`, label: item.label, note: item.isFace ? 'face' : '', testid: `action-${ item.id }`, ...(item.description ? { description: item.description } : {}), ...(item.disabled ? { disabled: true } : {}),
+        id: `a:${ item.id }`, label: item.label, testid: `action-${ item.id }`, ...(item.description ? { description: item.description } : {}), ...(item.disabled ? { disabled: true } : {}),
       }));
       const own = (this.extra || []).map((row) => ({ ...row, id: `x:${ row.id }` }));
       const rows = [...this.leadRows, ...(this.leadRows.length && actions.length ? [{ id: '__lead', divider: true }] : []), ...actions];
@@ -179,13 +179,13 @@ export default {
       return rows;
     },
 
-    /** The same rows for the phone's sheet: a sheet's row has no note, so the face says so in its second line. */
+    /** The same rows for the phone's sheet. */
     sheetItems() {
       const own = (this.sheetExtra.length ? this.sheetExtra : this.extra || []).map((row) => ({
         ...row, id: `x:${ row.id }`, ...(row.children ? { children: row.children.map((child) => ({ ...child, id: `x:${ child.id }` })) } : {}),
       }));
       const actions = this.menu.filter((row) => String(row.id).startsWith('a:')).map((row) => ({
-        id: row.id, label: row.label, ...(row.description || row.note ? { description: [row.note ? 'The button\'s face' : '', row.description].filter(Boolean).join(' · ') } : {}), ...(row.disabled ? { disabled: true } : {}),
+        id: row.id, label: row.label, ...(row.description ? { description: row.description } : {}), ...(row.disabled ? { disabled: true } : {}),
       }));
 
       return [
@@ -203,8 +203,9 @@ export default {
       return this.sheet === 'auto' ? !!this.narrow : !!this.sheet;
     },
 
+    /** With nothing to do but delete the work, the button is still there, as Edit actions…, with Delete in its caret. */
     shown() {
-      return !!this.face || !!this.button?.empty;
+      return !!this.face || !!this.button?.empty || (this.button?.items || []).some((item) => !item.disabled);
     },
   },
 

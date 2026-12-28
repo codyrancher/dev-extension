@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { conversationProject } from '../conversation-id.mjs';
 import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
 import {
   personPodNamespace, personPodBusy, personPodIdle, personPodObjects, personPodActions, personPodDeployment, personPodWaits,
@@ -20,6 +21,7 @@ import {
 } from '../dev-api/agents-listing.mjs';
 import { objectOwnerFor } from '../dev-api/object-owner.mjs';
 import { personIdNamespace, personIdOf } from '../person-id.mjs';
+import { openCapacity } from './capacity-open.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const server = fs.readFileSync(path.join(PKG, 'dev-api', 'server.mjs'), 'utf8');
@@ -43,7 +45,8 @@ function sliceFlight(name) {
   return server.slice(start, end + 5);
 }
 
-function built(stubs, code, names) {
+function built(given, code, names) {
+  const stubs = { capacity: openCapacity, ...given };
   const keys = Object.keys(stubs);
   const list = [names].flat();
 
@@ -106,8 +109,9 @@ function resolver({ acting, doc = { items: {} }, held = agentsListingEmpty(), po
     agentsHeldPods:  pods,
     agentsListingEmpty,
     agentsListingKey,
+    conversationProject,
   }, ['agentPodNamespaceOf', 'agentsApiFor', 'agentsApiHere', 'agentsApi', 'agentsApiWrite', 'listingPodOf', 'agentsHeldFor', 'conversationRowFor',
-    'conversationGuardRow'].map(slice).join('\n'), ['agentsApi', 'agentsApiWrite', 'agentsApiFor', 'agentsHeldFor', 'conversationRowFor', 'conversationGuardRow', 'listingPodOf']);
+    'conversationGuardRow', 'conversationGuardMayHold'].map(slice).join('\n'), ['agentsApi', 'agentsApiWrite', 'agentsApiFor', 'agentsHeldFor', 'conversationRowFor', 'conversationGuardRow', 'listingPodOf']);
 
   return { ...made, asked };
 }
@@ -456,7 +460,6 @@ function cluster({ trees = ['ws-one'], liveTrees = ['ws-one'], since = Date.now(
   const personPodSince = new Map([['u-c', since]]);
   const stubs = {
     auto:               { holder: true },
-    noAgentPod:         false,
     people:             { people: async() => [ADOPTED, C], run: async(person, fn) => fn() },
     personPodNamespace,
     personPodLook:      async() => ({ deployment: live, state: { state: 'running' } }),

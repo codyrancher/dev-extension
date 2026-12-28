@@ -235,7 +235,7 @@ export const WIDGET_TYPES = {
     fields: [
       { key: 'rows', label: 'Rows shown', kind: 'rows', options: ROW_CHOICES },
       { key: 'showStage', label: 'Show each one\'s stage', kind: 'toggle' },
-      { key: 'includeStopped', label: 'Include stopped workspaces', kind: 'toggle' },
+      { key: 'includeStopped', label: 'Include paused workspaces', kind: 'toggle' },
     ],
   },
   dependabot: {
@@ -670,13 +670,6 @@ export function layoutReadme() {
     ...types,
   ].join('\n');
 }
-
-/** The prompts My Work's card suggests; where the layout is is said once, in the conversation they start (layoutPrompt). */
-export const LAYOUT_PROMPTS = [
-  'On My Work, move Dependabot above Workbench',
-  'On My Work, hide the Checks column in PRs assigned to me',
-  'On My Work, add a half-width list of my pull requests in rancher/rancher',
-];
 
 /**
  * What a conversation started from the card begins with: the prompt and where the layout is, then the

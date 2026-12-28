@@ -11,13 +11,11 @@ const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 
 test('the workspace page fills the container: no 1200 column, 10 between its rows, and no identity line by the title', () => {
   const rail = read('components/WorkspaceRail.vue');
-  const column = rail.slice(rail.indexOf('<Box\n      :fill="!narrow"\n      data-ws-column'), rail.indexOf('<UiBanner', rail.indexOf('data-ws-column')));
+  const column = rail.slice(rail.indexOf('<Box\n      fill\n      :compact="narrow"\n      data-ws-column'), rail.indexOf('<UiBanner', rail.indexOf('data-ws-column')));
 
   assert.doesNotMatch(column, /max-width/, 'the column is the inset box\'s width');
-  assert.match(column, /<Stack\n\s+gap="4"\n\s+:fill="!narrow"/);
+  assert.match(column, /<Stack\n\s+gap="4"\n\s+fill\n/);
   assert.doesNotMatch(rail, /identityLine|dev-workspace-identity/, 'the stepper, the PR link and the sidebar already say it');
-  // The cap stays the default everywhere else.
-  assert.match(read('design/tokens.css'), /--dev-content-max: 1200px;/);
   assert.match(read('design/tokens.css'), /--dev-prose-max: 720px;/);
 });
 
@@ -47,9 +45,9 @@ test('the status row: the line as wide as its words with Show after it, the cost
   assert.equal(showLabel([{ kind: 'agent' }, { kind: 'bash' }], false), 'Show the 2 tasks');
   assert.equal(showLabel([{ kind: 'agent' }], true), 'Hide the subagents');
   const pane = read('components/ChatPane.vue');
-  const left = pane.slice(pane.indexOf('v-if="statusLeft"'), pane.indexOf('&#8593; mine'));
+  const left = pane.slice(pane.indexOf('v-if="statusLeft"'), pane.indexOf('My messages\n'));
 
-  assert.match(left, /data-testid="chat-status-row"[\s\S]*data-testid="chat-status-work"\n\s+@press="toggleStrip"\n\s+\/>\n\s+<UiButton\n\s+v-if="view === 'main' && working && !machineWaiting"/, 'the unified working indicator, a link when subagents are working, Stop after it');
+  assert.match(left, /data-testid="chat-status-row"[\s\S]*data-testid="chat-status-work"\n\s+@press="toggleStrip"\n\s+\/>\n\s+<UiButton\n\s+v-if="view === 'main' && working && !machineWaiting && !typedBy"/, 'the unified working indicator, a link when subagents are working, Stop after it');
   assert.match(pane, /<!-- What this conversation has cost so far, beside the model that is costing it \(2026-11-27\)\. -->\n\s+<UiText\n\s+v-if="sessionCost"/);
   assert.match(read('ui/base/UiText.vue'), /&--tabular \{\n\s+font-variant-numeric: tabular-nums;/);
 });

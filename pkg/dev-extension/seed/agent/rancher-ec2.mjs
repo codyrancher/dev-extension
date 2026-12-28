@@ -479,13 +479,14 @@ async function create(cred, name, opts) {
   const xml = await ec2(cred, params);
   const id = one(xml, 'instanceId');
 
-  // Kept in a Secret, not the ConfigMap the dashboard reads: `configure` needs it minutes
-  // later, and asking somebody to copy a password out of a log is how it ends up in one.
-  savePassword(name, password, opts.target?.namespace);
-
+  // Said before it is saved: the instance is running and billed by now, whatever the Secret's write answers.
   console.log(JSON.stringify({
     name, instanceId: id, ami, password, state: 'pending',
   }));
+
+  // Kept in a Secret, not the ConfigMap the dashboard reads: `configure` needs it minutes
+  // later, and asking somebody to copy a password out of a log is how it ends up in one.
+  savePassword(name, password, opts.target?.namespace);
 
   return id;
 }
@@ -521,6 +522,7 @@ async function list(cred) {
       id:    m[1],
       state: one(one(block, 'instanceState'), 'name'),
       ip:    one(block, 'ipAddress'),
+      since: one(block, 'launchTime'),
     };
   }).filter((i) => i.id);
 }
@@ -593,16 +595,6 @@ async function remove(cred, name) {
 }
 
 /**
- * What the extension reads, because a browser cannot call EC2.
- *
- * One ConfigMap in dev-system holding every instance this tool knows about. Written after each
- * create, delete and sync, so the list in the sidebar is the list in the account rather than a
- * second thing to keep in step by hand.
- *
- * The bootstrap password is NOT in here. It is shown once, by `create`, and this record is read
- * by every page of the dashboard; a password in it would be a password in everybody's browser.
- */
-/**
  * Is Rancher actually answering, as opposed to the box being switched on?
  *
  * `state: running` is EC2's opinion of the hardware and says nothing about the container - a
@@ -620,6 +612,16 @@ async function answering(ip) {
   }
 }
 
+/**
+ * What the extension reads, because a browser cannot call EC2.
+ *
+ * One ConfigMap holding every instance this tool knows about. Written after each create, configure, delete and sync,
+ * and by nothing on a timer, so an instance somebody stops in the AWS console is listed as it was until the next of
+ * those.
+ *
+ * The bootstrap password is NOT in here. It is shown once, by `create`, and this record is read
+ * by every page of the dashboard; a password in it would be a password in everybody's browser.
+ */
 async function record(cred, { owner = '', target = { namespace: 'dev-system', configMap: 'dev-rancher-ec2' } } = {}) {
   const instances = await list(cred);
   const owned = owner ? instances.filter((i) => !i.owner || i.owner === owner) : instances;
@@ -632,7 +634,7 @@ async function record(cred, { owner = '', target = { namespace: 'dev-system', co
       up: !!health[i.id],
       // The sslip name, not the bare address: that is the name the Let's Encrypt certificate
       // is issued for, so it is the only one a browser opens without a warning.
-      name: i.name, owner: i.owner || owner, instanceId: i.id, state: i.state, ip: i.ip, url: i.ip ? `https://${ hostFor(i.ip) }` : '',
+      name: i.name, owner: i.owner || owner, instanceId: i.id, state: i.state, since: i.since, ip: i.ip, url: i.ip ? `https://${ hostFor(i.ip) }` : '',
     })),
   });
 
@@ -657,6 +659,33 @@ async function record(cred, { owner = '', target = { namespace: 'dev-system', co
   execFileSync('kubectl', ['apply', '-f', '-'], { encoding: 'utf8', input: labelled });
 
   return owned;
+}
+
+/** `record`, after a verb whose own work is done: a list that could not be written is said, not a reason to fail it. */
+async function recordAfter(cred, opts) {
+  try {
+    await record(cred, opts);
+  } catch (e) {
+    console.error(`The sidebar's list of Ranchers was not updated: ${ String(e?.message || e).slice(0, 300) }. Run \`sync\` to try again.`);
+  }
+}
+
+/**
+ * Wait until AWS lists the instance called `name` with its public address, which it gives a few seconds after the
+ * launch. Recorded any sooner, the sidebar lists a Rancher that is `pending` and nowhere, and says so until the next
+ * create, configure, delete or sync. It gives up after `tries` looks: what there is by then is what is recorded.
+ */
+export async function untilAddressed(look, name, { tries = 20, wait = () => new Promise((resolve) => setTimeout(resolve, 3000)) } = {}) {
+  for (let n = 0; n < tries; n++) {
+    const found = (await look().catch(() => [])).find((i) => i.name === name && i.ip);
+
+    if (found) {
+      return found;
+    }
+    await wait();
+  }
+
+  return null;
 }
 
 // ── Making it a Rancher somebody can actually use ──────────────────────────────────────────
@@ -985,14 +1014,31 @@ export function propagatedCredentials({ creatorId = String(personStoreMe()?.user
   }
 }
 
-/** The bootstrap password, kept where only an admin can read it - never in the ConfigMap. */
-function savePassword(name, password, namespace = 'dev-system') {
-  const yaml = execFileSync('kubectl', [
-    'create', 'secret', 'generic', `dev-rancher-ec2-${ name }`, '-n', namespace,
-    `--from-literal=password=${ password }`, '--dry-run=client', '-o', 'yaml',
-  ], { encoding: 'utf8' });
+/**
+ * The bootstrap password, kept where only an admin can read it - never in the ConfigMap.
+ *
+ * Created or replaced, never applied: `kubectl apply` copies the whole object into its last-applied annotation, where
+ * anything that prints an object's metadata shows the password. The replace drops that annotation from a Secret an
+ * earlier version applied. The object goes in on stdin, so the password is in no process's arguments either.
+ */
+export function savePassword(name, password, namespace = 'dev-system') {
+  const input = JSON.stringify({
+    apiVersion: 'v1',
+    kind:       'Secret',
+    metadata:   { name: `dev-rancher-ec2-${ name }`, namespace },
+    type:       'Opaque',
+    data:       { password: Buffer.from(password, 'utf8').toString('base64') },
+  });
+  const write = (verb) => execFileSync('kubectl', [verb, '-f', '-'], { encoding: 'utf8', input, stdio: 'pipe' });
 
-  execFileSync('kubectl', ['apply', '-f', '-'], { encoding: 'utf8', input: yaml });
+  try {
+    write('create');
+  } catch (e) {
+    if (!/AlreadyExists/.test(String(e?.stderr || ''))) {
+      throw e;
+    }
+    write('replace');
+  }
 }
 
 function readPassword(name, namespace = 'dev-system') {
@@ -1083,8 +1129,10 @@ async function main() {
     if (!process.env.RANCHER_EC2_IMAGE) {
       await checkImage(process.env.RANCHER_EC2_REGISTRY, opts.image);
     }
-    await create(cred, name, opts);
-    await record(cred, opts).catch(() => undefined);
+    if (await create(cred, name, opts)) {
+      await untilAddressed(() => list(cred), name);
+    }
+    await recordAfter(cred, opts);
   } else if (verb === 'orphans') {
     const rows = await orphans(cred);
 
@@ -1096,10 +1144,14 @@ async function main() {
     if (!name) {
       throw new Error('configure needs a name');
     }
-    await configure(cred, name, opts);
+    // Recorded whether or not it finished: by now the instance has its address, and Rancher answers or does not.
+    try {
+      await configure(cred, name, opts);
+    } finally {
+      await recordAfter(cred, opts);
+    }
   } else if (verb === 'sync') {
-    // What boot.sh runs on a timer: the account is the truth, this copies it where the
-    // dashboard can see it.
+    // The account is the truth, and this copies it where the dashboard can see it.
     console.log(JSON.stringify(await record(cred, opts), null, 1));
   } else if (verb === 'list') {
     console.log(JSON.stringify(await list(cred), null, 1));
@@ -1108,7 +1160,7 @@ async function main() {
       throw new Error('delete needs a name');
     }
     await remove(cred, name);
-    await record(cred, opts).catch(() => undefined);
+    await recordAfter(cred, opts);
   } else {
     console.error('usage: rancher-ec2.mjs create <name> | configure <name> | list | orphans | sync | delete <name>');
     process.exit(2);

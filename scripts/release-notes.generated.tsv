@@ -1,1 +1,1 @@
-0.3.1069	19c4e946b44b0aed	Saved tokens are checked daily: Settings shows when each one expires, and the bell warns a week before, or at once when one stops working. Workspaces keep their Rancher sign-in.
+0.3.1070	19c4e946b44b0aed	When this Rancher is nearly full, Workbench says so, puts new work in line and lets you pause a workspace to make room. Chats, notes, machines and updates have many fixes.

@@ -226,7 +226,7 @@ test('the rail asks the rule for its stage actions and its skills, and draws no 
   // An empty row has no lead; the button is the registry's (action-registry.mjs), and one with nothing that can run now
   // draws nothing (one the person emptied is Edit actions… alone).
   assert.match(rail, /if \(!row\.length\) \{\n\s+return \{ lead: null, rest: \[\] \};/);
-  assert.match(rail, /return !!this\.railButton && \(!!this\.railButton\.face \|\| this\.railButton\.empty\);/);
+  assert.match(rail, /return !!this\.railButton && \(this\.railButton\.items\.length > 0 \|\| this\.railButton\.empty\);/);
   assert.match(rail, /v-if="railShown && steps\.length"/);
 });
 

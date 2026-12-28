@@ -56,7 +56,7 @@ test('what is kept of the tours played reads anything without throwing, and stay
 });
 
 test('the Workbench menu button pulses while What\'s new has a tour not played here, in any tab, beside Live\'s own rule, and its name says why', () => {
-  const liveWhy = 'Live has changes not in stable: its checkout has uncommitted changes.';
+  const liveWhy = 'Live has changes that are not released yet.';
 
   assert.equal(workbenchMenuLabel(), undefined, 'a stable tab with nothing new is named by its words');
   assert.equal(workbenchMenuLabel({ liveWhy }), `Workbench menu. New: ${ liveWhy }`, 'Live alone, as before');

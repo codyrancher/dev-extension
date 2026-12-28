@@ -8,13 +8,38 @@
 //
 // Inlined into dev-api/server.mjs by scripts/gen-dev-api.mjs, so every top-level identifier starts
 // with `hooksStore` or `HOOKS_STORE_`.
-import fsHooks from 'node:fs';
 import pathHooks from 'node:path';
+import { artifactFs } from './artifacts.mjs';
+import { isNavYaml } from '../hooks/nav-yaml.mjs';
 import { personIdNamespace } from '../person-id.mjs';
 import {
-  HOOKS_VALIDATE_CONTEXT_BUDGET, hooksValidateId, hooksValidateHook, hooksValidateIsNavYaml,
+  HOOKS_VALIDATE_CONTEXT_BUDGET, hooksValidateId, hooksValidateHook,
 } from './hooks-validate.mjs';
 import { hooksGuideMarkdown } from './hooks-guide.mjs';
+import { PERSON_RECORD_MOUNTS } from './person-record.mjs';
+
+const fsHooks = artifactFs(PERSON_RECORD_MOUNTS.users);
+
+/**
+ * An administrator's hold on one hook. `enabled` is false for as long as it is held, which is all every reader needs, and
+ * `ownEnabled` keeps the person's own switch meanwhile, so lifting the hold never turns on what they had turned off.
+ */
+const HOOKS_STORE_HOLD_FIELDS = ['adminDisabled', 'adminDisabledBy', 'adminDisabledById', 'adminDisabledReason', 'adminDisabledAt', 'ownEnabled'];
+
+/** Why a tool hook may not run now, in words for a 403, or '' when it may: held with all of its person's, held alone, or off. */
+export function hooksStoreToolHookOff(meta, adminState) {
+  const title = String(meta?.title || meta?.toolKind || meta?.id || 'this tool');
+  const why = (reason) => String(reason || '').trim() || 'no reason given';
+
+  if (adminState?.allDisabled) {
+    return `An administrator turned off all of your hooks: ${ why(adminState.reason) }`;
+  }
+  if (meta?.adminDisabled) {
+    return `An administrator turned off "${ title }": ${ why(meta.adminDisabledReason) }`;
+  }
+
+  return meta?.enabled === false ? `Tool hook "${ title }" is turned off.` : '';
+}
 
 /** Label key/value marking a hook ConfigMap in `dev-u-<uid>`. */
 export const HOOKS_STORE_KIND_LABEL = 'dev.rancher.io/kind';
@@ -211,6 +236,7 @@ export function hooksStoreParseConfigMap(cm) {
       ...(meta?.scope ? { scope: meta.scope === 'personal' ? 'personal' : 'workspace' } : {}),
       ...(meta?.adminDisabled ? {
         adminDisabled:       true,
+        ...(typeof meta.ownEnabled === 'boolean' ? { ownEnabled: meta.ownEnabled } : {}),
         adminDisabledBy:     String(meta.adminDisabledBy || ''),
         adminDisabledById:   String(meta.adminDisabledById || ''),
         adminDisabledReason: String(meta.adminDisabledReason || ''),
@@ -448,7 +474,7 @@ function hooksStoreMirrorFilename(id, kind, source = '') {
   if (kind === 'page' || kind === 'chat' || kind === 'widget') {
     return `${ id }.vue`;
   }
-  if (kind === 'tool' || (kind === 'nav' && hooksValidateIsNavYaml(source))) {
+  if (kind === 'tool' || (kind === 'nav' && isNavYaml(source))) {
     return `${ id }.yaml`;
   }
 
@@ -465,6 +491,7 @@ export function hooksStoreCreate({
   ensureNamespace = null,
   toolPolicy = null,
   onToolDeleted = null,
+  onToolHeld = null,
   runningToolsForUser = null,
   isHooksEnabled = null,
   now = () => Date.now(),
@@ -486,10 +513,12 @@ export function hooksStoreCreate({
     return root ? pathHooks.join(root, id) : '';
   }
 
-  function readStatus(person, id) {
+  /** How a hook last ran in a tab, which reports a failure and never a success: null once a newer version replaced it. */
+  function readStatus(person, id, version) {
     const dir = hookDir(person, id);
+    const status = dir ? hooksStoreReadJson(pathHooks.join(dir, 'status.json'), null) : null;
 
-    return dir ? hooksStoreReadJson(pathHooks.join(dir, 'status.json'), null) : null;
+    return status?.version && Number(status.version) < Number(version) ? null : status;
   }
 
   function readVersions(person, id) {
@@ -716,6 +745,11 @@ export function hooksStoreCreate({
     return (res?.items || []).map(hooksStoreParseConfigMap).filter(Boolean);
   }
 
+  /** The other chat hook answering to `sigil` now, or undefined: one sigil opens one hook. */
+  async function sigilHolder(namespace, id, sigil) {
+    return (await listConfigMaps(namespace)).find((h) => h.id !== id && h.meta?.kind === 'chat' && h.meta?.enabled !== false && !h.meta?.adminDisabled && h.meta?.sigil === sigil);
+  }
+
   async function getConfigMap(namespace, id) {
     const cm = await k8s(`/api/v1/namespaces/${ namespace }/configmaps/${ hooksStoreConfigMapName(id) }`)
       .catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
@@ -801,6 +835,35 @@ export function hooksStoreCreate({
     return next;
   }
 
+  /**
+   * Tell a person what an administrator did (`said`: who, to whom, why, when) with a notice, writing `state` beside it.
+   * What it is about is done by now, so a write somebody else got in before (a notice dismissed) is made again.
+   */
+  async function adminNotice({ actor, target, reason, at }, about, state = {}, tries = 3) {
+    const { state: held, raw } = await readAdminState(target.namespace);
+    const notice = {
+      id: `hn-${ Date.parse(at) }-${ ++noticeSeq }`, ...about, by: actor.name, byId: actor.userId, reason, at,
+    };
+
+    try {
+      await writeAdminState(target.namespace, target.userId, { ...held, ...state, notices: [notice, ...held.notices] }, raw);
+    } catch (e) {
+      if (e?.status !== 409 || tries <= 1) {
+        throw e;
+      }
+
+      return adminNotice({ actor, target, reason, at }, about, state, tries - 1);
+    }
+
+    return notice;
+  }
+
+  function adminAudit(audit, { actor, target, reason, at }, action, resource) {
+    if (typeof audit === 'function') {
+      audit({ actor: actor.userId, targetOwner: target.userId, action, resource, reason, at });
+    }
+  }
+
   function requireTarget(rawUserId) {
     const userId = String(rawUserId || '').trim();
     const namespace = personIdNamespace(userId);
@@ -844,7 +907,7 @@ export function hooksStoreCreate({
             source: item.source,
             meta:   item.meta,
             bytes,
-            status: readStatus(person, item.id),
+            status: readStatus(person, item.id, item.meta.version),
           };
         })
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -882,7 +945,7 @@ export function hooksStoreCreate({
         id:       hit.parsed.id,
         source:   hit.parsed.source,
         meta:     hit.parsed.meta,
-        status:   readStatus(person, hit.parsed.id),
+        status:   readStatus(person, hit.parsed.id, hit.parsed.meta.version),
         versions: readVersions(person, hit.parsed.id).map((v) => ({
           version:     v.version,
           savedAt:     v.savedAt || '',
@@ -980,13 +1043,7 @@ export function hooksStoreCreate({
         ...(checked.meta.what ? { what: checked.meta.what } : {}),
         ...(checked.meta.scope ? { scope: checked.meta.scope } : {}),
         ...(body.restoredFrom ? { restoredFrom: Number(body.restoredFrom) } : {}),
-        ...(lockedOff ? {
-          adminDisabled:       true,
-          adminDisabledBy:     String(prevMeta.adminDisabledBy || ''),
-          adminDisabledById:   String(prevMeta.adminDisabledById || ''),
-          adminDisabledReason: String(prevMeta.adminDisabledReason || ''),
-          adminDisabledAt:     String(prevMeta.adminDisabledAt || ''),
-        } : {}),
+        ...(lockedOff ? Object.fromEntries(HOOKS_STORE_HOLD_FIELDS.filter((k) => k in prevMeta).map((k) => [k, prevMeta[k]])) : {}),
       };
       const cmBody = hooksStoreConfigMapBody({
         namespace: person.namespace,
@@ -1065,8 +1122,7 @@ export function hooksStoreCreate({
         throw hooksStoreFail(403, 'Only an administrator can turn it back on.');
       }
       if (Boolean(enabled) && hit.parsed.meta.kind === 'chat' && hit.parsed.meta.sigil) {
-        const others = await listConfigMaps(person.namespace);
-        const dup = others.find((h) => h.id !== idCheck.id && h.meta?.kind === 'chat' && h.meta?.enabled !== false && !h.meta?.adminDisabled && h.meta?.sigil === hit.parsed.meta.sigil);
+        const dup = await sigilHolder(person.namespace, idCheck.id, hit.parsed.meta.sigil);
 
         if (dup) {
           throw hooksStoreFail(400, `Sigil "${ hit.parsed.meta.sigil }" is already used by another enabled chat hook ("${ dup.id }").`);
@@ -1075,6 +1131,7 @@ export function hooksStoreCreate({
       const nextMeta = {
         ...hit.parsed.meta,
         enabled:   Boolean(enabled),
+        ...(hit.parsed.meta.adminDisabled === true ? { ownEnabled: false } : {}),
         updatedAt: new Date(now()).toISOString(),
         updatedBy: person.owner,
       };
@@ -1149,7 +1206,7 @@ export function hooksStoreCreate({
         injectContext: target.meta?.injectContext,
         source:        target.source,
         apiVersion:    target.meta?.apiVersion ?? 1,
-        enabled:       target.meta?.enabled ?? true,
+        enabled:       target.meta?.ownEnabled ?? target.meta?.enabled ?? true,
         restoredFrom:  ver,
         savedBy:       'restore',
       });
@@ -1349,7 +1406,10 @@ export function hooksStoreCreate({
       return { peopleWithHooks, totalHooks };
     },
 
-    /** Read a person's `kind: tool` hook ConfigMaps (internal server helper for user-tool start/list). */
+    /**
+     * A person's `kind: tool` hooks, for the user-tool starts, renew and lists, each with `off` (hooksStoreToolHookOff). An
+     * admin state that cannot be read throws: taken for "no hold", a start would slip past one.
+     */
     async listToolHooks(rawUserId) {
       const uid = String(rawUserId || '').trim();
       const ns = personIdNamespace(uid);
@@ -1357,9 +1417,9 @@ export function hooksStoreCreate({
       if (!uid || !ns) {
         return [];
       }
-      const items = await listConfigMaps(ns);
+      const [items, adminDoc] = await Promise.all([listConfigMaps(ns), readAdminState(ns)]);
 
-      return items.filter((item) => item.meta?.kind === 'tool');
+      return items.filter((item) => item.meta?.kind === 'tool').map((item) => ({ ...item, off: hooksStoreToolHookOff(item.meta, adminDoc.state) }));
     },
 
     /** Admin-only per-person hook metadata (S-6: never returns source, error text, line, versions, or storage). */
@@ -1387,7 +1447,7 @@ export function hooksStoreCreate({
       }
       const hooks = items
         .map((item) => {
-          const st = readStatus({ userId: target.userId }, item.id)?.state || '';
+          const st = readStatus({ userId: target.userId }, item.id, item.meta.version)?.state || '';
           const off = adminDoc.state.allDisabled || item.meta.adminDisabled === true || item.meta.enabled === false;
           const failing = !off && (st === 'failed' || st === 'runtime-error' || st === 'error');
           const state = off ? 'off' : failing ? 'failing' : 'on';
@@ -1438,18 +1498,26 @@ export function hooksStoreCreate({
       if (!hit?.parsed) {
         throw hooksStoreFail(404, `Hook "${ idCheck.id }" was not found.`);
       }
-      const ts = now();
-      const at = new Date(ts).toISOString();
+      const at = new Date(now()).toISOString();
       const nextMeta = { ...hit.parsed.meta };
+      // Why a lifted hook does not run again: their own switch is off, or another chat hook took its sigil meanwhile.
+      let staysOff = '';
 
       if (enabled) {
-        delete nextMeta.adminDisabled;
-        delete nextMeta.adminDisabledBy;
-        delete nextMeta.adminDisabledById;
-        delete nextMeta.adminDisabledReason;
-        delete nextMeta.adminDisabledAt;
-        nextMeta.enabled = true;
+        if (nextMeta.adminDisabled !== true) {
+          throw hooksStoreFail(409, `Hook "${ idCheck.id }" is not turned off by an administrator.`);
+        }
+        // A hold an earlier release set has no `ownEnabled`: lifted, it turns the hook on, as it did there.
+        if (nextMeta.ownEnabled === false) {
+          staysOff = 'own';
+        } else if (nextMeta.kind === 'chat' && nextMeta.sigil && await sigilHolder(target.namespace, idCheck.id, nextMeta.sigil)) {
+          staysOff = 'sigil';
+        }
+        HOOKS_STORE_HOLD_FIELDS.forEach((k) => delete nextMeta[k]);
+        nextMeta.enabled = !staysOff;
       } else {
+        // Held again (another reason): what their own switch was is what the first hold kept.
+        nextMeta.ownEnabled = nextMeta.adminDisabled === true ? nextMeta.ownEnabled !== false : nextMeta.enabled !== false;
         nextMeta.enabled = false;
         nextMeta.adminDisabled = true;
         nextMeta.adminDisabledBy = actor.name;
@@ -1475,41 +1543,27 @@ export function hooksStoreCreate({
         }),
       });
 
-      const adminDoc = await readAdminState(target.namespace);
-      const notice = {
-        id:        `hn-${ ts }-${ ++noticeSeq }`,
-        action:    enabled ? 'enable-one' : 'disable-one',
-        hookId:    idCheck.id,
-        hookTitle: String(hit.parsed.meta.title || idCheck.id),
-        by:        actor.name,
-        byId:      actor.userId,
-        reason:    cleanReason,
-        at,
+      const said = {
+        actor, target, reason: cleanReason, at,
       };
 
-      await writeAdminState(target.namespace, target.userId, {
-        ...adminDoc.state,
-        notices: [notice, ...adminDoc.state.notices].slice(0, HOOKS_STORE_MAX_NOTICES),
-      }, adminDoc.raw);
+      await adminNotice(said, {
+        action: enabled ? 'enable-one' : 'disable-one', hookId: idCheck.id, hookTitle: String(hit.parsed.meta.title || idCheck.id), ...(staysOff ? { staysOff } : {}),
+      });
       await syncAgentHooks({ userId: target.userId, namespace: target.namespace });
-
-      if (typeof audit === 'function') {
-        audit({
-          actor:       actor.userId,
-          targetOwner: target.userId,
-          action:      enabled ? 'hooks-enable-one' : 'hooks-disable-one',
-          resource:    `hook:${ idCheck.id }`,
-          reason:      cleanReason,
-          at,
-        });
+      if (!enabled && nextMeta.kind === 'tool') {
+        await onToolHeld?.(target, String(nextMeta.toolKind || `u-${ idCheck.id }`));
       }
+
+      adminAudit(audit, said, enabled ? 'hooks-enable-one' : 'hooks-disable-one', `hook:${ idCheck.id }`);
 
       return {
         ok:            true,
         userId:        target.userId,
         hookId:        idCheck.id,
-        enabled:       Boolean(enabled),
+        enabled:       nextMeta.enabled,
         adminDisabled: !enabled,
+        ...(staysOff ? { staysOff } : {}),
         at,
       };
     },
@@ -1519,41 +1573,26 @@ export function hooksStoreCreate({
       const actor = hooksStoreRequireAdmin(adminCaller);
       const target = requireTarget(targetUserId);
       const cleanReason = requireReason(reason);
-      const ts = now();
-      const at = new Date(ts).toISOString();
-      const adminDoc = await readAdminState(target.namespace);
-      const notice = {
-        id:        `hn-${ ts }-${ ++noticeSeq }`,
-        action:    enabled ? 'enable-all' : 'disable-all',
-        hookId:    '',
-        hookTitle: '',
-        by:        actor.name,
-        byId:      actor.userId,
-        reason:    cleanReason,
-        at,
+      const at = new Date(now()).toISOString();
+      const said = {
+        actor, target, reason: cleanReason, at,
       };
-      const nextState = {
+
+      await adminNotice(said, { action: enabled ? 'enable-all' : 'disable-all', hookId: '', hookTitle: '' }, {
         allDisabled: !enabled,
         by:          enabled ? '' : actor.name,
         byId:        enabled ? '' : actor.userId,
         reason:      enabled ? '' : cleanReason,
         at:          enabled ? '' : at,
-        notices:     [notice, ...adminDoc.state.notices].slice(0, HOOKS_STORE_MAX_NOTICES),
-      };
-
-      await writeAdminState(target.namespace, target.userId, nextState, adminDoc.raw);
+      });
       await syncAgentHooks({ userId: target.userId, namespace: target.namespace }, { adminOff: !enabled });
-
-      if (typeof audit === 'function') {
-        audit({
-          actor:       actor.userId,
-          targetOwner: target.userId,
-          action:      enabled ? 'hooks-enable-all' : 'hooks-disable-all',
-          resource:    'hooks:all',
-          reason:      cleanReason,
-          at,
-        });
+      if (!enabled) {
+        for (const item of (await listConfigMaps(target.namespace)).filter((h) => h.meta?.kind === 'tool')) {
+          await onToolHeld?.(target, String(item.meta.toolKind || `u-${ item.id }`));
+        }
       }
+
+      adminAudit(audit, said, enabled ? 'hooks-enable-all' : 'hooks-disable-all', 'hooks:all');
 
       return {
         ok:          true,
@@ -1570,38 +1609,17 @@ export function hooksStoreCreate({
       const actor = hooksStoreRequireAdmin(adminCaller);
       const target = requireTarget(targetUserId);
       const cleanReason = requireReason(reason);
-      const ts = now();
-      const at = new Date(ts).toISOString();
-      const adminDoc = await readAdminState(target.namespace);
-      const notice = {
-        id:        `hn-${ ts }-${ ++noticeSeq }`,
-        action:    'stop-tool',
-        hookId:    String(toolKind || ''),
-        hookTitle: String(toolLabel || toolKind || ''),
-        toolKind:  String(toolKind || ''),
-        toolLabel: String(toolLabel || toolKind || ''),
-        workspace: String(workspace || ''),
-        by:        actor.name,
-        byId:      actor.userId,
-        reason:    cleanReason,
-        at,
+      const at = new Date(now()).toISOString();
+      const said = {
+        actor, target, reason: cleanReason, at,
       };
+      const kind = String(toolKind || '');
+      const label = String(toolLabel || kind);
+      const notice = await adminNotice(said, {
+        action: 'stop-tool', hookId: kind, hookTitle: label, toolKind: kind, toolLabel: label, workspace: String(workspace || ''),
+      });
 
-      await writeAdminState(target.namespace, target.userId, {
-        ...adminDoc.state,
-        notices: [notice, ...adminDoc.state.notices].slice(0, HOOKS_STORE_MAX_NOTICES),
-      }, adminDoc.raw);
-
-      if (typeof audit === 'function') {
-        audit({
-          actor:       actor.userId,
-          targetOwner: target.userId,
-          action:      'tool-stop',
-          resource:    `tool:${ workspace }/${ toolKind }`,
-          reason:      cleanReason,
-          at,
-        });
-      }
+      adminAudit(audit, said, 'tool-stop', `tool:${ workspace }/${ toolKind }`);
 
       return {
         ok:     true,

@@ -12,6 +12,9 @@
  * while the card above it is taller than the screen (P2's setup card). Its sentinel sits just below it, its rule
  * is above it while stuck, and it holds its content at full width. The sentinel takes back its parent's row gap,
  * so a card's foot under the bar is the card's own padding and not a gap after an element nobody sees.
+ *
+ * With no tone, that bar is the page's own (a workspace's action on a phone): the last thing on the page, in the page's
+ * color, and down to the foot of the screen rather than above the page's bottom padding (`--dev-page-foot`, Page.vue).
  */
 export default {
   name: 'StickyBar',
@@ -149,6 +152,7 @@ export default {
     v-if="edge === 'bottom'"
     ref="sentinel"
     class="sticky-bar__sentinel"
+    :class="{ 'sticky-bar__sentinel--foot': !tone }"
     :style="pull ? { marginTop: `${ -pull }px` } : undefined"
     aria-hidden="true"
   />
@@ -157,6 +161,9 @@ export default {
 <style lang="scss" scoped>
 .sticky-bar__sentinel {
   height: 0;
+
+  /* Under the bar and not on it, so the bar is still seen to be stuck until the page is at its very end. */
+  &--foot { margin-bottom: calc(-1 * var(--dev-page-foot, 0px)); }
 }
 
 .sticky-bar {
@@ -216,6 +223,11 @@ export default {
   padding:       var(--dev-space-2) 0;
   border-top:    1px solid transparent;
   border-bottom: 0;
+
+  &:not(.sticky-bar--raised):not(.sticky-bar--accent):not(.sticky-bar--warning) {
+    padding-bottom: var(--dev-inset);
+    background:     var(--dm-bg, var(--body-bg));
+  }
 
   &.sticky-bar--stuck {
     border-top-color: var(--border);

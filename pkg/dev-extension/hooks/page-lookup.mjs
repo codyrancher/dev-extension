@@ -128,11 +128,6 @@ export function resolveHookPage(routePath) {
   return null;
 }
 
-/** Return a frozen snapshot of all currently registered hook page descriptors. */
-export function listHookPages() {
-  return Object.freeze([...hookPages.values()]);
-}
-
 /** Remove all registered hook pages from the lookup registry. */
 export function clearHookPages() {
   hookPages.clear();

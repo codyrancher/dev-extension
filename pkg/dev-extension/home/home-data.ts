@@ -11,6 +11,7 @@
 // also how a queue that cannot be had says why (a push carries only answers).
 import { reactive, watch as watchVue } from 'vue';
 import { everyWhileShown } from '../read-pacing.mjs';
+import { storeScopeRun } from '../store-scope.mjs';
 import { readMyWorkQueue, refreshMyWorkQueue, watchMyWorkQueue, issuesByNumberRead } from '../github';
 import { queueSyncing, queueSyncRetry, QUEUE_SYNC_RETRY_MS, QUEUE_SYNC_MAX_MS } from '../my-work-standing.mjs';
 import {
@@ -52,6 +53,8 @@ export interface HomeWorkspace {
   app?: string;
   /** Who it is (its `dev.rancher.io/owner`), '' for nobody: kept so the list can be the viewer's own. */
   owner?: string;
+  /** Taken out of line before anything of it began (room.ts): no agent has been in it, whatever is registered there. */
+  takenOut?: boolean;
 }
 
 export const home = reactive({
@@ -116,6 +119,7 @@ function takeWorkspaces(list: Json[]) {
     name: w.name, repo: w.repo || '', identity: w.identity, createdAt: w.createdAt || '', state: w.state || '', title: w.title || '', owner: String(w.owner || ''),
     // '' for a tree left on disk after its workspace was deleted ("on disk; nothing running"); absent when not said.
     ...(typeof w.app === 'string' ? { app: w.app } : {}),
+    ...(w.takenOut ? { takenOut: true } : {}),
   }));
   home.workspacesLoaded = true;
   found = new Map();
@@ -251,15 +255,23 @@ function setupSource(): () => void {
 
 /** The followed issues the queue does not hand over, read by number whenever the list changes. */
 let followedKeys = '';
+let followedRead: Promise<void> = Promise.resolve();
 
-export async function readFollowed(force = false): Promise<void> {
+/** Read them; a list already read, or being read, is not asked for again unless it is `force`d. */
+export function readFollowed(force = false): Promise<void> {
   const keys: string[] = home.prefs?.trackedIssues || [];
   const text = keys.join('\n');
 
-  if (!force && text === followedKeys) {
-    return;
+  if (force || text !== followedKeys) {
+    followedKeys = text;
+    followedRead = readIssues(keys, () => text === followedKeys);
   }
-  followedKeys = text;
+
+  return followedRead;
+}
+
+/** The issues of `keys` (`owner/name#n`), drawn only while they are still the list followed (`current`). */
+async function readIssues(keys: string[], current: () => boolean): Promise<void> {
   const byRepo: Record<string, number[]> = {};
 
   for (const key of keys) {
@@ -272,6 +284,9 @@ export async function readFollowed(force = false): Promise<void> {
   // A repository that could not be read says nothing of its issues: none drawn, and none counted as unreadable.
   const reads = await Promise.all(Object.entries(byRepo).map(([repo, numbers]) => issuesByNumberRead(repo, numbers).catch(() => ({ issues: [], unreadable: 0 }))));
 
+  if (!current()) {
+    return;
+  }
   home.followed = reads.flatMap((read) => read.issues);
   home.followedUnreadable = reads.reduce((sum, read) => sum + read.unreadable, 0);
 }
@@ -279,9 +294,9 @@ export async function readFollowed(force = false): Promise<void> {
 function followedSource(): () => void {
   readFollowed(true);
 
-  return everyWhileShown(() => {
+  return watchVue(() => home.prefs?.trackedIssues, () => {
     readFollowed();
-  }, 5000);
+  });
 }
 
 const SOURCES: Record<string, () => () => void> = {
@@ -307,7 +322,8 @@ export function useSources(names: string[]): () => void {
 
     users.set(name, count + 1);
     if (!count) {
-      stops.set(name, SOURCES[name]());
+      // In the tab's scope: what a source watches outlives the component that asked first while another still uses it.
+      stops.set(name, storeScopeRun(SOURCES[name]));
     }
   }
   let released = false;
@@ -376,6 +392,14 @@ export function queueSyncingNow(): boolean {
 }
 
 /**
+ * Nothing true to say of the queue yet, so a list draws skeletons: it was not heard, the person's token is still being
+ * checked, or GitHub has not been read with it once.
+ */
+export function queueLoading(): boolean {
+  return (!home.queue.work && (!home.queue.heard || (!!home.setup && !home.setup.checked))) || queueSyncingNow();
+}
+
+/**
  * GitHub was just connected in this tab: what dev-api last read was without it, so the lists load rather than say
  * nothing, and dev-api is asked to read GitHub now rather than at its poll's next turn (up to three minutes).
  */
@@ -440,7 +464,7 @@ export function confirmAction(question: { title: string; message: string; confir
  */
 export function serviceState(id: 'github' | 'jira'): 'done' | 'todo' | 'failed' | 'unknown' {
   // Nothing said before setup has read its sources: a connected person's token is still being checked.
-  if (home.setup && !home.setup.checked && !home.setup.untracked) {
+  if (home.setup && !home.setup.checked) {
     return 'unknown';
   }
   const step = home.setup?.steps?.find((one) => one.id === id);
@@ -525,8 +549,12 @@ async function readBotVerdicts(): Promise<void> {
   }
 }
 
-/** Read a repository's Dependabot half again every 30 s while the page is seen; stop with the answer. */
+/** Read a repository's Dependabot half, if it never was, and again every 30 s while the page is seen; stop with the answer. */
 export function liveDependabot(repo: string): () => void {
+  if (!dependabotOf(repo).loaded) {
+    readDependabot(repo);
+  }
+
   return everyWhileShown(() => {
     readDependabot(repo);
   }, REFRESH_MS);

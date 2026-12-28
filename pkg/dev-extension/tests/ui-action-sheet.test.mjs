@@ -30,7 +30,7 @@ test('a row with children swaps them in place with Back; focus goes to the first
   assert.match(sheet, /if \(row\.children\?\.length\) \{\n\s+this\.opened = row;\n\s+this\.\$nextTick\(\(\) => this\.focusFirst\(\)\);/);
   assert.match(sheet, /v-if="opened"[\s\S]{0,200}data-testid="ui-action-sheet-back"\n\s+@click="back"/);
   assert.match(sheet, /this\.\$nextTick\(\(\) => this\.focusFirst\(\)\);\n\s+\},\n\n\s+beforeUnmount/);
-  assert.match(sheet, /if \(e\.key === 'Tab'\) \{\n\s+this\.keepTab\(e\);/);
+  assert.match(sheet, /if \(e\.key === 'Tab'\) \{\n\s+keepTab\(e, this\.\$refs\.panel\);/);
   assert.match(sheet, /if \(e\.key === 'ArrowDown' \|\| e\.key === 'ArrowUp'\) \{/);
   // A leaf row picks; Cancel is not a pick.
   assert.match(sheet, /this\.\$emit\('pick', row\.id\);/);
@@ -59,6 +59,16 @@ test('the split button: busy is aria-disabled, never disabled, and ignores press
   assert.match(split, /pick\(id\) \{[\s\S]{0,300}if \(this\.busy\) \{\n\s+return;\n\s+\}\n\s+this\.\$emit\('pick', id\);/);
   assert.match(split, /more\(event\) \{\n\s+if \(this\.busy\) \{\n\s+return;/);
   assert.match(split, /@click="!busy && toggle\(\)"/);
+});
+
+test("a page's own action bar on a phone: in the page's color, and down to the foot of the screen", () => {
+  const page = read('ui/layout/Page.vue');
+
+  // The page's bottom padding is taken back under the bar, in every page and none of a dialog, a card or a chat.
+  assert.match(page, /@media \(max-width: 760px\) \{[\s\S]{0,200}--dev-page-foot: var\(--dev-space-6\);\n\n\s+padding:\s+var\(--dev-inset\) var\(--dev-inset\) var\(--dev-page-foot\);/);
+  assert.match(sticky, /'sticky-bar__sentinel--foot': !tone/);
+  assert.match(sticky, /&--foot \{ margin-bottom: calc\(-1 \* var\(--dev-page-foot, 0px\)\); \}/);
+  assert.match(sticky, /\.sticky-bar--bottom \{[\s\S]*?&:not\(\.sticky-bar--raised\):not\(\.sticky-bar--accent\):not\(\.sticky-bar--warning\) \{\n\s+padding-bottom: var\(--dev-inset\);\n\s+background: {5}var\(--dm-bg, var\(--body-bg\)\);/);
 });
 
 test('the sticky header: a rule only while stuck, read off a sentinel above it; sticky=false is a plain row', () => {

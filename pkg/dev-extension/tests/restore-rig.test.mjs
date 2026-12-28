@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 
 import { chatSocketQuery } from '../chat-socket.mjs';
 import { DIE_WITH_PARENT } from './die-with-parent.mjs';
+import { pageTurns } from './page-turns-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RIG = path.join(PKG, 'tests/fixtures/restore-rig');
@@ -89,7 +90,7 @@ async function startAgents() {
   write(path.join(seed, 'shell.sh'), '#!/bin/sh\nexit 0\n');
   write(path.join(seed, 'rancher-credential.sh'), '#!/bin/sh\nexit 0\n');
   write(path.join(seed, 'pty-relay.py'), 'import sys\nsys.exit(0)\n');
-  write(path.join(bin, 'tmux'), '#!/bin/sh\nexit 1\n');
+  write(path.join(bin, 'tmux'), '#!/bin/sh\necho "no server running on /tmp/tmux-1000/default" >&2\nexit 1\n');
   write(path.join(bin, 'kubectl'), "#!/bin/sh\necho 'Error from server (NotFound): not found' >&2\nexit 1\n");
   write(path.join(tmp, 'proc/stat'), `cpu 1 2 3\nbtime ${ Math.floor(Date.now() / 1000) - 3600 }\n`);
   write(path.join(tmp, 'token'), TOKEN, 0o600);
@@ -144,7 +145,9 @@ async function startAgents() {
     const ws = new WebSocket(url, { headers: { 'x-state-token': TOKEN } });
     const seen = { ws, frames: [] };
 
-    ws.onmessage = (event) => seen.frames.push(JSON.parse(event.data));
+    const had = pageTurns();
+
+    ws.onmessage = (event) => seen.frames.push(had(JSON.parse(event.data)));
     ws.onerror = () => {};
     seen.send = (value) => ws.send(JSON.stringify(value));
     seen.find = (check, what, ms) => until(() => seen.frames.find(check), what, ms);

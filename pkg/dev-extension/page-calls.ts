@@ -15,6 +15,7 @@
  * apart for that reason. Only counting: every call goes through unchanged.
  */
 import { callCounter, browserCallKey } from './call-counter.mjs';
+import { serviceHeard, serviceRead } from './service-away.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -23,6 +24,9 @@ const counter = callCounter();
 
 /** Count one call; events.ts counts each pushed frame through this. */
 export function countPageCall(key: string, n = 1): void {
+  if (key.startsWith('push:')) {
+    serviceHeard();
+  }
   counter.count(key, n);
 }
 
@@ -89,6 +93,10 @@ export function notePageRead(read: PageRead): void {
   reads.push(read);
   if (reads.length > WRITES_KEPT) {
     reads.shift();
+  }
+  // dev-api's own routes (devFetch); the aggregator answers the others itself, dev-api there or not.
+  if (read.resource.startsWith('GET ')) {
+    serviceRead(read.resource, read.status);
   }
   counter.count(`read:${ read.resource } via ${ read.path }`);
 }

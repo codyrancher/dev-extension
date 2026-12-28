@@ -49,8 +49,8 @@ function pod(t) {
 echo "$1" >> ${ root }/tmux-runs
 cd ${ root }/screens
 case "$1" in
-  has-session) [ -f "$3" ] ;;
-  capture-pane) cat "$6" ;;
+  has-session) [ -f "\${3#=}" ] ;;
+  capture-pane) one=\${6#=}; cat "\${one%:}" ;;
   list-sessions)
     [ -f ${ root }/slow ] && sleep "$(cat ${ root }/slow)"
     [ -f ${ root }/broken ] && { cat ${ root }/broken >&2; exit 1; }

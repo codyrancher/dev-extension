@@ -100,8 +100,8 @@ test('no StorageClass is asked about: a cluster with none saves and starts a dat
       id: 'notes', kind: 'tool', source: tool(), toolPolicy,
     }).ok, true);
   }
-  assert.match(server, /return \{\n {6}\.\.\.access,\n {6}allowedImages: s\.hooksToolsImages,\n {6}limits: {8}s\.hooksToolsLimits,\n {4}\};\n {2}\},\n {2}onToolDeleted:/, 'the save\'s policy');
-  assert.match(fn('startPersonalTool'), /const checked = hooksValidateToolYaml\(hook\.source, \{\n {4}allowedImages: settings\.hooksToolsImages,\n {4}limits: {8}settings\.hooksToolsLimits,\n {2}\}\);/, 'the start\'s');
+  assert.match(server, /return \{\n {6}\.\.\.access,\n {6}allowedImages: s\.hooksToolsImages,\n {6}limits: {8}s\.hooksToolsLimits,\n {4}\};\n {2}\},\n {2}onToolHeld:/, 'the save\'s policy');
+  assert.match(fn('userToolToStart'), /const checked = hooksValidateToolYaml\(hook\.source, \{\n {4}allowedImages: settings\.hooksToolsImages,\n {4}limits: {8}settings\.hooksToolsLimits,\n {2}\}\);/, 'the start\'s');
   for (const file of ['dev-api/server.mjs', 'dev-api/user-tools.mjs', 'dev-api/hooks-validate.mjs', 'api-bootstrap.ts']) {
     assert.doesNotMatch(read(file), /storageclasses|storage\.k8s\.io|defaultClass|is-default-class|userToolStorage|DefaultStorageClass/, file);
   }
@@ -588,7 +588,7 @@ test('Stop deletes the tool\'s namespace, then its volume and the folder on the 
     log, k8s, releaseFor, state,
   } = stopRig();
   // eslint-disable-next-line no-new-func
-  const stopPersonalTool = new Function('userToolIsKind', 'failure', 'hooksCallerOf', 'hooksStoreRequireCaller', 'userToolPersonalNamespace', 'k8s', 'toolsMoved', 'console', 'inToolTurn', 'userToolDataReleaseFor', `${ fn('stopPersonalTool') }\nreturn stopPersonalTool;`)(
+  const stopPersonalTool = new Function('userToolIsKind', 'failure', 'hooksCallerOf', 'hooksStoreRequireCaller', 'userToolPersonalNamespace', 'k8s', 'toolsMoved', 'console', 'inToolTurn', 'userToolDataReleaseFor', `${ fn('personalToolOf') }\n${ fn('stopPersonalTool') }\nreturn stopPersonalTool;`)(
     (kind) => kind.startsWith('u-'),
     failure,
     async() => ({ userId: UID, owner: 'local---u-test1' }),
@@ -732,7 +732,7 @@ test('a Start is a Start only with no namespace: one there is an Update, one goi
     podTool:                   async() => ({ running: true }),
   };
   // eslint-disable-next-line no-new-func
-  const startPersonalTool = new Function(...Object.keys(deps), `${ fn('startPersonalTool') }\nreturn startPersonalTool;`)(...Object.values(deps));
+  const startPersonalTool = new Function(...Object.keys(deps), `${ ['toolNamespaceHere', 'toolNamespacesNow', 'userToolWithinLimit', 'userToolToStart', 'personalToolOf', 'startPersonalTool'].map((name) => fn(name)).join('\n') }\nreturn startPersonalTool;`)(...Object.values(deps));
 
   await startPersonalTool(KIND, {});
   assert.deepEqual(applied.pop(), {
@@ -758,7 +758,7 @@ test('a Start is a Start only with no namespace: one there is an Update, one goi
   // A namespace that cannot be read is not taken for none: that would empty a running tool's folder.
   roots = async() => ({ nodeRoot: '/var/lib/example', treesRoot: '/var/lib/example-trees' });
   // eslint-disable-next-line no-new-func
-  const unreadable = new Function(...Object.keys(deps), `${ fn('startPersonalTool') }\nreturn startPersonalTool;`)(...Object.values({
+  const unreadable = new Function(...Object.keys(deps), `${ ['toolNamespaceHere', 'toolNamespacesNow', 'userToolWithinLimit', 'userToolToStart', 'personalToolOf', 'startPersonalTool'].map((name) => fn(name)).join('\n') }\nreturn startPersonalTool;`)(...Object.values({
     ...deps,
     k8s: async(p) => {
       if (p === `/api/v1/namespaces/${ NS }`) {
@@ -807,9 +807,11 @@ test('nothing stops a personal tool by itself: the reaper skips it, and only the
   // A Start empties the folder only when there is no namespace.
   assert.match(fn('startPersonalTool'), /data: {6}await userToolDataPlaces\(checked\.spec, !current\),/);
   assert.equal([...server.matchAll(/userToolDataPlaces\(/g)].length, 2, 'defined once, called by the Start alone');
-  assert.match(server, /\['DELETE', \/\^\\\/tools\\\/me\\\/\(\[a-z0-9-\]\+\)\$\/, async\(m, url, body, req\) => stopPersonalTool\(m\[1\], req\), 'p:me'\]/);
+  // Its route first takes a start of it that waits out of the line.
+  assert.match(server, /\['DELETE', \/\^\\\/tools\\\/me\\\/\(\[a-z0-9-\]\+\)\$\/, async\(m, url, body, req\) => \{[^}]*\}[^}]*capacity\.leave\([^}]*return stopPersonalTool\(m\[1\], req\);\n {2}\}, 'p:me'\]/);
   assert.match(server, /\['POST', \/\^\\\/tools\\\/\(\[a-z0-9-\]\+\)\\\/\(\[a-z0-9-\]\+\)\\\/stop\$\/, async\(m, url, body, req\) => adminStopUserTool\(m\[1\], m\[2\], req, body \|\| \{\}\), 'a'\]/);
-  assert.equal([...server.matchAll(/stopPersonalTool\(|adminStopUserTool\(/g)].length, 4, 'each defined once and routed once');
+  assert.match(server, /await stopPersonalTool\(String\(body\.tool\), req\);/, 'Pause, pressed by the person whose tool it is');
+  assert.equal([...server.matchAll(/stopPersonalTool\(|adminStopUserTool\(/g)].length, 5, 'each defined once and routed once, and the person\'s Stop by their Pause too');
 });
 
 test('an install touches no tool\'s Deployment: only a Start or an Update applies a tool', () => {
@@ -820,7 +822,8 @@ test('an install touches no tool\'s Deployment: only a Start or an Update applie
   });
 
   assert.deepEqual(callers, ['startUserTool', 'startPersonalTool']);
-  assert.match(server, /\['POST', \/\^\\\/tools\\\/me\\\/\(\[a-z0-9-\]\+\)\$\/, async\(m, url, body, req\) => startPersonalTool\(m\[1\], req\), 'p:me'\]/);
+  // A start of it asks for room first, and waits in line while there is none.
+  assert.match(server, /\['POST', \/\^\\\/tools\\\/me\\\/\(\[a-z0-9-\]\+\)\$\/, async\(m, url, body, req\) => \{\n[\s\S]{0,400}?return await capacity\.tool\('', m\[1\], body, nsName, checked\.spec\.label\) \|\| startPersonalTool\(m\[1\], req\);\n {2}\}, 'p:me'\]/);
   assert.equal([...server.matchAll(/startPersonalTool\(/g)].length, 2, 'its definition and its route, nothing at boot');
   // A personal tool's namespace is only ever read, deleted, or applied by userToolApply.
   for (const m of server.matchAll(/userToolPersonalNamespace\([^)]*\)/g)) {
@@ -832,11 +835,11 @@ test('an install touches no tool\'s Deployment: only a Start or an Update applie
 
 // ── The confirm ──
 
-test('Stop on a personal tool asks first, saying it signs the tool out and clears its disk; the confirm stops it', async() => {
+test('Stop on a personal tool asks first, saying what is in it is deleted and its sign-in too; the confirm stops it', async() => {
   assert.deepEqual(personalToolStopCopy({ id: 'notes', title: 'Notes', kind: 'tool' }), {
     title:        'Stop Notes?',
-    message:      'Stopping signs Notes out and clears its disk. When you start it again, it starts empty and you sign in again.',
-    confirmLabel: 'Stop',
+    message:      'Everything in it is deleted, its sign-in too. It starts empty next time.',
+    confirmLabel: 'Stop it',
   });
   const page = read('pages/Tools.vue');
   const method = (signature) => {

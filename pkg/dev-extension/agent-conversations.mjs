@@ -241,8 +241,10 @@ export function aiTitleIn(text) {
 }
 
 /**
- * Estimated per-million-token USD rates for Antigravity (`agy`) models, which record exact token
- * counts on each `PLANNER_RESPONSE` transcript step rather than a `totalCostUSD` summary.
+ * Estimated per-million-token USD rates for agy's models, used only when agy has not said what a
+ * session cost: its `title` command's payload carries `cost.total_usd` (chat-hook.mjs `title`), which
+ * is agy's own figure at list prices and includes subagents. Google publishes no list price for the
+ * `gemini-4-*` models this CLI runs, so they take the default rather than an invented one.
  */
 const AGY_MODEL_RATES = [
   [/claude.*opus/i, { input: 5, cacheRead: 0.5, output: 25 }],
@@ -253,8 +255,12 @@ const AGY_MODEL_RATES = [
 ];
 const AGY_DEFAULT_RATE = { input: 1.25, cacheRead: 0.125, output: 10 };
 
+/**
+ * Estimated USD for one Antigravity transcript step that called a model: a `PLANNER_RESPONSE`, or
+ * a `CHECKPOINT`, which is the model summarizing the conversation when it compacts and carries the
+ * same token counts.
+ */
 export function agyStepCostUsd(entry) {
-  // A compaction (CHECKPOINT) is a model call and carries its tokens the same way.
   if (entry?.type !== 'PLANNER_RESPONSE' && entry?.type !== 'CHECKPOINT') {
     return 0;
   }

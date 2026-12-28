@@ -102,6 +102,25 @@ export function openLayer(layer: Layer): () => void {
   };
 }
 
+/**
+ * A field's suggestions, while they show: Escape puts the list away and leaves the dialog round the field open. The
+ * field's own key handler hears Escape after the pile has given it to that dialog.
+ */
+export function openSuggestions(close: () => void): () => void {
+  return openLayer({
+    onKey(event) {
+      if (event.key !== 'Escape') {
+        return false;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+
+      return true;
+    },
+  });
+}
+
 /** ☰ on a phone: every menu, popover and action sheet up closes, the top one first. Answers how many were asked to. */
 export function dismissLayers(): number {
   const open = stack.filter((layer) => typeof layer.dismiss === 'function').reverse();

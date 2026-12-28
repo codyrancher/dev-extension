@@ -160,28 +160,6 @@ export interface GithubIssue {
   comments?: number;
 }
 
-/**
- * One Dependabot advisory, with every alert it raised folded into it.
- *
- * GitHub reports an alert per package per manifest, so one advisory about a transitive
- * dependency arrives three times for a repository with three lockfiles. What a person acts on is
- * the advisory, and how many files it touches is a number on it rather than three rows.
- */
-export interface GithubAlert {
-  key: string;
-  severity: string;
-  summary: string;
-  ghsa: string;
-  cve: string;
-  packages: string[];
-  url: string;
-  /** How many alerts, and how many distinct manifests they are in. */
-  alerts: number;
-  files: number;
-  /** The version that fixes it, or '' when there is not one yet. */
-  patched: string;
-}
-
 export interface GithubWork {
   login: string;
   /**
@@ -311,22 +289,6 @@ export function githubReadNow(path: string): Promise<Json> {
   return devApi(`/github/read?path=${ encodeURIComponent(path) }`);
 }
 
-/** Put the issue in your name, which is what taking a piece of work means to everybody else. */
-export async function assignToMe(repo: string, issue: number, login: string): Promise<void> {
-  await rest('POST', `/repos/${ repo }/issues/${ issue }/assignees`, { assignees: [login] });
-}
-
-/**
- * Ask people to review it.
- *
- * This used to be left to GitHub's own UI on purpose. It is here now because "nobody has been
- * asked" turned out to be the state a pull request of yours dies in most quietly, and a card that
- * can name the people who already know the change but cannot ask them is a card that has done
- * the hard half and left the easy one.
- *
- * A login that is not a collaborator is refused by GitHub for the whole call, so each is sent on
- * its own and what failed is reported by name rather than losing the ones that would have worked.
- */
 /**
  * Everyone this repository could be asked to review, for the picker beside the suggestions.
  *
@@ -341,11 +303,7 @@ export async function assignToMe(repo: string, issue: number, login: string): Pr
  * typed name, because the field is free text and this only fills the suggestions under it.
  */
 export async function reviewerPool(repo: string): Promise<string[]> {
-  // dev-api's read (GET /github/collaborators), held there ten minutes for every page.
-  const answer = await devApi(`/github/collaborators?repo=${ encodeURIComponent(repo) }`).catch(() => null);
-  const rows: Json[] = Array.isArray(answer?.collaborators) ? answer.collaborators : [];
-
-  return rows.map((r: Json) => String(r?.login || '')).filter(Boolean).sort((a, b) => a.localeCompare(b));
+  return (await collaboratorIdentities(repo)).map((person) => person.login).sort((a, b) => a.localeCompare(b));
 }
 
 const TOP_REVIEWERS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -378,53 +336,34 @@ export async function topReviewers(repo: string, limit = 5): Promise<TopReviewer
   const queue = await readMyWorkQueue().catch(() => null);
   const mine = queue?.work?.mine || [];
   const now = Date.now();
-  const recentSame = new Map<string, { count: number; score: number }>();
-  const recentOther = new Map<string, { count: number; score: number }>();
-  const older = new Map<string, { count: number; score: number }>();
+  // How recent, and where: asked on this repository lately, then elsewhere lately, then before that.
+  const asked = new Map<string, TopReviewer & { group: number; score: number }>();
 
   for (const pr of mine) {
     const ts = Date.parse(pr.updatedAt || pr.createdAt || '') || 0;
     const age = ts ? Math.max(0, now - ts) : TOP_REVIEWERS_WINDOW_MS;
-    const isRecent = ts > 0 && age <= TOP_REVIEWERS_WINDOW_MS;
-    // Linear recency weight inside the 90-day window (2.0 today -> 1.0 at 90 days).
-    const weight = isRecent ? 1 + (1 - age / TOP_REVIEWERS_WINDOW_MS) : 0.5;
-    const target = isRecent ? (pr.repo === repo ? recentSame : recentOther) : older;
+    const recent = ts > 0 && age <= TOP_REVIEWERS_WINDOW_MS;
+    const group = !recent ? 2 : pr.repo === repo ? 0 : 1;
 
-    for (const r of (pr.reviewers || [])) {
-      const login = String(r || '').trim();
-
-      if (!login || login.includes('/') || BOT_LOGIN.test(login)) {
+    for (const who of (pr.reviewers || []).map((r) => String(r || '').trim())) {
+      if (!who || who.includes('/') || BOT_LOGIN.test(who)) {
         continue;
       }
-      const prev = target.get(login) || { count: 0, score: 0 };
+      const row = asked.get(`${ group } ${ who }`) || {
+        who, group, count: 0, score: 0,
+      };
 
-      target.set(login, { count: prev.count + 1, score: prev.score + weight });
+      row.count += 1;
+      // Lately counts from 2 today down to 1 at the window's end.
+      row.score += recent ? 2 - age / TOP_REVIEWERS_WINDOW_MS : 0.5;
+      asked.set(`${ group } ${ who }`, row);
     }
   }
-
-  const rank = (m: Map<string, { count: number; score: number }>) => [...m.entries()]
-    .sort((a, b) => b[1].score - a[1].score || b[1].count - a[1].count || a[0].localeCompare(b[0]))
-    .map(([who, { count }]) => ({ who, count }));
-
-  const picked: TopReviewer[] = [];
-  const seen = new Set<string>();
-
-  for (const bucket of [recentSame, recentOther, older]) {
-    for (const item of rank(bucket)) {
-      if (picked.length >= limit) {
-        break;
-      }
-      if (!seen.has(item.who)) {
-        seen.add(item.who);
-        picked.push(item);
-      }
-    }
-    if (picked.length >= limit) {
-      break;
-    }
-  }
-
-  const items = picked.slice(0, limit);
+  const items = [...asked.values()]
+    .sort((a, b) => a.group - b.group || b.score - a.score || b.count - a.count || a.who.localeCompare(b.who))
+    .filter((row, i, all) => all.findIndex((other) => other.who === row.who) === i)
+    .slice(0, limit)
+    .map(({ who, count }) => ({ who, count }));
 
   if (items.length) {
     try {
@@ -460,7 +399,12 @@ export function collaboratorIdentities(repo = POOL_REPO): Promise<GithubIdentity
       // dev-api's read (GET /github/collaborators); kept here too, so a picker opened twice is not two asks.
       list: devApi(`/github/collaborators?repo=${ encodeURIComponent(repo) }`)
         .then((answer: Json) => (Array.isArray(answer?.collaborators) ? answer.collaborators.map((r: Json) => identityOf(r, 'collaborator')).filter((i: GithubIdentity) => i.login) : []))
-        .catch(() => []),
+        // A failure is not an answer: whoever asks next asks again.
+        .catch(() => {
+          collaboratorCache = null;
+
+          return [];
+        }),
     };
   }
 
@@ -480,6 +424,17 @@ export async function searchGithubUsers(query: string, limit = 8): Promise<Githu
   return Array.isArray(found?.users) ? found.users.map((r: Json) => identityOf(r, 'search')).filter((i: GithubIdentity) => i.login) : [];
 }
 
+/**
+ * Ask people to review it.
+ *
+ * This used to be left to GitHub's own UI on purpose. It is here now because "nobody has been
+ * asked" turned out to be the state a pull request of yours dies in most quietly, and a card that
+ * can name the people who already know the change but cannot ask them is a card that has done
+ * the hard half and left the easy one.
+ *
+ * A login that is not a collaborator is refused by GitHub for the whole call, so each is sent on
+ * its own and what failed is reported by name rather than losing the ones that would have worked.
+ */
 export async function requestReviewers(repo: string, pr: number, logins: string[]): Promise<{ asked: string[]; refused: Record<string, string> }> {
   const asked: string[] = [];
   const refused: Record<string, string> = {};
@@ -557,7 +512,7 @@ export interface RancherVersion {
  * field stays free text.
  */
 export async function rancherVersions(): Promise<RancherVersion[]> {
-  const releases = await rancherReleases(60).catch(() => [] as RancherRelease[]);
+  const releases = await rancherReleases(60);
   const minors: string[] = [];
 
   for (const release of releases) {
@@ -638,15 +593,6 @@ export async function markReadyForReview(repo: string, number: number): Promise<
 }
 
 /**
- * An issue's title and text, for judging a fix against what was asked - and the four facts
- * beside it that decide whether to start at all.
- *
- * The labels, the age, how much has been said, and whether somebody already has it. This asked
- * for `title body url` only, so the card about one issue was its prose and nothing else while
- * the card that *browses* issues showed all four for thirty of them at once. They are in the
- * same selection set as the body, so they cost no extra round trip.
- */
-/**
  * Named issues, in the shape the assigned-issues table already draws.
  *
  * For the Issue tracker's followed issues: ones GitHub will never hand over from
@@ -680,6 +626,15 @@ export async function issuesByNumberRead(repo: string, numbers: number[]): Promi
   return { issues: Array.isArray(answer?.issues) ? answer.issues : [], unreadable: Math.max(0, Number(answer?.unreadable) || 0) };
 }
 
+/**
+ * An issue's title and text, for judging a fix against what was asked - and the four facts
+ * beside it that decide whether to start at all.
+ *
+ * The labels, the age, how much has been said, and whether somebody already has it. This asked
+ * for `title body url` only, so the card about one issue was its prose and nothing else while
+ * the card that *browses* issues showed all four for thirty of them at once. They are in the
+ * same selection set as the body, so they cost no extra round trip.
+ */
 export async function issueBody(repo: string, number: number): Promise<{
   title: string;
   body: string;

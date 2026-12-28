@@ -476,7 +476,6 @@ test('nothing in the browser builds a pods-proxy URL, or starts or replaces the 
   // refactor-stepA4b.test.mjs.
   assert.match(read('agent.ts'), /return podStateText\(project \? `\/project-sessions\?project=/);
   assert.match(read('agent.ts'), /\(await podStateText\('\/origins'\)\)/);
-  assert.match(read('conversations.ts'), /const out = await podStateText\(`\/report\?workdir=/);
   assert.match(read('chat-conversation.ts'), /out = await podStateText\(`\/chat\?\$\{ new URLSearchParams/);
   assert.match(read('chat-conversation.ts'), /const out = await podStateText\(path\);/);
 });

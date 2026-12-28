@@ -15,7 +15,7 @@
 // bottom with a conversation picker of its own, which is a second way to start a conversation on
 // a page whose subject is a file - and the product already has one that is always to hand.
 import {
-  Box, Stack, Row, SplitLayout, PageHeader, UiLoading, UiBanner, UiButton, UiDialog, UiInput, UiField, UiTextarea, UiText, UiDot, UiBadge, UiChip, UiEmptyState, UiIcon
+  Box, Stack, Row, SplitLayout, PageHeader, UiLoading, UiBanner, UiDialog, UiInput, UiField, UiSplitButton, UiTextarea, UiText, UiDot, UiBadge, UiChip, UiEmptyState
 } from '../ui';
 import { skillsRowReason, skillsRowSource } from '../skills-row.mjs';
 import NavRow from '../components/NavRow.vue';
@@ -28,6 +28,9 @@ import {
 } from '../skills';
 import { installState } from '../install-state';
 import { meNow, readMe } from '../api';
+
+/** What the save button says for two seconds once each of its actions is done. */
+const DONE = { commit: 'Saved and committed', save: 'Saved', reset: 'Back to shipped' };
 
 /** The prose, which every skill has and which is what the page opens on. */
 const PROSE = 'SKILL.md';
@@ -47,7 +50,7 @@ export default {
   name: 'DevSkills',
 
   components: {
-    Box, Stack, Row, SplitLayout, PageHeader, UiLoading, UiBanner, UiButton, UiDialog, UiInput, UiField, UiTextarea, UiText, UiDot, UiBadge, UiChip, UiEmptyState, UiIcon, NavRow, NavHead, HoverCard
+    Box, Stack, Row, SplitLayout, PageHeader, UiLoading, UiBanner, UiDialog, UiInput, UiField, UiSplitButton, UiTextarea, UiText, UiDot, UiBadge, UiChip, UiEmptyState, NavRow, NavHead, HoverCard
   },
 
   mixins: [hoverCard, ask],
@@ -74,6 +77,7 @@ export default {
       /** Which button just finished (`save`, `commit`, `reset`): it says so on itself for two seconds. */
       doneWhat:      '',
       commitMessage: '',
+      DONE,
       install:       installState,
       me:            meNow,
     };
@@ -107,6 +111,18 @@ export default {
 
     dirty() {
       return !!this.file && this.draft !== this.file.content;
+    },
+
+    /** What else can be done to the open file, in the caret of Save and commit. */
+    more() {
+      return [
+        {
+          id: 'save', label: 'Save to all workspaces', icon: 'icon-checkmark', disabled: !this.dirty
+        },
+        ...(this.file?.overridden ? [{ divider: true }, {
+          id: 'reset', label: 'Back to shipped', icon: 'icon-history', danger: true
+        }] : []),
+      ];
     },
 
     /** Cluster skill editing is for administrators and workbench-defaults-editor (F30.1, F40.4). */
@@ -160,15 +176,35 @@ export default {
       this.error = '';
       this.notice = '';
       try {
-        this.skill = await readSkill(name);
+        const skill = await readSkill(name);
+
+        // Another was opened meanwhile. What is on screen is what Save writes, under the selected name.
+        if (this.selected !== name) {
+          return;
+        }
+        this.skill = skill;
         this.show(PROSE, true);
         if (this.$route.query.skill !== name) {
           this.$router.replace({ query: { ...this.$route.query, skill: name } }).catch(() => {});
         }
       } catch (e) {
-        this.error = e?.message || String(e);
+        if (this.selected === name) {
+          this.skill = null;
+          this.error = e?.message || String(e);
+        }
       } finally {
-        this.loadingSkill = false;
+        if (this.selected === name) {
+          this.loadingSkill = false;
+        }
+      }
+    },
+
+    /** The open skill again, after a write; nothing once another is open. */
+    async reread(name) {
+      const skill = await readSkill(name);
+
+      if (this.selected === name) {
+        this.skill = skill;
       }
     },
 
@@ -233,10 +269,10 @@ export default {
     /** Save the open file for every workspace; the commit to the repository when asked. */
     save(commit) {
       return this.run(commit ? 'commit' : 'save', async() => {
-        const path = this.path;
-        const result = await saveSkill(this.selected, this.draft, commit, this.commitMessage.trim(), path);
+        const { path, selected } = this;
+        const result = await saveSkill(selected, this.draft, commit, this.commitMessage.trim(), path);
 
-        this.skill = await readSkill(this.selected);
+        await this.reread(selected);
         this.version = result.version;
         await this.load();
         const outcome = await seedRolledOut(result.version, (note) => {
@@ -248,6 +284,10 @@ export default {
       });
     },
 
+    pick(id) {
+      return id === 'reset' ? this.reset() : this.save(id === 'commit');
+    },
+
     async reset() {
       if (!await this.askQuestion({
         title: `Drop the edit and go back to the shipped ${ this.path }?`, confirmLabel: 'Back to shipped', danger: true
@@ -256,12 +296,13 @@ export default {
       }
 
       return this.run('reset', async() => {
-        const path = this.path;
+        const { path, selected } = this;
+        const { version } = await resetSkill(selected, path);
 
-        const { version } = await resetSkill(this.selected, path);
-
-        this.skill = await readSkill(this.selected);
-        this.show(path, true);
+        await this.reread(selected);
+        if (this.selected === selected) {
+          this.show(path, true);
+        }
         await this.load();
         const outcome = await seedRolledOut(version, (note) => {
           this.notice = note;
@@ -419,37 +460,20 @@ export default {
               v-if="canEdit"
               #actions
             >
-              <UiButton
-                v-if="file && file.overridden"
-                variant="tertiary"
-                :disabled="!!busy"
-                :busy="busy === 'reset'"
-                :done="doneWhat === 'reset'"
-                done-label="Back to shipped"
-                @click="reset"
-              >
-                Back to shipped
-              </UiButton>
-              <UiButton
-                variant="secondary"
-                :disabled="!!busy || !dirty"
-                :busy="busy === 'save'"
-                :done="doneWhat === 'save'"
-                done-label="Saved"
-                @click="save(false)"
-              >
-                Save to all workspaces
-              </UiButton>
-              <UiButton
+              <UiSplitButton
                 variant="primary"
-                :disabled="!!busy || (!dirty && !(file && file.overridden))"
-                :busy="busy === 'commit'"
-                :done="doneWhat === 'commit'"
-                done-label="Saved and committed"
-                @click="save(true)"
+                :options="[{ id: 'commit', label: 'Save and commit' }]"
+                :menu="more"
+                :disabled="!dirty && !(file && file.overridden)"
+                :busy="!!busy"
+                :done="!!doneWhat"
+                :done-label="DONE[doneWhat]"
+                more-label="Other ways to save"
+                testid="skill-save"
+                @pick="pick"
               >
                 Save and commit
-              </UiButton>
+              </UiSplitButton>
             </template>
           </PageHeader>
 

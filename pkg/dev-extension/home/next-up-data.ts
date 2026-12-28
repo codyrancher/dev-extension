@@ -6,12 +6,11 @@ import { onConversations } from '../conversations';
 import { workspaceStatuses, statusDoc } from '../workspace-status';
 import { ciVerdict, approvalsOf } from '../reviews';
 import { devApi } from '../http';
-import { topReviewers } from '../github';
 import { sinceYourReview } from './next-up-since.mjs';
 import { findingsCounts } from '../next-up.mjs';
 import { everyWhileShown } from '../read-pacing.mjs';
+import { storeScopeRun } from '../store-scope.mjs';
 import { home, readJira, liveJira, REFRESH_MS } from './home-data';
-import { duty } from './interrupt-duty';
 import { readPrefs } from '../prefs';
 import { modalStack } from '../components/modal-stack';
 import { taskDoneFollower } from './task-done-follow.mjs';
@@ -24,7 +23,6 @@ export const nextUpData = reactive({
   conversations: [] as Json[],
   heard:         false,
   statuses:      {} as Record<string, Json>,
-  statusesRead:  false,
   /** The workspace names (sorted, one per line) the last status read was for, and whether dev-api's document had landed by then. */
   statusesFor:   null as string | null,
   statusesDoc:   false,
@@ -35,8 +33,6 @@ export const nextUpData = reactive({
    * card at once until a read shows a newer reason for it (next-up.mjs finishedHides).
    */
   finished:      [] as { detail: Json; at: number }[],
-  /** How many times a finished task's subject was read again, for a test that counts them. */
-  rereads:       0,
 });
 
 /** The rows last asked to be read for their context, so a finished task's subject can be read again on its own. */
@@ -47,7 +43,6 @@ async function rereadFinished(details: Json[]) {
   const wanted = (r: Json) => details.some((d: Json) => (d.number && Number(r.number) === Number(d.number) && (!d.repo || String(r.repo).toLowerCase() === String(d.repo).toLowerCase())));
   const rows = lastRows.filter(wanted);
 
-  nextUpData.rereads += 1;
   await Promise.all([
     readStatuses(),
     rows.length ? readContext(rows, Date.now(), { force: true }) : Promise.resolve(),
@@ -91,7 +86,6 @@ async function readStatuses() {
   const names = home.workspacesLoaded ? home.workspaces.map((w) => w.name).sort().join('\n') : null;
 
   nextUpData.statuses = { ...await workspaceStatuses(home.workspaces).catch(() => nextUpData.statuses) };
-  nextUpData.statusesRead = true;
   nextUpData.statusesFor = names;
   nextUpData.statusesDoc = !!statusDoc.at || !!statusDoc.failed;
 }
@@ -102,8 +96,13 @@ export function watchNextUp(): () => void {
     const onTaskDone = (event: Event) => taskDone.heard((event as CustomEvent).detail);
 
     window.addEventListener(TASK_DONE_EVENT, onTaskDone);
-    stops = [
+    // In the tab's scope: the board that started this goes while the next one still holds it.
+    stops = storeScopeRun(() => [
       () => window.removeEventListener(TASK_DONE_EVENT, onTaskDone),
+      () => {
+        clearTimeout(contextLater || undefined);
+        contextLater = null;
+      },
       // A finished task inside the workspace modal: its subject read again the moment the modal closes.
       watch(() => modalStack.pages, (pages, was) => {
         if (was > 0 && pages === 0) {
@@ -115,7 +114,7 @@ export function watchNextUp(): () => void {
       // The status document lands after the first read on a cold tab: read again the moment it does, so
       // the order is right before the list is drawn rather than 30 seconds later (criterion 137).
       watch(() => statusDoc.at || statusDoc.failed, () => readStatuses()),
-    ];
+    ]);
     readStatuses();
   }
 
@@ -147,21 +146,11 @@ function stopJira() {
   jiraStop = null;
 }
 
-export { duty };
-
 /** The statuses again, for the workspaces the list now names. */
 export function statusesChanged() {
   return readStatuses();
 }
 
-/**
- * Each row on show's PR, read for what decides its row and what its card shows (resolve-in-card.md §3):
- * the drafted replies with the comments they answer (a fix's feedback), the findings and how many are
- * marked good (a review's), the threads, what changed since the person's review (a re-review), who a
- * re-request would ask, approvals, and the CI verdict (a red PR: flakes only or not). One read of the PR's
- * context answers every part it holds, with only the fields its card needs.
- * `rows` is `{ subject, repo, number, author?, need: ('drafts'|'findings'|'threads'|'since'|'reviews'|'ci'|'approvals'|'reviewers')[] }`.
- */
 /** The PR context's fields each need reads, in the one read (dev-api's PR_CONTEXT_FIELDS). */
 const CONTEXT_FIELDS: Record<string, string[]> = {
   drafts:   ['replyDrafts', 'reviewComments', 'reviews', 'viewer', 'commits'],
@@ -196,22 +185,14 @@ function myReviewIn(reviews: Json[] = [], viewer = ''): Json | null {
   return own.length ? { at: String(own[own.length - 1].submittedAt), state: String((sided[sided.length - 1] || own[own.length - 1]).state || '') } : null;
 }
 
-/** Who the person asks most, per repository, read at most once a minute (github.ts keeps it a week in this browser). */
-const frequentOf = new Map<string, { at: number; list: Promise<Json[]> }>();
-
-function frequentFor(repo: string, now: number): Promise<Json[]> {
-  const held = frequentOf.get(repo);
-
-  if (held && now - held.at < CONTEXT_EVERY_MS) {
-    return held.list;
-  }
-  const list = topReviewers(repo, 5).catch(() => []);
-
-  frequentOf.set(repo, { at: now, list });
-
-  return list;
-}
-
+/**
+ * Each row on show's PR, read for what decides its row and what its card shows (resolve-in-card.md §3):
+ * the drafted replies with the comments they answer (a fix's feedback), the findings and how many are
+ * marked good (a review's), the threads, what changed since the person's review (a re-review), who a
+ * re-request would ask, approvals, and the CI verdict (a red PR: flakes only or not). One read of the PR's
+ * context answers every part it holds, with only the fields its card needs.
+ * `rows` is `{ subject, repo, number, author?, need: ('drafts'|'findings'|'threads'|'since'|'reviews'|'ci'|'approvals')[] }`.
+ */
 export async function readContext(rows: Json[], now = Date.now(), { force = false }: { force?: boolean } = {}) {
   if (!force) {
     lastRows = rows;
@@ -241,7 +222,7 @@ export async function readContext(rows: Json[], now = Date.now(), { force = fals
     }, Math.max(1000, contextSent[0] + CONTEXT_EVERY_MS - now));
   }
   await Promise.all(due.map(async(r) => {
-    const out: Json = { ...(nextUpData.context[r.subject] || {}) };
+    const out: Json = {};
     const fields = [...new Set((r.need as string[]).flatMap((need) => CONTEXT_FIELDS[need] || []))];
 
     if (fields.length) {
@@ -310,9 +291,6 @@ export async function readContext(rows: Json[], now = Date.now(), { force = fals
         out.mine = myReviewIn(d.reviews, String(d.viewer));
       }
     }
-    if (r.need.includes('reviewers')) {
-      out.frequent = await frequentFor(r.repo, now);
-    }
     if (r.need.includes('approvals')) {
       // Who approved, and what they said: a merge card's prep line (prepLineOf).
       const approvals = await approvalsOf(Number(r.number), r.repo).catch(() => null);
@@ -328,6 +306,7 @@ export async function readContext(rows: Json[], now = Date.now(), { force = fals
         out.verdict = { flakesOnly: !!v.flakesOnly, failing: v.failing || [] };
       }
     }
-    nextUpData.context = { ...nextUpData.context, [r.subject]: out };
+    // Over what is held now, not when this was asked: another read of the same subject may have landed since.
+    nextUpData.context = { ...nextUpData.context, [r.subject]: { ...nextUpData.context[r.subject], ...out } };
   }));
 }

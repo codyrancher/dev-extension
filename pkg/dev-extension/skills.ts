@@ -134,13 +134,6 @@ export async function readPrompts(): Promise<Record<string, string>> {
   return (await devApi('/prompts'))?.prompts || {};
 }
 
-export async function savePromptTemplate(key: string, template: string): Promise<void> {
-  await viaMe(`/prompts/${ encodeURIComponent(key) }`, (path) => devApi(path, {
-    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ template }),
-  }));
-}
-
 export async function resetPromptTemplate(key: string): Promise<void> {
   await viaMe(`/prompts/${ encodeURIComponent(key) }`, (path) => devApi(path, { method: 'DELETE' }));
 }
-

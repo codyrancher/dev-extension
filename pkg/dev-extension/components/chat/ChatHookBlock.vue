@@ -59,12 +59,11 @@ const errorActions = [
   { id: 'disable', label: 'Turn off' },
 ];
 
-watch(
-  () => [props.segment.key, entry.value?.renderKey || 0],
-  () => {
-    blockError.value = '';
-  },
-);
+// Two sources, not one array: a new array is a change each time, and while the message was still being written that
+// mounted a failed block again at every word.
+watch([() => props.segment.key, () => entry.value?.renderKey || 0], () => {
+  blockError.value = '';
+});
 
 function clonePlain(value: unknown): unknown {
   if (value === null || value === undefined || typeof value !== 'object') {

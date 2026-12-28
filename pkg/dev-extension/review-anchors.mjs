@@ -101,6 +101,15 @@ export function describeLines(lines) {
 }
 
 /**
+ * Whether a line of some commits' own diff has the number it has in the pull request's, which is what a comment is posted
+ * against: a new line's when they end at the head, an old line's when they begin at the first commit. `combined` is false
+ * for commits drawn one patch after another, which count as neither.
+ */
+export function rangeCountsAsWhole(side, { shas, combined }, { commits, headSha }) {
+  return !!combined && (side === 'RIGHT' ? shas[shas.length - 1] === headSha : !!shas.length && shas[0] === commits[0]?.sha);
+}
+
+/**
  * Settle one comment's anchor against the diff.
  *
  * Three answers. `ok` with nothing changed is the common one. `ok` with `moved` is a range

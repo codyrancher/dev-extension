@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  TASKS, nextUp, nextUpRowActions, workspaceItems, otherItems, workspaceLinkOf, prepLineOf, groupOf,
+  nextUp, nextUpRowActions, workspaceItems, otherItems, workspaceLinkOf, prepLineOf, groupOf,
 } from '../next-up.mjs';
 import { nextUpTone } from '../next-up-tone.mjs';
 import { workbenchRank, WORKBENCH_SECTIONS } from '../workbench-order.mjs';
@@ -62,7 +62,6 @@ test('a fix whose agent is working with no pull request is its issue\'s card: In
   const face = nextUpRowActions(cards[0], now).primary;
 
   assert.deepEqual([face.label, face.rule, face.starts], ['Open it', 'workspace', undefined], 'it opens, never starts');
-  assert.equal(TASKS['fix-running'].primary.starts, undefined);
   assert.deepEqual(workspaceLinkOf(cards[0]), { open: 'conversation', focus: `${ WS }_fix-1` });
   assert.equal(nextUpTone(cards[0]).tone, 'working', 'its own tone with its workspace not read yet');
   assert.equal(nextUpTone(cards[0], { workspace: { tone: 'working' } }).tone, 'working');

@@ -44,6 +44,43 @@ test('updates take only the fields given, and a missing note is a 404', () => {
   assert.throws(() => strataUpdateNote(db, 'nope', { title: 'x' }), (e) => e.status === 404);
 });
 
+test('a write that says what it was typed over is refused, and changes nothing, once the note says something else', () => {
+  const db = fresh();
+  const { version } = strataCreateNote(db, { id: 'n1', title: 'Plan', content: '<p>one</p>' });
+
+  assert.match(version, /^[0-9a-f]{16}$/);
+  assert.equal(strataUpdateNote(db, 'n1', { pinned: true }).version, version, 'a pin is no change of its words');
+  assert.equal(strataNotes(db)[0].version, undefined, 'the list is not hashed at every read');
+  const phone = strataUpdateNote(db, 'n1', { content: '<p>from the phone</p>', over: version });
+
+  assert.notEqual(phone.version, version);
+  for (const over of [version, '', null, 'x']) {
+    assert.throws(() => strataUpdateNote(db, 'n1', { title: 'Desk', content: '<p>from the desk</p>', over }), (e) => e.status === 409 && e.message === 'The note changed meanwhile.');
+  }
+  assert.deepEqual([strataNote(db, 'n1').title, strataNote(db, 'n1').content], ['Plan', '<p>from the phone</p>']);
+  assert.equal(strataUpdateNote(db, 'n1', { content: '<p>from an agent</p>' }).content, '<p>from an agent</p>', 'without one it lands, as before');
+  assert.notEqual(strataUpdateNote(db, 'n1', { title: 'ab', content: 'c' }).version, strataUpdateNote(db, 'n1', { title: 'a', content: 'bc' }).version);
+  assert.throws(() => strataUpdateNote(db, 'nope', { title: 'x', over: version }), (e) => e.status === 404);
+});
+
+test('another dev-api pod writing between the read and the write is not written over', () => {
+  const db = fresh();
+  const { version } = strataCreateNote(db, { id: 'n1', title: 'Plan', content: '<p>one</p>' });
+  // The other pod's write, in the moment before this one's UPDATE runs.
+  const between = {
+    prepare(sql) {
+      if (/^UPDATE notes/.test(sql)) {
+        strataUpdateNote(db, 'n1', { content: '<p>the other pod</p>' });
+      }
+
+      return db.prepare(sql);
+    },
+  };
+
+  assert.throws(() => strataUpdateNote(between, 'n1', { content: '<p>mine</p>', over: version }), (e) => e.status === 409);
+  assert.equal(strataNote(db, 'n1').content, '<p>the other pod</p>');
+});
+
 test('deleting hides a note, and restoring brings it back with its labels', () => {
   const db = fresh();
 

@@ -33,10 +33,9 @@ import {
 import type { DiffRow } from './pr/diff';
 import {
   Box, Card, Row, Spacer, SplitLayout, Stack, StickyBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiIcon, UiIconButton, UiLink, UiModal, UiPopover,
-  UiRichText, UiSkeleton, UiSpinner, UiTabBar, UiText, UiTextarea, UiToast, UiFacts, UiDot, UiModalHead, UiDisclosure, UiFeedRow, Divider, UiAttentionStrip
+  UiRichText, UiSkeleton, UiSpinner, UiTabBar, UiText, UiTextarea, UiToast, UiFacts, UiDot, UiModalHead, UiFeedRow, Divider, UiAttentionStrip
 } from '../ui';
-// Aliased: this file already has an `isNarrow` ref (the Files tab's media query), which shadowed the import.
-import { isNarrow as viewportIsNarrow, useNarrow } from '../design/narrow';
+import { useNarrow } from '../design/narrow';
 import { UiCodeLines, UiPath } from '../ui/code';
 import StudioTerminal from './StudioTerminal.vue';
 import ConversationModal from './ConversationModal.vue';
@@ -101,6 +100,7 @@ import {
   walkThreads, walkBoxes, walkCounts, walkTitle, reviewCardOf, walkMode, yoursBoxes, yoursHeadline, WALK_MODES
 } from './review/walk.mjs';
 import { postBothAsComments, bothQuestion } from '../review-post.mjs';
+import { rangeCountsAsWhole } from '../review-anchors.mjs';
 import {
   openDiscussions as sharedDiscussions, discussionsOf, onDiscussions, rememberDiscussion as shareDiscussion, forgetDiscussion as unshareDiscussion
 } from '../open-discussions';
@@ -109,6 +109,7 @@ import {
   prStatusLine, prFace, prMenu, viewFacts, feedEntries, rerequestEligible, collapsedDiscussions,
   feedRow, entryKind, FEED_KINDS, entryTab, linkHome, prTabs, tabName, focusTab
 } from './pr/pr-view.mjs';
+import { keyedRead } from './pr/keyed-read.mjs';
 import PrViewLoading from './pr/PrViewLoading.vue';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -215,6 +216,10 @@ const lastPicked = ref<string | null>(null);
 const combinedDiff = ref(true);
 const rangeFiles = ref<Json[] | null>(null);
 const rangeLoading = ref(false);
+/** Which pick of commits is the latest: a slower answer for an earlier one is never drawn under its name. */
+let rangeSeq = 0;
+/** The commits whose files are drawn, in the pull request's order; none for all of them. */
+let rangeShas: string[] = [];
 /** This pull request as dev-api pushes it: its item and its review document (holdPr, step 14). */
 let stopPr: (() => void) | null = null;
 /** Set before the hub is touched, so the awaited half of `onMounted` cannot subscribe after this is gone. */
@@ -257,9 +262,6 @@ async function load() {
     localComments.value = detail.value.localComments || [];
     firstReadAt = firstReadAt || Date.now();
     readExtras();
-    if (detail.value?.meta?.ci?.failing && !failures.value) {
-      failures.value = await ciFailures(number.value, repo.value).catch(() => null);
-    }
   } catch (e: Json) {
     error.value = e?.message || String(e);
   } finally {
@@ -275,16 +277,6 @@ async function load() {
  * makes them. Until step 14 this page polled a `stat` of the comments, read them again when it moved,
  * subscribed to the run on its own, and read the whole pull request again on every push of its item.
  */
-async function pollComments() {
-  try {
-    const d = await prDetail(number.value, repo.value);
-
-    if (!sameComments(d.localComments || [], localComments.value)) {
-      localComments.value = d.localComments || [];
-    }
-  } catch { /* transient: the next push says */ }
-}
-
 function sameComments(a: LocalComment[], b: LocalComment[]): boolean {
   if (a.length !== b.length) {
     return false;
@@ -311,11 +303,6 @@ function pushed(d: Json) {
   run.value = d.run || null;
   askedNow.value = null;
   readExtras();
-  if (d?.meta?.ci?.failing && !failures.value) {
-    ciFailures(number.value, repo.value).then((got) => {
-      failures.value = failures.value || got;
-    }).catch(() => {});
-  }
 }
 
 /*
@@ -323,12 +310,39 @@ function pushed(d: Json) {
  * review (its verdicts are in the store; a request for changes is mostly what it said), every check
  * on the head (the store has the counts), each thread's resolved state with the comment that starts
  * it (the store has the states in GitHub's order, with nothing to match them to), and what each
- * attachment is. Each read is keyed on the part of the store it follows, so a push that moved
- * something else reads nothing.
+ * attachment is. Each read is keyed on the part of the store it follows (keyed-read.mjs), so a push
+ * that moved something else reads nothing. One that fails leaves what is drawn: the store's verdicts
+ * without their words, the failing checks dev-api read, the timeline without its events, the threads
+ * placed by time (pr-view.mjs reviewThreadRoots).
  */
-const readKeys = {
-  reviews: '', runs: '', threads: '', events: '', ids: '',
-};
+const readReviews = keyedRead(() => prReviews(number.value, repo.value), (got: Json[]) => {
+  ghReviews.value = got;
+  readKinds();
+});
+const readChecks = keyedRead(() => checkRunsOf(repo.value, detail.value?.meta?.headSha), (got: Json[]) => {
+  runs.value = got;
+});
+const readFailures = keyedRead(() => ciFailures(number.value, repo.value), (got: Json) => {
+  failures.value = got;
+});
+const readThreads = keyedRead(() => prThreads(number.value, repo.value), (got: Json[]) => {
+  threadList.value = got;
+  threadsRead.value = 'ok';
+}, () => {
+  // Yours says it marks only replies, until a read works.
+  if (threadsRead.value !== 'ok') {
+    threadsRead.value = 'error';
+  }
+});
+const readEvents = keyedRead(() => prEvents(number.value, repo.value), (got: Json[]) => {
+  events.value = got;
+});
+const readMeta = keyedRead(() => prOnGithub(number.value, repo.value), (got: Json) => {
+  ghMeta.value = got;
+});
+const readReviewIds = keyedRead(() => prReviewIds(number.value, repo.value), (got: Record<string, number>) => {
+  reviewIds.value = got;
+});
 
 function readExtras() {
   const d = detail.value;
@@ -336,58 +350,18 @@ function readExtras() {
   if (!d || !number.value) {
     return;
   }
-  const reviewsKey = JSON.stringify((d.reviews || []).map((r: Json) => r.submittedAt));
-
-  if (reviewsKey !== readKeys.reviews) {
-    readKeys.reviews = reviewsKey;
-    prReviews(number.value, repo.value).then((got) => {
-      ghReviews.value = got;
-      readKinds();
-    }).catch(() => { /* the store's verdicts are drawn without their words */ });
-  }
   const ci = d.meta?.ci || {};
-  const runsKey = `${ d.meta?.headSha }:${ ci.total }:${ ci.pending }:${ ci.failing }`;
-
-  if (d.meta?.headSha && runsKey !== readKeys.runs) {
-    readKeys.runs = runsKey;
-    checkRunsOf(repo.value, d.meta.headSha).then((got) => {
-      runs.value = got;
-    }).catch(() => { /* the failing checks dev-api read are drawn instead */ });
-  }
-  const threadsKey = JSON.stringify([(d.reviewComments || []).length, d.threads || []]);
-
-  if (threadsKey !== readKeys.threads) {
-    readKeys.threads = threadsKey;
-    prThreads(number.value, repo.value).then((got) => {
-      threadList.value = got;
-      threadsRead.value = 'ok';
-    }).catch(() => {
-      // Threads are drawn without their resolved state; Yours says it marks only replies, until a read works.
-      if (threadsRead.value !== 'ok') {
-        threadsRead.value = 'error';
-      }
-    });
-  }
+  const head = d.meta?.headSha || '';
   // The events and the milestone move with the pull request's own update time; the review ids with its comments.
-  const eventsKey = `${ d.meta?.updatedAt || '' }:${ (d.reviews || []).length }`;
+  const updated = `${ d.meta?.updatedAt || '' }:${ (d.reviews || []).length }`;
 
-  if (eventsKey !== readKeys.events) {
-    readKeys.events = eventsKey;
-    prEvents(number.value, repo.value).then((got) => {
-      events.value = got;
-    }).catch(() => { /* a dev-api older than this read draws the timeline without its events */ });
-    prOnGithub(number.value, repo.value).then((got) => {
-      ghMeta.value = got;
-    }).catch(() => {});
-  }
-  const idsKey = String((d.reviewComments || []).length);
-
-  if (idsKey !== readKeys.ids) {
-    readKeys.ids = idsKey;
-    prReviewIds(number.value, repo.value).then((got) => {
-      reviewIds.value = got;
-    }).catch(() => { /* placed by time instead (pr-view.mjs, reviewThreadRoots) */ });
-  }
+  readReviews(JSON.stringify((d.reviews || []).map((r: Json) => r.submittedAt)));
+  readChecks(head && `${ head }:${ ci.total }:${ ci.pending }:${ ci.failing }`);
+  readFailures(ci.failing ? `${ head }:${ ci.failing }` : '');
+  readThreads(JSON.stringify([(d.reviewComments || []).length, d.threads || []]));
+  readEvents(updated);
+  readMeta(updated);
+  readReviewIds(String((d.reviewComments || []).length));
   readKinds();
 }
 
@@ -424,8 +398,8 @@ async function begin() {
   // With something unsent the view opens on the Conversation tab, where the staged items are, not as it was left.
   if (walkUnsent.value && !props.focus && !linked) {
     tab.value = 'conversation';
-  } else if (firstReview.value && !tabRestored && !props.focus && !linked) {
-    // A first look with nothing of the person's yet opens on the description, which is Overview's (§7.3).
+  } else if ((firstReview.value || nothingSaid.value) && !tabRestored && !props.focus && !linked) {
+    // A first look, or a pull request nobody has said anything on, opens on the description, which is Overview's (§7.3).
     tab.value = 'overview';
   }
   tabDecided.value = true;
@@ -465,9 +439,6 @@ async function begin() {
   // the Markdown component, so the popouts are armed here as well: one watcher over the whole
   // panel, covering every comment it has now and every one it loads later.
   stopPopouts = watchPopouts(elOf(rootEl.value));
-  narrowMq = window.matchMedia('(max-width: 760px)');
-  isNarrow.value = narrowMq.matches;
-  narrowMq.addEventListener('change', onNarrow);
 
   // Two screens of margin: files render before they scroll into view.
   nearObserver = new IntersectionObserver((entries) => {
@@ -548,7 +519,6 @@ onBeforeUnmount(() => {
   stopNoting();
   stopShared();
   stopPr?.();
-  narrowMq?.removeEventListener('change', onNarrow);
   nearObserver?.disconnect();
   nearObserver = null;
   stopPopouts();
@@ -560,15 +530,21 @@ onBeforeUnmount(() => {
   stopMarks();
 });
 
-// Full file contents (lines at the PR head), fetched lazily for gap expansion.
-const fileContents = reactive(new Map<string, string[] | null>());
+// Full file contents, fetched lazily for gap expansion, by the commit they were read at and the path (contentKey).
+const fileContents = reactive(new Map<string, string[]>());
+/** The commit the diff's new side is: the head, or the last of the commits picked. A push, or a pick, is other lines. */
+const contentRef = computed(() => (rangeFiles.value && rangeShas[rangeShas.length - 1]) || detail.value?.meta?.headSha || '');
+const contentKey = (path: string) => `${ contentRef.value }:${ path }`;
 /** How many of each gap's hidden lines are open, by its gapId; Infinity is all of it (diff-gaps.mjs). */
 const expandedGaps = reactive(new Map<string, number>());
 
-/** A file's rows, with the stretches between its hunks folded or opened: diff-gaps.mjs, shared with the review of a branch. */
+/**
+ * A file's rows, with the stretches between its hunks folded or opened: diff-gaps.mjs, shared with the review of a branch.
+ * Commits picked apart are each commit's own patch, whose line numbers are no one file's, so nothing between is offered.
+ */
 function buildRows(file: Json): DiffRow[] {
   return withGaps(parseHunks(file.patch), {
-    path: file.path, expandable: file.status !== 'removed', content: fileContents.get(file.path) ?? null, expanded: expandedGaps,
+    path: file.path, expandable: file.status !== 'removed' && combinedDiff.value, content: fileContents.get(contentKey(file.path)) ?? null, expanded: expandedGaps,
   }) as DiffRow[];
 }
 
@@ -576,22 +552,18 @@ async function expandGap(file: Json, row: DiffRow) {
   if (!row.gapId) {
     return;
   }
-  if (!fileContents.has(file.path)) {
-    try {
-      const content = await prFile(number.value, file.path, detail.value?.meta.headSha || '', repo.value);
+  const key = contentKey(file.path);
 
-      fileContents.set(file.path, content.split('\n'));
+  if (!fileContents.get(key)) {
+    try {
+      const content = await prFile(number.value, file.path, contentRef.value, repo.value);
+
+      fileContents.set(key, content.split('\n'));
     } catch (e: Json) {
-      fileContents.set(file.path, null);
       toast(`Could not load ${ file.path }: ${ e?.message || e }`, 'error');
 
       return;
     }
-  }
-  if (!Array.isArray(fileContents.get(file.path))) {
-    toast(`No content available for ${ file.path }`, 'error');
-
-    return;
   }
   // Twenty more lines a press, nearest the change first; the rest of the file at once when its end was not known.
   expandedGaps.set(row.gapId, row.count == null ? Infinity : (expandedGaps.get(row.gapId) || 0) + GAP_CHUNK);
@@ -642,9 +614,10 @@ async function applySelection() {
   const commits = detail.value?.commits || [];
   const shas = commits.filter((c: Json) => selectedShas.value.has(c.sha)).map((c: Json) => c.sha);
 
+  const seq = ++rangeSeq;
+
   if (!shas.length || shas.length === commits.length) {
-    rangeFiles.value = null;
-    combinedDiff.value = true;
+    drawRange(null);
 
     return;
   }
@@ -652,13 +625,24 @@ async function applySelection() {
   try {
     const r = await commitsDiff(number.value, shas, repo.value);
 
-    rangeFiles.value = r.files;
-    combinedDiff.value = r.combined;
+    if (seq === rangeSeq) {
+      drawRange(r, shas);
+    }
   } catch (e: Json) {
-    toast(`Could not load those commits: ${ e?.message || e }`, 'error');
-  } finally {
-    rangeLoading.value = false;
+    if (seq === rangeSeq) {
+      // The files on show are still the last pick's, so its commits are the ones named.
+      selectedShas.value = new Set(rangeShas);
+      rangeLoading.value = false;
+      toast(`Could not load those commits: ${ e?.message || e }`, 'error');
+    }
   }
+}
+
+function drawRange(r: Json | null, shas: string[] = []) {
+  rangeShas = shas;
+  rangeFiles.value = r?.files || null;
+  combinedDiff.value = r ? r.combined : true;
+  rangeLoading.value = false;
 }
 
 function toggleCommit(sha: string, e: MouseEvent) {
@@ -760,8 +744,7 @@ function selectSinceReview() {
 function selectAllCommits() {
   selectedShas.value = new Set();
   lastPicked.value = null;
-  rangeFiles.value = null;
-  combinedDiff.value = true;
+  applySelection();
 }
 
 function commitSelected(sha: string): boolean {
@@ -918,6 +901,14 @@ function onPick(path: string, seg: Segment, range: [number, number], how: { exte
   const last = seg.rows[range[1]]?.row;
 
   if (!last) {
+    return;
+  }
+  const whole = { commits: detail.value?.commits || [], headSha: detail.value?.meta?.headSha };
+
+  // A comment is posted by its number in the pull request's own diff, which another line can have in these commits'.
+  if (rangeFiles.value && !rangeCountsAsWhole(last.newN != null ? 'RIGHT' : 'LEFT', { shas: rangeShas, combined: combinedDiff.value }, whole)) {
+    toast('Choose All commits to comment on this line.', 'error');
+
     return;
   }
   if (how.extend && first && first !== last && !composer.value) {
@@ -1250,12 +1241,12 @@ async function startReview() {
     return;
   }
   // A review is the coding agent's work on GitHub's pull request: both are set up first, in place.
-  if (!await requireSetup(['github', 'agent'], `Reviewing #${ number.value } needs GitHub and your coding agent.`)) {
-    return;
-  }
-  reviewSession.value = null;
   startingReview.value = true;
   try {
+    if (!await requireSetup(['github', 'agent'], `Reviewing #${ number.value } needs GitHub and your coding agent.`)) {
+      return;
+    }
+    reviewSession.value = null;
     const started = await startPrReview(store, { number: number.value, issue: props.issue ? { number: props.issue } : null }, repo.value, props.workspace.name, editedPrompt('full-review', prVars.value));
 
     // None yet while its first message waits on agents-api (W5): the workspace's setup says so, and starts it.
@@ -1302,18 +1293,23 @@ async function openFailure(check: Json) {
   }
   failureOpen.value = check.id;
   failureDetail.value = null;
-  failureDetail.value = await ciFailureDetail(number.value, check.id, repo.value).catch((e: Json) => ({ error: e?.message || String(e) }));
+  const got = await ciFailureDetail(number.value, check.id, repo.value).catch((e: Json) => ({ error: e?.message || String(e) }));
+
+  // Another check opened meanwhile has its own read.
+  if (failureOpen.value === check.id) {
+    failureDetail.value = got;
+  }
 }
 
 async function triageCi() {
   if (triaging.value) {
     return;
   }
-  if (!await requireSetup(['github', 'agent', 'author'], `Fixing #${ number.value }'s checks needs GitHub and your coding agent.`, { repo: repo.value })) {
-    return;
-  }
   triaging.value = true;
   try {
+    if (!await requireSetup(['github', 'agent', 'author'], `Fixing #${ number.value }'s checks needs GitHub and your coding agent.`, { repo: repo.value })) {
+      return;
+    }
     const started = await startCiTriage(store, { number: number.value, issue: props.issue ? { number: props.issue } : null }, repo.value, props.workspace.name, editedTemplate('fix-ci', actionsDoc()), prVars.value);
 
     finished('agent-started', started?.conversation?.id || '');
@@ -1329,22 +1325,6 @@ async function triageCi() {
 
 // ── Squash-merge ──
 const merging = ref(false);
-
-const mergeBlocker = computed(() => {
-  const ci = detail.value?.meta.ci;
-
-  if (!ci) {
-    return null;
-  }
-  if (ci.failing) {
-    return `${ ci.failing } check${ ci.failing === 1 ? '' : 's' } failing`;
-  }
-  if (ci.pending) {
-    return `Waiting for checks - ${ ci.pending } check${ ci.pending === 1 ? '' : 's' } still running`;
-  }
-
-  return null;
-});
 
 async function doMerge() {
   if (merging.value || !detail.value) {
@@ -1395,12 +1375,14 @@ async function shipWithout() {
 
     return;
   }
-  if (!await ask(shipWithoutQuestion(number.value, 0))) {
+  const note = await askText(shipWithoutQuestion(number.value, 0));
+
+  if (note === null) {
     return;
   }
   approving.value = true;
   try {
-    const r = await approveWithNothing(number.value, repo.value);
+    const r = await approveWithNothing(number.value, repo.value, note);
 
     finished('review-submitted');
     toast(`${ shippedLine(0) }${ r.url ? ` ${ r.url }` : '' }`);
@@ -1445,6 +1427,8 @@ async function postAllAsComments() {
   }
   postingBoth.value = true;
   try {
+    // An edit or a mark still queued goes first, or the review carries the words from before it.
+    await walkRef.value?.writes;
     const done = await postBothAsComments(number.value, { findings: f.all, replies: r.all }, {
       post: (event: 'COMMENT') => postFindings(number.value, repo.value, event, note),
       send: (opts: Json) => sendReplyDrafts(number.value, repo.value, opts),
@@ -1510,14 +1494,6 @@ async function rerunFailed() {
     toast(`The checks were not re-run: ${ e?.message || e }`, 'error');
   }
 }
-
-// ── Narrow screens: the file tree is opened from a button rather than sitting above the diff ──
-// Decided before the first frame (design/narrow.ts), so a phone never draws the wide view first.
-const isNarrow = ref(viewportIsNarrow());
-let narrowMq: MediaQueryList | null = null;
-const onNarrow = (e: MediaQueryListEvent | MediaQueryList) => {
-  isNarrow.value = e.matches;
-};
 
 // ── Inline discussions: one per comment, adjacent to the comment's card ──
 // Which comments have a discussion open, and which conversation each belongs to - the latter
@@ -2088,7 +2064,7 @@ const description = computed(() => {
   const body = String(detail.value?.meta?.body || '');
 
   return {
-    kind: 'text', text: body, taskBody: body, pr: number.value, repo: repo.value, html: numberTaskBoxes(renderBody(body || '_(no description)_', kinds.value, undefined, repo.value)),
+    kind: 'text', text: body, taskBody: body, pr: number.value, repo: repo.value, html: numberTaskBoxes(renderBody(body || '_(no description)_', kinds.value, undefined, repo.value), body),
   };
 });
 
@@ -2182,7 +2158,10 @@ const reviewerProps = computed(() => {
   };
 });
 
-function reviewersChanged(asked: string[]) {
+function reviewersChanged(picked: string[]) {
+  // The strip was not given the person's own name when the sentence above says it, so it is not theirs to take off.
+  const asked = [...picked, ...(askedNow.value || detail.value?.meta?.reviewers || []).filter((login: string) => !reviewerProps.value.asked.includes(login))];
+
   reviewerError.value = '';
   askedNow.value = asked;
   amendPrReviewers(number.value, asked, repo.value);
@@ -2289,6 +2268,8 @@ const walkItem = computed<Json>(() => {
 /** One box per thing that needs the person (walk.mjs walkBoxes), as the walk draws them, and what they add up to. */
 const walkBoxList = computed<Json[]>(() => (walkItem.value ? walkBoxes(walkItem.value.items, (walkItem.value.skipped || []).filter((c: Json) => c.status === 'skipped')) : []));
 const walkSaid = computed(() => walkCounts(walkBoxList.value, walkItem.value?.items || []));
+/** Whether the Conversation tab has nothing to draw. */
+const nothingSaid = computed(() => !!walkItem.value && !['items', 'quiet', 'skipped'].some((list) => walkItem.value[list].length));
 /** Something of the person's not sent: a finding or a drafted reply, or comments in a review on GitHub. */
 const walkUnsent = computed(() => walkSaid.value.staged > 0 || pendingOnGithub.value > 0);
 
@@ -2505,13 +2486,14 @@ const threadCounts = computed(() => {
 
   return { open: open.length, waitOnYou: open.filter((e) => e.needsYou).length };
 });
-/** Whether an unsent finding was filed after the newest commit since the person's review: a pass over them has run. */
-const findingAfterNewCommits = computed(() => {
+/** When the newest commit since the person's review was made; 0 with none. */
+const newestSince = computed(() => {
   const shas = new Set(sinceReview.value?.shas || []);
-  const newest = Math.max(0, ...(detail.value?.commits || []).filter((c: Json) => shas.has(c.sha)).map((c: Json) => Date.parse(c.date || '') || 0));
 
-  return !!newest && openComments.value.some((c) => (Date.parse(c.created_at || '') || 0) > newest);
+  return Math.max(0, ...(detail.value?.commits || []).filter((c: Json) => shas.has(c.sha)).map((c: Json) => Date.parse(c.date || '') || 0));
 });
+/** Whether an unsent finding was filed after the newest commit since the person's review: a pass over them has run. */
+const findingAfterNewCommits = computed(() => !!newestSince.value && openComments.value.some((c) => (Date.parse(c.created_at || '') || 0) > newestSince.value));
 /** Everything the sentence, the face and the caret are worked out from (pr-view.mjs). */
 const viewState = computed(() => ({
   repo:                   repo.value,
@@ -2537,11 +2519,13 @@ const viewState = computed(() => ({
   runIdle:                runIdle.value,
   runShown:               sheetNarrow.value ? reviewSheet.value : showReviewPanel.value,
   runExists:              runActive.value || runIdle.value || reviewLive.value,
+  runOnNewCommits:        runActive.value && (Date.parse(run.value?.updatedAt || '') || 0) > newestSince.value,
   findingAfterNewCommits: findingAfterNewCommits.value,
   githubPending:          pendingOnGithub.value,
   filed:                  localComments.value.length > 0,
   verdict:                props.verdict || '',
   prLevelFinding:         openComments.value.some((c) => !c.path),
+  onChecks:               tab.value === 'checks',
   now:                    Date.now(),
 }));
 const statusLine = computed(() => prStatusLine(viewState.value));
@@ -2644,6 +2628,9 @@ const faceBusy = computed(() => {
   }
   if (startingReview.value) {
     return 'Starting…';
+  }
+  if (triaging.value) {
+    return 'Opening…';
   }
 
   return readying.value ? 'Marking…' : '';
@@ -4258,7 +4245,7 @@ function commitUrl(sha: string): string {
                 @discuss="pressDiscuss"
                 @discuss-finding="onFindingDiscuss"
                 @session="onSectionSession"
-                @changed="pollComments(); load()"
+                @changed="load"
                 @refresh="load"
                 @posted="findingsPosted"
                 @notice="toast($event)"
@@ -4268,7 +4255,7 @@ function commitUrl(sha: string): string {
                 @update:mode="setWalkView"
               />
               <UiText
-                v-if="walkItem && !walkItem.items.length && !walkItem.quiet.length && !walkItem.skipped.length"
+                v-if="nothingSaid"
                 size="sm"
                 tone="muted"
               >
@@ -4290,7 +4277,6 @@ function commitUrl(sha: string): string {
             >
               <Reviewers
                 :ref="setReviewersRef"
-                layout="strip"
                 :repo="repo"
                 :pr="number"
                 :asked="reviewerProps.asked"
@@ -4674,8 +4660,9 @@ function commitUrl(sha: string): string {
                     {{ detail.meta.ci.pending ? `${ detail.meta.ci.pending } of ${ detail.meta.ci.total } checks still running` : `All ${ detail.meta.ci.total } checks passed` }} on {{ detail.meta.headSha.slice(0, 7) }}
                   </UiText>
                   <Spacer />
+                  <!-- Not when the view's own button is already the fix. -->
                   <ActionButton
-                    v-if="detail.meta.ci?.failing"
+                    v-if="detail.meta.ci?.failing && prButton.face?.id !== 'fix-ci'"
                     :button="checksButton"
                     :vars="prVars"
                     small
@@ -4782,6 +4769,14 @@ function commitUrl(sha: string): string {
                         >
                           {{ failureDetail.log.text }}
                         </UiCode>
+                        <UiText
+                          v-else-if="failureDetail.logError"
+                          as="p"
+                          size="xs"
+                          tone="muted"
+                        >
+                          {{ failureDetail.logError }}
+                        </UiText>
                       </template>
                     </Stack>
                   </Box>
@@ -4857,7 +4852,7 @@ function commitUrl(sha: string): string {
                 </Row>
                 <Spacer />
                 <UiButton
-                  v-if="isNarrow"
+                  v-if="sheetNarrow"
                   size="xs"
                   variant="secondary"
                   :aria-expanded="filesOpen ? 'true' : 'false'"
@@ -4894,7 +4889,7 @@ function commitUrl(sha: string): string {
               >
                 <template #side>
                   <Box
-                    v-if="!isNarrow || filesOpen"
+                    v-if="!sheetNarrow || filesOpen"
                     as="nav"
                     aria-label="Files changed"
                     pad="2"
@@ -5284,7 +5279,6 @@ function commitUrl(sha: string): string {
       @confirm="asking.answer(true, $event)"
       @cancel="asking.answer(false)"
     />
-    <!-- The phone's caret: the desktop caret's rows, in the same order. -->
     <!-- "Add a summary…": a comment for the whole pull request, which joins the tracker as the review's summary. -->
     <UiModal
       v-if="summaryOpen"

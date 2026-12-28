@@ -151,7 +151,7 @@ const ACTION_LIST = [
 
   // ── Built in: Next up's cards ──
   builtin('open-at-item', 'Open it', 'Opens its workspace over My Work, at what needs you.'),
-  builtin('open-pr-view', 'Open the pull request', 'Opens the pull request\'s view over My Work.'),
+  builtin('open-pr-view', 'Open the pull request', 'Opens the pull request\'s view.'),
   builtin('open-drawer', 'Open in the agent drawer', 'Opens the agent drawer at the conversation.'),
   builtin('pick-one', 'Pick one', 'Opens the unassigned work on GitHub in a new tab.'),
   builtin('open-issue', 'Open the issue', 'Opens the issue on GitHub in a new tab.'),
@@ -208,17 +208,17 @@ const RAIL_OFFERS = {
   fix: {
     assess:   ['fix-issue', 'reply', 'delete-workspace'],
     code:     ['create-pr', 'reply', 'delete-workspace'],
-    draft:    ['mark-ready', 'add-reviewer', 'rerun-ci', 'delete-workspace'],
-    review:   ['rerun-ci', 'delete-workspace'],
-    feedback: ['address-feedback', 'rerun-ci', 'delete-workspace'],
-    approved: ['merge', 'rerun-ci', 'delete-workspace'],
+    draft:    ['mark-ready', 'add-reviewer', 'rerun-ci', 'open-pr-view', 'delete-workspace'],
+    review:   ['rerun-ci', 'open-pr-view', 'delete-workspace'],
+    feedback: ['address-feedback', 'rerun-ci', 'open-pr-view', 'delete-workspace'],
+    approved: ['merge', 'rerun-ci', 'open-pr-view', 'delete-workspace'],
     merged:   ['delete-workspace'],
   },
   review: {
     agent:     ['full-review', 'delete-workspace'],
-    findings:  ['request-changes', 'ship-with-comments', 'approve', 'post-comments', 'review-new-commits', 'full-review', 'delete-workspace'],
-    submitted: ['approve', 'review-new-commits', 'delete-workspace'],
-    response:  ['review-new-commits', 'approve', 'delete-workspace'],
+    findings:  ['request-changes', 'ship-with-comments', 'approve', 'post-comments', 'review-new-commits', 'full-review', 'open-pr-view', 'delete-workspace'],
+    submitted: ['approve', 'review-new-commits', 'open-pr-view', 'delete-workspace'],
+    response:  ['review-new-commits', 'approve', 'open-pr-view', 'delete-workspace'],
     approved:  ['delete-workspace'],
     merged:    ['delete-workspace'],
   },
@@ -576,7 +576,8 @@ export function offeredNow(action, { vars = {}, facts = {} } = {}) {
  * this moment, `[{ id, label?, host?, description?, disabled? }]` by action id (`host` its own id for the press, `label`
  * its own words for it, `description` a second line it draws under them, what a verdict records on GitHub, `disabled`
  * a row shown but waiting, its description saying on what);
- * `face` the id its rule picks. Items are the button's actions offered now, in the person's order, each `{ id, label,
+ * `face` the id its rule picks. With none to pick it is the first that can be pressed, but never deleting the workspace
+ * while its work is open: only where that is the first thing the place offers. Items are the button's actions offered now, in the person's order, each `{ id, label,
  * kind, own, host, isFace, description?, disabled? }`; `own` when the place's own press runs it. `empty` when nothing is on
  * the button at all.
  */
@@ -593,6 +594,7 @@ export function actionButton(contextId, {
   const places = new Map((offered || []).map((one) => (typeof one === 'string' ? { id: one } : one)).filter((one) => one?.id).map((one) => [one.id, one]));
   const selection = selectionOf(contextId, doc);
   const items = [];
+  const deletes = new Set();
 
   for (const id of selection) {
     const action = actionOf(id, doc);
@@ -603,12 +605,16 @@ export function actionButton(contextId, {
     const now = own || (!!place && action.kind !== 'builtin') || offeredNow(action, { vars, facts });
 
     if (now) {
+      if (base === 'delete-workspace' && ctx.offers[0] !== base) {
+        deletes.add(id);
+      }
       items.push({
         id, label: actionLabel(action, vars, own && typeof place.label === 'string' ? place.label : undefined), kind: action.kind, own, host: own ? place.host || base || id : '', isFace: false, ...(own && place.description ? { description: place.description } : {}), ...(own && place.disabled ? { disabled: true } : {}),
       });
     }
   }
-  const faceItem = items.find((item) => item.id === face) || items.find((item) => !item.disabled) || null;
+  const faces = items.filter((item) => !deletes.has(item.id));
+  const faceItem = faces.find((item) => item.id === face) || faces.find((item) => !item.disabled) || null;
 
   if (faceItem) {
     faceItem.isFace = true;

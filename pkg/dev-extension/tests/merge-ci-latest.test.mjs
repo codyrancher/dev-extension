@@ -48,7 +48,7 @@ test('one whose newest run failed, or is running again, still stops a merge', ()
 
 test('Merge and the CI shown read the same rule', () => {
   const reviews = read('reviews.ts');
-  const merge = reviews.slice(reviews.indexOf('export async function mergePr('), reviews.indexOf('export interface MergeStep'));
+  const merge = reviews.slice(reviews.indexOf('async function headToMerge('), reviews.indexOf('export interface MergeStep'));
 
   assert.match(reviews, /import \{ ciFromRest \} from '\.\/ci-runs\.mjs';/);
   assert.match(merge, /const ci = ciFromRest\(checks, status\);\n\n\s+if \(ci\?\.failing\) \{\n\s+throw new Error\('Checks are failing on this PR\. Fix or re-run them first\.'\);/);

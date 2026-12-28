@@ -20,13 +20,19 @@
 //
 // And a fourth (2026-12-21): every tab says aria-selected true or false. The shell's Tab starts `active: null` and
 // the strip sets it only when one is chosen, so a tab that arrived afterward said neither until a reload.
+//
+// And a fifth, `tabFacts` (2026-12-27): the tabs past the strip's edges in a "{n} more" menu after it (tab-scroll.mjs).
+// With the scrollbar hidden, nothing but a fade said they were there.
 // Everything else here is the shell's, unchanged. Keep it that way.
 import head from 'lodash/head';
 import isEmpty from 'lodash/isEmpty';
 import { sortBy } from '@shell/utils/sort';
 import findIndex from 'lodash/findIndex';
 import { movedTabOrder, steppedTabOrder } from '../../tab-order.mjs';
-import { hiddenEdges, scrollToShow, wheelSideways } from '../../tab-scroll.mjs';
+import {
+  hiddenEdges, hiddenTabs, moreTabs, scrollToShow, wheelSideways
+} from '../../tab-scroll.mjs';
+import { UiBadge, UiButton, UiMenu } from '../../ui';
 
 // addObject/removeObject/findBy are the shell's own array helpers, inlined here rather than
 // imported from `@shell/utils/array`: that is a `.ts` file, and importing it pulls it into this
@@ -62,11 +68,19 @@ import { useIsInResourceCreatePage, useIsInResourceEditPage } from '@shell/compo
 export default {
   name: 'ConversationTabbed',
 
-  components: { Tab },
+  components: {
+    Tab, UiBadge, UiButton, UiMenu,
+  },
 
   emits: ['changed', 'addTab', 'removeTab', 'reorder'],
 
   props: {
+    /** What is known of a tab by its name, for the "{n} more" menu (tab-scroll.mjs moreTabs). Without it there is none. */
+    tabFacts: {
+      type:    Function,
+      default: null,
+    },
+
     /** Tabs that can be dragged into another order, or moved with Alt+Shift+Left/Right: `reorder` says the order. */
     reorderable: {
       type:    Boolean,
@@ -208,6 +222,8 @@ export default {
       /** Whether tabs are scrolled past the strip's start and end, so that edge fades. */
       edgeStart:     false,
       edgeEnd:       false,
+      /** The tabs not wholly in view, by name (tabFacts). */
+      hidden:        [],
       /** The tabs' names in order when the open one was last brought into view for a change of them. */
       stripOrder:    '',
     };
@@ -246,6 +262,10 @@ export default {
     // hide tabs based on tab count IF flag is active
     hideTabs() {
       return this.hideSingleTab && this.sortedTabs.length === 1;
+    },
+
+    more() {
+      return this.tabFacts ? moreTabs(this.hidden, this.tabFacts) : null;
     },
   },
 
@@ -480,7 +500,22 @@ export default {
 
         this.edgeStart = start;
         this.edgeEnd = end;
+        const hidden = this.tabFacts ? hiddenTabs(strip, [...strip.querySelectorAll(':scope > li.tab')]) : [];
+
+        // Every scroll event comes here, and the menu is drawn again only when what is out of view changed.
+        if (hidden.join('\n') !== this.hidden.join('\n')) {
+          this.hidden = hidden;
+        }
       }
+    },
+
+    /** A tab chosen from the "{n} more" menu, which may be the open one, scrolled along out of view. */
+    openHidden(name) {
+      this.select(name);
+      this.$nextTick(() => {
+        this.showActive(true);
+        this.tabRefs[name]?.focus({ preventScroll: true });
+      });
     },
 
     /** The strip and every tab in it, watched for a change of width. */
@@ -678,6 +713,40 @@ export default {
         />
       </ul>
       <div
+        v-if="!sideTabs && more"
+        class="tab-more"
+      >
+        <UiMenu
+          :items="more.rows"
+          align="left"
+          max-width="320px"
+          aria-label="More tabs"
+          @select="openHidden"
+        >
+          <template #toggle="{ open, toggle }">
+            <UiButton
+              size="small"
+              right-icon="icon-chevron-down"
+              :pulse="more.pulse"
+              :aria-label="more.ariaLabel"
+              :aria-expanded="open ? 'true' : 'false'"
+              aria-haspopup="menu"
+              data-testid="tab-more"
+              @click.stop="toggle"
+            >
+              {{ more.label }}
+              <UiBadge
+                v-if="more.asking"
+                size="xs"
+                tone="asking"
+              >
+                {{ more.asking }}
+              </UiBadge>
+            </UiButton>
+          </template>
+        </UiMenu>
+      </div>
+      <div
         v-if="!sideTabs && $slots['tab-row-extras']"
         class="tab-row-extras"
       >
@@ -840,6 +909,13 @@ export default {
   display:     flex;
   flex:        1 0 auto;
   align-items: center;
+}
+
+.tab-more {
+  display:      flex;
+  flex:         0 0 auto;
+  align-items:  center;
+  padding-left: var(--dev-space-2);
 }
 
 /* Reorderable: the tab in hand fades, and a bar on the side of the tab it would land beside. */

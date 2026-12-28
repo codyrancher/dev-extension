@@ -439,7 +439,7 @@ function askpass(t, prompt, { file = true } = {}) {
 }
 
 test('the askpass helper answers a password prompt in either case, with the file\'s password and nothing more', (t) => {
-  for (const prompt of ['dev@sshd.example\'s password: ', '(kbdint@sshd.example) Password: ', 'Password:', 'PASSWORD:\t']) {
+  for (const prompt of ['dev@sshd.example\'s password: ', '(kbdint@sshd.example) Password: ', '(new@one-time.example) Password: ', 'LDAP Password: ', 'Password:', 'PASSWORD:\t']) {
     const got = askpass(t, prompt);
 
     assert.equal(got.code, 0, prompt);
@@ -449,7 +449,7 @@ test('the askpass helper answers a password prompt in either case, with the file
 });
 
 test('the askpass helper refuses any other prompt, and leaves the prompt for the machine\'s state', (t) => {
-  for (const prompt of ['Verification code: ', 'Enter passphrase for key: ', 'One-time password (OATH) for `dev\': ', 'password: please type the code:']) {
+  for (const prompt of ['Verification code: ', 'Enter passphrase for key: ', 'One-time password (OATH) for `dev\': ', 'password: please type the code:', '(dev@host) One-time password: ', 'OTP Password: ', 'New password: ', 'Retype new password: ', 'Enter dev@host\'s new password: ', '(dev@host) New UNIX password: ']) {
     const got = askpass(t, prompt);
 
     assert.equal(got.code, 1, prompt);
@@ -885,6 +885,25 @@ test('a restarted agents-api keeps a master that is still running, and signs in 
   m.reach = 'timeout';
   m.lastMaster.drop();
   await until(() => later.states().states[id]?.state === 'unreachable', 'a kept master\'s drop seen');
+});
+
+test('a machine added in an earlier release gets this release\'s ssh config, and one that has it is not written again', async(t) => {
+  const m = rig(t);
+  const id = newId();
+  const config = path.join(m.root, id, 'config');
+
+  await m.add(id);
+  m.authorize(id);
+  await m.svc.check(m.where(id));
+  const now = fs.readFileSync(config, 'utf8');
+
+  fs.writeFileSync(config, now.replace('ServerAliveInterval 10', 'ServerAliveInterval 300'));
+  await m.service().check(m.where(id));
+  assert.equal(fs.readFileSync(config, 'utf8'), now);
+  const { ino, mtimeMs } = fs.statSync(config);
+
+  await m.service().check(m.where(id));
+  assert.deepEqual([fs.statSync(config).ino, fs.statSync(config).mtimeMs], [ino, mtimeMs]);
 });
 
 test('removing a machine ends a master from before a restart through its socket, before its folder goes', async(t) => {

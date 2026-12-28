@@ -192,47 +192,18 @@ export function userToolNamespace({
   appInstanceUid = '',
   scope = '',
 }) {
-  const effectiveScope = (scope || spec?.scope) === 'personal' ? 'personal' : 'workspace';
+  const personal = (scope || spec?.scope) === 'personal';
   const rawProjectId = String(projectId || '').trim();
   const fullProjectId = rawProjectId ? (rawProjectId.includes(':') ? rawProjectId : `local:${ rawProjectId }`) : '';
   const shortProjectId = userToolShortProjectId(fullProjectId);
+  const name = personal ? userToolPersonalNamespace(ownerUid, kind) : `dev-${ workspace }-${ kind }`;
 
-  if (effectiveScope === 'personal') {
-    const name = userToolPersonalNamespace(ownerUid, kind);
-
-    if (!name) {
-      throw Object.assign(new Error('Personal tool requires an authenticated ownerUid and valid tool kind.'), { status: 400 });
-    }
-
-    return {
-      apiVersion: 'v1',
-      kind:       'Namespace',
-      metadata:   {
-        name,
-        labels: {
-          'dev.rancher.io/tool':                        kind,
-          [USER_TOOL_SCOPE_LABEL]:                      'personal',
-          [USER_TOOL_OWNER_LABEL]:                      String(owner || ''),
-          [USER_TOOL_OWNER_UID_LABEL]:                  String(ownerUid || ''),
-          [USER_TOOL_LABEL]:                            'true',
-          'app.kubernetes.io/managed-by':               'dev-api',
-          'pod-security.kubernetes.io/enforce':         'restricted',
-          'pod-security.kubernetes.io/enforce-version': 'latest',
-          ...(shortProjectId ? { 'field.cattle.io/projectId': shortProjectId } : {}),
-        },
-        annotations: {
-          ...(fullProjectId ? { 'field.cattle.io/projectId': fullProjectId } : {}),
-          [USER_TOOL_PORT_ANNOTATION]:   String(spec?.port || 0),
-          [USER_TOOL_SCHEME_ANNOTATION]: String(spec?.scheme || 'http'),
-          [USER_TOOL_LABEL_ANNOTATION]:  String(spec?.label || kind),
-        },
-      },
-    };
+  if (!name) {
+    throw Object.assign(new Error('Personal tool requires an authenticated ownerUid and valid tool kind.'), { status: 400 });
   }
-  if (!appInstanceUid) {
+  if (!personal && !appInstanceUid) {
     throw Object.assign(new Error(`The workspace ${ workspace } has no uid yet, so a tool made now could not be owned by it.`), { status: 409 });
   }
-  const name = `dev-${ workspace }-${ kind }`;
 
   return {
     apiVersion: 'v1',
@@ -241,8 +212,7 @@ export function userToolNamespace({
       name,
       labels: {
         'dev.rancher.io/tool':                        kind,
-        'dev.rancher.io/tool-of':                     workspace,
-        'dev.rancher.io/workspace':                   workspace,
+        ...(personal ? { [USER_TOOL_SCOPE_LABEL]: 'personal' } : { 'dev.rancher.io/tool-of': workspace, 'dev.rancher.io/workspace': workspace }),
         [USER_TOOL_OWNER_LABEL]:                      String(owner || ''),
         [USER_TOOL_OWNER_UID_LABEL]:                  String(ownerUid || ''),
         [USER_TOOL_LABEL]:                            'true',
@@ -253,20 +223,16 @@ export function userToolNamespace({
       },
       annotations: {
         ...(fullProjectId ? { 'field.cattle.io/projectId': fullProjectId } : {}),
-        'dev.rancher.io/lease-expires': String(lease?.expires || ''),
-        'dev.rancher.io/lease-minutes': String(lease?.minutes || 90),
-        [USER_TOOL_PORT_ANNOTATION]:    String(spec?.port || 0),
-        [USER_TOOL_SCHEME_ANNOTATION]:  String(spec?.scheme || 'http'),
-        [USER_TOOL_LABEL_ANNOTATION]:   String(spec?.label || kind),
+        ...(personal ? {} : { 'dev.rancher.io/lease-expires': String(lease?.expires || ''), 'dev.rancher.io/lease-minutes': String(lease?.minutes || 90) }),
+        [USER_TOOL_PORT_ANNOTATION]:   String(spec?.port || 0),
+        [USER_TOOL_SCHEME_ANNOTATION]: String(spec?.scheme || 'http'),
+        [USER_TOOL_LABEL_ANNOTATION]:  String(spec?.label || kind),
       },
-      ownerReferences: [{
-        apiVersion:         'appsplus.io/v1alpha1',
-        kind:               'AppInstance',
-        name:               workspace,
-        uid:                appInstanceUid,
-        controller:         false,
-        blockOwnerDeletion: false,
-      }],
+      ...(personal ? {} : {
+        ownerReferences: [{
+          apiVersion: 'appsplus.io/v1alpha1', kind: 'AppInstance', name: workspace, uid: appInstanceUid, controller: false, blockOwnerDeletion: false,
+        }],
+      }),
     },
   };
 }

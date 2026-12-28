@@ -611,6 +611,12 @@ test('installations: only one this product made; the cleanup finalizer put on wh
     assert.equal(done.answer.status, 200);
     assert.deepEqual(done.rec.calls.map((c) => c.method), ['GET', 'DELETE']);
   }
+  // One that brought a cluster (a Rancher on EC2): what it owns goes first, or it and its cluster wait for each other.
+  const machine = instance({ 'dev.rancher.io/kind': 'rancher' }, { finalizers: ['appsplus.io/cleanup'] });
+
+  machine[at].spec = { provisionCluster: { enabled: true } };
+  assert.deepEqual((await run(machine)).rec.calls.at(-1).body, { kind: 'DeleteOptions', apiVersion: 'v1', propagationPolicy: 'Foreground' });
+  assert.ok(!share.rec.calls.at(-1).body, 'a share is deleted plainly');
   // Already going: just the delete again.
   assert.deepEqual((await run(instance({ 'dev.rancher.io/workspace': 'preview-lte-c4b' }, { deletionTimestamp: '2026-11-15T00:00:00Z' }))).rec.calls.map((c) => c.method), ['GET', 'DELETE']);
   // Not this product's: refused, nothing changed.

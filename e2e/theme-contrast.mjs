@@ -21,10 +21,10 @@
 //                               [--mobile] [--channel live] [--hold] [--focus 40] [--out e2e/artifacts/theme-contrast]
 //   node e2e/theme-contrast.mjs --print-audit    # the in-page audit, to paste into a browser's console
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openCdpBrowser, sleep } from './lib/cdp-driver.mjs';
+import { loadRancherEnv } from './lib/rancher-auth.mjs';
 import { holdPreferenceWrites } from './lib/hold-prefs.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -594,23 +594,6 @@ async function liveSwitch(page, opts, base) {
   await flip('system', 'light');
   await flip('system', 'dark');
   await page.send('Emulation.setEmulatedMedia', { features: [] });
-
-  return out;
-}
-
-function loadRancherEnv() {
-  const out = {};
-  const file = path.join(os.homedir(), '.rancher', 'env');
-
-  if (fs.existsSync(file)) {
-    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-      const m = /^\s*(?:export\s+)?([A-Z0-9_]+)=(.*)$/.exec(line);
-
-      if (m) {
-        out[m[1]] = m[2].replace(/^['"]|['"]$/g, '').trim();
-      }
-    }
-  }
 
   return out;
 }

@@ -9,6 +9,7 @@
 
 import { ATTENTION_RANK } from './stage-derive.mjs';
 import { milestoneDue } from './next-up-refs.mjs';
+import { ROOM_LINE } from './room-words.mjs';
 
 /** A card's tone (next-up-tone.mjs) as the sidebar's rank. */
 export const TONE_RANK = {
@@ -24,6 +25,9 @@ export const TONE_RANK = {
 
 /** Before every rank of the sidebar's: a workspace to delete frees memory and disk now (the person, 2026-12-24). */
 export const CLEANUP_RANK = 0.5;
+
+/** Just before In progress: what waits in line for room on this Rancher (room.ts), whose rows are no cards. */
+export const IN_LINE_RANK = ATTENTION_RANK.moving - 0.5;
 
 /** A card's rank: its tone's, and its workspace's (attentionRank) when it has one, whichever needs the person more. */
 export function workbenchRank(tone, workspaceRank = 0, task = '') {
@@ -142,6 +146,9 @@ export const WORKBENCH_SECTIONS = [
     rank: ATTENTION_RANK.theirs, id: 'theirs', title: 'Waiting on others', hint: 'Someone else moves next: a reviewer, the author, a check', cap: 3,
   },
   {
+    rank: IN_LINE_RANK, id: 'in-line', title: ROOM_LINE.title, hint: ROOM_LINE.about, cap: Infinity,
+  },
+  {
     rank: ATTENTION_RANK.moving, id: 'moving', title: 'In progress', hint: 'An agent is working, or it has not started', cap: 3,
   },
   {
@@ -188,10 +195,14 @@ export function spread(items, cap, kindOf = null) {
 
 /**
  * The ordered cards as sections, `[{ ...section, items, shown }]`, only those with cards: `shown` its first `cap`, and
- * WORKBENCH_STEP more for each time the person asked (`opened[id]`, a count; `true` for every one).
+ * WORKBENCH_STEP more for each time the person asked (`opened[id]`, a count; `true` for every one). `lines` is what waits
+ * in line: the items of its own section, which shows no cards.
  */
-export function workbenchSections(items, rankOf, opened = {}, kindOf = null) {
+export function workbenchSections(items, rankOf, opened = {}, kindOf = null, lines = []) {
   return WORKBENCH_SECTIONS.map((section) => {
+    if (section.rank === IN_LINE_RANK) {
+      return { ...section, items: lines, shown: [] };
+    }
     const mine = spread((items || []).filter((item) => (rankOf(item) || ATTENTION_RANK.moving) === section.rank), section.cap, kindOf);
     const asked = opened[section.id];
     const count = asked === true ? mine.length : section.cap + (Number(asked) || 0) * WORKBENCH_STEP;

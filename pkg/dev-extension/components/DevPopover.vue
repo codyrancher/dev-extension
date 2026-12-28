@@ -29,6 +29,7 @@
 // focus on its control, which only this file sees together: the footer's status item (2026-12-20),
 // and `hover="cascade"` for a card off one of its rows. Every other caller keeps `open`.
 import { placeMenu } from '../menu-place.mjs';
+import { focusBack, focusPath } from './focus';
 import { depthOf, openLayer } from './layers';
 import { aimAt, hoverOpen } from './hover-open';
 
@@ -92,7 +93,11 @@ export default {
       default: 'below',
     },
 
-    /** Along the bottom of the screen rather than beside the anchor: the shape a phone wants. */
+    /**
+     * Along the bottom of the screen rather than beside the anchor: the shape a phone wants. A menu there reads as
+     * UiActionSheet does, its `aria-label` over it and Cancel under it, and so does a `group`; a dialog or a picker
+     * draws a head of its own. With `hover`, only a press or a key opens it.
+     */
     sheet: {
       type:    Boolean,
       default: false,
@@ -187,6 +192,10 @@ export default {
     /** The caller's `open`, or for `hover` its own. */
     isOpen() {
       return this.hoverMode ? this.shown : this.open;
+    },
+
+    framed() {
+      return this.sheet && ['menu', 'group'].includes(this.role);
     },
 
     panelId() {
@@ -315,7 +324,8 @@ export default {
             this.parentPopover.layer.onOutside(event);
           }
         },
-        dismiss:   () => this.$emit('close', 'menu'),
+        // A `hover` panel is opened and shut here; the caller of any other shuts it.
+        dismiss:   () => (this.hoverMode ? this.dismiss('menu') : this.$emit('close', 'menu')),
         onKey:     (event) => {
           if (this.hoverMode) {
             return this.hoverKey(event);
@@ -348,6 +358,7 @@ export default {
       };
       this.closeLayer = openLayer(this.layer);
       this.depth = depthOf(this.layer);
+      this.returnTo = focusPath();
       this.overToast = !!this.anchorEl()?.closest?.('.ui-toast');
       // Captured, because what moves the anchor is usually an inner scroller - a tab row, a
       // column - and its scroll does not bubble to the window.
@@ -370,6 +381,9 @@ export default {
      * comes to the control again.
      */
     wanted() {
+      if (this.sheet) {
+        return this.pinned;
+      }
       if (this.pinned || this.pointerOn.size) {
         return true;
       }
@@ -485,11 +499,11 @@ export default {
 
     /**
      * A click from the pointer pins it or, pinned, closes it. Enter and Space click a button with no `detail`: they pin
-     * it and move into it.
+     * it and move into it, as any press does when it is a sheet, which covers its control.
      */
     triggerClick(event) {
       this.triggerEl = event.currentTarget;
-      if (!event.detail) {
+      if (!event.detail || this.sheet) {
         this.pin(true);
       } else if (this.pinned && this.shown) {
         this.dismiss('toggle');
@@ -649,6 +663,10 @@ export default {
       }
       this.closeLayer();
       this.closeLayer = null;
+      // Something in it was chosen, or the page it was on is gone: what was focused in it goes with it.
+      if (!this.hoverMode && this.$refs.panel?.contains(document.activeElement)) {
+        focusBack(this.returnTo.length ? this.returnTo : focusPath(this.anchorEl()));
+      }
       window.removeEventListener('scroll', this.place, true);
       window.removeEventListener('resize', this.place);
       this.resized?.disconnect();
@@ -656,6 +674,15 @@ export default {
 
     anchorEl() {
       return this.anchor instanceof Element ? this.anchor : this.hoverMode && this.triggerEl instanceof Element ? this.triggerEl : null;
+    },
+
+    /** A sheet closed from its own scrim, grabber or Cancel. */
+    shut(why) {
+      if (this.hoverMode) {
+        this.dismiss(why, true);
+      } else {
+        this.$emit('close', why);
+      }
     },
 
     /** The sheet's grabber: drag it down past 64px and the sheet closes, as a phone's sheets do. */
@@ -670,7 +697,7 @@ export default {
         grabber.removeEventListener('pointerup', end);
         grabber.removeEventListener('pointercancel', end);
         if (this.dragY > 64) {
-          this.$emit('close', 'swipe');
+          this.shut('swipe');
         }
         this.dragY = 0;
       };
@@ -710,6 +737,9 @@ export default {
     place() {
       if (!this.isOpen || this.sheet) {
         this.placed = true;
+        if (this.focusOnPlace) {
+          this.$nextTick(this.focusFirst);
+        }
 
         return;
       }
@@ -752,12 +782,12 @@ export default {
   <Teleport to="body">
     <!-- A sheet's scrim: the page under it is out of reach until the sheet goes, and a tap on it closes the sheet. -->
     <div
-      v-if="open && sheet"
+      v-if="isOpen && sheet"
       ref="scrim"
       class="dev-popover-scrim"
       :style="{ zIndex: placement.zIndex }"
       aria-hidden="true"
-      @click="$emit('close', 'scrim')"
+      @click="shut('scrim')"
     />
     <div
       v-if="isOpen"
@@ -783,7 +813,24 @@ export default {
         aria-hidden="true"
         @pointerdown="dragStart"
       />
+      <div
+        v-if="framed && $attrs['aria-label']"
+        class="dev-popover__title"
+        aria-hidden="true"
+      >
+        {{ $attrs['aria-label'] }}
+      </div>
       <slot />
+      <button
+        v-if="framed"
+        type="button"
+        :role="role === 'menu' ? 'menuitem' : undefined"
+        class="dev-popover__cancel"
+        data-testid="dev-popover-cancel"
+        @click="shut('cancel')"
+      >
+        Cancel
+      </button>
     </div>
   </Teleport>
 </template>
@@ -847,7 +894,7 @@ export default {
     inset:         auto 0 0 0;
     width:         auto;
     max-width:     none;
-    max-height:    80vh;
+    max-height:    85vh;
     padding-bottom: env(safe-area-inset-bottom, 0px);
     border-width:  1px 0 0;
     border-radius: var(--r-lg) var(--r-lg) 0 0;
@@ -869,6 +916,36 @@ export default {
       border-radius: var(--r-pill);
       background:    var(--border);
     }
+  }
+}
+
+// UiActionSheet's title and Cancel; Cancel stays at the foot of a list longer than the sheet.
+.dev-popover__title {
+  padding:       0 16px var(--dev-space-3);
+  border-bottom: 1px solid var(--border);
+  font-size:     15px;
+  font-weight:   600;
+  line-height:   20px;
+}
+
+.dev-popover__cancel {
+  position:    sticky;
+  bottom:      0;
+  display:     block;
+  width:       100%;
+  min-height:  48px;
+  border:      0;
+  border-top:  1px solid var(--border);
+  background:  var(--body-bg);
+  color:       var(--body-text);
+  font:        inherit;
+  font-size:   15px;
+  font-weight: 600;
+  cursor:      pointer;
+
+  &:focus-visible {
+    outline:        2px solid var(--dev-accent);
+    outline-offset: -2px;
   }
 }
 

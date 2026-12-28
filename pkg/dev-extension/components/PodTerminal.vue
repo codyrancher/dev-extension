@@ -26,6 +26,7 @@
 // Since step C5 that socket opens through ui-aggregator-api (`streams/terminal/proxy`, dev-api's same
 // route after it), which carries the person to dev-api, and by dev-api's service proxy only for an
 // open that learned the aggregator is absent (afterAggregatorRefused).
+import { markRaw } from 'vue';
 import { takeConversationFocus, onConversationFocus, focusUnlessBusy } from '../chat-focus';
 import { allHash } from '@shell/utils/promise';
 import { base64Decode, base64Encode } from '@shell/utils/crypto';
@@ -50,6 +51,7 @@ import { notePageStream } from '../page-calls';
 // ── theme (2026-11-27): the terminal's colors follow Rancher's light and dark, live ──
 import { pageTerminalTheme, watchTerminalTheme, TERMINAL_MIN_CONTRAST } from '../terminal-theme.mjs';
 import ChatPane from './ChatPane.vue';
+import PodFileViewer from './PodFileViewer';
 import {
   Box, Row, UiButton, UiChip, UiSegmented, UiSpinner, UiText,
 } from '../ui';
@@ -76,7 +78,6 @@ function rememberedView(session) {
     return 'chat';
   }
 }
-import PodFileViewer from './PodFileViewer';
 
 // The dashboard's own build pulls this in globally; an extension's does not, so
 // without it a built extension renders the terminal unstyled.
@@ -114,9 +115,6 @@ const NOT_A_PATH = /^(?:\d+\/\d+(?:\/\d+)?|(?:and|or|either|his|her|its|s?he|yes
 // Trailing punctuation belongs to the sentence the path sits in, not to the name.
 const TRAILING = /[.,;:!?)\]}'"`]+$/;
 
-
-// A box border in the last column belongs to the TUI's frame, not to the sentence: collapsing it
-// inward would visibly bend the composer's box, so it is left where the terminal drew it.
 // A grid smaller than this is a measurement taken before the box was laid out, not a real size.
 const MIN_COLS = 20;
 const MIN_ROWS = 5;
@@ -133,20 +131,6 @@ function terminalFontSize() {
 
 // How far one wheel notch scrolls tmux's scrollback on a touch drag.
 const TOUCH_LINE_PX = 24;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // The row a phone keyboard is missing. Termux, Blink and iSH all ship one for
 // the same reason: without arrows there is no way to go back and fix a typo,
@@ -204,12 +188,6 @@ export default {
   inject: { conversationHead: { from: CONVERSATION_HEAD, default: null } },
 
   props: {
-    /** Someone else's conversation, shared to view: handed to the chat, which then never warms it (ST-4v). */
-    viewer: {
-      type:    Boolean,
-      default: false,
-    },
-
     /** Handed to the chat: a name for a different look. See ChatPane's `skin`. */
     skin: {
       type:    String,
@@ -400,18 +378,14 @@ export default {
       showKeyBar:   false,
       ctrlArmed:    false,
       dprTimer:     null,
+      /** Whether the chat says this person only reads it. */
+      reader:       false,
       // The terminal, or the chat drawn over the same session. See ChatPane. A structured one has no terminal.
       view:         this.socketUrl ? 'terminal' : (structured ? 'chat' : rememberedView(this.session)),
     };
   },
 
   computed: {
-    /**
-     * What this pane actually runs.
-     *
-     * The prop when a caller meant a particular thing, the conversation's own launch otherwise, and
-     * claude when neither says - which is every pane that existed before there was a choice.
-     */
     /** The CLI: the host's mode, else what the pane's own command names (shell.sh's fourth argument), else its launch. */
     runs() {
       const argv = this.command || [];
@@ -446,9 +420,9 @@ export default {
       return this.switching === 'chat' ? 'Connecting…' : this.switchFailed;
     },
 
-    /** Structured conversations stream directly over ACP / stream-json with no tmux view needed; a host's socket has no chat. */
+    /** Structured conversations stream directly over ACP / stream-json with no tmux view needed; a host's socket has no chat, a reader only the chat. */
     showViewSwitch() {
-      return !this.socketUrl && !this.structuredAdapter();
+      return !this.socketUrl && !this.reader && !this.structuredAdapter();
     },
 
     /** A machine workspace's chat: its CLI runs on the machine, with no pane here to show as a terminal. */
@@ -495,7 +469,14 @@ export default {
       this.$el.__mcTerm = this;
     }
 
-    await this.setupTerminal();
+    // A chat never shown as a terminal makes none: every one of them loaded xterm and kept a canvas and a timer for it.
+    if (this.view === 'terminal') {
+      await this.setupTerminal();
+    }
+    // Closed while it was getting here: nothing below may be put on a page that has let it go.
+    if (this.unmounted) {
+      return;
+    }
     /*
      * Attached only when it is wanted: the terminal on show, or a pane the chat has found running.
      *
@@ -574,11 +555,12 @@ export default {
     },
 
     /** The terminal's connection, once: see mounted for when it is wanted. */
-    attachTerminal() {
+    async attachTerminal() {
       if (this.attachAsked || this.unmounted) {
         return;
       }
       this.attachAsked = true;
+      await this.setupTerminal();
       this.connectWhenPodIsUp();
     },
 
@@ -747,14 +729,25 @@ export default {
         || Math.abs((canvas.height / rect.height) - dpr) > 0.05;
     },
 
-    async setupTerminal() {
+    /** The terminal itself, made once, when it is first wanted. */
+    setupTerminal() {
+      this.terminalMade ||= this.makeTerminal();
+
+      return this.terminalMade;
+    },
+
+    async makeTerminal() {
       const xterm = await import(/* webpackChunkName: "xterm" */ '@xterm/xterm');
       const addons = await allHash({
         fit:    import(/* webpackChunkName: "xterm" */ '@xterm/addon-fit'),
         canvas: import(/* webpackChunkName: "xterm" */ '@xterm/addon-canvas'),
       });
 
-      const terminal = new xterm.Terminal({
+      if (this.unmounted) {
+        return;
+      }
+      // Raw, as the addon is: through this component's proxy each chunk of output was read a property at a time.
+      const terminal = markRaw(new xterm.Terminal({
         allowProposedApi: true,
         cursorBlink:      true,
         fontSize:         terminalFontSize(),
@@ -764,11 +757,11 @@ export default {
         fontFamily:       '"Harness Terminal", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         // ── theme: the dashboard's light or dark, with an ANSI palette for each (terminal-theme.mjs) ──
         theme:            pageTerminalTheme(),
-      });
+      }));
       // ── theme: any foreground lifted to 4.5:1 against its cell, whatever a program paints ──
       terminal.options.minimumContrastRatio = TERMINAL_MIN_CONTRAST;
 
-      this.fitAddon = new addons.fit.FitAddon();
+      this.fitAddon = markRaw(new addons.fit.FitAddon());
       terminal.loadAddon(this.fitAddon);
       // Canvas rather than webgl: this pane sits next to an iframe running a
       // whole second dashboard, and webgl contexts are a limited resource.
@@ -884,16 +877,12 @@ export default {
       this.stopTheme = watchTerminalTheme((theme) => {
         terminal.options.theme = theme;
       });
-      if (this.unmounted) {
-        this.stopTheme();
-      }
 
       // Paths and URLs the session prints become links. xterm's own provider is what the
       // harness terminal uses and it activates fine with tmux mouse reporting on - an overlay
       // of anchors over the screen does not, because it takes the clicks that focus the
       // terminal and typing stops working.
       terminal.registerLinkProvider({ provideLinks: (row, callback) => callback(this.linksFor(row, terminal)) });
-
 
       // The pane is resizable (the editor's divider) and the window is too, so
       // the size is watched rather than taken once.
@@ -907,7 +896,6 @@ export default {
     // exists. This used to call ensureExtension itself, which made the object the checklist was
     // about to report on and so kept the install invisible - the same mistake in three places.
     async connectWhenPodIsUp() {
-
       // Whatever went wrong last time is over: this is a fresh wait, and the
       // error belongs to the connection that ended. Left in place, the exec
       // subresource's parting shot when a pod is killed ("exit code 137") would
@@ -915,7 +903,7 @@ export default {
       // preference to the state and nothing else clears it until a socket
       // opens, which cannot happen while there is no pod.
       this.error = '';
-      if (this.socketUrl) {
+      if (this.socketUrl && !this.unmounted) {
         this.connect(null);
 
         return;
@@ -924,7 +912,8 @@ export default {
       while (!this.unmounted) {
         const pod = await this.locatePod();
 
-        if (pod) {
+        // Closed while the pod was looked for: a socket opened now would be nobody's to close.
+        if (pod && !this.unmounted) {
           this.connect(pod);
 
           return;
@@ -996,8 +985,12 @@ export default {
       });
 
       socket.addEventListener(EVENT_DISCONNECTED, () => {
+        // One this pane let go of says nothing of the one that takes its place.
+        if (socket.devLeaving) {
+          return;
+        }
         this.state = 'closed';
-        if (target && !socket.devLeaving) {
+        if (target) {
           if (!opened && road === 'ui-aggregator-api') {
             this.afterAggregatorRefused(socket, url, pod);
           } else {
@@ -1162,8 +1155,6 @@ export default {
       }, next.delayMs);
     },
 
-    // Reconnecting is reattaching: tmux still has the session, so this picks up
-    // where it left off rather than starting anything.
     /**
      * Reattach, but only if this end is actually dead.
      *
@@ -1178,10 +1169,15 @@ export default {
       if (this.unmounted || document.hidden || this.state !== 'closed' || Number(this.heard?.code) === 409) {
         return;
       }
+      // A chat that has moved off its terminal since: opening one would take the conversation back to it.
+      if (!this.socketUrl && this.structuredAdapter()) {
+        return;
+      }
 
       this.reconnect();
     },
 
+    /** Reattach: tmux still has the session, so this picks up where it left off rather than starting anything. */
     async reconnect() {
       // A person's reconnect, or a tab come back to, starts a fresh spell of asking; the timer's goes on with one.
       if (!this.retrying) {
@@ -1194,12 +1190,15 @@ export default {
       clearTimeout(this.retryTimer);
       const leaving = this.socket;
 
+      // On its way from here on: a tab come back to says so twice (its focus, and that it is visible), and a second
+      // connection drew all of the output twice.
+      this.state = 'connecting';
+      this.socket = null;
       // Closed from here: not a close to answer by asking again.
       if (leaving) {
         leaving.devLeaving = true;
       }
       await leaving?.disconnect();
-      this.socket = null;
       this.terminal?.reset();
       this.connectWhenPodIsUp();
     },
@@ -1329,15 +1328,6 @@ export default {
       return links.length ? links : undefined;
     },
 
-
-
-
-
-
-
-
-
-
     /**
      * The clipboard, for when the keystroke never becomes a paste event this can see.
      *
@@ -1381,11 +1371,6 @@ export default {
       this.viewerPath = path;
     },
 
-    /**
-     * The conversation this pane is, when it is one of the agent pod's own: then an image goes to it
-     * through dev-api (step A5a), and '' means a pane in another pod, which still takes one by exec.
-     * The same test the chat makes (chat-conversation.ts, inAgentPod).
-     */
     /** The terminal takes the cursor, when this conversation was asked to have it and the terminal is what shows it. */
     takeFocus() {
       if (this.view === 'terminal' && takeConversationFocus(this.agentConversation())) {
@@ -1393,6 +1378,11 @@ export default {
       }
     },
 
+    /**
+     * The conversation this pane is, when it is one of the agent pod's own: then an image goes to it
+     * through dev-api (step A5a), and '' means a pane in another pod, which still takes one by exec.
+     * The same test the chat makes (chat-conversation.ts, inAgentPod).
+     */
     agentConversation() {
       const argv = this.command?.length ? this.command : sessionCommand(this.session, this.runs);
       const at = argv.indexOf('/seed/shell.sh');
@@ -1475,14 +1465,6 @@ export default {
       }
     },
 
-    /**
-     * Tell tmux this terminal is leaving, with its own detach keys.
-     *
-     * For an exec, closing the socket does not do it: the kubelet leaves an exec's process running, so
-     * the client stays attached in the pod for good, one per page load, and a tab that dies without
-     * getting here is what `sessions.sh reap-clients` is for. A conversation's terminal through dev-api
-     * (step A5b) is hung up on by agents-api when its socket closes; detaching first costs nothing.
-     */
     /** The first key typed on an open socket, said once: a host's box may say something only until then. */
     noteTyped() {
       if (!this.typed && this.state === 'open') {
@@ -1491,6 +1473,14 @@ export default {
       }
     },
 
+    /**
+     * Tell tmux this terminal is leaving, with its own detach keys.
+     *
+     * For an exec, closing the socket does not do it: the kubelet leaves an exec's process running, so
+     * the client stays attached in the pod for good, one per page load, and a tab that dies without
+     * getting here is what `sessions.sh reap-clients` is for. A conversation's terminal through dev-api
+     * (step A5b) is hung up on by agents-api when its socket closes; detaching first costs nothing.
+     */
     detachClient() {
       // A host's socket ends its own client when it closes; its tmux, if any, is the person's, prefix and all.
       if (this.state === 'open' && !this.socketUrl) {
@@ -1745,7 +1735,6 @@ export default {
       :session="session"
       :mode="chatMode"
       :adapter="prefAdapter"
-      :viewer="viewer"
       :command="command"
       :find-pod="findPod"
       :namespace="namespace"
@@ -1756,6 +1745,7 @@ export default {
       @view="setView"
       @state="onChatState"
       @adapter="onChatAdapter"
+      @reader="(only) => { reader = only; }"
     />
     <Box
       v-show="view === 'terminal'"

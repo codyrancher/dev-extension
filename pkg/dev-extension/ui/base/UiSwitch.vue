@@ -101,10 +101,7 @@ export default {
         :disabled="disabled"
         @click="toggle"
       >
-        <span class="ui-switch__label">
-          {{ label }}
-          <slot name="indicator" />
-        </span>
+        <span class="ui-switch__label">{{ label }}</span>
       </button>
       <span class="ui-switch__action">
         <slot name="action" />
@@ -137,10 +134,7 @@ export default {
       :disabled="disabled"
       @click="toggle"
     >
-      <span class="ui-switch__label">
-        {{ label }}
-        <slot name="indicator" />
-      </span>
+      <span class="ui-switch__label">{{ label }}</span>
       <span
         class="ui-switch__track"
         aria-hidden="true"

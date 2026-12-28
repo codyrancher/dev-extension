@@ -3,21 +3,24 @@
 // reviewed them and they are still open), or the ones you wrote. One row each, with one button for the
 // next step; the list, its order, its details and its actions are the widget's config (home-layout.mjs).
 import {
-  Stack, Row, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow,
+  UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow,
 } from '../../../ui';
+import ConnectGithub from '../ConnectGithub.vue';
 import WorkList from '../WorkList.vue';
 import WorkRow from '../WorkRow.vue';
 import PasteLink from '../PasteLink.vue';
-import { prRows, rowActions, waitingOnMe } from '../../../row-actions.mjs';
+import {
+  prRows, rowActions, waitingOnMe, checkBadges,
+} from '../../../row-actions.mjs';
 import { emptySentence } from '../../../first-run-copy.mjs';
 import {
-  home, homeRepo, workspaceOf, prWork, serviceState, refreshHome, queueSyncingNow,
+  home, homeRepo, workspaceOf, prWork, serviceState, refreshHome, queueLoading,
 } from '../../../home/home-data';
 import { NarrowMixin } from '../../../design/narrow';
-import { requireSetup } from '../../../setup-status';
 import { workspaceRoute, runAction } from '../../../home/run-action';
 import { knownStatus } from '../../../workspace-status';
-import { agoCompact as ago } from '../../../time-format.mjs';
+import { agoWords as ago } from '../../../time-format.mjs';
+import { roomToolNotice } from '../../../room-words.mjs';
 
 export default {
   name: 'HomePrListWidget',
@@ -25,7 +28,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Stack, Row, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, WorkList, WorkRow, PasteLink,
+    UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, ConnectGithub, WorkList, WorkRow, PasteLink,
   },
 
   data() {
@@ -66,10 +69,8 @@ export default {
       return serviceState('github');
     },
 
-    // Skeleton rows until there is something true to say: the queue heard, the person's token checked, and GitHub
-    // read with it once (W2: "appear here" while the first read was still to come).
     loading() {
-      return (!home.queue.work && (!home.queue.heard || (!!home.setup && !home.setup.checked))) || queueSyncingNow();
+      return queueLoading();
     },
 
     /** Why the queue could not be read, when there is nothing drawn to show instead. */
@@ -88,10 +89,19 @@ export default {
   },
 
   methods: {
+    checkBadges,
+
     /** A pasted pull request link that passed its check: the review starts, and its workspace opens (G-5). */
     async startReview(link) {
       const result = await runAction('review', 'review', link, { router: this.$router });
       const made = result.ok ? home.notice?.workspace || '' : '';
+
+      // In line, there is nothing to open yet: said where the link was pasted.
+      if (result.ok && result.line) {
+        home.notice = null;
+
+        return { ...result, said: roomToolNotice(result.line.what, result.line) };
+      }
 
       if (made) {
         home.notice = null;
@@ -112,28 +122,8 @@ export default {
       return rowActions(this.mine ? 'mine' : 'review', pr, { workspace: ws, findings: !!ws && knownStatus(ws)?.stage === 'findings' }, this.config.actions);
     },
 
-    badges(checks) {
-      if (!checks || !checks.total) {
-        return [];
-      }
-      const out = [];
-
-      if (checks.failing) {
-        out.push({ label: `${ checks.failing } failing`, tone: 'error' });
-      }
-      if (checks.pending) {
-        out.push({ label: `${ checks.pending } running`, tone: 'attention' });
-      }
-
-      return out.length ? out : [{ label: 'Checks passing', tone: 'done' }];
-    },
-
     ago(when) {
       return ago(when) || 'never';
-    },
-
-    connectGithub() {
-      requireSetup(['github'], 'My Work reads the pull requests waiting on you from GitHub with your token.');
     },
 
     retry() {
@@ -178,7 +168,7 @@ export default {
           >@{{ row.author }}</UiText>
           <template v-if="columns.has('ci')">
             <UiBadge
-              v-for="badge in badges(row.checks)"
+              v-for="badge in checkBadges(row.checks)"
               :key="badge.label"
               :tone="badge.tone"
               size="xs"
@@ -235,16 +225,10 @@ export default {
       </WorkRow>
     </template>
     <template #empty>
-      <!-- Not connected, or disconnected: one quiet line in place of the list (P3, section 7), no error tone. -->
-      <UiNoticeRow
+      <ConnectGithub
         v-if="github === 'todo' || github === 'failed'"
-        as="div"
-        tone="muted"
-        quiet-message
-        :message="github === 'failed' ? 'GitHub is disconnected.' : 'Connect GitHub to see this.'"
-        :action="github === 'failed' ? 'Replace token' : ''"
-        data-testid="home-connect-github"
-        @action="connectGithub"
+        :github="github"
+        why="My Work reads the pull requests waiting on you from GitHub with your token."
       />
       <UiEmptyState
         v-else-if="unavailable"
@@ -263,7 +247,7 @@ export default {
       </UiEmptyState>
       <UiEmptyState
         v-else-if="total"
-        icon="icon-filter"
+        icon="icon-search"
         title="Nothing matches this widget's settings"
         :description="`${ total } ${ total === 1 ? 'is' : 'are' } left out by its settings in the layout. To change them, ask an agent: Customize, at the top, suggests how.`"
       />

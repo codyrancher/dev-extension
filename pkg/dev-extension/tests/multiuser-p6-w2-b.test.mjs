@@ -147,7 +147,7 @@ test('P6.7 Shared views: WorkspacesPage, WorkspacesWidget, WorkspaceRail N2.12, 
   const wsPage = readPkg('pages/WorkspacesPage.vue');
 
   assert.ok(wsPage.includes('Shared with me'));
-  assert.ok(wsPage.includes('Your chats'));
+  assert.ok(wsPage.includes('Your cost'));
   assert.ok(wsPage.includes('markWorkspaceSeen'));
   assert.ok(wsPage.includes('MembersSheet'));
   // The header's Members button gave way to Create workspace (2026-12-20); the inbox's Open Members still opens the sheet.

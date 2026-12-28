@@ -10,9 +10,9 @@ import { fileURLToPath } from 'node:url';
 
 import { meRecordAgentOwn, meRecordAdopted } from '../me-record.mjs';
 import {
-  connectionGroups, connectionRemoveText, CONNECTIONS, CONNECTION_AGENT_ONLY, CONNECTION_ADOPTED_ONLY,
+  connectionGroups, connectionRemoveText, CONNECTIONS, CONNECTION_AGENT_ONLY,
 } from '../connections.mjs';
-import { inboxItems, INBOX_AGENT_ONLY, INBOX_ADOPTED_ONLY } from '../inbox-items.mjs';
+import { inboxItems, INBOX_AGENT_ONLY } from '../inbox-items.mjs';
 import { setupStatusOf } from '../setup-status.mjs';
 import {
   SIGNIN_COPY, SIGNIN_AGENT_CLI, SIGNIN_CHAT, signinNeeded, agentSigninRow,
@@ -49,14 +49,12 @@ test('decision 12: GET /me\'s `adopted` decides the browser and VPN; having an a
   assert.equal(meRecordAdopted({ owner: 'local---u-alex', agentPod: 'dev-agents/agent' }, true), true, 'phase 2\'s dev-api: an agent of one\'s own was the adopted one');
   assert.equal(meRecordAdopted({ owner: 'local---u-dana', agentPod: '' }, true), false);
   assert.deepEqual(CONNECTION_AGENT_ONLY, ['agent', 'browser']);
-  assert.deepEqual(CONNECTION_ADOPTED_ONLY, []);
   assert.deepEqual(INBOX_AGENT_ONLY, ['cli', 'github-signin', 'ask-github-signin']);
-  assert.deepEqual(INBOX_ADOPTED_ONLY, []);
   const states = {
     github: { set: true }, agent: { set: true }, vpn: { set: true }, browser: { signedIn: true },
   };
   const ids = (me, { admin = true } = {}) => {
-    const g = connectionGroups(states, { admin, agentOwn: meRecordAgentOwn(me, true), adopted: meRecordAdopted(me, true) });
+    const g = connectionGroups(states, { admin, agentOwn: meRecordAgentOwn(me, true) });
 
     return [...g.yours, ...g.fold, ...g.shared, ...g.lab].map((r) => r.id);
   };
@@ -72,19 +70,13 @@ test('decision 12: GET /me\'s `adopted` decides the browser and VPN; having an a
     vpn:      { at: '2026-12-10T00:00:00Z' },
     signin:   { at: '2026-12-10T00:00:00Z' },
     agentOwn: meRecordAgentOwn(me, true),
-    adopted:  meRecordAdopted(me, true),
     now:      NOW,
   }).map((i) => i.id);
 
   assert.ok(bell(OTHER, { admin: true }).includes('cli') && bell(OTHER, { admin: false }).includes('github-signin'), 'D is told their own Claude Code and browser session');
   assert.ok(!bell(OTHER, { admin: false }).includes('vpn'), 'non-admin D has no VPN bell item');
   assert.ok(['cli', 'vpn', 'github-signin'].every((id) => bell(ADOPTED, { admin: true }).includes(id)));
-  // Setup's status carries it through, and the Tools page's Browser card follows agentOwn in phase 4.
-  assert.equal(setupStatusOf({ adopted: false }).adopted, false);
-  assert.equal(setupStatusOf({}).adopted, true, 'left out, as before phase 3');
-  assert.match(read('setup-status.ts'), /adopted: {4}meRecordAdopted\(meNow\.record, meNow\.known\),/);
-  assert.match(read('inbox.ts'), /adopted: {7}src\.setup \? src\.setup\.adopted : null,/);
-  assert.match(read('components/connect/ConnectionsSection.vue'), /adopted: this\.status \? this\.status\.adopted : null,/);
+  // The Tools page's Browser card follows agentOwn since phase 4.
   const tools = read('pages/Tools.vue');
 
   assert.match(tools, /agentOwn\(\) \{\n\s+return meRecordAgentOwn\(meNow\.record, meNow\.known\) === true;/);

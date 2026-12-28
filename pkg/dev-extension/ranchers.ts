@@ -53,6 +53,8 @@ export interface RancherTarget {
   clusterId?: string;
   /** Its node's public address, once it is up: what a preview's sslip name carries. */
   nodeIp?: string;
+  /** Made directly on EC2: no cluster of this Rancher's to read room from, and no Installation here to delete. */
+  direct?: boolean;
 }
 
 /** The four steps a new Rancher goes through, in order, for a tooltip. */
@@ -72,7 +74,7 @@ export const RANCHER_STEPS = ['cluster asked for', 'node provisioning', 'Rancher
  * registered with this Rancher, so none of the agent-tunnel failure that has dogged those.
  *
  * A browser cannot call EC2, so the tool keeps a record where the browser can read it: one
- * ConfigMap in dev-system, rewritten on every create, delete and sync. This reads it and
+ * ConfigMap, rewritten on every create, configure, delete and sync. This reads it and
  * nothing else - if the record is stale the list is stale, which is why the tool rewrites it
  * rather than anything here polling AWS.
  *
@@ -82,8 +84,8 @@ export const RANCHER_STEPS = ['cluster asked for', 'node provisioning', 'Rancher
  * accident. Listing them is what this does; making them share hosts is a separate piece of
  * work with its own delivery path.
  */
-async function ec2Ranchers(): Promise<RancherTarget[]> {
-  let doc: Json = await devFetch(`${ DEV_API }/me/ranchers/ec2`).catch(() => null);
+async function ec2Ranchers(unread: (e: unknown) => null): Promise<RancherTarget[]> {
+  let doc: Json = await devFetch(`${ DEV_API }/me/ranchers/ec2`).catch(unread);
 
   if (!doc) {
     return [];
@@ -96,34 +98,51 @@ async function ec2Ranchers(): Promise<RancherTarget[]> {
     }
   }
 
-  return (doc.instances || []).map((i: Json): RancherTarget => ({
-    id:     `ec2:${ i.name }`,
-    name:   i.name,
-    url:    i.url || '',
-    kind:   'instance',
-    // `running` is the instance, not Rancher - the box can be up a few minutes before the
-    // container answers - so it reads as installing until there is an address to go to.
-    phase:  i.state === 'running' && i.url ? 'ready' : (i.state === 'running' ? 'installing' : 'created'),
-    step:   i.state === 'running' && i.url ? 3 : 1,
-    detail: i.state === 'running' ? '' : `EC2 instance ${ i.state }`,
-    since:  doc.at || '',
-    nodeIp: i.ip || '',
-  }));
+  return (doc.instances || []).map((i: Json): RancherTarget => {
+    // `running` is the box, which is up a few minutes before Rancher is; `up` is whether Rancher answered when the
+    // record was written. A record from before `up` was kept says nothing of it, and is taken at its address.
+    const running = i.state === 'running' && !!i.url;
+    const ready = running && i.up !== false;
+
+    return {
+      id:     `ec2:${ i.name }`,
+      name:   i.name,
+      url:    i.url || '',
+      kind:   'instance',
+      phase:  ready ? 'ready' : running ? 'installing' : 'created',
+      step:   ready ? 3 : running ? 2 : 1,
+      detail: ready ? '' : running ? 'Rancher did not answer when last checked' : `EC2 instance ${ i.state }`,
+      since:  i.since || '',
+      nodeIp: i.ip || '',
+      direct: true,
+    };
+  });
 }
 
-export async function listRanchers(store: Store): Promise<RancherTarget[]> {
+/**
+ * What cannot be read is left out, so a list always draws. `strict` throws instead, for a caller to whom a Rancher
+ * missing from the list means that it is gone.
+ */
+export async function listRanchers(store: Store, { strict = false } = {}): Promise<RancherTarget[]> {
+  const unread = <T>(other: T) => (e: unknown): T => {
+    if (strict) {
+      throw e;
+    }
+
+    return other;
+  };
   const out: RancherTarget[] = [{
     // Its own address, not the page's: read through a share, the origin is the share's name.
     id: 'host', name: 'This Rancher', url: await ownRancherUrl(store), kind: 'host', phase: 'host', step: 3, detail: 'the Rancher this dashboard is on', since: '',
   }];
-  const owner = await currentOwner().catch(() => '');
-  const instances: Json[] = await store.dispatch('management/findAll', { type: APP_INSTANCE }).catch(() => []);
+  const owner = await currentOwner().catch(unread(''));
+  const instances: Json[] = await store.dispatch('management/findAll', { type: APP_INSTANCE }).catch(unread([]));
   const ranchers = instances.filter((instance) => [RANCHER_HA_APP, RANCHER_SINGLE_APP].includes(instance.spec?.app) && !!owner && instance.metadata?.labels?.['dev.rancher.io/owner'] === owner);
 
   if (ranchers.length) {
     const [clusters, bundles, machines] = await Promise.all([
-      readClusters().then((r: Json) => r?.data || []).catch(() => []) as Promise<Json[]>,
-      store.dispatch('management/findAll', { type: 'fleet.cattle.io.bundle' }).catch(() => []) as Promise<Json[]>,
+      readClusters().then((r: Json) => r?.data || []).catch(unread([])) as Promise<Json[]>,
+      store.dispatch('management/findAll', { type: 'fleet.cattle.io.bundle' }).catch(unread([])) as Promise<Json[]>,
       // The CAPI machines the parent owns for its provisioning-and-cleanup link. Read here rather
       // than from each instance's downstream, because the parent's view of an instance's cluster
       // cannot be relied on - so this is the one view of the node that is readable whatever the
@@ -134,7 +153,7 @@ export async function listRanchers(store: Store): Promise<RancherTarget[]> {
       // the Service note in apps-rancher.ts 30-service.yaml: with no `cattle-system/rancher`
       // Service the parent's agent started a second Rancher inside itself and died doing it,
       // every five minutes, on every instance ever built.
-      devFetch('/v1/cluster.x-k8s.io.machines').then((r: Json) => r?.data || []).catch(() => []) as Promise<Json[]>,
+      devFetch('/v1/cluster.x-k8s.io.machines').then((r: Json) => r?.data || []).catch(unread([])) as Promise<Json[]>,
     ]);
 
     for (const instance of ranchers) {
@@ -158,7 +177,7 @@ export async function listRanchers(store: Store): Promise<RancherTarget[]> {
   // name is somebody's migration in progress, and the richer entry is the one to show.
   const taken = new Set(out.map((r) => r.name));
 
-  for (const extra of await ec2Ranchers()) {
+  for (const extra of await ec2Ranchers(unread(null))) {
     if (!taken.has(extra.name)) {
       out.push(extra);
     }
@@ -610,8 +629,6 @@ export const RANCHER_REGISTRIES = [
   { id: 'prime', label: 'Prime (released)', host: 'registry.rancher.com', help: 'Released Prime builds. Pulled anonymously, or with your SUSE registry login once you have signed in.' },
 ] as const;
 
-export type RancherRegistryId = typeof RANCHER_REGISTRIES[number]['id'];
-
 /**
  * The versions the form offers for a build, and the one it starts on.
  *
@@ -842,11 +859,13 @@ export async function talksToDefault(store: Store): Promise<string> {
   if (!starred) {
     return ownRancherUrl(store);
   }
-  const live = await listRanchers(store).catch(() => []);
+  const live = await listRanchers(store, { strict: true }).catch(() => null);
 
-  // An empty list means the read failed, not that nothing exists: in that case the star is
-  // honoured, because refusing it would send work to the wrong Rancher on a network blip.
-  if (live.length && !live.some((rancher) => rancher.url === starred)) {
+  // A list that could not be read whole says nothing about what is gone, nor does a Rancher whose address is not known
+  // yet: in either case the star is honored, because refusing it would send work to the wrong Rancher on a network blip.
+  const there = (rancher: RancherTarget) => rancher.url === starred || (!rancher.url && !!rancher.nodeIp && starred.includes(`.${ rancher.nodeIp }.`));
+
+  if (live && !live.some(there)) {
     await setDefaultRancher('').catch(() => {});
 
     return ownRancherUrl(store);

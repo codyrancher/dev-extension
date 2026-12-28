@@ -210,6 +210,16 @@ export default {
       }
     },
 
+    /** "Done", or what was done, on the item's own action for two seconds. */
+    sayDone(id, said) {
+      this.done = { ...this.done, [id]: said };
+      setTimeout(() => {
+        const { [id]: _gone, ...rest } = this.done;
+
+        this.done = rest;
+      }, 2000);
+    },
+
     async act(item) {
       if (item.action?.id === 'open-members') {
         this.$emit('close');
@@ -256,12 +266,7 @@ export default {
       this.errors = { ...this.errors, [item.id]: '' };
       try {
         if (await runInboxAction(item)) {
-          this.done = { ...this.done, [item.id]: true };
-          setTimeout(() => {
-            const { [item.id]: _gone, ...rest } = this.done;
-
-            this.done = rest;
-          }, 2000);
+          this.sayDone(item.id, true);
         }
       } catch (e) {
         this.errors = { ...this.errors, [item.id]: e?.message || String(e) };
@@ -311,12 +316,7 @@ export default {
         const said = await runVersionAction(id, updatesView(), row);
 
         if (said) {
-          this.done = { ...this.done, [item.id]: said };
-          setTimeout(() => {
-            const { [item.id]: _gone, ...rest } = this.done;
-
-            this.done = rest;
-          }, 2000);
+          this.sayDone(item.id, said);
         }
       } catch (e) {
         this.errors = { ...this.errors, [item.id]: e?.message || String(e) };

@@ -15,7 +15,7 @@ import fs from 'node:fs';
 
 import {
   SETUP_STEPS, STEP_NOTES, SETUP_RETRY_MS, MAX_ATTEMPTS, PROMPT_MAX, setupRequest, resolveName, newSetup, addConversation,
-  setupToStart, setupToConfirm, setupAdvance, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, deliveryOf, setupNoted,
+  setupToStart, setupToConfirm, setupAdvance, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, setupNoted,
 } from '../dev-api/workspace-setup.mjs';
 import { isDiscussion, pickConversation } from '../conversation-pick.mjs';
 import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
@@ -240,13 +240,6 @@ test('a page is told everything but the prompts', () => {
   assert.equal(setupSummary(null), null);
 });
 
-test('what the agent pod says about a first message', () => {
-  assert.equal(deliveryOf('TAKEN\n'), 'taken');
-  assert.equal(deliveryOf('QUEUED'), 'waiting');
-  assert.equal(deliveryOf('NOPANE'), 'nopane');
-  assert.equal(deliveryOf(''), 'nopane');
-});
-
 /* ── Which conversation a message goes to ───────────────────────────────────────────────────── */
 
 /**
@@ -288,7 +281,8 @@ function conversationIn(existing = []) {
       return { id, title, adapter: '' };
     },
     paneAlive:         async(id) => !!list.find((c) => c.id === id)?.alive,
-    conversationDoc:   async() => ({ items: Object.fromEntries(list.map((c) => [c.id, { state: c.state }])) }),
+    conversationRowFor: async(person, id) => list.find((c) => c.id === id) || null,
+    partsPerson:       () => null,
     stageContext:      async(id) => done.push(`context ${ id }`),
     queueFirstMessage: async(id, text) => {
       done.push(`queue ${ id } ${ text }`);
@@ -463,6 +457,21 @@ function preparing(checkouts, { token = 'token-x:abc', context = null, handed = 
 }
 
 const FAILED_FETCH = 'fatal: couldn\'t find remote ref pull/857/head\nCHECKOUT-PENDING\nCHECKOUT-OK\n';
+
+test('an Installation that cannot be read is not a workspace with none: nothing is prepared for nobody', async() => {
+  const { asked, stubs } = preparing(['CHECKOUT-OK\n']);
+  const refusing = (status) => built({
+    ...stubs,
+    k8s: async() => {
+      throw Object.assign(new Error(`answered ${ status }`), { status });
+    },
+  }, slice('wsPrepare'), 'wsPrepare')({ namespace: 'dev-x', pod: 'p', restarts: 0 }, 'lte-pr-857', {}, () => {});
+
+  await assert.rejects(refusing(503), /answered 503/);
+  assert.deepEqual(asked, []);
+  await refusing(404);
+  assert.ok(asked.length, 'one that is only a tree is prepared as it was');
+});
 
 test('a pull request whose head never checks out is an error, with git\'s reason, not a success', async() => {
   const { prepare, asked } = preparing([FAILED_FETCH]);
@@ -832,7 +841,7 @@ test('the rail does not stretch an empty strip over its "No conversation" messag
   const tabsTag = rail.slice(tabsStart, rail.indexOf('>', tabsStart) + 1);
 
   assert.doesNotMatch(tabsTag, /\bfill\b/, 'ConversationTabbed does not flex-stretch over the empty state');
-  assert.match(rail, /<UiEmptyState\n\s+v-if="!railConversations\.length"\n\s+:description="emptyWords"/);
+  assert.match(rail, /<UiEmptyState\n\s+v-else-if="!railConversations\.length"\n\s+:description="emptyWords"/);
   assert.match(rail, /: 'No conversation has been started in this workspace yet\.';/, 'still said when none was ever closed (W6)');
 });
 
@@ -883,6 +892,19 @@ test('a DELETE removes only a workspace: dev-system and dev-agents are named the
   };
   const workspaceDelete = built(stubs, slice('workspaceDelete'), 'workspaceDelete');
 
+  // An apiserver that does not answer has not said there is none: nothing is removed, and the person asks again.
+  const unread = built({
+    ...stubs,
+    k8s: async(at, init = {}) => {
+      calls.push(`${ init.method || 'GET' } ${ at }`);
+      throw Object.assign(new Error('no answer'), { status: 503 });
+    },
+    workspaceDirs: () => ['lte-pr-9'],
+  }, slice('workspaceDelete'), 'workspaceDelete');
+
+  await assert.rejects(unread('lte-pr-9', { tree: true }), (e) => e.status === 503);
+  assert.ok(!calls.some((c) => /^(MARK|DELETE|TEARDOWN)/.test(c)), calls.join(' | '));
+
   await assert.rejects(workspaceDelete('system'), (e) => e.status === 404);
   await assert.rejects(workspaceDelete('rancher-master'), (e) => e.status === 400, 'an Installation that is not a workspace');
   assert.ok(!calls.some((c) => c.startsWith('DELETE /api/v1/namespaces/dev-system')), calls.join(' | '));
@@ -894,7 +916,9 @@ test('a DELETE removes only a workspace: dev-system and dev-agents are named the
 });
 
 /** wsTeardown over a fake cluster that goes away in `rounds` reads, and a disk. */
-async function tearingDown({ rounds = 2, nsLabel = 'lte-pr-9', comesBack = false } = {}) {
+async function tearingDown({
+  rounds = 2, nsLabel = 'lte-pr-9', comesBack = false, installation = null,
+} = {}) {
   const done = [];
   let reads = 0;
   let treeThere = true;
@@ -905,11 +929,18 @@ async function tearingDown({ rounds = 2, nsLabel = 'lte-pr-9', comesBack = false
     WORKSPACES_ROOT:   '/w',
     path:              { join: (...p) => p.join('/') },
     fs:                { existsSync: () => treeThere },
+    CLEANUP_FINALIZER: 'appsplus.io/cleanup',
     k8s:               async(p, init = {}) => {
-      if (init.method === 'DELETE') {
-        done.push(`DELETE ${ p }`);
+      if (init.method) {
+        done.push(`${ init.method } ${ p }`);
+        if (init.method === 'DELETE' && p.endsWith('/appinstances/lte-pr-9')) {
+          installation = null;
+        }
 
         return {};
+      }
+      if (installation && p.endsWith('/appinstances/lte-pr-9')) {
+        return installation;
       }
       if (p.startsWith('/api/v1/pods')) {
         reads++;
@@ -934,7 +965,7 @@ async function tearingDown({ rounds = 2, nsLabel = 'lte-pr-9', comesBack = false
     },
     setTimeout:        (fn) => fn(),
   };
-  const teardown = built(stubs, slice('wsTeardown').replace('await new Promise((resolve) => setTimeout(resolve, 5000));', 'await null;'), 'wsTeardown');
+  const teardown = built(stubs, `${ slice('wsInstallationDelete') }\n${ slice('wsTeardown') }`.replace('await new Promise((resolve) => setTimeout(resolve, 5000));', 'await null;'), 'wsTeardown');
 
   await teardown('lte-pr-9');
 
@@ -948,6 +979,15 @@ test('a removed workspace\'s tree is taken only once its pod has stopped, so not
   assert.ok(tree > done.indexOf('MARK waiting for its pod to stop'), done.join(' | '));
   assert.ok(done[tree].includes('pods left 0'), 'not while a pod is still up');
   assert.equal(done[done.length - 1], 'MARK done');
+});
+
+test('an Installation whose delete was refused, or that a restart came before, is deleted by the teardown, once', async() => {
+  const at = '/apis/appsplus.io/v1alpha1/appinstances/lte-pr-9';
+  const labels = { 'dev.rancher.io/workspace': 'lte-pr-9' };
+  const of = async(metadata) => (await tearingDown({ installation: { metadata: { name: 'lte-pr-9', ...metadata } } })).filter((d) => d.endsWith(at));
+
+  assert.deepEqual(await of({ labels }), [`PATCH ${ at }`, `DELETE ${ at }`], 'with the finalizer that has what it made taken');
+  assert.deepEqual(await of({ labels, finalizers: ['appsplus.io/cleanup'] }), [`DELETE ${ at }`]);
 });
 
 test('a namespace that is not the workspace\'s is never waited for or deleted', async() => {

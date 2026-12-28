@@ -11,17 +11,14 @@ import {
   HOOK_API_SURFACE_V1,
   createHookApi,
 } from '../hooks/api-adapter.ts';
-import { compileHookWidget } from '../hooks/runtime.ts';
+import { compileHook } from '../hooks/runtime.ts';
 import {
   hookKindLabel,
-  groupHooksBySection,
   hookDeleteCopy,
-  hookStarterTemplate,
   hookUpgradeInboxItems,
 } from '../hooks/ui-state.mjs';
 import {
   HOOK_PROMPT_KINDS,
-  HOOK_EXAMPLE_PROMPTS,
   hookPromptHelp,
 } from '../hooks/prompt-help.mjs';
 
@@ -226,12 +223,12 @@ test('hooks v1.2: events and sessionAsks hit /me/hook-events and /me/session-ask
 
 // ── 2. Widget hook compilation ───────────────────────────────────────────────────────────────────
 
-test('hooks runtime: compileHookWidget compiles SFC, auto-registers api.ui, scopes CSS, and wraps boundary', () => {
+test('hooks runtime: compileHook compiles SFC, auto-registers api.ui, scopes CSS, and wraps boundary', () => {
   const vue = fakeVue();
   const FakeUiText = { name: 'FakeUiText' };
   const api = createHookApi({ vue, ui: { UiText: FakeUiText } });
 
-  const compiled = compileHookWidget({
+  const compiled = compileHook({
     id:     'status-feed',
     kind:   'widget',
     title:  'Status feed',
@@ -254,7 +251,6 @@ test('hooks runtime: compileHookWidget compiles SFC, auto-registers api.ui, scop
 test('hooks ui-state and prompt-help support widget kind and personal tool delete copy', () => {
   assert.equal(hookKindLabel('widget'), 'Widget');
   assert.ok(HOOK_PROMPT_KINDS.includes('widget'));
-  assert.ok(HOOK_EXAMPLE_PROMPTS.some((p) => p.kind === 'widget'));
 
   const createHelp = hookPromptHelp({ kind: 'widget', mode: 'create' });
 
@@ -265,14 +261,6 @@ test('hooks ui-state and prompt-help support widget kind and personal tool delet
 
   assert.match(editHelp.prompt, /status-feed/);
 
-  const grouped = groupHooksBySection([
-    { id: 'w1', kind: 'widget' },
-    { id: 'p1', kind: 'page' },
-  ]);
-
-  assert.equal(grouped.widgets.length, 1);
-  assert.equal(grouped.widgets[0].id, 'w1');
-
   const delWidget = hookDeleteCopy({ id: 'w1', kind: 'widget', title: 'Status feed' });
 
   assert.match(delWidget.title, /Delete your Status feed widget\?/);
@@ -281,10 +269,6 @@ test('hooks ui-state and prompt-help support widget kind and personal tool delet
   const delPersonal = hookDeleteCopy({ id: 't1', kind: 'tool', title: 'Feed bridge', scope: 'personal' }, { runningWorkspaces: ['me'] });
 
   assert.match(delPersonal.message, /running personal instance stops now/);
-
-  const starter = hookStarterTemplate({ kind: 'widget', id: 'status-feed', title: 'Status feed' });
-
-  assert.match(starter, /emits:\s*\['count'\]/);
 
   const upgradeItems = hookUpgradeInboxItems({
     hooks:    [{ id: 'w1', kind: 'widget', title: 'Status feed', enabled: true }],
@@ -315,11 +299,6 @@ test('HookWidget, widgets registry, HooksPage, Tools, and inbox wiring match spe
   assert.match(widgetsReg, /HookWidget\.vue/);
 
   const hooksPageSrc = readPkg('pages/HooksPage.vue');
-  const pagesIdx = hooksPageSrc.indexOf('data-testid="dev-hooks-section-pages"');
-  const widgetsIdx = hooksPageSrc.indexOf('data-testid="dev-hooks-section-widgets"');
-  const chatIdx = hooksPageSrc.indexOf('data-testid="dev-hooks-section-chat"');
-
-  assert.ok(pagesIdx > 0 && widgetsIdx > pagesIdx && chatIdx > widgetsIdx, 'Widgets section must sit directly after Pages');
   assert.match(hooksPageSrc, /No custom widgets yet\./);
   assert.match(hooksPageSrc, /Open My Work/);
   assert.match(hooksPageSrc, /'Personal'/);

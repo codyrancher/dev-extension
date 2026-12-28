@@ -23,6 +23,7 @@ import { createApp, reactive } from 'vue';
 import { adoptDashboardContext, dashboardApp } from './dashboard-app';
 import { devApi } from './http';
 import { meNow, readMe } from './api';
+import { meRecordAdopted } from './me-record.mjs';
 import { readPrefs, patchPrefs } from './prefs';
 import { CHANNEL } from './channel';
 import { readTour, tourPlaysIn } from './tour-format.mjs';
@@ -61,66 +62,40 @@ export const tourState = reactive({
 });
 
 /**
- * The tours this person has played, kept per person in their preferences (`playedTours`, F6.3) so there is no
- * cross-user leakage in a shared browser profile and played tours follow the person across browsers. Falls back to
- * `localStorage` only once to seed an empty preference for the adopted person. Reactive, so What's new's "New" and
- * pulse stop the moment a tour starts.
+ * The tours this person has played, in their preferences (`playedTours`), so they follow the person and nobody sharing
+ * this browser. Reactive, so What's new's "New" and pulse stop the moment a tour starts.
  */
 export const playedTours = reactive({ ids: [] as string[] });
 
-function normalizePlayed(raw: unknown): string[] {
-  return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string' && !!id) : [];
+function addPlayed(ids: string[]): void {
+  playedTours.ids = ids.reduce(withPlayed, playedTours.ids);
 }
 
-function readLegacyPlayedTours(): string[] {
-  try {
-    return readPlayed(window.localStorage.getItem(PLAYED_KEY));
-  } catch (e) {
-    return [];
+/** Added one by one: a whole list, sent before the stored one was read, would take out what it holds. */
+function keepPlayed(ids: string[]): void {
+  addPlayed(ids);
+  patchPrefs(ids.map((value) => ({ op: 'add', path: 'playedTours', value }))).catch(() => undefined);
+}
+
+/** Read the played tours; the adopted person's, before they were in the preferences, are this browser's (PLAYED_KEY). */
+export async function syncPlayedTours(): Promise<void> {
+  const stored = (await readPrefs() as any).playedTours;
+
+  if (Array.isArray(stored) && stored.length) {
+    addPlayed(stored.filter((id) => typeof id === 'string' && id));
+
+    return;
   }
-}
+  if (meRecordAdopted(await readMe(), meNow.known) === true) {
+    let before: string[] = [];
 
-/** Sync played tour IDs from the caller's own preferences (F6.3); seeds once from localStorage for the adopted person. */
-export async function syncPlayedTours(): Promise<string[]> {
-  try {
-    const prefs = await readPrefs() as any;
-    const stored = normalizePlayed(prefs?.playedTours);
-
-    if (stored.length) {
-      playedTours.ids = stored;
-
-      return stored;
+    try {
+      before = readPlayed(window.localStorage.getItem(PLAYED_KEY));
+    } catch (e) {}
+    if (before.length) {
+      keepPlayed(before);
     }
-    const me = meNow.known ? meNow.record : await readMe().catch(() => null);
-
-    if (me?.adopted === true) {
-      const legacy = readLegacyPlayedTours();
-
-      if (legacy.length) {
-        playedTours.ids = legacy;
-        patchPrefs([{ op: 'set', path: 'playedTours', value: legacy }]).catch(() => undefined);
-
-        return legacy;
-      }
-    }
-    playedTours.ids = [];
-
-    return [];
-  } catch (e) {
-    return playedTours.ids;
   }
-}
-
-/** Remember that this person played the tour in their own preferences (F6.3). */
-function notePlayed(id: string): void {
-  const ids = withPlayed(playedTours.ids, id);
-
-  playedTours.ids = ids;
-  patchPrefs([{ op: 'set', path: 'playedTours', value: ids }]).catch(() => undefined);
-}
-
-if (typeof window !== 'undefined') {
-  void syncPlayedTours();
 }
 
 const RESUME_KEY = 'dev.tour';
@@ -539,7 +514,9 @@ export async function playTour(raw: any, index = 0, from = '', resumed = false):
     throw new Error('The tour could not be read.');
   }
   stopTour();
-  notePlayed(tour.id);
+  if (!resumed) {
+    keepPlayed([tour.id]);
+  }
   mount();
   startPath = from || String(router()?.currentRoute?.value?.fullPath || '');
   tourState.tour = tour;

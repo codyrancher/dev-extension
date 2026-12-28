@@ -77,7 +77,6 @@ test('createCanonicalState and dialogFromActiveRequests enforce zero phantom dia
   assert.equal(empty.phase, 'idle');
   assert.equal(empty.dialog, null);
   assert.equal(empty.seq, 0);
-  assert.deepEqual(empty.events, []);
   assert.deepEqual(empty.activeRequests, []);
   assert.deepEqual(empty.queuedFollowUps, []);
   assert.equal(empty.turnId, null);
@@ -105,8 +104,8 @@ test('createCanonicalState and dialogFromActiveRequests enforce zero phantom dia
   assert.equal(dialogFromActiveRequests([]), null);
 });
 
-test('ProviderAdapter sequences events, bounds ring buffer, and returns cloned snapshots', async() => {
-  const adapter = new ProviderAdapter({ id: 'c-seq', adapter: 'acp', maxEvents: 3 });
+test('ProviderAdapter sequences events, keeps none in its state, and returns cloned snapshots', async() => {
+  const adapter = new ProviderAdapter({ id: 'c-seq', adapter: 'acp' });
   const seen = [];
 
   adapter.on('event', (ev) => seen.push(ev));
@@ -118,15 +117,14 @@ test('ProviderAdapter sequences events, bounds ring buffer, and returns cloned s
 
   assert.equal(seen.length, 4);
   assert.deepEqual(seen.map((e) => e.seq), [1, 2, 3, 4]);
-  assert.equal(adapter.state.events.length, 3);
-  assert.deepEqual(adapter.state.events.map((e) => e.seq), [2, 3, 4]);
+  // Every state goes whole to every open page, which reads the events as they come.
+  assert.equal('events' in adapter.state, false);
+  assert.equal(adapter.eventAt, seen.at(-1).ts);
 
   const snap = adapter.snapshot();
 
   snap.phase = 'gone';
-  snap.events.push({ seq: 999 });
   assert.equal(adapter.state.phase, 'idle');
-  assert.equal(adapter.state.events.length, 3);
 
   await adapter.setModel('gemini-2.5-pro', 'high');
   assert.equal(adapter.state.model, 'gemini-2.5-pro');

@@ -1,19 +1,17 @@
 <script>
 // Issues: the ones assigned to you and the ones you follow (what were the Issues and Tracker tabs),
-// or the unassigned pool. Each row opens to the stages its fix goes through, the same stepper the
-// workspace rail draws. Following one by number is at the foot of the widget.
+// or the unassigned pool, each with the stage its fix is at. Following one by number is at the foot of the widget.
 import {
   Stack, Row, Box, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, UiInput, UiDisclosure, UiModal,
 } from '../../../ui';
 import { emptySentence, followedUnreadableLine, followedUnreadablePreview } from '../../../first-run-copy.mjs';
+import ConnectGithub from '../ConnectGithub.vue';
 import WorkList from '../WorkList.vue';
 import WorkRow from '../WorkRow.vue';
-import StageSteps from '../../StageSteps.vue';
 import { issueRows, rowActions, parseIssueKey } from '../../../row-actions.mjs';
 import {
-  home, homeRepo, workspaceOf, serviceState, readFollowed, queueSyncingNow,
+  home, homeRepo, workspaceOf, serviceState, readFollowed, queueLoading,
 } from '../../../home/home-data';
-import { requireSetup } from '../../../setup-status';
 import { workspaceRoute } from '../../../home/run-action';
 import { issuesByNumber } from '../../../github';
 import { patchPrefs } from '../../../prefs';
@@ -21,7 +19,7 @@ import { issueStage } from '../../../issue-stage.mjs';
 import { stepsFor } from '../../../workspace-rail';
 import { knownStatus, storedStages } from '../../../workspace-status';
 import { statusHue } from '../../../issue-table';
-import { agoCompact as ago } from '../../../time-format.mjs';
+import { agoWords as ago } from '../../../time-format.mjs';
 
 /** The stored stages, read once a visit for every issue widget on the page. */
 let stagesRead = null;
@@ -37,7 +35,7 @@ export default {
   name: 'HomeIssueListWidget',
 
   components: {
-    Stack, Row, Box, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, UiInput, UiDisclosure, UiModal, WorkList, WorkRow, StageSteps,
+    Stack, Row, Box, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, UiInput, UiDisclosure, UiModal, ConnectGithub, WorkList, WorkRow,
   },
 
   props: {
@@ -49,7 +47,7 @@ export default {
 
   data() {
     return {
-      stages: {}, adding: '', addError: '', following: false, opened: {}, browsing: false,
+      stages: {}, adding: '', addError: '', following: false, browsing: false,
       // "Follow an issue", shut until it is opened: UiDisclosure is controlled, and draws its body only when told open.
       followOpen: false,
     };
@@ -75,10 +73,8 @@ export default {
       return serviceState('github');
     },
 
-    // Skeleton rows until there is something true to say: the queue heard, the person's token checked, and GitHub
-    // read with it once (W2).
     loading() {
-      return (!home.queue.work && (!home.queue.heard || (!!home.setup && !home.setup.checked))) || queueSyncingNow();
+      return queueLoading();
     },
 
     columns() {
@@ -104,10 +100,6 @@ export default {
       }
 
       return followedUnreadableLine(UNREADABLE_PREVIEW ?? home.followedUnreadable);
-    },
-
-    poolUrl() {
-      return `https://github.com/${ homeRepo() }/issues?q=${ encodeURIComponent('is:open is:issue no:assignee') }`;
     },
 
     /** What the list is and what fills it, when it is empty (onboarding P4, R10). */
@@ -152,9 +144,7 @@ export default {
       return HUE_TONES[statusHue(status)] || 'default';
     },
 
-    ago(when) {
-      return ago(when) || '';
-    },
+    ago,
 
     homeRepo() {
       return homeRepo();
@@ -162,10 +152,6 @@ export default {
 
     route(name) {
       return workspaceRoute(name);
-    },
-
-    connectGithub() {
-      requireSetup(['github'], 'My Work reads the issues assigned to you from GitHub with your token.');
     },
 
     async follow() {
@@ -294,16 +280,10 @@ export default {
         </WorkRow>
       </template>
       <template #empty>
-        <!-- Not connected, or disconnected: one quiet line in place of the list (P3, section 7), no error tone. -->
-        <UiNoticeRow
+        <ConnectGithub
           v-if="(github === 'todo' || github === 'failed') && config.source !== 'followed'"
-          as="div"
-          tone="muted"
-          quiet-message
-          :message="github === 'failed' ? 'GitHub is disconnected.' : 'Connect GitHub to see this.'"
-          :action="github === 'failed' ? 'Replace token' : ''"
-          data-testid="home-connect-github"
-          @action="connectGithub"
+          :github="github"
+          why="My Work reads the issues assigned to you from GitHub with your token."
         />
         <UiEmptyState
           v-else-if="config.source === 'followed'"

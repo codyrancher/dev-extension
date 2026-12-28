@@ -21,7 +21,7 @@ import { whenAdminKnown } from './install-gate';
 import {
   setSecretKeys, secretValue, currentOwner, devFetch, DEV_API, meNow, readMe,
 } from './api';
-import { meRecordAgentOwn, meRecordAdopted } from './me-record.mjs';
+import { meRecordAgentOwn } from './me-record.mjs';
 import { readPrefs, onPrefs, patchPrefs } from './prefs';
 import { watch as watchApi } from './events';
 import { setupStatusOf, setupCredentialMissing } from './setup-status.mjs';
@@ -84,11 +84,6 @@ export interface SetupStatus {
    * dev-api from before phase 2), null until GET /me answers. What exists only for an agent is drawn only when true.
    */
   agentOwn: boolean | null;
-  /**
-   * That agent is the adopted one, `dev-agents/agent` (multi-user phase 3, decision 12): the shared browser's GitHub
-   * session and the VPN are shown only when true, until phase 4. Null until GET /me answers.
-   */
-  adopted: boolean | null;
   /** The person's record is finished: GET /me answered a record without `finish`. */
   finished: boolean;
 }
@@ -109,12 +104,14 @@ const sources = reactive<{
 
 const listeners = new Set<(s: SetupStatus) => void>();
 let started = false;
-let current: SetupStatus = withStarts(setupStatusOf({ install: installState, agentOwn: null, adopted: null }));
+let current: SetupStatus = withStarts(setupStatusOf({ install: installState, agentOwn: null }));
 let lastRead = 0;
 let reading: Promise<void> | null = null;
 
 /** How often the sources that nothing pushes are read again while a page is open. */
 const READ_EVERY_MS = 5 * 60_000;
+/** How often it is looked at whether they are due, so a read that failed is tried again this soon. */
+const READ_AGAIN_MS = 15_000;
 /** A refresh asked for within this of the last one is answered with what was read. */
 const FRESH_MS = 30_000;
 
@@ -154,10 +151,10 @@ function recompute(): void {
     laterHere:  laterHere(),
     workspaces: sources.workspaces,
     owner:      sources.owner,
-    read:       sources.read,
+    // Before Workbench is up there is no store to read, and that it is not up is what setup has to say.
+    read:       sources.read || ['needs-consent', 'bootstrapping', 'needs-admin'].includes(installState.phase),
     me:         meNow.record,
     agentOwn:   meRecordAgentOwn(meNow.record, meNow.known),
-    adopted:    meRecordAdopted(meNow.record, meNow.known),
   }));
   for (const listener of [...listeners]) {
     try {
@@ -175,15 +172,17 @@ function readSources(): Promise<void> {
       const owner = await currentOwner().catch(() => '');
 
       sources.owner = owner;
-      const keys = await setSecretKeys().catch(() => null);
+      // With no place for a store yet nothing is saved. Any other failure is not an answer: what was read before stands,
+      // and before the first read setup says nothing, where it asked a connected person to connect GitHub.
+      const keys = await setSecretKeys().catch((e: Json) => (e?.status === 409 && (meNow.known || meNow.finish) ? [] as string[] : null));
 
-      sources.keys = keys;
-      if (keys?.includes('GH_TOKEN')) {
-        const token = await secretValue('GH_TOKEN').catch(() => '');
+      if (keys) {
+        const token = keys.includes('GH_TOKEN') ? await secretValue('GH_TOKEN').catch(() => '') : '';
 
+        sources.keys = keys;
         sources.github = token ? await checkSavedGithubToken(token) : null;
-      } else {
-        sources.github = null;
+        sources.read = true;
+        lastRead = Date.now();
       }
       // Every workspace is an administrator's list (decision 17): nobody else's page asks for it.
       if (installState.devApiReachable && installState.admin === true) {
@@ -193,8 +192,6 @@ function readSources(): Promise<void> {
           sources.workspaces = workspaces.workspaces.map((w: Json) => ({ owner: String(w?.owner || '') }));
         }
       }
-      lastRead = Date.now();
-      sources.read = true;
     })().finally(() => {
       reading = null;
     });
@@ -267,7 +264,7 @@ function follow(): void {
     if (Date.now() - lastRead >= READ_EVERY_MS && typeof document !== 'undefined' && !document.hidden) {
       readSources().catch(() => {});
     }
-  }, 60_000);
+  }, READ_AGAIN_MS);
   recompute();
 }
 

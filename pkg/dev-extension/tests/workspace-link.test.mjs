@@ -131,7 +131,7 @@ test('nextup-workspace-modal.md §3: a section\'s focus, a discussion\'s convers
   assert.match(jump, /if \(key === 'description' \|\| key === 'summary' \|\| key === 'checklist'\) \{\n\s+landDescription\(\);/);
   assert.equal((prView.match(/testid="pr-face"\n/g) || []).length, 2, 'the face, in the header and in the phone\'s footer');
   assert.match(prView, /data-testid="pr-status"\n\s+data-pr-focus="status"/);
-  assert.match(prView, /<Reviewers\n\s+:ref="setReviewersRef"\n\s+layout="strip"/);
+  assert.match(prView, /<Reviewers\n\s+:ref="setReviewersRef"\n/);
   assert.match(prView, /aria-label="Description"/);
   assert.match(prView, /if \(key\.startsWith\('check:'\)\) \{\n\s+tab\.value = 'checks';\n\s+openNamedCheck\(key\.slice\('check:'\.length\)\);/);
   // One highlight (design/attention.ts), in place of the rail's 2.4s flash.
@@ -212,8 +212,8 @@ test('conversation-unread.md: unread until clicked, a question until answered, m
   const pane = read('components/ChatPane.vue');
 
   // Drawn at newKey, which is firstNewKey but for the moment a press is down (machines-c-press-hold.test.mjs).
-  assert.match(pane, /v-if="m\.key === newKey"[\s\S]{0,200}data-testid="chat-new-divider"/);
-  assert.match(pane, /:data-turn-new="m\.key === firstNewKey \? 'first' : null"/);
+  assert.match(pane, /:divider="m\.key === newKey"[\s\S]{0,300}v-if="divider"[\s\S]{0,200}data-testid="chat-new-divider"/);
+  assert.match(pane, /:data-turn-new="first \? 'first' : null"/);
 });
 
 test('a landing wins over the transcript pinning itself to the bottom, and a tall target lands by its top', () => {

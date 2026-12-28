@@ -47,11 +47,11 @@ function requestFor(tool, input, id = 'cr-1', body = {}) {
 }
 
 /** state-api.mjs's adapterFactOverlay, over a manager holding one structured chat with `requests` open. */
-function overlay(phase, requests, updatedAt = '2026-12-20T10:00:00.000Z') {
+function overlay(phase, requests, turnedAt = '2026-12-20T10:00:00.000Z') {
   const src = read('seed/agent/state-api.mjs');
   const start = src.indexOf('function adapterFactOverlay(');
   const text = src.slice(start, src.indexOf('\n}\n', start) + 2);
-  const adapter = { getState: () => ({ phase, activeRequests: requests, turns: [{}], updatedAt }) };
+  const adapter = { turnedAt: Date.parse(turnedAt), getState: () => ({ phase, activeRequests: requests, turns: [{}] }) };
   const manager = { sessions: new Map([['agent-7', adapter]]), restoring: new Set() };
 
   // eslint-disable-next-line no-new-func
@@ -174,10 +174,6 @@ test('My Work\'s row says the question, not what claude said before it; a permis
 
   assert.equal(pane.item.task, 'agent-question');
   assert.equal(pane.line, SAID);
-});
-
-test('the page\'s conversation type names the field', () => {
-  assert.match(read('conversations.ts'), /ask\?: \{ tool: string; text: string; subagent\?: true \};/);
 });
 
 /** server.mjs's `function name(` to the end of its body. */

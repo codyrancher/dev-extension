@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -74,9 +75,8 @@ function proofRig({ owner = 'local---u-a', secret = null, caller = null } = {}) 
     },
     personIdOf:               () => '',
     projectMembersCallerRole,
-    projectMembersLoadAll:    async() => ({}),
+    projectMembersNow:        async() => ({}),
     projectMembersState:      { current: null },
-    people:                   { people: async() => ({}) },
     routeGuard:               { caller: async() => it.caller },
     console:       { log: (...a) => it.logs.push(a.join(' ')), error: (...a) => it.logs.push(a.join(' ')) },
     k8s:           async(p, init = {}) => {
@@ -231,7 +231,9 @@ test('a setup step under the proof: minted at the exec, for the owner, as setup;
 });
 
 /** wsRancherToken over a pod whose answers are given, and the person's kept token. */
-function tokenRig({ kept = null, answers = {}, handed = null, treeHolds = false } = {}) {
+function tokenRig({
+  kept = null, answers = {}, handed = null, treeHolds = false, others = [], ...more
+} = {}) {
   const it = { scripts: [], writes: [] };
   const deps = {
     INSTANCES,
@@ -241,7 +243,7 @@ function tokenRig({ kept = null, answers = {}, handed = null, treeHolds = false 
     personNamespaceTokenWrite: async(o) => it.writes.push(o),
     WS_PERSON_READER:          { namespace: 'dev-system', name: 'external-services-api' },
     PERSON_ID_TOKEN_SHAPE,
-    wsTreeRancherToken:        (ws) => ws === 'lte-a' && treeHolds,
+    wsTreeEnv:                 (ws) => (ws === 'lte-a' && treeHolds ? { text: 'A=1\nRANCHER_TOKEN=token-own:xyz\n', at: 1 } : null),
     firstWorkingTokenScript,
     rancherTokenScript,
     inWorkspacePod:            async(target, ws, script, asNode, opts) => {
@@ -252,12 +254,13 @@ function tokenRig({ kept = null, answers = {}, handed = null, treeHolds = false 
     wsSetup:              { tokens: new Map(handed ? [['lte-a', { token: handed, at: Date.now(), rancher: 'https://handed.example' }]] : []) },
     WS_TOKEN_KEEP_MS:     60_000,
     wsTokenOwnerMap:      () => new Map(),
-    wsTokenOwnerSources:  () => [],
+    wsTokenOwnerSources:  () => others,
     workspaceDirs:        () => [],
     WORKSPACES_ROOT:      '/nowhere',
     fs,
     path,
     console:              { log: () => {} },
+    ...more,
   };
   const names = Object.keys(deps);
   // eslint-disable-next-line no-new-func
@@ -277,6 +280,25 @@ test('the person\'s kept token first, fetched by the helper under the proof: it 
   assert.ok(rig.it.scripts[0].script.includes('https://kept.example'));
   assert.deepEqual(rig.it.scripts[0].opts, { proof: true });
   assert.deepEqual(rig.it.writes, [], 'already kept');
+});
+
+test('another of the person\'s trees lends its token from its own .env, never through a link to somebody else\'s', async(t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-tree-env-'));
+
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const name of ['lte-a-2', 'lte-a-3', 'lte-b']) {
+    fs.mkdirSync(path.join(root, name));
+  }
+  fs.writeFileSync(path.join(root, 'lte-a-2/.env'), 'RANCHER_TOKEN=token-ana2:abc\n');
+  fs.writeFileSync(path.join(root, 'lte-b/.env'), 'RANCHER_TOKEN=token-bo:abc\n');
+  fs.symlinkSync('../lte-b/.env', path.join(root, 'lte-a-3/.env'));
+  // eslint-disable-next-line no-new-func
+  const wsTreeEnv = new Function('fs', 'path', 'WORKSPACES_ROOT', `${ fn('wsTreeEnv') }\nreturn wsTreeEnv;`)(fs, path, root);
+  const rig = tokenRig({ others: ['lte-a-2', 'lte-a-3', 'lte-a-4'], wsTreeEnv, WORKSPACES_ROOT: root });
+
+  await rig.run();
+  assert.ok(rig.it.scripts.some((s) => s.script.includes('token-ana2:abc')));
+  assert.ok(!rig.it.scripts.some((s) => s.script.includes('token-bo')));
 });
 
 test('a tree whose .env still holds its token is not given the kept one: it keeps its own until the migration moves it', async() => {

@@ -145,7 +145,7 @@ test('a fresh install\'s Deployments are made marked, so its second page does no
   // dev-api's and ext-api's are made by their own installers, outside the rig: their bodies go through the same helper.
   const api = read('api-bootstrap.ts');
 
-  const devApi = api.slice(api.indexOf('await ensure(\'apps.deployments\', namespace, API_NAME, {'), api.indexOf('await reconcileApiMounts('));
+  const devApi = api.slice(api.indexOf('await ensureApi(\'apps.deployments\', namespace, API_NAME, {'), api.indexOf('await reconcileApiMounts('));
 
   assert.match(devApi, /template: \{\n\s+metadata: \{ labels, annotations: sourceAnnotations\(base, namespace, API_NAME\) \},/);
   for (const name of ['EXT_API_NAME', 'UI_AGG_NAME']) {

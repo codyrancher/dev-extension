@@ -154,10 +154,13 @@ test('GET /me/owner is the owner alone, as text; both routes are a person\'s own
 test('nothing to adopt is read once for two GET /me, and again after a write (pm round 3 S4)', async() => {
   const strata = fs.mkdtempSync(path.join(os.tmpdir(), 'me-'));
   let reads = 0;
+  let stores = { items: [] };
+  let conversations = async() => ({ items: {} });
   const { meNothingHeld } = built({
     heldFor,
-    secretStores:    { get: async() => (reads++, { items: [] }) },
-    conversationDoc: async() => ({ items: {} }),
+    failure:         (status, message) => Object.assign(new Error(message), { status }),
+    secretStores:    { get: async() => (reads++, stores) },
+    conversationDoc: () => conversations(),
     fs,
     path,
     STRATA_DIR:      strata,
@@ -176,6 +179,19 @@ test('nothing to adopt is read once for two GET /me, and again after a write (pm
   fs.writeFileSync(path.join(strata, 'notes.db'), '');
   assert.equal(await meNothingHeld.get().catch(() => 'read again'), 'read again', 'a notes database now: it is read');
   assert.equal(reads, 2);
+  fs.rmSync(path.join(strata, 'notes.db'));
+
+  // A kind that cannot be read is neither: asked again by the next caller, not held as "there is something".
+  stores = null;
+  meNothingHeld.forget();
+  await assert.rejects(meNothingHeld.get(), (e) => e.status === 503);
+  stores = { items: [] };
+  conversations = async() => {
+    throw new Error('no answer');
+  };
+  await assert.rejects(meNothingHeld.get(), /no answer/);
+  conversations = async() => ({ items: { 'claude-1': {} } });
+  assert.equal(await meNothingHeld.get(), false);
 });
 
 test('the health fields: update.finish, each person\'s store readable, drift; each raises attention', () => {
@@ -238,7 +254,7 @@ test('N=25 in R2: health asks what ext-api does with each store, and R2\'s Role 
     { owner: personIdCanonical('u-4xw7c'), userId: 'u-4xw7c', displayName: 'Test A', moved: [] },
     { owner: personIdCanonical(C), userId: C, displayName: 'Test C', moved: ['secrets', 'prefs'] },
   ];
-  const run = async(roles) => {
+  const run = async(roles, k8s = null) => {
     const api = rbacOver(roles);
     const { healthPersons } = built({
       personFinishRegistry: { get: async() => [] },
@@ -246,7 +262,7 @@ test('N=25 in R2: health asks what ext-api does with each store, and R2\'s Role 
       NAMESPACE:            'dev-system',
       personIdNamespace,
       PERSON_ID_STORE_SECRET,
-      k8s:                  api.k8s,
+      k8s:                  k8s || api.k8s,
       meNameOf:             async() => '',
       meNothingHeld:        { get: async() => false },
       healthDriftHeld:      { get: async() => [] },
@@ -268,6 +284,10 @@ test('N=25 in R2: health asks what ext-api does with each store, and R2\'s Role 
   // C reads false without the reader Role in C's namespace.
   assert.deepEqual((await run([{ role: ext.role, binding: ext.roleBinding }])).people.map((p) => p.storeReadable), [false, false]);
   assert.deepEqual((await run([{ role: own.role, binding: own.roleBinding }])).people.map((p) => p.storeReadable), [false, true]);
+  // An apiserver that does not answer has refused nobody.
+  assert.deepEqual((await run([], async() => {
+    throw new Error('no answer');
+  })).people.map((p) => p.storeReadable), [true, true]);
   // ext-api's reads, which the probe follows: a moved store by name, and no LIST of dev-system's stores in R2.
   const store = fs.readFileSync(path.join(PKG, 'ext-api', 'person-store.mjs'), 'utf8');
   const extServer = fs.readFileSync(path.join(PKG, 'ext-api', 'server.mjs'), 'utf8');

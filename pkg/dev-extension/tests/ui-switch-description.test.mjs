@@ -153,10 +153,10 @@ const LiveMenu = primitive('components/LiveMenu.vue', 'live-menu', {
   '../channel': { switchToLive: () => undefined, backToStable: () => undefined },
   '../live-menu.mjs': liveMenu,
   '../live-feed.mjs': liveFeed,
-  '../ui': { Box: standIn('Box'), Stack: standIn('Stack'), UiDot: standIn('UiDot', 'span'), UiSwitch: uiSwitch.component, UiText: text.component },
+  '../ui': { Box: standIn('Box'), Stack: standIn('Stack'), UiSwitch: uiSwitch.component, UiText: text.component },
 }).component;
 
-/** The Live row drawn for `liveDiff` in a stable or a live tab: what is heard of its switch, and whether its dot is drawn. */
+/** The Live row drawn for `liveDiff` in a stable or a live tab: what is heard of its switch, and whether a dot is drawn. */
 function liveRow(liveDiff, active = 'stable') {
   const host = document.createElement('div');
 
@@ -168,7 +168,7 @@ function liveRow(liveDiff, active = 'stable') {
   app.directive('clean-tooltip', {});
   app.mount(host);
   const sw = host.querySelector('[role="switch"]');
-  const row = { ...heard(host), name: sw.getAttribute('aria-label'), dot: Boolean(host.querySelector('[data-testid="dev-menu-live-available"]')) };
+  const row = { ...heard(host), name: sw.getAttribute('aria-label'), dot: Boolean(host.querySelector('uidot, .ui-dot, [data-testid="dev-menu-live-available"]')) };
 
   app.unmount();
   delete window.__devChannel;
@@ -176,14 +176,14 @@ function liveRow(liveDiff, active = 'stable') {
   return row;
 }
 
-test('the Live row says why Live is ahead under its switch, beside its dot, in the muted tone', () => {
-  const ahead = { differs: true, why: 'Live has changes not in stable: its checkout has uncommitted changes.', fp: 'a' };
+test('the Live row says why Live is ahead under its switch in the muted tone, with no dot', () => {
+  const ahead = { differs: true, why: 'Live has changes that are not released yet.', fp: 'a' };
 
   assert.deepEqual(liveRow(ahead), {
-    checked: 'false', described: ['muted xs - "Live has changes not in stable: its checkout has uncommitted changes."'], name: 'Live (changes ready)', dot: true,
+    checked: 'false', described: ['muted xs - "Live has changes that are not released yet."'], name: 'Live (changes ready)', dot: false,
   });
   assert.deepEqual(liveRow({ differs: true, why: 'Live has changes not in stable: it is built from commits after 0.3.1031.', fp: 'b' }).described, ['muted xs - "Live has changes not in stable: it is built from commits after 0.3.1031."']);
-  assert.deepEqual(liveRow({ differs: false, why: '', fp: '' }), { checked: 'false', described: [], name: null, dot: false }, 'nothing ahead: no dot and no words');
+  assert.deepEqual(liveRow({ differs: false, why: '', fp: '' }), { checked: 'false', described: [], name: null, dot: false }, 'nothing ahead: no words');
   assert.deepEqual(liveRow(ahead, 'live'), { checked: 'true', described: [], name: null, dot: false }, 'in a live tab it is not news');
 });
 

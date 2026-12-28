@@ -4,7 +4,7 @@
 // `home.counts[widget.id]` on `@count`, and handles loading, hooks-off, disabled, missing,
 // and error states exclusively with `ui/` primitives.
 import {
-  Row, Stack, UiButton, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine,
+  Row, Stack, UiButton, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
 } from '../../../ui';
 import { DEV_PRODUCT, BLANK_CLUSTER, HOOKS_ROUTE } from '../../../config/constants';
 import { home } from '../../../home/home-data';
@@ -21,7 +21,7 @@ export default {
   name: 'HookWidget',
 
   components: {
-    Row, Stack, UiButton, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine,
+    Row, Stack, UiButton, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
   },
 
   props: {
@@ -37,6 +37,8 @@ export default {
     return {
       hooksState,
       localError: '',
+      /** Why the hook could not be turned on or off, under the button that was pressed. */
+      refused:    '',
       busy:       false,
     };
   },
@@ -186,13 +188,16 @@ export default {
       }
     },
 
-    async turnHookOn() {
+    async turnHook(on) {
       if (!this.hookRecord) {
         return;
       }
       this.busy = true;
+      this.refused = '';
       try {
-        await toggleSingleHook(this.hookRecord.id, true);
+        await toggleSingleHook(this.hookRecord.id, on);
+      } catch (e) {
+        this.refused = `It could not be turned ${ on ? 'on' : 'off' }: ${ e?.message || String(e) }`;
       } finally {
         this.busy = false;
       }
@@ -219,13 +224,8 @@ export default {
 
         return;
       }
-      if (actionId === 'turn-off' && this.hookRecord) {
-        this.busy = true;
-        try {
-          await toggleSingleHook(this.hookRecord.id, false);
-        } finally {
-          this.busy = false;
-        }
+      if (actionId === 'turn-off') {
+        await this.turnHook(false);
 
         return;
       }
@@ -323,11 +323,20 @@ export default {
         size="small"
         :disabled="busy"
         data-testid="home-hook-widget-turn-on"
-        @click="turnHookOn"
+        @click="turnHook(true)"
       >
         Turn on
       </UiButton>
     </Row>
+    <UiText
+      v-if="refused"
+      size="sm"
+      tone="error"
+      role="alert"
+      data-testid="home-hook-widget-refused"
+    >
+      {{ refused }}
+    </UiText>
   </Stack>
 
   <Stack
@@ -358,6 +367,15 @@ export default {
         Edit with an agent
       </UiSplitButton>
     </Row>
+    <UiText
+      v-if="refused"
+      size="sm"
+      tone="error"
+      role="alert"
+      data-testid="home-hook-widget-refused"
+    >
+      {{ refused }}
+    </UiText>
   </Stack>
 
   <component

@@ -576,7 +576,7 @@ test('a link that arrives while the pull request view is opening keeps its landi
   assert.match(prView, /if \(props\.focus\) \{\n\s+linked = true;\n\s+jumpToKey\(props\.focus\);/);
   assert.match(prView, /function landDefault\(\) \{\n\s+whenRead\(\(\) => \{\n(\s+\/\/[^\n]*\n)*\s+if \(linked \|\| interacted \|\| unmounted/);
   assert.match(prView, /if \(walkUnsent\.value && !props\.focus && !linked\) \{/);
-  assert.match(prView, /\} else if \(firstReview\.value && !tabRestored && !props\.focus && !linked\) \{/);
+  assert.match(prView, /\} else if \(\(firstReview\.value \|\| nothingSaid\.value\) && !tabRestored && !props\.focus && !linked\) \{/);
   assert.match(prView, /^let linked = false;$/m);
 });
 

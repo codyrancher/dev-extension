@@ -5,19 +5,19 @@
 //
 // Also here: the checks a sheet runs before anything is saved, the save and the remove, and what Settings →
 // Connections draws, which is read from the metadata kept beside each value and never from a value.
-import { reactive } from 'vue';
+import { reactive, ref } from 'vue';
 import {
   CONNECTIONS, CONNECTION_ORDER, CONNECTION_META_KEY, connectionGithubOutcome, connectionCheckOutcome, connectionMetaRead,
-  connectionMetaWrite, connectionHint, connectionHostOf, connectionMadeTokens, connectionAuthorFrom, connectionOwnRepo, connectionAwsVpcs,
+  connectionMetaWrite, connectionHint, connectionHostOf, connectionAuthorFrom, connectionOwnRepo, connectionAwsVpcs,
   connectionAwsRefusal, connectionSuccess, CONNECTION_AWS_REGION, connectionDailyDue, connectionAwsRegionGuess, connectionAgentFacts,
   connectionKnown, connectionProblemText, connectionDayTime, connectionCopiesText, connectionRancherOauthOutcome, connectionWrongKind, connectionEmptyLine, CONNECTION_ATTRIBUTION, CONNECTION_SUSE_LAB, connectionSuseLabOn,
 } from './connections.mjs';
 import {
-  saveSecrets, readSecretStore, forgetSecretStore, devFetch, DEV_API, clusterBase, DEV_SYSTEM_NAMESPACE, listCloudCredentials,
+  saveSecrets, readSecretStore, forgetSecretStore, devFetch, DEV_API, listCloudCredentials,
 } from './api';
-import { devSettings, DEV_SETTINGS_MAP } from './dev-settings.mjs';
+import { devSettings } from './dev-settings.mjs';
 import { docsForkByName } from './docs-fork.mjs';
-import { readDevSettings } from './settings-source';
+import { patchDevSettings } from './settings-source';
 import { githubTokenRead } from './github-token-check';
 import { readKept, writeKept } from './page-memory.mjs';
 import { installState } from './install-state';
@@ -29,7 +29,7 @@ type Json = any;
 const DEFS = CONNECTIONS as Record<string, Json>;
 const settingsNow = (): Record<string, Json> => devSettings() as Record<string, Json>;
 
-export type ConnectId = 'github' | 'agent' | 'jira' | 'confluence' | 'figma' | 'vpn' | 'aws' | 'registry' | 'browser' | 'rancher-oauth' | 'cert-email' | 'author' | 'made-token';
+export type ConnectId = 'github' | 'agent' | 'jira' | 'confluence' | 'figma' | 'vpn' | 'aws' | 'registry' | 'browser' | 'rancher-oauth' | 'cert-email' | 'author';
 
 export interface AskOptions {
   /** `replace` keeps the current credential in use until the new one passes, and says so. */
@@ -46,8 +46,6 @@ export interface AskOptions {
   submit?: (code: string) => Promise<{ state: string; identity?: string }>;
   /** Replace: the login the current GitHub token is for, so a token for somebody else is said before it is saved. */
   current?: string;
-  /** Revoke: the Rancher token Dev made, `{ id, name }`. */
-  token?: { id: string; name: string };
   /**
    * A check's outcome the sheet opens with, drawn as if the provider had answered it: only in a tab marked as automation
    * (`__devConnect.ask`), for captures of a state no real token can be made to show on demand (C2's optional scopes).
@@ -87,18 +85,19 @@ export const askState = reactive<{
 });
 
 /** Pages that draw the sheet: with none mounted there is nobody to ask (setup-prompt.ts's rule, kept). */
-let hosts = 0;
+const hosts = ref(0);
 
 export function registerAskHost(): () => void {
-  hosts++;
+  hosts.value++;
 
   return () => {
-    hosts = Math.max(0, hosts - 1);
+    hosts.value = Math.max(0, hosts.value - 1);
   };
 }
 
+/** Reactive: the panel draws the sheet itself exactly while no page does. */
 export function askHosted(): boolean {
-  return hosts > 0;
+  return hosts.value > 0;
 }
 
 /**
@@ -121,7 +120,7 @@ export async function suseLabShown(): Promise<boolean> {
   if (setting === 'on' || setting === 'off') {
     return setting === 'on';
   }
-  const store = await storeNow().catch(() => ({} as Record<string, string>));
+  const store = await readSecretStore().catch(() => ({} as Record<string, string>));
 
   return connectionSuseLabOn('', CONNECTION_SUSE_LAB.filter((lab) => keysSet(lab, store)));
 }
@@ -435,11 +434,6 @@ export async function forgetAwsCredential(credential: string): Promise<void> {
 
 // ── Save, remove, and what was saved ──
 
-/** The whole store, briefly, for what the page draws; values stay in here and never leave this module. */
-async function storeNow(): Promise<Record<string, string>> {
-  return readSecretStore().catch(() => ({}));
-}
-
 /**
  * Save a connection's values with its metadata beside them, in one write to the person's own store. Only after
  * the provider accepted it (the sheet calls this from an accepted check, or from Save anyway), so a credential
@@ -448,7 +442,7 @@ async function storeNow(): Promise<Record<string, string>> {
  */
 export async function saveConnection(id: ConnectId, values: Record<string, string>, outcome: Partial<Outcome>, hintFrom = ''): Promise<void> {
   const def = DEFS[id];
-  const store = await storeNow();
+  const store = await readSecretStore();
   const meta = connectionMetaWrite(store[CONNECTION_META_KEY], id, {
     identity:  outcome.identity || '',
     hint:      connectionHint(def?.hint, hintFrom),
@@ -490,7 +484,7 @@ function authorWith(id: ConnectId, store: Record<string, string>, outcome: Parti
 
 /** Write the metadata alone, after a Check now (the value is untouched). */
 export async function noteChecked(id: ConnectId, outcome: Partial<Outcome> & { problem?: string }, passed = true): Promise<void> {
-  const store = await storeNow();
+  const store = await readSecretStore();
   const was = connectionMetaRead(store[CONNECTION_META_KEY])[id] || {};
 
   await saveSecrets({
@@ -505,7 +499,7 @@ export async function noteChecked(id: ConnectId, outcome: Partial<Outcome> & { p
  * it when it passed. The value is read here and goes nowhere but to the provider.
  */
 export async function checkSaved(id: ConnectId): Promise<Outcome | null> {
-  const store = await storeNow();
+  const store = await readSecretStore();
   const settings = settingsNow();
   let outcome: Outcome | null = null;
 
@@ -579,7 +573,7 @@ export async function dailyCheck(now = Date.now()): Promise<string[]> {
 /** Remove a connection: its keys and its metadata, from the person's own store. Revoking is the provider's. */
 export async function removeConnection(id: ConnectId): Promise<void> {
   const def = DEFS[id];
-  const store = await storeNow();
+  const store = await readSecretStore();
   const changes: Record<string, string> = {};
 
   for (const key of def?.keys || []) {
@@ -606,24 +600,8 @@ export async function signOutBrowser(): Promise<void> {
 
 /** An administrator sets one of the cluster's addresses (`jiraBase`, `confluenceBase`) or settings (`skillsRepo`, `instanceAdminOrgs`) in dev-system/dev-settings. */
 export async function saveClusterSetting(key: 'jiraBase' | 'confluenceBase' | 'skillsRepo' | 'instanceAdminOrgs' | 'suseLab', value: string): Promise<void> {
-  const base = `${ clusterBase('local') }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/configmaps`;
-  const data = { [key]: value.replace(/\/+$/, '') };
-
-  await devFetch(`${ base }/${ DEV_SETTINGS_MAP }`, {
-    method:  'PATCH',
-    headers: { 'Content-Type': 'application/merge-patch+json' },
-    body:    JSON.stringify({ data }),
-  }).catch((e: Json) => {
-    // A Rancher with no settings yet (a new installation that never needed one): this key makes it.
-    if (Number(e?.status) !== 404) {
-      throw e;
-    }
-
-    return devFetch(base, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: DEV_SETTINGS_MAP, namespace: DEV_SYSTEM_NAMESPACE }, data }),
-    });
-  });
-  await readDevSettings();
+  // Through dev-api, whose copy is what the page reads back: written past it, the page read the setting as it was before.
+  await patchDevSettings({ [key]: value.replace(/\/+$/, '') });
 }
 
 /** Whether a connection's keys are all in the store (the agent and the browser are asked elsewhere). */
@@ -640,6 +618,10 @@ export interface ConnectionState {
   meta: Json;
   problem: string;
   extra: string[];
+  /** Not known: `checking` while its first read is out, `failed` when it could not be read; '' once it was. */
+  unread?: string;
+  /** Said in place of the row's own words for a saved VPN that is not up. */
+  words?: string;
 }
 
 /**
@@ -652,22 +634,27 @@ export async function readConnectionStates(facts: {
   /** GET /system/health's `cli.claude`: the login's sign-in and account, and how new conversations connect. */
   agentClaude?: Json;
   browserSignedIn?: boolean; browserLogin?: string; vpnConnected?: boolean; vpnCheckedAt?: string;
+  /** dev-api could not say who is signed in to the browser. */
+  browserUnread?: boolean;
+  /** The VPN's phase in Tools' words (vpnPhaseWord), '' when it could not be read. */
+  vpnWords?: string;
   /** The managing Rancher's own GitHub AuthConfig clientId and masked secret hint, when configured on this Rancher. */
   rancherOauthClientId?: string; rancherOauthSecretHint?: string;
   /** Checks passed in this visit (Check now), `{ <id>: { identity, checkedAt } }`, over what the store says. */
   passed?: Record<string, { identity?: string; checkedAt: string }>;
 } = {}): Promise<Record<string, ConnectionState>> {
-  const [store, ends] = await Promise.all([storeNow(), readTokenEnds()]);
+  const [saved, ends] = await Promise.all([readSecretStore().catch(() => null), readTokenEnds()]);
+  const store = saved || {};
   const meta = connectionMetaRead(store[CONNECTION_META_KEY]);
   const out: Record<string, ConnectionState> = {};
-  const settings = settingsNow();
-  const creds = await listCloudCredentials().catch(() => []);
-  const aws = creds.filter((c: Json) => /amazon|aws/i.test(String(c.driver || '')));
+  const creds = await listCloudCredentials().catch(() => null);
+  const aws = (creds || []).filter((c: Json) => /amazon|aws/i.test(String(c.driver || '')));
 
   for (const id of CONNECTION_ORDER) {
     const def = DEFS[id];
     const kept: Json = { ...connectionKnown(id, meta[id], ends?.tokens?.[id]) };
     let set = keysSet(id, store);
+    let unread = saved ? '' : 'failed';
     const extra: string[] = [];
     let problem = '';
 
@@ -698,13 +685,19 @@ export async function readConnectionStates(facts: {
       kept.checkedAt = agent.checkedAt;
       kept.identity = agent.identity;
       problem = agent.problem;
+      // Signed out is dev-api's word for it. Before it said anything, a person who is signed in was told they are not.
+      const state = facts.agentClaude?.state;
+
+      unread = set || ['signed-out', 'not-installed'].includes(state) ? '' : (state || !saved ? 'failed' : 'checking');
     }
-    // The VPN is checked by being up: a session the pod holds now.
-    if (id === 'vpn' && set && facts.vpnConnected) {
-      kept.checkedAt = facts.vpnCheckedAt || new Date().toISOString();
+    // The VPN is checked by being up: a session the pod holds now. A login that worked once is kept beside it with its
+    // time, which said Connected of a VPN that was down.
+    if (id === 'vpn') {
+      kept.checkedAt = set && facts.vpnConnected ? facts.vpnCheckedAt || new Date().toISOString() : '';
     }
     if (id === 'aws') {
       set = aws.length > 0;
+      unread = creds ? '' : 'failed';
       if (set && store.LETSENCRYPT_EMAIL) {
         extra.push(`Certificates for ${ store.LETSENCRYPT_EMAIL }`);
       }
@@ -714,16 +707,16 @@ export async function readConnectionStates(facts: {
     }
     const now = facts.passed?.[id];
 
-    if (now && set) {
+    if (now && set && id !== 'vpn') {
       kept.checkedAt = now.checkedAt;
       kept.identity = now.identity || kept.identity;
     }
     out[id] = {
-      set, meta: kept, problem, extra,
+      set, meta: kept, problem, extra, unread, words: id === 'vpn' ? facts.vpnWords || '' : '',
     };
   }
   out.browser = {
-    set: !!facts.browserSignedIn, meta: { identity: facts.browserLogin ? `@${ facts.browserLogin }` : '', checkedAt: facts.browserSignedIn ? new Date().toISOString() : '' }, problem: '', extra: [],
+    set: !!facts.browserSignedIn, meta: { identity: facts.browserLogin ? `@${ facts.browserLogin }` : '', checkedAt: facts.browserSignedIn ? new Date().toISOString() : '' }, problem: '', extra: [], unread: facts.browserUnread ? 'failed' : '',
   };
   const savedOauthId = String(store.GITHUB_OAUTH_CLIENT_ID || '').trim();
   const savedOauthSecret = String(store.GITHUB_OAUTH_CLIENT_SECRET || '').trim();
@@ -741,6 +734,7 @@ export async function readConnectionStates(facts: {
         : { identity: String(facts.rancherOauthClientId || '') }),
     problem: '',
     extra:   [],
+    unread:  saved ? '' : 'failed',
   };
   const certEmail = String(store.LETSENCRYPT_EMAIL || '').trim();
 
@@ -753,119 +747,16 @@ export async function readConnectionStates(facts: {
 
 /** The metadata and which connections are saved, for the inbox's expiry warnings: no value leaves this module. */
 export async function readConnectionMeta(): Promise<{ meta: Json; set: string[] }> {
-  const store = await storeNow();
+  const store = await readSecretStore();
 
   return { meta: connectionMetaRead(store[CONNECTION_META_KEY]), set: CONNECTION_ORDER.filter((id) => keysSet(id, store)) };
-}
-
-/** The person's own Rancher tokens Dev minted for them (section 3.15), drawn without their values. */
-export async function readMadeTokens(): Promise<Json[]> {
-  const [me, listing] = await Promise.all([
-    devFetch('/v3/users?me=true').catch(() => null),
-    devFetch('/v3/tokens').catch(() => null),
-  ]);
-
-  return connectionMadeTokens(listing?.data || [], me?.data?.[0]?.id || '');
-}
-
-/** Revoke one of them: the person's own token, deleted in Rancher as them. */
-export async function revokeMadeToken(id: string): Promise<void> {
-  await devFetch(`/v3/tokens/${ encodeURIComponent(id) }`, { method: 'DELETE' });
-}
-
-/**
- * Read the saved secret values for a connection when the person explicitly asks to view them in Settings → Connections.
- * Returns `[{ label, value }]`.
- */
-export async function readConnectionSecret(id: ConnectId): Promise<{ label: string; value: string }[]> {
-  const store = await storeNow();
-
-  if (id === 'github' && store.GH_TOKEN) {
-    return [{ label: 'GitHub token', value: String(store.GH_TOKEN) }];
-  }
-  if (id === 'jira' && store.JIRA_TOKEN) {
-    return [{ label: 'Jira token', value: String(store.JIRA_TOKEN) }];
-  }
-  if (id === 'confluence' && store.CONFLUENCE_TOKEN) {
-    return [{ label: 'Confluence token', value: String(store.CONFLUENCE_TOKEN) }];
-  }
-  if (id === 'figma' && store.FIGMA_API_KEY) {
-    return [{ label: 'Figma token', value: String(store.FIGMA_API_KEY) }];
-  }
-  if (id === 'registry' && (store.PRIME_REGISTRY_USER || store.PRIME_REGISTRY_PASSWORD)) {
-    return [
-      ...(store.PRIME_REGISTRY_USER ? [{ label: 'Username', value: String(store.PRIME_REGISTRY_USER) }] : []),
-      ...(store.PRIME_REGISTRY_PASSWORD ? [{ label: 'Password', value: String(store.PRIME_REGISTRY_PASSWORD) }] : []),
-    ];
-  }
-  if (id === 'vpn' && (store.VPN_USERNAME || store.VPN_PASSWORD)) {
-    return [
-      ...(store.VPN_REMOTE ? [{ label: 'Servers', value: String(store.VPN_REMOTE) }] : []),
-      ...(store.VPN_USERNAME ? [{ label: 'Username', value: String(store.VPN_USERNAME) }] : []),
-      ...(store.VPN_PASSWORD ? [{ label: 'Password', value: String(store.VPN_PASSWORD) }] : []),
-    ];
-  }
-  if (id === 'rancher-oauth') {
-    const savedId = String(store.GITHUB_OAUTH_CLIENT_ID || '').trim();
-    const savedSecret = String(store.GITHUB_OAUTH_CLIENT_SECRET || '').trim();
-
-    if (savedId || savedSecret) {
-      return [
-        ...(savedId ? [{ label: 'Client ID', value: savedId }] : []),
-        ...(savedSecret ? [{ label: 'Client secret', value: savedSecret }] : []),
-      ];
-    }
-    const [ghAuth, ghSecret] = await Promise.all([
-      devFetch('/v3/authconfigs/github').catch(() => null),
-      devFetch('/v1/secrets/cattle-global-data/githubconfig-clientsecret').catch(() => null),
-    ]);
-    let fallbackSecret = '';
-
-    try {
-      fallbackSecret = ghSecret?.data?.clientsecret ? atob(String(ghSecret.data.clientsecret)).trim() : '';
-    } catch {}
-
-    return [
-      ...(ghAuth?.clientId ? [{ label: 'Client ID', value: String(ghAuth.clientId) }] : []),
-      ...(fallbackSecret ? [{ label: 'Client secret', value: fallbackSecret }] : []),
-    ];
-  }
-  if (id === 'aws') {
-    const list = await devFetch('/v3/cloudcredentials').catch(() => null);
-    const awsCreds = (list?.data || []).filter((c: Json) => c?.amazonec2credentialConfig);
-    const out: { label: string; value: string }[] = [];
-
-    for (const c of awsCreds) {
-      const name = String(c.name || c.id || 'AWS credential');
-      const region = String(c.amazonec2credentialConfig?.defaultRegion || '');
-      const accessKey = String(c.amazonec2credentialConfig?.accessKey || '');
-      const rawId = String(c.id || '');
-      const secretName = rawId.includes(':') ? rawId.split(':')[1] : rawId;
-      const secretDoc = secretName ? await devFetch(`/v1/secrets/cattle-global-data/${ encodeURIComponent(secretName) }`).catch(() => null) : null;
-      let secretKey = '';
-
-      try {
-        const b64 = secretDoc?.data?.['amazonec2credentialConfig-secretKey'];
-
-        secretKey = b64 ? atob(String(b64)).trim() : '';
-      } catch {}
-      out.push({ label: `${ name } (${ region || 'us-east-1' }) — Access key ID`, value: accessKey || secretName });
-      if (secretKey) {
-        out.push({ label: `${ name } — Secret access key`, value: secretKey });
-      }
-    }
-
-    return out;
-  }
-
-  return [];
 }
 
 /**
  * Read the initial field values for inline display and editing of a connection row in Settings → Connections.
  */
 export async function readConnectionInlineInit(id: ConnectId): Promise<Record<string, string>> {
-  const store = await storeNow();
+  const store = await readSecretStore();
 
   if (id === 'github') {
     return { GH_TOKEN: String(store.GH_TOKEN || '') };
@@ -1087,7 +978,7 @@ const forksFound = new Set<string>();
 
 /** What the first fix needs confirmed: nothing for a person with an author, a saved choice and a fork. */
 export async function authorNeed(repo: string): Promise<AuthorNeed> {
-  const store = await storeNow();
+  const store = await readSecretStore();
   const authorSaved = !!store.GIT_NAME && !!store.GIT_EMAIL;
   const attribution = String(store.AGENT_ATTRIBUTION || '');
   // The person's own profile and fork, read by dev-api with their token: the page calls GitHub only to check a token.
@@ -1128,7 +1019,7 @@ export async function authorNeed(repo: string): Promise<AuthorNeed> {
  * (sign-off 3).
  */
 export async function confirmAuthor(repo: string, { name, email, attribution, createFork }: { name: string; email: string; attribution: string; createFork: boolean }): Promise<{ ok: boolean; reason: string }> {
-  const store = await storeNow();
+  const store = await readSecretStore();
 
   if (createFork) {
     try {
@@ -1165,7 +1056,7 @@ export async function confirmAuthor(repo: string, { name, email, attribution, cr
 export async function requireAuthor(repo: string): Promise<boolean> {
   try {
     const need = await authorNeed(repo);
-    const store = await storeNow();
+    const store = await readSecretStore();
     const changes = authorWith('github', store, { author: need.authorSaved ? undefined : { name: need.name, email: need.email } });
 
     if (Object.keys(changes).length) {
@@ -1225,12 +1116,12 @@ export async function requireRancherOauth(): Promise<boolean> {
 
 /**
  * requireRancherOauth's question without its ask: no Client ID and secret in Dev's store or on this Rancher's GitHub
- * AuthConfig. null when either could not be read; an empty store is how a failed read answers (api.ts's secretStore).
+ * AuthConfig. null when either could not be read.
  */
 export async function rancherOauthMissing(): Promise<boolean | null> {
-  const store = await storeNow();
+  const store: Record<string, string> | null = await readSecretStore().catch(() => null);
 
-  if (String(store.GITHUB_OAUTH_CLIENT_ID || '').trim() && String(store.GITHUB_OAUTH_CLIENT_SECRET || '').trim()) {
+  if (String(store?.GITHUB_OAUTH_CLIENT_ID || '').trim() && String(store?.GITHUB_OAUTH_CLIENT_SECRET || '').trim()) {
     return false;
   }
   const [ghAuth, ghSecret] = await Promise.all([
@@ -1242,7 +1133,7 @@ export async function rancherOauthMissing(): Promise<boolean | null> {
     return false;
   }
 
-  return Object.keys(store).length && ghAuth ? true : null;
+  return store && ghAuth ? true : null;
 }
 
 /**
@@ -1263,11 +1154,7 @@ export async function requireCertEmail(): Promise<boolean> {
 
 /** requireCertEmail's question without its ask: no Let's Encrypt contact email saved. null when the store is unread. */
 export async function certEmailMissing(): Promise<boolean | null> {
-  const store = await storeNow();
+  const store = await readSecretStore().catch(() => null);
 
-  if (String(store.LETSENCRYPT_EMAIL || '').trim()) {
-    return false;
-  }
-
-  return Object.keys(store).length ? true : null;
+  return store && !String(store.LETSENCRYPT_EMAIL || '').trim();
 }

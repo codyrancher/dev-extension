@@ -67,32 +67,6 @@ export default {
       default: '',
     },
     /**
-     * A class for the main half.
-     *
-     * The host styles the button, not the wrapper: a host class with a width on it - the tab
-     * row's 28px, say - applied to the wrapper squeezes two buttons into one button's box,
-     * which inside a scroller clips them out of sight entirely. So the wrapper only ever
-     * carries layout, and anything that makes the press look like the host's other controls
-     * goes here.
-     */
-    mainClass: {
-      type:    String,
-      default: '',
-    },
-    /**
-     * A class for the caret, when the host wants the two halves drawn alike.
-     *
-     * Beside `mainClass` rather than folded into it, because the two are not always the same
-     * question: the tab row's `+` wants a bare glyph beside a bare caret, and the rail's
-     * verdict button wants Rancher's own primary on both halves - a blue press next to a grey
-     * caret reads as one live control beside one dead one. Empty keeps the component's own
-     * look, which is what every host had before this existed.
-     */
-    moreClass: {
-      type:    String,
-      default: '',
-    },
-    /**
      * `primary` or `secondary` to draw both halves as the buttons beside them, `danger` for a destructive
      * action (the secondary's shape in the error color), or '' for this component's own bare look.
      *
@@ -323,7 +297,7 @@ export default {
     <button
       type="button"
       class="split-btn__main"
-      :class="[mainClass, look, { 'split-btn__main--face-disabled': faceDisabled && !disabled, 'split-btn__done': done && !spinning }]"
+      :class="[look, { 'split-btn__main--face-disabled': faceDisabled && !disabled, 'split-btn__done': done && !spinning }]"
       :style="!block && faceMin ? { minWidth: faceMin } : undefined"
       :disabled="disabled"
       :aria-disabled="busy || faceDisabled ? 'true' : undefined"
@@ -361,7 +335,7 @@ export default {
       v-if="moreSheet && hasMore"
       type="button"
       class="split-btn__more"
-      :class="[moreClass, look, { 'split-btn__done': done && !spinning }]"
+      :class="[look, { 'split-btn__done': done && !spinning }]"
       :disabled="disabled"
       :aria-disabled="busy ? 'true' : undefined"
       :aria-label="moreLabel || `${ label || 'More' }: other options`"
@@ -377,6 +351,7 @@ export default {
       :value="extra.length ? '' : chosen.id"
       :min-width="menuMin"
       :max-width="menuMax"
+      :aria-label="moreLabel || label || undefined"
       @select="pick"
       @aux="middle"
     >
@@ -384,7 +359,7 @@ export default {
         <button
           type="button"
           class="split-btn__more"
-          :class="[moreClass, look, { 'split-btn__done': done && !spinning }]"
+          :class="[look, { 'split-btn__done': done && !spinning }]"
           :disabled="disabled"
           :aria-disabled="busy ? 'true' : undefined"
           :aria-label="moreLabel || `${ label || 'More' }: other options`"
@@ -583,15 +558,11 @@ export default {
  * RcButton's own metrics, so a split button is the same control as the buttons beside it and
  * not a near miss: see rancher-components/RcButton/RcButton.vue (`button` and `.btn-medium`).
  *
- * It was `--dev-r-ctl` and this file's glyph padding, which came out 30px tall with 4px corners
- * against the row's 32px and 2px - near enough to look like a mistake rather than a choice.
- * `--split-btn-r` is read by the shape rules below, which is where the corners that MEET are
- * flattened; it is declared here because only a variant has anything to say about it.
+ * It was this file's glyph padding, which came out 30px tall against the row's 32px - near enough to
+ * look like a mistake rather than a choice.
  */
 .split-btn__primary,
 .split-btn__secondary {
-  --split-btn-r: 2px;
-
   min-height:  32px;
   padding:     0 12px;
   font-size:   14px;
@@ -624,12 +595,12 @@ export default {
 .split-btn .split-btn__main {
   flex:               1 1 auto;
   min-width:          0;
-  border-radius:      var(--split-btn-r, var(--dev-r-ctl)) 0 0 var(--split-btn-r, var(--dev-r-ctl));
+  border-radius:      var(--dev-r-ctl) 0 0 var(--dev-r-ctl);
   border-right-width: 0;
 
   /* With nothing to choose between there is no caret, so the press is the whole control. */
   &:only-child {
-    border-radius:      var(--split-btn-r, var(--dev-r-ctl));
+    border-radius:      var(--dev-r-ctl);
     border-right-width: 1px;
   }
 }
@@ -641,7 +612,7 @@ export default {
 
 .split-btn .split-btn__more {
   flex:          0 0 auto;
-  border-radius: 0 var(--split-btn-r, var(--dev-r-ctl)) var(--split-btn-r, var(--dev-r-ctl)) 0;
+  border-radius: 0 var(--dev-r-ctl) var(--dev-r-ctl) 0;
 }
 
 @media (max-width: 760px) {

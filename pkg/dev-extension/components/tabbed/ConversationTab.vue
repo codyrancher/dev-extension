@@ -291,6 +291,7 @@ export default {
         v-if="menu.length"
         ref="menu"
         :items="menu"
+        :aria-label="title"
         @select="onMenu"
       >
         <template #toggle="{ open, toggle }">

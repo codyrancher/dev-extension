@@ -3,30 +3,9 @@
 // Phase 1 locks every stock id (spec.md §5.2, N-5) and provides the pass-through hook point
 // (`registerNavHook`, `resolveNavBar`, `resolveWorkbenchMenu`, `resolveNavEntries`) that yields
 // byte-identical stock output when no nav hook is registered.
+import { KEPT_MENU_IDS } from './nav-kept.mjs';
 
-export const STOCK_BAR_IDS = Object.freeze([
-  'my-work',
-  'workspaces',
-  'notes',
-  'automations',
-  'tools',
-  'releases',
-  'settings',
-]);
-
-export const STOCK_MENU_IDS = Object.freeze([
-  'home',
-  'whats-new',
-  'interrupt-duty',
-  'live',
-  'tour',
-  'back-to-rancher',
-]);
-
-export const KEPT_MENU_IDS = Object.freeze([
-  'live',
-  'back-to-rancher',
-]);
+export { KEPT_MENU_IDS };
 
 const DEFAULT_BAR_ROUTES = Object.freeze({
   'my-work':   'dev-c-cluster-my-work',
@@ -42,7 +21,7 @@ let registeredNavHook = null;
 
 /**
  * Register (or clear with `null`) the active nav hook transform.
- * Accepts `null` or `{ bar?: (entries, ctx) => entries, menu?: (entries, ctx) => entries }`.
+ * Accepts `null` or `{ bar?: (entries, ctx) => entries, menu?: (entries, ctx) => entries, onError?: (err) => void }`.
  * Returns an unregister function.
  */
 export function registerNavHook(hook) {
@@ -56,11 +35,6 @@ export function registerNavHook(hook) {
       registeredNavHook = null;
     }
   };
-}
-
-/** Return the currently registered nav hook, or `null`. */
-export function getRegisteredNavHook() {
-  return registeredNavHook;
 }
 
 /**
@@ -235,11 +209,13 @@ export function resolveNavEntries(stockEntries, transformFn = null, opts = {}) {
 
   try {
     transformed = transformFn(visible.map((e) => ({ ...e })), opts.ctx || {});
-  } catch {
-    return visible;
-  }
+    if (!Array.isArray(transformed)) {
+      throw new TypeError('A nav hook\'s bar and menu each return the list of entries to show');
+    }
+  } catch (err) {
+    // Told after this draw, since telling changes what the bar is drawn from.
+    Promise.resolve(err instanceof Error ? err : new Error(String(err))).then(opts.onError).catch(() => {});
 
-  if (!Array.isArray(transformed)) {
     return visible;
   }
 
@@ -288,10 +264,10 @@ export function resolveNavEntries(stockEntries, transformFn = null, opts = {}) {
 
 /** Resolve the visible top-bar / phone-drawer entries through the registered nav hook (if any). */
 export function resolveNavBar(ctx = {}, transformFn = registeredNavHook?.bar || null) {
-  return resolveNavEntries(buildStockBarEntries(ctx), transformFn, { ctx });
+  return resolveNavEntries(buildStockBarEntries(ctx), transformFn, { ctx, onError: registeredNavHook?.onError });
 }
 
 /** Resolve the visible Workbench menu entries through the registered nav hook (if any). */
 export function resolveWorkbenchMenu(ctx = {}, transformFn = registeredNavHook?.menu || null) {
-  return resolveNavEntries(buildStockMenuEntries(ctx), transformFn, { keptIds: KEPT_MENU_IDS, ctx });
+  return resolveNavEntries(buildStockMenuEntries(ctx), transformFn, { keptIds: KEPT_MENU_IDS, ctx, onError: registeredNavHook?.onError });
 }

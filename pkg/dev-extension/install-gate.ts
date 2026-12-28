@@ -27,6 +27,9 @@ import './install-readiness';
 type Json = any;
 
 
+/** How long after a failed look at the cluster it is looked at again. */
+const FACTS_AGAIN_MS = 10_000;
+
 let adminKnown: Promise<boolean> | null = null;
 let allowed: Promise<boolean> | null = null;
 let consent: (() => void) | null = null;
@@ -59,16 +62,16 @@ export function whenAdminKnown(): Promise<boolean> {
 }
 
 /**
- * Whether Dev was set up on this cluster before: its dev-api Deployment is there. Only a 404 says no;
- * a read that fails any other way is taken as yes, which keeps today's behavior where it is set up.
+ * Whether Dev was set up on this cluster before: its dev-api Deployment was read. A read that failed is not a yes: taken
+ * for one, a new Rancher that answered 502 twice had everything installed with no consent. It is asked again instead.
  */
 async function setUpBefore(): Promise<boolean> {
   try {
     await devFetch(`${ clusterBase('local') }/v1/apps.deployments/${ DEV_SYSTEM_NAMESPACE }/dev-api`, { timeoutMs: 10_000 });
 
     return true;
-  } catch (e: Json) {
-    return Number(e?.status) !== 404;
+  } catch {
+    return false;
   }
 }
 
@@ -101,23 +104,23 @@ export function whenInstallAllowed(then: () => void): void {
 
         return false;
       }
-      let facts: Json = null;
+      let facts: Json = await readSetupFacts().catch(() => null);
 
-      try {
-        facts = await readSetupFacts();
-      } catch {
-        // A read that fails is doubt, and doubt keeps the behavior from before: install only where Dev was set up.
+      while (!facts) {
+        // A read that fails is doubt: only a dev-api that is there says Dev was set up, and the rest is asked again.
         // Not before the names are known, though: a cluster set up with the neutral ones must never be given the first.
         const before = installNames.known && await setUpBefore();
 
         installState.setUp = before;
         if (before) {
           releaseSetupHold();
-        } else {
-          markSetupPending();
-        }
 
-        return before;
+          return true;
+        }
+        // Asked until it answers: settled here, the page held every read and offered no setup until it was reloaded.
+        markSetupPending();
+        await new Promise((resolve) => setTimeout(resolve, FACTS_AGAIN_MS));
+        facts = await readSetupFacts().catch(() => null);
       }
       const found = setupSituation(facts);
 

@@ -6,8 +6,9 @@
 //   - **The checks**, from the moment an admin tab records the release `installed` (release-install.mjs): the three
 //     source ConfigMaps' `dev.rancher.io/version` labels, every Ready dev-api pod's `GET /`, the aggregator's
 //     `/status.release`, and agents-api running the seed now mounted. All passing is `verified`. They fail only once a
-//     page of the release has loaded (its installers have run, `loadedAt`) and RELEASE_VERIFY_MS has gone by since:
-//     no tab reloads by itself (decision 6), and a release nobody has loaded yet is waiting, not broken.
+//     page of the release has finished its installers (`ranAt`), or RELEASE_VERIFY_RAN_MS after it loaded, and
+//     RELEASE_VERIFY_MS has gone by since: no tab reloads by itself (decision 6), so a release no page has loaded is
+//     waiting, not broken.
 //   - **The rollback**, when they fail: the pin is written to the last good release (the newest the runner verified,
 //     else the release whose tab installed this one, which carries the hand-off and so honours the pin), with the
 //     reason; an admin tab upgrades the UIPlugin back to it as the person (dev-api gains no catalog rights); the
@@ -24,8 +25,13 @@
 import { RELEASE_COPY_SERVICES, RELEASE_COPY_VERSION, releaseCopyCompare } from './release-copies.mjs';
 import { releasePhase1Floor, releasePhase1Keep } from '../release-floor.mjs';
 
-/** How long after the first page of a release loaded its checks may take before the release is called failed. */
+/** How long after a page of a release ran its installers its checks may take before the release is called failed. */
 export const RELEASE_VERIFY_MS = 10 * 60_000;
+/**
+ * The longest a release waits for the page that loaded it to say its installers finished: a tab that was closed or that
+ * broke never does, and the ten minutes start without it. Longer than an open page's own limit (release-install.ts).
+ */
+export const RELEASE_VERIFY_RAN_MS = 20 * 60_000;
 /** How often the runner looks while a release is being installed, checked or rolled back. */
 export const RELEASE_VERIFY_LOOK_MS = 5_000;
 export const RELEASE_VERIFY_CHECK_MS = 15_000;
@@ -180,7 +186,12 @@ export function releaseVerifyNext({
   }
   // Installed: the checks.
   const verdict = facts ? releaseVerifyChecks(target.version, facts) : null;
-  const deadline = ours.loadedAt ? new Date((Date.parse(ours.loadedAt) || now) + RELEASE_VERIFY_MS).toISOString() : '';
+  // From when a page's installers finished: a tab closed or suspended before that has rolled nothing to judge, so it is
+  // waited for, but not for good: a release that broke its own page has to be taken back, and holds up the next one. A
+  // record without `ranAt` is an older page's, which said `loadedAt` alone.
+  const loaded = Date.parse(ours.loadedAt) || 0;
+  const start = Date.parse(ours.ranAt ?? ours.loadedAt) || (loaded && loaded + RELEASE_VERIFY_RAN_MS);
+  const deadline = start ? new Date(start + RELEASE_VERIFY_MS).toISOString() : '';
   // When the checks last said something new: a look that found the same keeps the time, so it pushes nothing.
   const moved = verdict && (JSON.stringify(verdict.checks) !== JSON.stringify(r.checks || []) || !r.checkedAt);
   const base = {
@@ -207,13 +218,13 @@ export function releaseVerifyNext({
   const failing = verdict ? verdict.checks.filter((c) => !c.ok).map((c) => c.name) : [];
 
   if (!deadline || now < Date.parse(deadline)) {
-    const why = !ours.loadedAt
-      ? `${ target.version } is installed. No page has loaded it yet: reload one, and its installers roll the services.`
+    const why = !start || (!ours.ranAt && now < start)
+      ? `${ target.version } is installed. ${ ours.loadedAt ? 'The page that loaded it has not finished its installers: leave it open, or' : 'No page has loaded it yet:' } reload one, and its installers roll the services.`
       : `Checking ${ target.version }: ${ passing } of ${ RELEASE_VERIFY_CHECKS.length } pass${ failing.length ? ` (${ failing.join(', ') } not yet)` : '' }, until ${ deadline }.`;
 
     return out({ ...base, ...(target.purpose === 'release' ? { state: 'verifying' } : {}), why }, { again: RELEASE_VERIFY_CHECK_MS });
   }
-  const reason = `${ target.version } failed its checks within ${ RELEASE_VERIFY_MS / 60_000 } minutes: ${ (verdict?.checks || []).filter((c) => !c.ok).map((c) => `${ c.name } (${ c.said })`).join('; ') || 'they could not be read' }`;
+  const reason = `${ target.version } failed its checks within ${ RELEASE_VERIFY_MS / 60_000 } minutes: ${ (verdict?.checks || []).filter((c) => !c.ok).map((c) => `${ c.name } (${ c.said })`).join('; ') || 'they could not be read' }${ ours.why ? `; its page said: ${ ours.why }` : '' }`;
 
   if (target.purpose === 'rollback') {
     const again = r.state === 'rollback-failed';

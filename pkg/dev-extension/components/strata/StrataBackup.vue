@@ -19,7 +19,9 @@ const emit = defineEmits<{ (e: 'configure'): void }>();
 
 const state = ref<BackupState | null>(null);
 const busy = ref(false);
+/** What dev-api said of a backup that could not be started, and whether where the notes go could not be read at all. */
 const failed = ref('');
+const unread = ref(false);
 
 function ago(iso?: string): string {
   return agoCompact(iso, Date.now(), { floor: true, afterDay: (at: number) => new Date(at).toLocaleDateString() });
@@ -28,9 +30,9 @@ function ago(iso?: string): string {
 async function read() {
   try {
     state.value = strataBackupPreview(window.location.search, await api.getBackup());
-    failed.value = '';
-  } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
-    failed.value = e?.message || String(e);
+    unread.value = false;
+  } catch {
+    unread.value = true;
   }
 }
 
@@ -55,10 +57,9 @@ const commitUrl = computed(() => (repoUrl.value && state.value?.commit ? `${ rep
 
 <template>
   <Row
-    v-if="state || failed"
+    v-if="state || unread"
     gap="3"
     align="baseline"
-    wrap
     data-testid="strata-backup"
   >
     <UiIcon
@@ -66,97 +67,120 @@ const commitUrl = computed(() => (repoUrl.value && state.value?.commit ? `${ rep
       size="sm"
       tone="muted"
     />
-    <UiText
-      v-if="busy || state?.running"
-      size="sm"
-      tone="muted"
+    <Row
+      gap="3"
+      align="baseline"
+      wrap
     >
-      Backing up…
-    </UiText>
-    <UiText
-      v-else-if="failed"
-      size="sm"
-      tone="error"
-    >
-      The backup could not be reached: {{ failed }}
-    </UiText>
-    <UiText
-      v-else-if="state?.result === 'failed'"
-      size="sm"
-      tone="error"
-      data-testid="strata-backup-error"
-    >
-      The last backup, {{ ago(state.checkedAt) }}, failed: {{ state.error }}
-    </UiText>
-    <UiText
-      v-else-if="view.mode === 'local'"
-      size="sm"
-      tone="muted"
-      data-testid="strata-backup-local"
-    >
-      Kept on this Rancher only, with no backup.
-    </UiText>
-    <UiText
-      v-else-if="view.mode === 'unset'"
-      size="sm"
-      tone="muted"
-      data-testid="strata-backup-unset"
-    >
-      Not backed up: your notes are kept on this Rancher until you choose a private GitHub repository for them.
-    </UiText>
-    <UiText
-      v-else-if="state?.backedUpAt"
-      size="sm"
-      tone="muted"
-    >
-      Backed up daily, when anything changed, to
-      <UiLink
-        :href="repoUrl"
-        external
+      <UiText
+        v-if="busy || state?.running"
+        size="sm"
+        tone="muted"
       >
-        {{ state.repo }}
-      </UiLink>.
-      Last <UiLink
-        v-if="commitUrl"
-        :href="commitUrl"
-        external
-        :title="state.commit"
+        Backing up…
+      </UiText>
+      <UiText
+        v-else-if="failed"
+        size="sm"
+        tone="error"
       >
-        backup {{ ago(state.backedUpAt) }}
-      </UiLink><template v-else>backup {{ ago(state.backedUpAt) }}</template><template v-if="state.result === 'unchanged'">; checked {{ ago(state.checkedAt) }}, nothing new</template>.
-    </UiText>
-    <UiText
-      v-else-if="state?.result === 'empty'"
-      size="sm"
-      tone="muted"
-    >
-      Backed up daily to <UiCode>{{ state.repo || 'your-login/strata' }}</UiCode>, a private GitHub repository, once there is a note.
-    </UiText>
-    <UiText
-      v-else
-      size="sm"
-      tone="muted"
-    >
-      Backed up daily to <UiCode>{{ state?.repo || 'your-login/strata' }}</UiCode>, a private GitHub repository. Not yet backed up.
-    </UiText>
-    <UiButton
-      v-if="view.mode === 'github'"
-      variant="link"
-      size="small"
-      :disabled="busy || state?.running"
-      data-testid="strata-backup-now"
-      @click="backUp"
-    >
-      Back up now
-    </UiButton>
-    <UiButton
-      variant="link"
-      size="small"
-      :disabled="busy || state?.running"
-      data-testid="strata-backup-configure"
-      @click="emit('configure')"
-    >
-      {{ view.mode === 'github' ? 'Change repo' : 'Choose a repository' }}
-    </UiButton>
+        The backup did not start: {{ failed }}
+      </UiText>
+      <UiText
+        v-else-if="!state"
+        size="sm"
+        tone="muted"
+      >
+        Where your notes are backed up could not be read.
+      </UiText>
+      <UiText
+        v-else-if="state?.result === 'failed'"
+        size="sm"
+        tone="error"
+        data-testid="strata-backup-error"
+      >
+        The last backup, {{ ago(state.checkedAt) }}, failed: {{ state.error }}
+      </UiText>
+      <UiText
+        v-else-if="view.mode === 'local'"
+        size="sm"
+        tone="muted"
+        data-testid="strata-backup-local"
+      >
+        Kept on this Rancher only, with no backup.
+      </UiText>
+      <UiText
+        v-else-if="view.mode === 'unset'"
+        size="sm"
+        tone="muted"
+        data-testid="strata-backup-unset"
+      >
+        Not backed up: your notes are kept on this Rancher until you choose a private GitHub repository for them.
+      </UiText>
+      <UiText
+        v-else-if="state?.backedUpAt"
+        size="sm"
+        tone="muted"
+      >
+        Backed up daily, when anything changed, to
+        <UiLink
+          :href="repoUrl"
+          external
+        >
+          {{ state.repo }}
+        </UiLink>.
+        Last <UiLink
+          v-if="commitUrl"
+          :href="commitUrl"
+          external
+          :title="state.commit"
+        >
+          backup {{ ago(state.backedUpAt) }}
+        </UiLink><template v-else>backup {{ ago(state.backedUpAt) }}</template><template v-if="state.result === 'unchanged'">; checked {{ ago(state.checkedAt) }}, nothing new</template>.
+      </UiText>
+      <UiText
+        v-else-if="state?.result === 'empty'"
+        size="sm"
+        tone="muted"
+      >
+        Backed up daily to <UiCode>{{ state.repo || 'your-login/strata' }}</UiCode>, a private GitHub repository, once there is a note.
+      </UiText>
+      <UiText
+        v-else
+        size="sm"
+        tone="muted"
+      >
+        Backed up daily to <UiCode>{{ state?.repo || 'your-login/strata' }}</UiCode>, a private GitHub repository. Not yet backed up.
+      </UiText>
+      <UiButton
+        v-if="view.mode === 'github'"
+        variant="link"
+        size="small"
+        :disabled="busy || state?.running"
+        data-testid="strata-backup-now"
+        @click="backUp"
+      >
+        Back up now
+      </UiButton>
+      <!-- Until it is read, a repository may well be chosen already. -->
+      <UiButton
+        v-if="!state"
+        variant="link"
+        size="small"
+        @click="read"
+      >
+        Try again
+      </UiButton>
+      <UiButton
+        v-else
+        variant="link"
+        size="small"
+        :disabled="busy || state?.running"
+        data-testid="strata-backup-configure"
+        @click="emit('configure')"
+      >
+        {{ view.mode === 'github' ? 'Change repo' : 'Choose a repository' }}
+      </UiButton>
+    </Row>
   </Row>
 </template>

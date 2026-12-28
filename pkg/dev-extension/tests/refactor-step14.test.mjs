@@ -473,7 +473,7 @@ function fakeGithub() {
  * now throw, as a process killed there would leave the disk. `make()` is a new process: its own instance
  * over the same disk.
  */
-function submitRig({ d = disk(), gh = fakeGithub(), clock = { now: Date.parse('2026-11-15T12:00:00Z') } } = {}) {
+function submitRig({ d = disk(), gh = fakeGithub(), clock = { now: Date.parse('2026-11-15T12:00:00Z') }, text = '' } = {}) {
   const crash = new Map();
   const docs = {
     ...d.docs,
@@ -499,8 +499,10 @@ function submitRig({ d = disk(), gh = fakeGithub(), clock = { now: Date.parse('2
     files:    gh.files,
     reviews:  gh.reviews,
     post:     (...args) => gh.post(...args),
-    evidence: (a) => ({ name: a.path.split('/').pop(), kind: /\.png$/.test(a.path) ? 'image' : /\.webm$/.test(a.path) ? 'video' : 'file', file: a.gone ? null : `/w/${ a.path }` }),
-    readText: (file, max) => `${ 'x'.repeat(5000) }END of ${ file }`.slice(-max),
+    evidence: (a) => (a.unknown ? (() => {
+      throw Object.assign(new Error('Try again in a moment.'), { status: 503 });
+    })() : { name: a.path.split('/').pop(), kind: /\.png$/.test(a.path) ? 'image' : /\.webm$/.test(a.path) ? 'video' : 'file', file: a.gone ? null : `/w/${ a.path }` }),
+    readText: (file, max) => (text || `${ 'x'.repeat(5000) }END of ${ file }`).slice(-max),
     upload:   async(file) => {
       uploads.push(file);
 
@@ -659,6 +661,8 @@ test('two presses at once in one process: one review; refused while a finding is
     await assert.rejects(rig.submit({ repo: VCUI, num: 7 }), (e) => e.status === 422 && /cannot be posted/.test(e.message));
     rig.d.docs.write(VCUI, 7, 'comments.json', [comment(1, { attachments: [{ path: 'artifacts/run.webm', gone: true }] })]);
     await assert.rejects(rig.submit({ repo: VCUI, num: 7 }), (e) => e.status === 409 && /evidence on one comment is gone/.test(e.message));
+    rig.d.docs.write(VCUI, 7, 'comments.json', [comment(1, { attachments: [{ path: 'artifacts/run.webm', unknown: true }] })]);
+    await assert.rejects(rig.submit({ repo: VCUI, num: 7 }), (e) => e.status === 503 && !/gone/.test(e.message), 'whose files are whose is not known yet');
     assert.equal(rig.gh.posts.length, 1, 'none of those reached GitHub');
     assert.equal(rig.d.docs.read(VCUI, 7, 'submit.json').pending, null);
     await assert.rejects(rig.submit({ repo: VCUI, num: 7, event: 'MERGE' }), (e) => e.status === 400);
@@ -680,6 +684,51 @@ test('a text attachment goes in folded, its tail where it is long; a recording a
     assert.equal(posted.body, reviewSubmitMarker(sent.key));
     assert.match(posted.comments[0].body, /^see _The last 4000 of \d+ characters of `out\.log`; the whole file is in the workspace at `artifacts\/out\.log`\._\n\n<details><summary>out\.log<\/summary>\n\n```text\nx+END of \/w\/artifacts\/out\.log\n```\n\n<\/details>\n\nhttps:\/\/github\.com\/user-attachments\/assets\/run\.webm$/);
     assert.deepEqual(posted.comments[0].line, 2);
+  } finally {
+    rig.done();
+  }
+});
+
+test('a recording is posted as a paragraph of its own wherever its marker was put, and an image stays in its sentence', async() => {
+  const rig = submitRig();
+  const at = (name) => `https://github.com/user-attachments/assets/${ name }`;
+  const said = {
+    'It jumps: [[attach:run.webm]]. Then it settles.':             `It jumps:\n\n${ at('run.webm') }\n\nThen it settles.`,
+    '- the list jumps [[attach:artifacts/run.webm]]\n- and back':  `- the list jumps\n\n${ at('run.webm') }\n\n- and back`,
+    '[[attach:run.webm]]':                                         at('run.webm'),
+    [`Before: ${ at('0a1b-2c') } and [the log](${ at('3d4e') })`]: `Before:\n\n${ at('0a1b-2c') }\n\nand [the log](${ at('3d4e') })`,
+    'The gap [[attach:shot.png]] is new.':                         `The gap ![shot.png](${ at('shot.png') }) is new.`,
+    // Code is somebody's source, a suggestion's above all, which is applied as it is posted.
+    ...Object.fromEntries([
+      `Host it:\n\n\`\`\`suggestion\nconst clip = 'x ${ at('1a') }';\n// ${ at('2b') }\n\`\`\``,
+      `Run \`play ${ at('3c') } now\` and \`\`a \` ${ at('4d') } b\`\` here.`,
+      `> ~~~\n> ${ at('5e') }\n> ~~~`,
+    ].map((body) => [body, body])),
+    [`\`\`\`js\na ${ at('6f') }\n\`\`\`\nSo ${ at('7a') } then \`b\`.`]: `\`\`\`js\na ${ at('6f') }\n\`\`\`\nSo\n\n${ at('7a') }\n\nthen \`b\`.`,
+    [`One \` alone: ${ at('8b') }\n\nand \` another.`]:            `One \` alone:\n\n${ at('8b') }\n\nand \` another.`,
+  };
+
+  try {
+    rig.d.docs.write(DEFAULT, 222, 'comments.json', Object.keys(said).map((body, i) => comment(i + 1, {
+      body, attachments: [...body.matchAll(/attach:(?:artifacts\/)?([^\]]+)/g)].map((m) => ({ path: `artifacts/${ m[1] }` })),
+    })));
+    await rig.submit({ repo: DEFAULT, num: 222, note: `Seen here: ${ at('5f6a') }` });
+    const posted = rig.gh.posts[0].body;
+
+    assert.deepEqual(posted.comments.map((c) => c.body), Object.values(said));
+    assert.ok(posted.body.startsWith(`Seen here:\n\n${ at('5f6a') }\n\n`));
+  } finally {
+    rig.done();
+  }
+});
+
+test('a log that has a code fence in it stays inside its own', async() => {
+  const rig = submitRig({ text: 'one\n```\ntwo\n````\nthree' });
+
+  try {
+    rig.d.docs.write(DEFAULT, 222, 'comments.json', [comment(1, { attachments: [{ path: 'artifacts/out.log' }] })]);
+    await rig.submit({ repo: DEFAULT, num: 222 });
+    assert.match(rig.gh.posts[0].body.comments[0].body, /\n`{5}text\none\n```\ntwo\n````\nthree\n`{5}\n\n<\/details>$/);
   } finally {
     rig.done();
   }

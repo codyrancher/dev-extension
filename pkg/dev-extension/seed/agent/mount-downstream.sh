@@ -103,15 +103,14 @@ while true; do
   TOKEN=$(cat "$SECRET/token" 2>/dev/null)
   RURL=$(cat "$SECRET/rancherUrl" 2>/dev/null)
   if [ -n "$TOKEN" ] && [ -n "$RURL" ]; then
+    # The workspaces on another cluster, and it. Read on this (local) cluster, where every workspace's
+    # Installation lives whatever cluster it deploys to. A preview is a built page with no shell.
+    downstream=$(kubectl get appinstances.appsplus.io -A -o jsonpath='{range .items[*]}{.metadata.labels.dev\.rancher\.io/workspace}{" "}{.metadata.labels.dev\.rancher\.io/cluster}{"\n"}{end}' 2>/dev/null |
+      awk -v here="$LOCAL" 'NF == 2 && $2 != here && $1 !~ /^preview-/')
+    # With none there is nobody to fetch the seed for, and it is over a megabyte.
+    [ -n "$downstream" ] || { sleep 20; continue; }
     fetch_seed
-    # The workspaces this Rancher knows, each with the cluster it runs on. Read on this (local)
-    # cluster, where every workspace's Installation lives whatever cluster it deploys to.
-    kubectl get appinstances.appsplus.io -A -o jsonpath='{range .items[*]}{.metadata.labels.dev\.rancher\.io/workspace}{" "}{.metadata.labels.dev\.rancher\.io/cluster}{"\n"}{end}' 2>/dev/null | \
-    while read -r name cluster; do
-      [ -n "$name" ] && [ -n "$cluster" ] || continue
-      [ "$cluster" = "$LOCAL" ] && continue
-      # A preview is a built page with no shell, so nothing runs a conversation in it.
-      case "$name" in preview-*) continue ;; esac
+    printf '%s\n' "$downstream" | while read -r name cluster; do
       # mount_one mounts if absent and remounts if the existing mount has gone dead.
       mount_one "$name" "$cluster"
       # Once it answers, lay the seed into it (from here - the workspace pod can't fetch it itself).

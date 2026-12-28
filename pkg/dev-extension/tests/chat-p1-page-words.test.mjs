@@ -57,7 +57,7 @@ test('ST-1 to ST-3: Connecting, Reconnecting, then Still connecting with Retry n
   assert.match(row, /<UiDot\n\s+tone="waiting"\n\s+size="sm"\n\s+\/>/, 'a still disc: nothing here is unseen');
   assert.match(row, /tone="waiting"\n\s+truncate\n\s+:title="connectionWords"/);
   assert.match(pane, /v-if="\(reconnecting \|\| connecting\) && reconnectFailed"\n\s+variant="link"\n\s+size="xs"\n\s+@click="retryReconnect"/);
-  assert.match(pane, /v-if="\(signedOut && isClaude\) \|\| pasting \|\| reconnecting \|\| connecting \|\| restingShown \|\| goneShown"/);
+  assert.match(pane, /v-if="\(signedOut && isClaude\) \|\| pasting \|\| reconnecting \|\| connecting \|\| restingShown \|\| goneShown \|\| lineWords \|\| wakeWords"/);
   assert.match(cut(pane, '    statusLeft() {', '\n    },\n'), /this\.reconnecting \|\| this\.connecting \|\| this\.restingShown/);
 });
 
@@ -66,7 +66,8 @@ test('ST-6 and ST-7 for a structured chat; a terminal\'s chat keeps "{Agent} is 
   assert.equal(computedOf('goneWords', { agentName: 'Antigravity', state: {} }), 'Antigravity is not running. Sending a message starts it.');
   assert.equal(computedOf('goneWords', { agentName: 'Antigravity', state: { closedReason: 'resume-failed' } }), 'Antigravity could not reopen this conversation.');
   assert.equal(count(pane, 'Antigravity could not reopen this conversation.'), 1);
-  assert.equal(count(pane, 'is not running. Sending a message starts it.'), 1);
+  assert.equal(computedOf('goneWords', { agentName: 'Claude', state: {}, typedBy: 'Fake' }), 'Claude is not running.', 'a reader sends nothing');
+  assert.equal(computedOf('goneWords', { agentName: 'Claude', state: {}, warmFailed: { code: '' }, typedBy: 'Fake' }), 'Claude did not start.');
   const rows = cut(pane, '<UiText\n                    v-else-if="structured"', '{{ agentName }} is not running.\n');
 
   assert.match(rows, /tone="muted"\n\s+truncate\n\s+:title="goneWords"\n\s+data-testid="chat-gone"\n\s+>\n\s+\{\{ goneWords \}\}/, 'muted, as ST-4 is: not red');
@@ -117,7 +118,7 @@ test('BD-1 to BD-4 and BTN-1 in both skins, from one helper; a terminal\'s chat 
   for (const [name, src, pick] of [['ChatPane', pane, '@pick="(id) => (id === \'remove\' ? discard(m) : resend(m))"'], ['ChatTurn', turn, '@pick="onResendPick"']]) {
     const button = cut(src, '<UiSplitButton', '</UiSplitButton>');
 
-    assert.match(button, /variant="secondary"\n\s+small\n\s+:options="\[\{ id: 'again', label: 'Send again' \}\]"\n\s+value="again"\n\s+:menu="\[\{ id: 'remove', label: 'Remove' \}\]"\n\s+label="Send again"\n\s+testid="chat-turn-resend"/, name);
+    assert.match(button, /variant="secondary"\n\s+small\n\s+:options="\[\{ id: 'again', label: 'Send again' \}\]"\n\s+value="again"\n\s+:menu="(m|turn)\.lined \? \[\] : \[\{ id: 'remove', label: 'Remove' \}\]"\n\s+label="Send again"\n\s+testid="chat-turn-resend"/, name);
     assert.ok(button.includes(pick), name);
     assert.match(src, /<Row\s+v-if="(m|turn)\.structured && \1\.failed"\s+justify="end"\s*>/, `${ name }: under the text, on a not-sent bubble only`);
   }
@@ -134,11 +135,11 @@ test('the composer: Send stays for a structured chat while it connects; "Reconne
 });
 
 test('the empty transcript: a structured chat never says a pane is not running or that it waits for one', () => {
-  const empty = cut(pane, '<template v-if="!attached && !polledAt && !(structured && madeHere)">', 'Nothing has been said yet.');
+  const empty = cut(pane, '<template v-if="!attached && !polledAt && !(structured && madeHere) && !lineWords">', 'Nothing has been said yet.');
 
   assert.match(empty, /Reading this conversation…\n\s+<\/template>\n\s+<template v-else-if="!attached && !structured">\n\s+Nothing is running in this conversation yet\. Say something to start it\.\n\s+<\/template>\n\s+<template v-else-if="!file && !structured">\n\s+Waiting for the conversation to begin\.\n\s+<\/template>\n\s+<template v-else>\n\s+Nothing has been said yet\./);
   assert.match(cut(pane, '    madeHere() {', '\n    },\n'), /return !!conversationLaunch\(this\.session\);/);
-  assert.match(inline, /if \(!attached\.value && !chat\.structured\.value\) \{\n\s+return 'Nothing is running here yet\. Say something to start it\.';/);
+  assert.match(inline, /if \(!attached\.value && !chat\.structured\.value && !lineWords\.value\) \{\n\s+return 'Nothing is running here yet\. Say something to start it\.';/);
 });
 
 test('no terminal for a structured chat: the Customize rows and InlineChat\'s stuck card are a terminal\'s', () => {
@@ -162,11 +163,11 @@ test('lint-ui: nothing outside ui/ adds a style, a class or a raw element', () =
 });
 
 test('ST-4v, ST-9 and ST-7 at rest: restingWords says them, in their own muted row before ST-4, which is unchanged', () => {
-  const self = (extra) => ({ agentName: 'Claude', viewer: false, warmFailed: null, state: { closedReason: '' }, ...extra });
+  const self = (extra) => ({ agentName: 'Claude', typedBy: '', warmFailed: null, state: { closedReason: '' }, ...extra });
   const gone = (s) => computedOf('goneWords', s);
 
   assert.equal(computedOf('restingWords', self({})), '', 'the owner and a collaborator see ST-4');
-  assert.equal(computedOf('restingWords', self({ viewer: true })), 'Claude is resting.', 'ST-4v');
+  assert.equal(computedOf('restingWords', self({ typedBy: 'Fake' })), 'Claude is resting.', 'ST-4v');
   const unstarted = self({ warmFailed: { code: 'start-failed' } });
 
   unstarted.goneWords = gone(unstarted);
@@ -178,10 +179,10 @@ test('ST-4v, ST-9 and ST-7 at rest: restingWords says them, in their own muted r
 
   agy.goneWords = gone(agy);
   assert.equal(computedOf('restingWords', agy), 'Antigravity could not reopen this conversation.', 'ST-7, from goneWords');
-  assert.equal(count(pane, 'did not start. Sending a message tries again.'), 1);
+  assert.equal(count(pane, 'Sending a message tries again.'), 1);
   assert.equal(count(pane, 'is resting.`'), 1, 'ST-4v once');
 
-  const status = cut(pane, 'data-testid="chat-status-state"', '</Row>\n                <!-- The sign-in sheet');
+  const status = cut(pane, 'data-testid="chat-status-state"', '</Row>\n                <UiButton');
   const failed = cut(status, 'v-else-if="restingShown && restingWords"', '</UiText>');
 
   assert.match(failed, /size="sm"\n\s+tone="muted"\n\s+truncate\n\s+:title="restingWords"\n\s+:data-testid="warmFailed \? 'chat-warm-failed' : 'chat-resting-viewer'"/);
@@ -215,8 +216,8 @@ test('ST-5, ST-8, ST-8r, ST-8s and NT-3 have one source each on the structured r
   // CC-4: a press into the box warms, in both skins; a focus only says where the box is, so the desktop's own focus
   // on a chat it opens (mounted, takeFocus) never warms one.
   assert.match(inline, /@focusin="chat\.composerFocus\(true\)"\n\s+@focusout="chat\.composerFocus\(false\)"\n\s+@pointerdown="onComposerPress"/);
-  assert.match(pane, /@blur="focused = false; composerFocus\(false\)"\n\s+@pointerdown="onBoxPress"/);
-  assert.match(cut(pane, '<UiTextarea\n                ref="box"', '/>'), /@pointerdown="onBoxPress"/, 'on the box itself');
+  assert.match(pane, /@blur="focused = false; composerFocus\(false\)"\n\s+@pointerdown="composerPress"/);
+  assert.match(cut(pane, '<UiTextarea\n                ref="box"', '/>'), /@pointerdown="composerPress"/, 'on the box itself');
 });
 
 test('CC-4: ChatPane warms on its owner\'s press into the box, never on its focus; InlineChat on a press in its text box only', () => {
@@ -227,16 +228,12 @@ test('CC-4: ChatPane warms on its owner\'s press into the box, never on its focu
     return new Function(body);
   };
   const calls = [];
-  const self = (viewer) => ({
-    viewer, atBottom: false, focused: false, composerFocus: (on) => calls.push(['focus', on]), composerPress: () => calls.push(['press']),
+  const self = () => ({
+    atBottom: false, focused: false, composerFocus: (on) => calls.push(['focus', on]), composerPress: () => calls.push(['press']),
   });
 
-  method('onBoxFocus').call(self(false));
+  method('onBoxFocus').call(self());
   assert.deepEqual(calls.splice(0), [['focus', true]], 'focus: kept, not warmed');
-  method('onBoxPress').call(self(false));
-  assert.deepEqual(calls.splice(0), [['press']]);
-  method('onBoxPress').call(self(true));
-  assert.deepEqual(calls.splice(0), [], 'a viewer never warms');
   assert.doesNotMatch(cut(pane, '    onBoxFocus() {', '\n    },\n'), /composerPress|warm\(/);
   // The mount's own focus and takeFocus go through the box's focus, nothing else.
   assert.match(cut(pane, '  mounted() {', '\n  },\n'), /this\.\$refs\.box\?\.focus\?\.\(\{ preventScroll: true \}\);/);
@@ -459,7 +456,7 @@ test('UP-4: a held start is tried again until it goes, said beside its busy cont
 });
 
 test('no UP line in the status row, on a sent message, or on the replies waited for', () => {
-  const status = cut(pane, 'data-testid="chat-status-state"', '</Row>\n                <!-- The sign-in sheet');
+  const status = cut(pane, 'data-testid="chat-status-state"', '</Row>\n                <UiButton');
 
   assert.doesNotMatch(status, /updateWords|Workbench will update|Not yet\./);
   assert.doesNotMatch(read('chat-state.mjs').slice(read('chat-state.mjs').indexOf('export function heldBadge(')), /^[^\n]*updateWords/m);
@@ -511,6 +508,9 @@ test('plan 8.7: a second press while a start is held starts no second loop and n
       },
       show(id) {
         this.opened.push(id);
+      },
+      addTab(id) {
+        this.sessions.push({ id });
       },
     };
     const first = startNew.call(page, 'claude');

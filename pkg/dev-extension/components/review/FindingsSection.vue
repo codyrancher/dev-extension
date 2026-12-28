@@ -45,7 +45,7 @@ import CommentDiscussion from '../pr/CommentDiscussion.vue';
 import DiscussButton from '../DiscussButton.vue';
 import { discussPress } from '../../discussion-button.mjs';
 import {
-  Box, Card, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiEmptyState, UiFeedRow, UiIconButton, UiSegmented, UiSkeleton,
+  Box, Card, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiEmptyState, UiFeedRow, UiSegmented, UiSkeleton,
   UiText, UiTextarea, UiToast,
 } from '../../ui';
 
@@ -59,7 +59,7 @@ export default {
   name: 'FindingsSection',
 
   components: {
-    Box, Card, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiEmptyState, UiFeedRow, UiIconButton, UiSegmented, UiSkeleton,
+    Box, Card, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiEmptyState, UiFeedRow, UiSegmented, UiSkeleton,
     UiText, UiTextarea, UiToast, ThreadCard, CommentDiscussion, DiscussButton,
   },
 
@@ -801,27 +801,31 @@ export default {
 
     /**
      * One local write: run it, and draw its answer into the held pull request (amendPrComment) rather than read it
-     * all again. `false` when it failed, which leaves the page as it was.
+     * all again. `false` when it failed, which leaves the page as it was. One at a time, in the order pressed: a press
+     * on one finding while another's write is out waits for it.
      */
-    async change(c, run) {
-      if (this.busy) {
-        return false;
-      }
-      this.busy = c.id;
-      try {
-        const updated = await run();
+    change(c, run) {
+      const write = async() => {
+        this.busy = c.id;
+        try {
+          const updated = await run();
 
-        amendPrComment(this.prNumber, c.id, updated?.id ? updated : null, this.repo);
-      } catch (e) {
-        this.$emit('error', e?.message || String(e));
-        this.busy = 0;
+          amendPrComment(this.prNumber, c.id, updated?.id ? updated : null, this.repo);
+        } catch (e) {
+          this.$emit('error', e?.message || String(e));
 
-        return false;
-      }
-      this.busy = 0;
-      this.$emit('changed');
+          return false;
+        } finally {
+          this.busy = 0;
+        }
+        this.$emit('changed');
 
-      return true;
+        return true;
+      };
+
+      this.writes = (this.writes || Promise.resolve()).then(write);
+
+      return this.writes;
     },
 
     /** Mark good, and on to the next one to go with Undo; pressed again, unmarked. The card changes first. */
@@ -941,7 +945,10 @@ export default {
       if (!body || !await this.change(c, () => updateComment(this.prNumber, c.id, { body }, this.repo))) {
         return;
       }
-      this.cancelEdit();
+      // Another finding's editor may have been opened since: its typing stays.
+      if (this.editingId === c.id) {
+        this.cancelEdit();
+      }
     },
 
     /** Delete, its own button at every size: asked first, since it can't be undone. */
@@ -1098,6 +1105,8 @@ export default {
       }
       this.posting = verdict;
       try {
+        // An edit or a mark still queued goes first, or the review carries the words from before it.
+        await this.writes;
         this.$emit('posted', await postFindings(this.prNumber, this.repo, event, note), 'findings-posted');
         // (The rail says so to Next up on `posted`, with the Actions row's own posting.)
       } catch (e) {

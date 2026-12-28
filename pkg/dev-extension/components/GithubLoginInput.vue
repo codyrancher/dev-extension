@@ -11,6 +11,7 @@ import { collaboratorIdentities, searchGithubUsers } from '../github';
 import {
   Box, Card, Row, Spacer, Stack, UiBadge, UiIcon, UiInput, UiSpinner, UiText,
 } from '../ui';
+import { openSuggestions } from './layers';
 
 const SHOWN = 8;
 
@@ -68,6 +69,11 @@ export default {
 
       return [...local, ...more].slice(0, SHOWN);
     },
+
+    /** Whether the list is up: what Escape puts away before it reaches the dialog. */
+    showing() {
+      return this.open && (this.suggestions.length > 0 || this.searching);
+    },
   },
 
   watch: {
@@ -75,6 +81,12 @@ export default {
       if ((v || '') !== this.query) {
         this.query = v || '';
       }
+    },
+    showing(up) {
+      this.closeLayer?.();
+      this.closeLayer = up ? openSuggestions(() => {
+        this.open = false;
+      }) : null;
     },
   },
 
@@ -90,6 +102,7 @@ export default {
 
   beforeUnmount() {
     clearTimeout(this.timer);
+    this.closeLayer?.();
   },
 
   methods: {
@@ -142,9 +155,6 @@ export default {
       } else if (event.key === 'Enter' && this.open && this.active >= 0 && this.suggestions[this.active]) {
         event.preventDefault();
         this.pick(this.suggestions[this.active]);
-      } else if (event.key === 'Escape' && this.open) {
-        event.stopPropagation();
-        this.open = false;
       }
     },
 
@@ -171,7 +181,7 @@ export default {
       @keydown="onKey"
     />
     <Box
-      v-if="open && (suggestions.length || searching)"
+      v-if="showing"
       tone="surface"
       bordered
       radius="ctl"

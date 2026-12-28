@@ -69,7 +69,7 @@ export default {
         return 0;
       }
 
-      const fyi = (this.view.fyiUnread || 0) + (this.hookAdminFyiCount || 0);
+      const fyi = (this.view.fyiUnread || 0) + this.hookAdminFyiCount;
       const n = this.view.badge || fyi || 0;
 
       return n > 99 ? '99+' : n;
@@ -88,7 +88,8 @@ export default {
       if (!this.inbox.ready) {
         return 'Notifications';
       }
-      const { badge: needs, fyiUnread: fyi, blocking } = this.view;
+      const { badge: needs, blocking } = this.view;
+      const fyi = (this.view.fyiUnread || 0) + this.hookAdminFyiCount;
       const words = ['Notifications'];
 
       // While it pulses, how many are new comes first: "Notifications, 2 new, 1 needs you, ...".

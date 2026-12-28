@@ -27,8 +27,6 @@ const touch = typeof window !== 'undefined' && 'ontouchstart' in window;
 const showConfirm = ref(false);
 let longPressTimer: ReturnType<typeof setTimeout> | null = null;
 
-const tint = computed(() => (!props.variant || props.variant === 'default') && props.color ? { '--chip': props.color } : undefined);
-
 const chipTone = computed(() => {
   if (props.variant === 'include') {
     return 'done';
@@ -65,8 +63,6 @@ function confirmRemove() {
   showConfirm.value = false;
   emit('remove');
 }
-
-void tint;
 </script>
 
 <template>
@@ -77,14 +73,13 @@ void tint;
     data-testid="strata-chip"
     v-bind="$attrs"
     @click.stop="emit('click')"
-    @keydown.enter.prevent="emit('click')"
     @touchstart.passive="onTouchStart"
     @touchend="onTouchEnd"
     @touchmove="onTouchEnd"
     @contextmenu.prevent
   >
     <UiIcon
-      name="icon-tag"
+      name="icon-tag-alt"
       size="xs"
     />
     <UiText

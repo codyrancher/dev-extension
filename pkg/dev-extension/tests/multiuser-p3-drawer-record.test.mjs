@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripTypeScriptTypes } from 'node:module';
 
 import * as meRecord from '../me-record.mjs';
 
@@ -65,14 +66,19 @@ const RECORD = {
  * A page for someone: `record` what GET /me answers (null: none), `known` whether this page has read it yet, `admin`
  * the shell's answer (isAdminUser, and installState as install-gate.ts marks it). Answers the panel and what it asked of the agent.
  */
-async function page({ record, known = true, admin = false }) {
+async function page({ record, known = true, admin = false, down = false, finish = '' }) {
   const woken = [];
   const meNow = { record: known ? record : null, known, finish: '' };
+  const api = { down, finish };
   const options = await panelOptions({
     '@shell/store/type-map': { isAdminUser: () => admin },
     '../api':                {
       meNow,
       readMe: async() => {
+        meNow.finish = api.finish;
+        if (api.down || api.finish) {
+          return null;
+        }
         meNow.record = record;
         meNow.known = true;
 
@@ -100,7 +106,7 @@ async function page({ record, known = true, admin = false }) {
     '../drawer-prompts':     { panelPrompts: async() => [] },
   });
 
-  return { panel: instanceOf(options), woken };
+  return { panel: instanceOf(options), woken, api };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -114,7 +120,7 @@ test('N=43: someone with a record who is not an administrator gets the drawer, a
   assert.equal(panel.whose.state, 'own');
   assert.deepEqual(woken, ['wake'], 'agentWake ran: a stopped pod is started');
   // The root draws for exactly that: open, and the record.
-  assert.match(template, /<DockPanel\n\s+v-if="open && mayOpen"/);
+  assert.match(template, /<DockPanel\n\s+v-if="\(open && mayOpen\) \|\| unanswered"/);
   assert.doesNotMatch(template, /v-if="open && admin"/);
 });
 
@@ -154,5 +160,53 @@ test('N=43: the start line\'s quote of the pod\'s own words stays an administrat
 
   assert.match(frame, /suggests\(\) \{\n\s+return this\.widget\.type === 'next-up' && !!meNow\.record\?\.owner;\n\s+\},/);
   assert.doesNotMatch(frame, /isAdminUser/);
-  assert.match(read('overlay.ts'), /recordKnown = !!me\?\.owner;/, 'the same signal the chord asks');
+  assert.match(read('overlay.ts'), /return !!\(await readMe\(\)\.catch\(\(\) => null\)\)\?\.owner;/, 'the same signal the chord asks');
+});
+
+test('a press that GET /me did not answer says so, and opens on the next one that does', async() => {
+  const { panel, api } = await page({ record: RECORD, known: false, down: true });
+
+  panel.setOpen(true, { restored: true });
+  await settle();
+  assert.equal(panel.unanswered, false, 'a drawer coming back with the page says nothing');
+  panel.toggle();
+  await settle();
+  assert.deepEqual([panel.open, panel.unanswered, panel.whoseCopy.tone, panel.agentOwn], [false, true, 'warn', false]);
+  panel.toggle();
+  await settle();
+  assert.equal(panel.unanswered, false, 'pressed again, it closes');
+  api.down = false;
+  panel.toggle();
+  await settle();
+  assert.deepEqual([panel.open, panel.unanswered, panel.whoseCopy], [true, false, null]);
+});
+
+test('a press before setup is finished says that, not that Workbench did not answer', async() => {
+  const { panel } = await page({ record: RECORD, known: false, finish: 'setup' });
+
+  panel.toggle();
+  await settle();
+  assert.deepEqual([panel.unanswered, panel.agentOwn], [true, false], 'the panel is there to say it');
+  assert.equal(panel.whoseCopy.line, 'The agent is waiting for Workbench\'s setup to be finished.');
+});
+
+test('the chord opens the drawer for a record that setup made after this page was first told there was none', async() => {
+  const source = read('overlay.ts');
+  const cut = (from) => source.slice(source.indexOf(from), source.indexOf('\n}\n', source.indexOf(from)) + 2);
+  const meNow = { record: null, known: true };
+  let toggled = 0;
+  const onKeyDown = new Function('meNow', 'readMe', 'panelInstance', 'isTyping', 'CHORD_CODE', `${ stripTypeScriptTypes(`${ cut('async function hasRecord(') }\n${ cut('function onKeyDown(') }`) }\nreturn onKeyDown;`)(
+    meNow, async() => meNow.record, () => ({ toggle: () => toggled++ }), () => false, 'Backquote',
+  );
+  const press = () => {
+    onKeyDown({ ctrlKey: true, shiftKey: true, code: 'Backquote', preventDefault() {} });
+
+    return settle();
+  };
+
+  await press();
+  assert.equal(toggled, 0, 'nobody\'s: nothing');
+  meNow.record = RECORD;
+  await press();
+  assert.equal(toggled, 1);
 });

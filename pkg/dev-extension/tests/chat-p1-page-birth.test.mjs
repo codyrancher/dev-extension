@@ -48,6 +48,7 @@ async function launchRig() {
     'const locationSlug = (x: string) => x;',
     'const isConversationId = (id: string) => /^[a-z0-9-]+$/.test(id);',
     'const CONVERSATION_CALL_MS = 1;',
+    'const noteChatStart = () => null;',
     cut(src, 'const ADAPTERS = ', ';\n'),
     cut(src, 'const adapterOf = ', ';\n'),
     cut(src, 'const launchesMade = ', ';\n'),

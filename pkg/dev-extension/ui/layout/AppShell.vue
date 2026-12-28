@@ -24,12 +24,6 @@ export default {
       type:    Boolean,
       default: false,
     },
-
-    /** Tighten header spacing on narrow phones (`<= 420px`) when multiple bar pills share the top bar. */
-    compactNarrow: {
-      type:    Boolean,
-      default: false,
-    },
   },
 
   emits: ['close-drawer'],
@@ -196,7 +190,7 @@ export default {
 <template>
   <div
     class="dashboard-root dev-root ui-shell"
-    :class="{ 'ui-shell--bare': bare, 'ui-shell--no-nav': !$slots.nav, 'ui-shell--footer': !bare && !!$slots.footer, 'ui-shell--compact-narrow': compactNarrow, 'ui-shell--lifted': lifted }"
+    :class="{ 'ui-shell--bare': bare, 'ui-shell--no-nav': !$slots.nav, 'ui-shell--footer': !bare && !!$slots.footer, 'ui-shell--lifted': lifted }"
   >
     <div
       class="dashboard-content ui-shell__content"
@@ -428,17 +422,6 @@ export default {
       z-index:   calc(var(--dev-z-modal, 1200) + 50);
       transform: translateX(0);
     }
-  }
-}
-
-@media (max-width: 420px) {
-  .ui-shell--compact-narrow .ui-shell__header {
-    gap:     var(--dev-space-1);
-    padding: 0 var(--dev-space-2) 0 var(--dev-space-1);
-  }
-
-  .ui-shell--compact-narrow .ui-shell__mobile-toggle {
-    margin-left: calc(-1 * var(--dev-space-1));
   }
 }
 </style>

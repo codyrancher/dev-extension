@@ -252,7 +252,7 @@ function goToLine(noteId: string, lineKey: string) {
           </template>
           <template v-else-if="row.type === 'line'">
             <UiIcon
-              name="icon-list"
+              name="icon-list-flat"
               size="sm"
               tone="accent"
             />

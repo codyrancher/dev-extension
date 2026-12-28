@@ -29,6 +29,8 @@ const query = ref('');
 const focused = ref(false);
 const showInput = ref(!!props.autofocus);
 const inputEl = ref<{ focus?: () => void } | null>(null);
+const addEl = ref<{ $el?: HTMLElement } | null>(null);
+let leaving: ReturnType<typeof setTimeout> | undefined;
 const active = ref(-1);
 
 if (props.autofocus) {
@@ -71,10 +73,11 @@ async function handleEnter() {
 
     return;
   }
+  // Before the label is made: a second Enter meanwhile would find it, and take it off again.
+  query.value = '';
   const label = await labelsStore.createLabel({ name: q, color: randomLabelColor(labelsStore.labels.map((l) => l.color)) });
 
   emit('toggle', label.id);
-  query.value = '';
 }
 
 function selectLabel(id: string) {
@@ -91,8 +94,22 @@ function move(step: number) {
   }
 }
 
+function handleFocus() {
+  clearTimeout(leaving);
+  focused.value = true;
+}
+
+/** Escape puts the box away, and the keyboard back on what opened it. */
+function handleEscape() {
+  if (!props.autofocus) {
+    showInput.value = false;
+    nextTick(() => addEl.value?.$el?.focus());
+  }
+}
+
 function handleBlur() {
-  setTimeout(() => {
+  clearTimeout(leaving);
+  leaving = setTimeout(() => {
     focused.value = false;
     if (!props.autofocus) {
       showInput.value = false;
@@ -120,6 +137,7 @@ function handleBlur() {
     />
     <UiIconButton
       v-if="!showInput"
+      ref="addEl"
       icon="icon-plus"
       size="sm"
       :aria-label="placeholder || 'Add label'"
@@ -137,13 +155,13 @@ function handleBlur() {
         type="text"
         :placeholder="placeholder || 'Add label...'"
         data-testid="strata-label-input"
-        @focusin="focused = true"
+        @focusin="handleFocus"
         @focusout="handleBlur"
         @update:model-value="active = -1"
         @keydown.enter.prevent="handleEnter"
         @keydown.down.prevent="move(1)"
         @keydown.up.prevent="move(-1)"
-        @keydown.escape="showInput = !!autofocus; ($event.target as HTMLInputElement)?.blur?.()"
+        @keydown.escape="handleEscape"
       />
       <Box
         v-if="focused && (filteredLabels.length > 0 || !exactMatch)"

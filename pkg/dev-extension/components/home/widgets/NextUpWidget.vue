@@ -14,11 +14,12 @@
 import { defineAsyncComponent, reactive } from 'vue';
 import { meNow } from '../../../api';
 import {
-  Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiQuote, UiSkeleton, UiSplitButton,
+  Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiQuote, UiSkeleton, UiSplitButton,
   UiText,
 } from '../../../ui';
 import ActionButton from '../../actions/ActionButton.vue';
 import NextUpFilterBar from '../NextUpFilterBar.vue';
+import TitleWords from '../../TitleWords.vue';
 import QueueSyncLine from '../QueueSyncLine.vue';
 import NextUpSkeleton from '../NextUpSkeleton.vue';
 import {
@@ -26,14 +27,15 @@ import {
 } from '../../../action-registry.mjs';
 import { actionsDoc } from '../../../actions-store';
 import { queueFacts } from '../../../stage-facts.mjs';
-import { advisoryOf } from '../../../reviews';
+import { advisoryOf, alertWorkspaceName } from '../../../reviews';
+import { ATTENTION_RANK } from '../../../stage-derive.mjs';
 import {
   agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, startedReviews, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, groupOf, prepLineOf, agentFigure, readyToAskAgain,
   snoozeKeyOf, doneMatches,
   orderSettled, ORDER_HOLD_MS, faceDoes,
 } from '../../../next-up.mjs';
 import {
-  NEXT_UP_FILTERS, NEXT_UP_FILTER_PREF, nextUpFilterId, nextUpEmptySentence, issuesWithMyPr, nextUpFilterCounts, filterNextUpGroups,
+  NEXT_UP_FILTER_PREF, nextUpFilterId, nextUpEmptySentence, issuesWithMyPr, nextUpFilterCounts, filterNextUpGroups,
   NEXT_UP_REPO_PREF, nextUpRepoId, nextUpRepoOf, NEXT_UP_HIDDEN_PREF, nextUpHidden, withoutHidden, issueHasMyPr,
   NEXT_UP_MILESTONE_PREF, NEXT_UP_NO_MILESTONE, nextUpMilestoneChoice,
 } from '../../../next-up-filter.mjs';
@@ -52,7 +54,7 @@ import {
 } from '../../../assistant';
 import { snapshotText } from '../../../assistant-prompts.mjs';
 import { devApi } from '../../../http';
-import { agoSpaced } from '../../../time-format.mjs';
+import { agoSpaced, agoWords } from '../../../time-format.mjs';
 import { issueTracks, openPrsByIssue, isDocsRepo } from '../../../link-rules.mjs';
 import {
   attentionTone, attentionReason, agentBackgroundOf, attentionRank,
@@ -60,8 +62,16 @@ import {
 import {
   workbenchRank, workbenchOrder, workbenchSections, workbenchWithin, workbenchEpic, WORKBENCH_STEP, WORKBENCH_SECTIONS,
 } from '../../../workbench-order.mjs';
+import { room, watchRoom, linesNow, openRoom } from '../../../room';
+import {
+  roomCanMake, roomFailedWords, roomInLine, roomOutcomeWords, ROOM_LINE,
+} from '../../../room-words.mjs';
+import {
+  givesWay, neverBegun, pressedLine, pressStarted, pressUndone, waitingWork,
+} from '../../../home/work-in-line.mjs';
+import RoomAction from '../../room/RoomAction.vue';
+import RoomLine from '../../room/RoomLine.vue';
 
-/** Each section's dot, in its cards' edge color (UiItemCard's tones). */
 /** The two kinds of snooze, captioned in the caret's menu and the phone's sheet (snooze-reasons.mjs). */
 const SNOOZE_CAPTIONS = { reasons: 'Snooze until it changes', later: 'Snooze for a while' };
 
@@ -73,9 +83,12 @@ const snoozeWords = (label) => {
   return `${ words.charAt(0).toUpperCase() }${ words.slice(1) }`;
 };
 
+const NO_LINES = [];
+
+/** Each section's dot, in its cards' edge color (UiItemCard's tones). */
 const SECTION_COLORS = {
   cleanup: 'var(--status-done)',
-  asking: 'var(--status-asking)', mine: 'var(--status-attention)', theirs: 'var(--status-waiting)', moving: 'var(--status-working)', done: 'var(--status-done)',
+  asking: 'var(--status-asking)', mine: 'var(--status-attention)', theirs: 'var(--status-waiting)', 'in-line': 'var(--status-waiting)', moving: 'var(--status-working)', done: 'var(--status-done)',
 };
 import { patchPrefs } from '../../../prefs';
 import { TRIAGE_ACTIONS, actionForBug } from '../../../jira';
@@ -97,7 +110,6 @@ import {
 import {
   snoozeReasons, newReasonId, nextReasonColor, wokeBy, wokeParts, wokeExcerpt, doneFromSnoozedOps, reasonSnoozable, snoozeForOps, clearSnoozeOps, editReasonsOps, withReasonRows, snoozedGroups,
 } from '../../../snooze-reasons.mjs';
-import { agoOf } from '../../../assistant-feed.mjs';
 import SnoozeReasonsModal from '../SnoozeReasonsModal.vue';
 import SnoozedSection from '../SnoozedSection.vue';
 import DeleteWorkspace from '../DeleteWorkspace.vue';
@@ -136,12 +148,12 @@ const NEXT_UP_STARTS = {
 };
 
 /**
- * What a press started, is making, made or could not do, by card key, and the start awaiting its answer: one record for
- * every board in the tab, My Work's and the one that draws nothing for the Assistant, so a press survives the board it
- * was made on (review round 1, 14).
+ * What a press started, is making, made or could not do, by card key, and the starts awaiting their answers: one record
+ * for every board in the tab, My Work's and the one that draws nothing for the Assistant, so a press survives the board it
+ * was made on (review round 1, 14). `waits` is what a press put in line instead, `{ line, at }` (home/work-in-line.mjs).
  */
 const presses = reactive({
-  started: {}, made: {}, making: {}, errors: {}, notes: {}, busy: '',
+  started: {}, made: {}, making: {}, errors: {}, notes: {}, busy: '', starting: {}, waits: {},
 });
 const pressShared = (name) => ({
   get() {
@@ -159,10 +171,9 @@ const REVIEW_TASKS = new Set(['review-post', 'review-findings', 'review-response
 /** An @login in a prep line, at the start or after a space, a bracket or a quote: drawn as the person it names. */
 const LOGIN = /(?<=^|[\s(“"])(@[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?)/;
 
-/** Rows shown per group before "Show all N" (the spec's section 4): group 1 always all. */
 /** How many of the person's own PRs with a workspace are read for their drafts beyond those on show (contextRows). */
 const OWN_PR_READS = 12;
-const LIMITS = { wide: { agents: Infinity, other: 3, rest: 5 }, narrow: { agents: Infinity, other: 2, rest: 3 } };
+
 /**
  * This browser's copy of the filter's choices (`{ filter, repo, hidden }`), as interrupt duty keeps one
  * (home/interrupt-duty.ts): the page opens on it before the person's preferences land, and keeps it where a dev-api
@@ -203,8 +214,8 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiQuote, UiSkeleton, ActionButton, UiSplitButton,
-    UiText, WorkspaceModal,
+    Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiQuote, UiSkeleton, ActionButton, UiSplitButton,
+    UiText, WorkspaceModal, TitleWords, RoomAction, RoomLine,
     NextUpFilterBar, NextUpSkeleton, QueueSyncLine, WorkbenchViews, WorkbenchFilterField, SnoozeReasonsModal, SnoozedSection, DeleteWorkspace,
   },
 
@@ -225,7 +236,7 @@ export default {
 
   data() {
     return {
-      data: nextUpData, duty, home, meNow,
+      data: nextUpData, duty, meNow, room,
       /** What was done this visit, by key: done rows leave at once. */
       cleared: {},
       /** Cards just resolved, each its outcome row a few seconds: `{ label, undo, open, gone }` by key. */
@@ -239,22 +250,19 @@ export default {
       drawn: false,
       /** The hold's end: past ORDER_HOLD_MS the list is drawn whatever is still on its way. */
       orderWaited: false,
-      /** How many cards one row of the grid holds at this width (280px minimum, 10px gap; three on a phone). */
-      perRow: 0,
-      HERO_FILLED, MENU_MIN, MENU_MAX, REVIEWER_STATES, REVIEWERS_SHOWN, SECTION_COLORS, WORKBENCH_STEP,
-      /** Groups shown whole. */
+      HERO_FILLED, MENU_MIN, MENU_MAX, REVIEWER_STATES, REVIEWERS_SHOWN, SECTION_COLORS,
+      /** How many times each section's Show more was pressed. */
       whole: {},
       /** Snooze with a reason (snooze-reasons.mjs): the modal, `{ mode: 'pick' | 'edit', item }` or null, and its write. */
       reasonModal: null, reasonBusy: false, reasonError: '',
       /** A snooze that did not save, by card key, for its Try again; and the Snoozed section's last outcome, with Undo. */
       retries: {}, snoozedNote: null,
       /** The list as it was when focus went into it, held still (criterion 29), and its order then. */
-      frozen: null, frozenAt: 0, frozenFlat: null, frozenRanks: null,
+      frozen: null, frozenFlat: null, frozenRanks: null,
       /** What the live regions say: a new agent asking, and "N new" per group. */
       said: '', heard: {},
       /** The workspace open over My Work (WorkspaceModal): `{ item, name, link, pr, title, url }`, or null. */
       modal: null, scrollWas: null,
-      NEXT_UP_FILTERS,
       /** The filter chip pressed this visit, shown at once while the person's preferences save it ('' until then). */
       filterChosen: '',
       /** The repository chosen this visit ('' is every repository), null until one is. */
@@ -273,33 +281,16 @@ export default {
   },
 
   mounted() {
-    if (this.headless) {
-      // Cards are lent once they would be drawn: what ranks them has landed, or the hold is over (orderReady).
-      this.orderTimer = setTimeout(() => {
-        this.orderWaited = true;
-      }, ORDER_HOLD_MS);
-      listenForPresses();
-      this.stops = [watchNextUp(), watchDuty(), provideWorkbenchCard((ref) => this.assistantCard(ref), { drawn: false, ready: () => this.drawn })];
-      if (!dependabotOf(homeRepo()).loaded) {
-        readDependabot(homeRepo());
-      }
-
-      return;
-    }
-    this.measure = () => {
-      const width = this.$el?.getBoundingClientRect?.().width || 0;
-
-      // The grid's columns at this width: 280px minimum and a 10px gap (UiList grid), one on a phone.
-      this.perRow = this.narrow ? 1 : Math.min(3, Math.max(1, Math.floor((width + 10) / (280 + 10))));
-    };
-    this.measure();
-    // Only what is drawn waits on this timer; nothing reads or writes because of it.
+    // Cards are drawn, and lent, once what ranks them has landed or this hold is over (orderReady).
     this.orderTimer = setTimeout(() => {
       this.orderWaited = true;
     }, ORDER_HOLD_MS);
-    this.sizer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.measure());
-    this.sizer?.observe(this.$el);
     listenForPresses();
+    if (this.headless) {
+      this.stops = [watchNextUp(), watchDuty(), watchRoom(), provideWorkbenchCard((ref) => this.assistantCard(ref), { drawn: false, ready: () => this.drawn })];
+
+      return;
+    }
     // The jump bar's "you are here": whichever scroller moves the list (captured), read once a frame.
     this.onScrolled = () => {
       if (!this.spyFrame) {
@@ -311,16 +302,12 @@ export default {
     };
     window.addEventListener('scroll', this.onScrolled, { capture: true, passive: true });
     // The Assistant's asks take the Workbench as the person sees it while it is drawn (assistant.ts).
-    this.stops = [watchNextUp(), watchDuty(), provideWorkbenchSnapshot((scope) => this.assistantSnapshot(scope)), provideWorkbenchCard((ref) => this.assistantCard(ref), { ready: () => this.drawn })];
-    if (serviceState('github') === 'done' && !dependabotOf(homeRepo()).loaded) {
-      readDependabot(homeRepo());
-    }
+    this.stops = [watchNextUp(), watchDuty(), watchRoom(), provideWorkbenchSnapshot((scope) => this.assistantSnapshot(scope)), provideWorkbenchCard((ref) => this.assistantCard(ref), { ready: () => this.drawn })];
   },
 
   beforeUnmount() {
     window.removeEventListener('scroll', this.onScrolled, { capture: true });
     cancelAnimationFrame(this.spyFrame);
-    this.sizer?.disconnect();
     this.stops?.forEach((stop) => stop());
     // The drawn board follows Jira on duty; the one that draws nothing leaves it to that one.
     if (!this.headless) {
@@ -339,8 +326,12 @@ export default {
     making:  pressShared('making'),
     /** What a press could not do, by card key. */
     errors:  pressShared('errors'),
-    /** The card whose start or mark awaits its answer. */
+    /** The card whose mark or deletion awaits its answer. */
     busy:    pressShared('busy'),
+    /** The cards whose starts await their answers: several at once, when they are pressed one after another. */
+    starting: pressShared('starting'),
+    /** What a press put in line, by card key: `{ line, at }`, until its card is offered again. */
+    waits:   pressShared('waits'),
     /** What Open workspace said it did, by card key: the Assistant says it where no toast is drawn. */
     notes:   pressShared('notes'),
 
@@ -439,6 +430,71 @@ export default {
       ];
     },
 
+    /** The last reading of the room on this Rancher (room.ts), or null while there is none to go by. */
+    roomRead() {
+      return this.room.state === 'read' ? this.room.capacity : null;
+    },
+
+    /**
+     * The person's own waiting things, in place order: the In line section's rows. None while there is no reading, and
+     * then always the same empty list, so that a reading every few seconds redraws nothing.
+     */
+    lines() {
+      const lines = linesNow();
+
+      return lines.length ? lines : NO_LINES;
+    },
+
+    /** The work that waits, by its workspace. */
+    waiting() {
+      return waitingWork(this.lines);
+    },
+
+    /**
+     * The items in two (home/work-in-line.mjs): those offered, and those whose work waits in line, which are rows of In
+     * line and never a start again. With no reading, only what was pressed here is known to wait. Null when nothing does.
+     */
+    split() {
+      if (!this.waiting.size && !Object.keys(this.waits).length) {
+        return null;
+      }
+      const offered = [];
+      const inLine = [];
+
+      for (const item of this.items) {
+        const line = this.lineOf(item);
+
+        (line && (pressedLine(this.waits[item.key], this.roomRead) || givesWay(item, line, { moving: this.rankOf(item) === ATTENTION_RANK.moving })) ? inLine : offered).push(item);
+      }
+
+      return { offered, inLine };
+    },
+
+    /** The items offered: all of them while nothing waits. */
+    offered() {
+      return this.split ? this.split.offered : this.items;
+    },
+
+    /** The workspaces taken out of line before anything of them began, by name, as one string: the same one draws nothing again. */
+    undone() {
+      return neverBegun(this.roomRead).sort().join(' ');
+    },
+
+    /** What each waiting workspace is about, by name, where its row's own words do not say it. */
+    lineTitles() {
+      return Object.fromEntries(this.lines.map((line) => {
+        const row = this.workspaceRows[line.workspace];
+        const title = this.issueRowFor(row)?.title || row?.title || '';
+
+        return [line.workspace, title === line.what ? '' : title];
+      }));
+    },
+
+    /** Whether Make room is drawn over the line. */
+    canMakeRoom() {
+      return roomCanMake(this.roomRead);
+    },
+
     /** The repositories and owners the person left out of Next up: this visit's change, else their preferences. */
     hiddenRepos() {
       const list = this.hiddenChosen || home.prefs?.focus?.nextUpHidden || this.localChoices.hidden;
@@ -451,7 +507,7 @@ export default {
       // Snooze and Done are kept under the preferences' `focus` key, where they were first stored.
       const marks = home.prefs?.focus || {};
 
-      return nextUp(this.items, {
+      return nextUp(this.offered, {
         ...this.scope, hideRules: this.config.hideRules || [], snoozed: marks.snoozed || {}, snoozedFor: marks.snoozedFor || {}, me: this.work.login || '', done: marks.done || {}, finished: this.data.finished, interruptDuty: this.duty.on,
       });
     },
@@ -590,6 +646,11 @@ export default {
       return this.refIndexOf(workbenchOrder(this.listedAll.items, (item) => this.rankOf(item), (item) => this.withinOf(item)));
     },
 
+    /** The cards whose work waits in line, likewise: the Assistant says its place and offers no start. */
+    assistantInLineIndex() {
+      return this.refIndexOf(this.split?.inLine || []);
+    },
+
     /** Every snoozed card likewise: the Assistant holds its message out of Needs you while it sleeps. */
     assistantAsleepIndex() {
       return this.refIndexOf(this.listedAll.groups.flatMap((g) => g.snoozed));
@@ -675,7 +736,7 @@ export default {
     live() {
       return this.filteredGroups.map((group) => ({
         ...group,
-        items: group.items.filter((item) => !this.cleared[item.key] || this.cleared[item.key].stamp !== this.stampOf(item)),
+        items: group.items.filter((item) => !this.cleared[item.key] || this.cleared[item.key].stamp !== this.stampOf(item) || pressUndone(this.waits[item.key], this.roomRead)),
       }));
     },
 
@@ -706,16 +767,25 @@ export default {
       const rankOf = (item) => (held && this.frozenRanks[item.key]) || this.rankOf(item);
       // Unassigned work is an offer, not a state of the person's work: its own line after the sections (pickUp).
       // No more than three of one kind among a section's first cards (workbench-order.mjs spread).
-      const sections = workbenchSections(this.flat.filter((item) => item.task !== 'pick-up'), rankOf, this.whole, (item) => this.withinOf(item).kind);
+      const sections = workbenchSections(this.flat.filter((item) => item.task !== 'pick-up'), rankOf, this.whole, (item) => this.withinOf(item).kind, this.lines);
 
-      // A card just resolved stays where it was a moment ("Sent", "Done · Undo"), in its section, even once the data drops it.
-      for (const { item, index } of Object.values(this.resolved)) {
-        const section = item && !sections.some((s) => s.shown.some((one) => one.key === item.key)) ? sections.find((s) => s.rank === rankOf(item)) : null;
-
-        if (section) {
-          section.shown = [...section.shown];
-          section.shown.splice(Math.min(index, section.shown.length), 0, item);
+      // A card just resolved stays where it was a moment ("Sent", "Done · Undo"), before the card it was before, even once
+      // the data drops it, and though its section has no other card left: thirteen pressed in a row are thirteen rows.
+      for (const { item, rank, after } of Object.values(this.resolved)) {
+        if (!item || sections.some((s) => s.shown.some((one) => one.key === item.key))) {
+          continue;
         }
+        let section = sections.find((s) => s.rank === rank);
+
+        if (!section) {
+          section = { ...WORKBENCH_SECTIONS.find((s) => s.rank === rank), items: [], shown: [] };
+          sections.push(section);
+          sections.sort((a, b) => a.rank - b.rank);
+        }
+        const at = section.shown.findIndex((one) => after.includes(one.key));
+
+        section.shown = [...section.shown];
+        section.shown.splice(at < 0 ? section.shown.length : at, 0, item);
       }
 
       return sections;
@@ -785,7 +855,7 @@ export default {
 
         if (woke.length) {
           out[item.key] = {
-            name: byId[mark.reason].name, color: byId[mark.reason].color, reason: mark.reason, ago: agoOf(mark.at), parts: wokeParts(woke), excerpt: wokeExcerpt(woke),
+            name: byId[mark.reason].name, color: byId[mark.reason].color, reason: mark.reason, ago: agoWords(mark.at), parts: wokeParts(woke), excerpt: wokeExcerpt(woke),
           };
         }
       }
@@ -833,10 +903,6 @@ export default {
         // Whether an agent was started in a workspace decides an issue's card and a stalled one (agentStartedIn).
         conversationsHeard: this.data.heard,
       });
-    },
-
-    limits() {
-      return this.narrow ? LIMITS.narrow : LIMITS.wide;
     },
 
     /**
@@ -898,7 +964,6 @@ export default {
       return queueSyncingNow();
     },
 
-
     /** GitHub not connected, or disconnected: "Connect GitHub to see this." or "GitHub is disconnected.", in place. */
     githubLine() {
       const state = serviceState('github');
@@ -906,7 +971,6 @@ export default {
       return state === 'todo' || state === 'failed' ? connectionWidgetLine('github', state) : '';
     },
 
-    /** What is running, for the empty list. */
     /** First steps is on the page: its row holds My Work's one primary (onboarding P4, R7), so the hero is secondary. */
     firstStepsShown() {
       return firstStepsShown();
@@ -936,21 +1000,14 @@ export default {
       return this.viewLine?.edited ? `Revert to ${ this.viewLine.name }` : 'Show all your work';
     },
 
-    runningNow() {
-      const n = this.data.conversations.filter((c) => c.state === 'working').length;
+    /**
+     * The repository whose Dependabot half is read, '' while there is no token to read it with. The board that draws
+     * nothing stands on pages that follow no setup status, so it reads unless GitHub is known not to be connected.
+     */
+    dependabotRepo() {
+      const state = serviceState('github');
 
-      return n ? `${ n } agent${ n === 1 ? ' is' : 's are' } working.` : 'No agent is working either.';
-    },
-
-    /** "GitHub as of 2 min ago". */
-    githubState() {
-      return serviceState('github');
-    },
-
-    githubAge() {
-      const at = home.queue.checkedAt || home.queue.standing?.checkedAt;
-
-      return at ? `GitHub as of ${ ago(new Date(at).toISOString()) }${ ago(new Date(at).toISOString()) === 'just now' ? '' : ' ago' }` : '';
+      return state === 'done' || (this.headless && state !== 'todo') ? homeRepo() : '';
     },
   },
 
@@ -969,11 +1026,14 @@ export default {
       },
     },
 
-    /** Read Dependabot once GitHub is connected, avoiding unnecessary fetches on a fresh install. */
-    githubState(state) {
-      if (state === 'done' && !dependabotOf(homeRepo()).loaded) {
-        readDependabot(homeRepo());
-      }
+    /** Dependabot's half, read once: when GitHub is connected, and again when the apps land and name another repository. */
+    dependabotRepo: {
+      immediate: true,
+      handler(repo) {
+        if (repo && !dependabotOf(repo).loaded) {
+          readDependabot(repo);
+        }
+      },
     },
 
     /** The saved view in use, by name, for the Assistant's "This view · Fleet". */
@@ -1002,6 +1062,15 @@ export default {
     sectionIds() {
       if (!this.headless) {
         this.$nextTick(() => this.spy());
+      }
+    },
+
+    /** What was in line and has started stays away as any started card does, once the reading no longer tells of it. */
+    roomRead(now) {
+      const over = Object.keys(this.waits).filter((key) => pressStarted(this.waits[key], now));
+
+      if (over.length) {
+        this.waits = Object.fromEntries(Object.entries(this.waits).filter(([key]) => !over.includes(key)));
       }
     },
 
@@ -1059,7 +1128,7 @@ export default {
      * modal says so for its six seconds ("✓ Done", no Undo), as a press on the card would.
      */
     'data.finished'(now, before) {
-      const fresh = now.slice((before || []).length);
+      const fresh = now.filter((mark) => !(before || []).includes(mark));
       // The cards as they were on screen: the finished one has already left `visible` by the time this runs.
       const shown = this.shownBefore || [];
 
@@ -1092,6 +1161,29 @@ export default {
   methods: {
     ago,
 
+    /** Whether a press of the card's awaits its answer. */
+    isBusy(item) {
+      return this.busy === item.key || !!this.starting?.[item.key];
+    },
+
+    /** The entry a card's work waits as (room.ts): what its own press was answered, else its workspace's. Null when nothing does. */
+    lineOf(item) {
+      const pressed = pressedLine(this.waits[item.key], this.roomRead);
+
+      if (pressed || !this.waiting.size) {
+        return pressed;
+      }
+      const group = item.data?.group;
+      const names = [
+        this.workspaceNameOf(item),
+        item.data?.bug?.key ? workspaceOf({ bug: String(item.data.bug.key).toUpperCase() }) : '',
+        item.task === 'dependabot' && item.number ? workspaceOf({ pr: item.number }, item.repo) : '',
+        ...(group ? [alertWorkspaceName(group), `lte-${ alertWorkspaceName(group) }`] : []),
+      ];
+
+      return names.map((name) => name && this.waiting.get(name)).find(Boolean) || null;
+    },
+
     /** The state line: what the card needs, or that it started, or that an agent outside issue work asks. */
     stateOf(item, group) {
       if (this.started[item.key]) {
@@ -1115,7 +1207,6 @@ export default {
       return face.kind === 'builtin' ? '' : faceDoes(item, { rule: 'start' });
     },
 
-    /** Retry the GitHub read: one press, the page's own refresh. */
     /** The quiet line's one action: the same ask as everywhere, in replace mode. */
     replaceGithub() {
       askConnect('github', { mode: 'replace' });
@@ -1154,7 +1245,6 @@ export default {
       }
     },
 
-    /** The milestones chosen (none is any milestone), from the filter line: shown at once, and kept beside the filter's. */
     /** A card's facts as a view reads them (workbench-views.mjs viewFacts), from what the card shows; kept until its data changes. */
     viewFactsFor(item) {
       const cache = this.viewFactsCache;
@@ -1289,6 +1379,14 @@ export default {
       }
       const key = String(ref || '').toLowerCase();
       const shown = this.assistantRefIndex.get(key);
+      const waits = shown ? null : this.assistantInLineIndex?.get(key);
+
+      // Its work waits in line: said as the board's row says it, with nothing to press that would start it again.
+      if (waits) {
+        return {
+          label: '', starts: false, does: '', busy: false, press: () => {}, section: 'in-line', sectionTitle: ROOM_LINE.title, line: roomOutcomeWords(this.lineOf(waits)), openWorkspace: null, error: '', note: '',
+        };
+      }
       const item = shown || this.assistantAsleepIndex.get(key);
 
       if (!item) {
@@ -1301,7 +1399,7 @@ export default {
         section:       'snoozed',
         sectionTitle:  this.asleepSay(item),
         line:          this.prepOf(item)?.text || item.why || '',
-        busy:          this.busy === item.key,
+        busy:          this.isBusy(item),
         // Its Open workspace row, pressed as on the card (openWorkspaceRow: the setup gate first). One that makes a
         // workspace says so in the card's own words.
         openWorkspace: open ? {
@@ -1347,7 +1445,7 @@ export default {
 
     /** One card as the snapshot's line: what the card says of it. */
     snapshotCard(item) {
-      const info = this.cardInfo[item.key] || this.infoOf(item);
+      const info = this.cardOf(item);
       const ref = (info.refs || []).map((r) => r.ref).join(' + ') || (item.workspace ? `workspace ${ item.workspace }` : item.key);
       const milestone = info.milestone?.title ? `${ info.milestone.title }${ info.milestone.when?.text ? ` (${ info.milestone.when.text })` : '' }` : '';
 
@@ -1444,7 +1542,7 @@ export default {
       }
     },
 
-
+    /** Try reading GitHub again: one press, the page's own refresh. */
     async retry() {
       this.busy = 'retry';
       await refreshHome(true).catch(() => {});
@@ -1541,28 +1639,10 @@ export default {
       return String(this.prepOf(item)?.text || '').split(LOGIN).filter(Boolean).map((text) => ({ text, login: /^@/.test(text) && LOGIN.test(text) }));
     },
 
-    /**
-     * A card's tone, drawn as its left edge (next-up-tone.mjs): the sidebar's "is this waiting on me?", from its
-     * workspace's attentionTone where it has one, else from its task and where the person stands on its review.
-     */
-    toneOf(item) {
-      return (this.cardInfo[item.key] || this.infoOf(item)).tone.tone;
-    },
-
-    /** Why the edge is its color, in a sentence: its tooltip and the card's hidden words. */
-    toneReasonOf(item) {
-      return (this.cardInfo[item.key] || this.infoOf(item)).tone.reason;
-    },
-
-    isAgentItem(item) {
-      return isAgent(item);
-    },
-
     isAsking(item) {
       return ['agent-plan', 'agent-permission', 'agent-question'].includes(item.task);
     },
 
-    /** A card's title: the subject in the person's words, its number moved to the context line (§3.3). */
     /**
      * What a card draws beside its title: its repository (the owner's color and the repository's name), its
      * references (the issue over its pull request) and its pull request's review `{ badges, people }`, or null.
@@ -1647,7 +1727,8 @@ export default {
         return null;
       }
 
-      return this.data.conversations.some((c) => c.workspace === name);
+      // Taken out of line before anything of it began: what is registered there never ran, and its start is offered again.
+      return this.data.conversations.some((c) => c.workspace === name) && !this.workspaceRows?.[name]?.takenOut && !(this.undone || '').split(' ').includes(name);
     },
 
     /**
@@ -1693,11 +1774,6 @@ export default {
       });
     },
 
-    /** The workspace a card is worked in `{ name, full }`, or null when it has none. */
-    workspaceLineOf(item) {
-      return (this.cardInfo[item.key] || this.infoOf(item)).workspace;
-    },
-
     /** A card's workspace: its own, or the one Open workspace made for it this visit before a read carries it ('' for none). */
     workspaceNameOf(item) {
       return String(item.workspace || this.made[item.key] || '');
@@ -1709,10 +1785,15 @@ export default {
      * yet (the button's own words say whether the press makes one). `{ name, agent, tone }`.
      */
     workspaceCaptionOf(item) {
-      const ws = this.workspaceLineOf(item);
+      const ws = this.cardOf(item).workspace;
 
       if (!ws) {
         return { name: '', agent: '', tone: '' };
+      }
+      const line = this.waiting?.get(ws.full);
+
+      if (line && line.kind !== 'agent') {
+        return { name: ws.name, agent: roomInLine(line, { inside: true }), tone: 'waiting' };
       }
       const agent = this.data.statuses?.[ws.full]?.agent || '';
       const busy = agent === 'input' ? ['asking you', 'asking'] : agent === 'working' ? (agentBackgroundOf(ws.full) ? ['subagents working', 'background'] : ['agent working', 'working']) : ['', ''];
@@ -1720,64 +1801,30 @@ export default {
       return { name: ws.name, agent: busy[0], tone: busy[1] };
     },
 
-    /** A card's board columns (next-up-labels.mjs nextUpBoards), [] for none. */
-    boardOf(item) {
-      return (this.cardInfo[item.key] || this.infoOf(item)).board;
+    /** What a card draws beside its title (infoOf), from the cache of the cards on show. */
+    cardOf(item) {
+      return this.cardInfo[item.key] || this.infoOf(item);
     },
 
-    /** An issue card's labels as pills (next-up-labels.mjs issueLabels), a running fix's too, [] for any other card. */
-    labelsOf(item) {
-      return (this.cardInfo[item.key] || this.infoOf(item)).labels;
-    },
-
-    /** A card's milestone `{ title, url, none, when }` (nextUpMilestone, milestoneDue), or null. */
-    milestoneOf(item) {
-      return (this.cardInfo[item.key] || this.infoOf(item)).milestone;
-    },
-
-    /** A docs card's code line (codePrs), or null. */
-    codeOf(item) {
-      return (this.cardInfo[item.key] || this.infoOf(item)).code;
-    },
-
-    /** A card's references, from the cache of the cards on show. */
-    refsOf(item) {
-      return (this.cardInfo[item.key] || this.infoOf(item)).refs;
-    },
-
-    repoOf(item) {
-      return (this.cardInfo[item.key] || this.infoOf(item)).repo;
-    },
-
-    reviewOf(item) {
-      return (this.cardInfo[item.key] || this.infoOf(item)).review;
-    },
-
-    /** "PR updated 42 days ago", with each reference's date on hover (next-up-refs.mjs updatedLine), or null. */
-    updatedOf(item) {
-      return (this.cardInfo[item.key] || this.infoOf(item)).updated;
-    },
-
-
+    /** A card's title: the subject in the person's words, its number moved to the context line (§3.3). */
     cardTitle(item) {
       return String(item.title || '').replace(/^#\d+\s+/, '') || item.title;
-    },
-
-    /** The facts after state and age: `#n`, the workspace, a review's author, a repository not the default (next-up.mjs). */
-    contextOf(item) {
-      return factsOf(item);
     },
 
     /**
      * The card becomes its outcome row (resolve-in-card.md §2): what happened, with Undo only where it is
      * true and "Open it" for a started agent. It keeps the card's place for six seconds, so nothing below
-     * moves; then the place collapses over 200ms (at once under reduced motion) and the cards below move up.
+     * moves; then the place collapses over 200ms (at once under reduced motion) and the cards below move up. `at` is
+     * where it was, for a card that has left the list already; `line` what it waits in line as.
      */
-    settle(item, label, undo = null, open = null, at = -1) {
-      const index = Math.max(0, at >= 0 ? at : this.visible.findIndex((one) => one.key === item.key));
+    settle(item, label, undo = null, open = null, at = -1, line = null) {
+      const cards = at >= 0 ? (this.shownBefore || []) : this.visible;
+      const index = at >= 0 ? at : cards.findIndex((one) => one.key === item.key);
+      const after = cards.slice(index + 1).map((one) => one.key);
+      const rank = (this.frozen && this.frozenRanks?.[item.key]) || this.rankOf(item);
 
       clearTimeout(this.outcomeTimers?.[item.key]);
-      this.resolved = { ...this.resolved, [item.key]: { label, undo, open, item, index, gone: false } };
+      this.resolved = { ...this.resolved, [item.key]: { label, undo, open, item, rank, after, line, gone: false } };
       this.outcomeTimers = { ...(this.outcomeTimers || {}), [item.key]: setTimeout(() => this.collapseOutcome(item), OUTCOME_MS) };
     },
 
@@ -1857,6 +1904,12 @@ export default {
       if (!this.resolved[item.key]) {
         return;
       }
+      // Its action asks something, or waits for its answer: the row stays under it.
+      if (this.resolved[item.key].line && [].concat(this.$refs.lineActions || []).some((one) => one?.line?.id === this.resolved[item.key].line.id && (one.asking || one.busy))) {
+        this.outcomeTimers = { ...(this.outcomeTimers || {}), [item.key]: setTimeout(() => this.collapseOutcome(item), OUTCOME_MS) };
+
+        return;
+      }
       const still = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
 
       this.resolved = { ...this.resolved, [item.key]: { ...this.resolved[item.key], gone: true } };
@@ -1867,9 +1920,8 @@ export default {
       }, still ? 0 : COLLAPSE_MS);
     },
 
-    /** Undo a mark (Snooze or Done): the mark taken away, on this press. */
-    async undo(item) {
-      const undoIt = this.resolved[item.key]?.undo;
+    /** The card back in its outcome row's place. */
+    putBack(item) {
       const { [item.key]: _, ...rest } = this.resolved;
 
       clearTimeout(this.outcomeTimers?.[item.key]);
@@ -1877,19 +1929,98 @@ export default {
       const { [item.key]: __, ...cleared } = this.cleared;
 
       this.cleared = cleared;
+    },
+
+    /** Undo a mark (Snooze or Done): the mark taken away, on this press. */
+    async undo(item) {
+      const undoIt = this.resolved[item.key]?.undo;
+
+      this.putBack(item);
       await undoIt?.(pressNow());
+    },
+
+    // ── What waits in line (designs/capacity) ──
+
+    /**
+     * What a press put in line: the card says its place for a moment and goes to In line. Nothing opens over My Work: the
+     * one sheet about a busy Rancher speaks for everything pressed (room.ts startAnswered).
+     */
+    queued(item, done) {
+      this.notice(done.message);
+      // Its place is taken from the cards on show, which it leaves as soon as it is known to wait.
+      this.settle(item, '', null, null, -1, done.line);
+      this.waits = { ...this.waits, [item.key]: { line: done.line, at: Date.now() } };
+      this.clear(item);
+      this.focusAfter(item, true);
+    },
+
+    /**
+     * What an outcome row says, `{ text, tone, line, open }`. One that waits says its place as it is now, with its action;
+     * once it started, where; and why, when it could not.
+     */
+    outcomeOf(item) {
+      const was = this.resolved[item.key];
+
+      if (!was?.line) {
+        return {
+          text: was?.label || '', tone: 'default', line: null, open: !!was?.open,
+        };
+      }
+      if (was.failed) {
+        return {
+          text: was.failed, tone: 'error', line: was.line, open: false,
+        };
+      }
+      const line = pressedLine({ line: was.line, at: Date.now() }, this.roomRead);
+      const ended = (this.roomRead?.ended || []).find((entry) => entry.id === was.line.id);
+
+      if (ended?.how === 'failed') {
+        return {
+          text: roomFailedWords(ended), tone: 'error', line: null, open: false,
+        };
+      }
+      // Start now takes it out of the line's list before anything says that it started.
+      const started = ended?.how === 'started' || (was.startNow && !(this.roomRead?.line || []).some((one) => one.id === was.line.id));
+
+      return started || !line ? {
+        text: `✓ Started in ${ was.line.workspace || 'its workspace' }`, tone: 'default', line: null, open: true,
+      } : {
+        text: roomOutcomeWords(line), tone: 'waiting', line, open: false,
+      };
+    },
+
+    /** An outcome row's own action done: taken out, the card is back where it was; started, the row says so. */
+    lineChanged(item, id) {
+      const was = this.resolved[item.key];
+
+      if (id === 'take-out') {
+        const { [item.key]: _, ...waits } = this.waits;
+
+        this.waits = waits;
+        this.putBack(item);
+      } else if (was) {
+        this.resolved = { ...this.resolved, [item.key]: { ...was, startNow: true, failed: '' } };
+      }
+    },
+
+    /** Why an outcome row's action was refused, for as long as an outcome is shown. */
+    lineRefused(item, why) {
+      const was = this.resolved[item.key];
+
+      if (was) {
+        clearTimeout(this.outcomeTimers?.[item.key]);
+        this.resolved = { ...this.resolved, [item.key]: { ...was, failed: why, gone: false } };
+        this.outcomeTimers = { ...(this.outcomeTimers || {}), [item.key]: setTimeout(() => this.collapseOutcome(item), OUTCOME_MS) };
+      }
+    },
+
+    openRoom() {
+      openRoom();
     },
 
     /** What a cleared row is compared with: when its source says something new, it comes back. */
     stampOf(item) {
       return `${ item.task }|${ item.changedAt }|${ isAgent(item) ? this.data.conversations.length : '' }`;
-    },
-
-    shown(group) {
-      // One row of cards, then "Show all N"; agents waiting on you always all (cards-grid.md §1).
-      const limit = group.id === 'agents' ? Infinity : (this.perRow || this.limits.rest);
-
-      return this.whole[group.id] ? group.items : group.items.slice(0, limit);
     },
 
     actionsOf(item) {
@@ -1959,14 +2090,6 @@ export default {
      */
     hiddenFacts(item, group) {
       return srSentences([this.stateOf(item, group), this.faceDoesOf(item), item.at ? `waiting ${ ago(item.at) }` : '', factsOf(item), (item.chips || []).length ? `also ${ item.chips.join(', ') }` : '']);
-    },
-
-    ageOf(item) {
-      return item.at ? `waiting ${ ago(item.at) }` : '';
-    },
-
-    groupTitle(group) {
-      return `${ group.title } · ${ group.items.length }`;
     },
 
     // ── What a card is about ──
@@ -2109,7 +2232,7 @@ export default {
      * over My Work, on the conversation it started; `back` is the test id focus goes back to when it closes.
      */
     openStarted(item, back = '') {
-      const s = this.resolved[item.key]?.open || this.started[item.key];
+      const s = this.resolved[item.key]?.open || this.resolved[item.key]?.line || this.started[item.key];
 
       if (s?.workspace) {
         this.openWorkspace(item, s.workspace, workspaceLinkOf(item, s), back);
@@ -2289,7 +2412,19 @@ export default {
 
         return;
       }
+      // In line, it opens nothing: a card about work not begun goes to In line, any other says the place beside its workspace.
+      if (done.line && givesWay({ ...item, workspace: done.workspace }, done.line)) {
+        this.queued(item, done);
+
+        return;
+      }
       this.made = { ...this.made, [item.key]: done.workspace };
+      if (done.line) {
+        this.notes = { ...this.notes, [item.key]: done.message || '' };
+        this.notice(done.message);
+
+        return;
+      }
       // Its status read now, so the card and the Assistant's follow the new workspace without the 30 s wait (review round 1, 12).
       statusesChanged();
       this.notes = { ...this.notes, [item.key]: done.message || '' };
@@ -2311,17 +2446,28 @@ export default {
 
     /** A start: one press, behind the gate, and the row says where it runs. */
     async begin(item, primary) {
+      if (this.starting?.[item.key]) {
+        return;
+      }
       this.errors = { ...this.errors, [item.key]: '' };
-      this.busy = item.key;
+      // Each card's own mark: a second card is pressed while the first still waits for its answer.
+      this.starting = { ...this.starting, [item.key]: true };
       const press = pressNow();
       const done = await (primary.sent ? startNextUpPrompt(item, primary.sent, press) : startNextUp(primary.id, item, press, this.varsOf(item))).finally(() => {
-        this.busy = '';
+        const { [item.key]: _, ...rest } = this.starting;
+
+        this.starting = rest;
       });
 
       if (!done.ok) {
         if (!done.cancelled) {
           this.errors = { ...this.errors, [item.key]: done.error || 'That did not start.' };
         }
+
+        return;
+      }
+      if (done.line) {
+        this.queued(item, done);
 
         return;
       }
@@ -2507,7 +2653,7 @@ export default {
     },
 
     /** A snooze that did not save, tried again from its card. */
-    retry(item) {
+    retrySnooze(item) {
       const again = this.retries[item.key];
       const { [item.key]: _, ...retries } = this.retries;
 
@@ -2719,15 +2865,6 @@ export default {
       this.frozen = null;
       this.frozenFlat = null;
       this.frozenRanks = null;
-    },
-
-    newIn(group) {
-      if (!this.frozen) {
-        return 0;
-      }
-      const held = new Set((this.frozen.find((g) => g.id === group.id)?.items || []).map((i) => i.key));
-
-      return (this.live.find((g) => g.id === group.id)?.items || []).filter((i) => !held.has(i.key)).length;
     },
   },
 };
@@ -3096,7 +3233,7 @@ export default {
           </StickyBar>
           <!-- Room above the first heading, off the tab bar, and between sections, so each reads as its own block. -->
           <Box
-            v-if="!loading && flat.length"
+            v-if="!loading && sections.length"
             pad="4"
             pad-inline="0"
             :flush-top="jumpTargets > 1 && !narrow"
@@ -3129,8 +3266,36 @@ export default {
                 >
                   {{ section.hint }}
                 </UiText>
+                <template v-if="section.id === 'in-line' && canMakeRoom && !narrow">
+                  <Spacer />
+                  <UiButton
+                    variant="secondary"
+                    size="small"
+                    data-testid="workbench-make-room"
+                    @click="openRoom"
+                  >
+                    Make room
+                  </UiButton>
+                </template>
               </Row>
+              <!-- What waits for room on this Rancher (room.ts): thin rows, no cards. Nothing here is the person's to move. -->
+              <template v-if="section.id === 'in-line'">
+                <RoomLine
+                  :lines="section.items"
+                  :about="lineTitles"
+                />
+                <UiButton
+                  v-if="canMakeRoom && narrow"
+                  variant="secondary"
+                  block
+                  data-testid="workbench-make-room"
+                  @click="openRoom"
+                >
+                  Make room
+                </UiButton>
+              </template>
               <UiList
+                v-else
                 grid
                 :max-cols="1"
                 :label="section.title"
@@ -3144,9 +3309,9 @@ export default {
                   :key="item.key"
                   layout="decision"
                   stacked
-                  :tone="toneOf(item)"
+                  :tone="cardOf(item).tone.tone"
                   edge
-                  :edge-title="toneReasonOf(item)"
+                  :edge-title="cardOf(item).tone.reason"
                   :outcome="!!resolved[item.key]"
                   :gone="!!resolved[item.key]?.gone"
                   :data-next-up-key="item.key"
@@ -3162,25 +3327,25 @@ export default {
                   <template #lead>
                     <!-- On the row's baseline, as every part of it is (centered, the name sat a pixel low). -->
                     <Row
-                      v-if="repoOf(item)"
+                      v-if="cardOf(item).repo"
                       gap="1"
                       align="baseline"
                       data-testid="next-up-repo"
                     >
                       <UiDot
                         size="sm"
-                        :color="repoOf(item).color"
+                        :color="cardOf(item).repo.color"
                       />
                       <UiText
                         size="xs"
                         tone="secondary"
                         truncate
                       >
-                        {{ repoOf(item).name }}
+                        {{ cardOf(item).repo.name }}
                       </UiText>
                     </Row>
                     <UiLink
-                      v-for="r in refsOf(item)"
+                      v-for="r in cardOf(item).refs"
                       :key="r.kind"
                       :href="r.url"
                       external
@@ -3196,7 +3361,7 @@ export default {
                       and red once past; "No milestone" when it has none, so a gap shows too.
                     -->
                     <Row
-                      v-if="milestoneOf(item)"
+                      v-if="cardOf(item).milestone"
                       gap="1"
                       row-gap="0"
                       align="baseline"
@@ -3210,38 +3375,38 @@ export default {
                         tone="muted"
                       />
                       <UiLink
-                        v-if="milestoneOf(item).url"
-                        :href="milestoneOf(item).url"
+                        v-if="cardOf(item).milestone.url"
+                        :href="cardOf(item).milestone.url"
                         external
                         tone="default"
-                        :aria-label="`Milestone ${ milestoneOf(item).title } on GitHub`"
+                        :aria-label="`Milestone ${ cardOf(item).milestone.title } on GitHub`"
                       >
-                        {{ milestoneOf(item).title }}
+                        {{ cardOf(item).milestone.title }}
                       </UiLink>
                       <UiText
                         v-else
                         size="xs"
-                        :tone="milestoneOf(item).title ? 'secondary' : 'muted'"
+                        :tone="cardOf(item).milestone.title ? 'secondary' : 'muted'"
                       >
-                        {{ milestoneOf(item).title || milestoneOf(item).none }}
+                        {{ cardOf(item).milestone.title || cardOf(item).milestone.none }}
                       </UiText>
                       <UiText
-                        v-if="milestoneOf(item).title && milestoneOf(item).when"
+                        v-if="cardOf(item).milestone.title && cardOf(item).milestone.when"
                         size="xs"
-                        :tone="milestoneOf(item).when.tone"
+                        :tone="cardOf(item).milestone.when.tone"
                       >
-                        · {{ milestoneOf(item).when.text }}
+                        · {{ cardOf(item).milestone.when.text }}
                       </UiText>
                     </Row>
                     <!-- The column's one tooltip: each reference's date, one line each. -->
                     <UiText
-                      v-if="updatedOf(item)"
-                      v-clean-tooltip="updatedOf(item).title.split('\n').join('<br>')"
+                      v-if="cardOf(item).updated"
+                      v-clean-tooltip="cardOf(item).updated.title.split('\n').join('<br>')"
                       size="xs"
                       tone="muted"
                       data-testid="next-up-updated"
                     >
-                      {{ updatedOf(item).text }}
+                      {{ cardOf(item).updated.text }}
                     </UiText>
                     <!-- Back from Snoozed: said where the eye lands first, the why under the title (the design review). -->
                     <UiBadge
@@ -3260,7 +3425,7 @@ export default {
                       weight="semibold"
                       :data-testid="item === hero ? 'next-up-hero-title' : 'next-up-title'"
                     >
-                      {{ cardTitle(item) }}
+                      <TitleWords :text="cardTitle(item)" />
                     </UiText>
                     <UiText
                       :id="`next-up-facts-${ idOf(item) }`"
@@ -3269,7 +3434,7 @@ export default {
                       {{ hiddenFacts(item, groupFor(item)) }}
                     </UiText>
                     <UiText sr-only>
-                      {{ toneReasonOf(item) }}
+                      {{ cardOf(item).tone.reason }}
                     </UiText>
                   </template>
                   <!--
@@ -3280,7 +3445,7 @@ export default {
                     whoever is waited on), flowing on the badge's line.
                   -->
                   <template
-                    v-if="reviewOf(item) || codeOf(item) || boardOf(item).length || labelsOf(item).length"
+                    v-if="cardOf(item).review || cardOf(item).code || cardOf(item).board.length || cardOf(item).labels.length"
                     #meta
                   >
                     <Stack gap="1">
@@ -3291,18 +3456,18 @@ export default {
                       -->
                       <!-- The board's state on a line of its own, the labels' tags on the next (the person, 2026-12-01). -->
                       <Stack
-                        v-if="boardOf(item).length || labelsOf(item).length"
+                        v-if="cardOf(item).board.length || cardOf(item).labels.length"
                         gap="1"
                         data-testid="next-up-plan"
                       >
                         <Row
-                          v-if="boardOf(item).length"
+                          v-if="cardOf(item).board.length"
                           gap="1"
                           align="center"
                           data-testid="next-up-status"
                         >
                           <UiBadge
-                            v-for="b in boardOf(item)"
+                            v-for="b in cardOf(item).board"
                             :key="`${ b.project }:${ b.name }`"
                             :title="b.title"
                             :dot-color="b.color"
@@ -3314,7 +3479,7 @@ export default {
                           </UiBadge>
                         </Row>
                         <Row
-                          v-if="labelsOf(item).length"
+                          v-if="cardOf(item).labels.length"
                           gap="1"
                           row-gap="1"
                           align="center"
@@ -3322,7 +3487,7 @@ export default {
                           data-testid="next-up-labels"
                         >
                           <UiBadge
-                            v-for="l in labelsOf(item)"
+                            v-for="l in cardOf(item).labels"
                             :key="l.name"
                             :title="l.title"
                             :color="l.color"
@@ -3339,7 +3504,7 @@ export default {
                         each code pull request linked, then where it stands - Merged, or as its own card says it.
                       -->
                       <Row
-                        v-if="codeOf(item)"
+                        v-if="cardOf(item).code"
                         gap="3"
                         row-gap="1"
                         align="center"
@@ -3353,7 +3518,7 @@ export default {
                           Code PR
                         </UiText>
                         <Row
-                          v-for="c in codeOf(item)"
+                          v-for="c in cardOf(item).code"
                           :key="c.url || 'board'"
                           gap="2"
                           align="center"
@@ -3380,7 +3545,7 @@ export default {
                           </UiBadge>
                         </Row>
                         <UiText
-                          v-if="!codeOf(item).length"
+                          v-if="!cardOf(item).code.length"
                           size="xs"
                           tone="muted"
                         >
@@ -3388,21 +3553,21 @@ export default {
                         </UiText>
                       </Row>
                       <Row
-                        v-if="reviewOf(item)"
+                        v-if="cardOf(item).review"
                         gap="3"
                         row-gap="1"
                         align="center"
                         wrap
                       >
                         <UiText
-                          v-if="codeOf(item)"
+                          v-if="cardOf(item).code"
                           size="xs"
                           tone="muted"
                         >
                           Docs PR
                         </UiText>
                         <UiBadge
-                          v-for="b in reviewOf(item).badges"
+                          v-for="b in cardOf(item).review.badges"
                           :key="b.label"
                           v-clean-tooltip="b.title"
                           :tone="b.tone"
@@ -3412,7 +3577,7 @@ export default {
                           {{ b.label }}
                         </UiBadge>
                         <Row
-                          v-for="p in reviewOf(item).people.slice(0, REVIEWERS_SHOWN)"
+                          v-for="p in cardOf(item).review.people.slice(0, REVIEWERS_SHOWN)"
                           :key="p.login"
                           v-clean-tooltip="p.title"
                           gap="1"
@@ -3432,15 +3597,15 @@ export default {
                           </UiText>
                         </Row>
                         <UiText
-                          v-if="reviewOf(item).people.length > REVIEWERS_SHOWN"
-                          v-clean-tooltip="reviewOf(item).people.slice(REVIEWERS_SHOWN).map((p) => p.title).join(', ')"
+                          v-if="cardOf(item).review.people.length > REVIEWERS_SHOWN"
+                          v-clean-tooltip="cardOf(item).review.people.slice(REVIEWERS_SHOWN).map((p) => p.title).join(', ')"
                           size="xs"
                           tone="muted"
                         >
-                          +{{ reviewOf(item).people.length - REVIEWERS_SHOWN }} more
+                          +{{ cardOf(item).review.people.length - REVIEWERS_SHOWN }} more
                         </UiText>
                         <UiText
-                          v-if="!reviewOf(item).people.length && !reviewOf(item).badges.length"
+                          v-if="!cardOf(item).review.people.length && !cardOf(item).review.badges.length"
                           size="xs"
                           tone="muted"
                         >
@@ -3455,7 +3620,7 @@ export default {
                     a PR's, in one column with a hanging indent; an @login in it is drawn as the person it names.
                   -->
                   <template
-                    v-if="prepOf(item) && (figureOf(item) || toneOf(item) === 'error' || prepOf(item).avatar)"
+                    v-if="prepOf(item) && (figureOf(item) || cardOf(item).tone.tone === 'error' || prepOf(item).avatar)"
                     #figure
                   >
                     <UiIcon
@@ -3468,7 +3633,7 @@ export default {
                     />
                     <!-- A red card's line is why it is red (the design review, 2026-12-01): marked so, not only by its edge. -->
                     <UiIcon
-                      v-else-if="toneOf(item) === 'error'"
+                      v-else-if="cardOf(item).tone.tone === 'error'"
                       name="icon-error"
                       tone="error"
                       data-testid="next-up-error-mark"
@@ -3615,7 +3780,7 @@ export default {
                         size="small"
                         flush
                         data-testid="next-up-retry"
-                        @click="retry(item)"
+                        @click="retrySnooze(item)"
                       >
                         Try again
                       </UiButton>
@@ -3649,7 +3814,7 @@ export default {
                         :sheet-title="cardTitle(item)"
                         :more-label="`More for ${ cardTitle(item) }`"
                         :label="faceName(item)"
-                        :busy="busy === item.key"
+                        :busy="isBusy(item)"
                         :face-disabled="!!primaryOf(item).disabled && !!buttonOf(item).face && buttonOf(item).face.own"
                         :right-icon="primaryOf(item).external && buttonOf(item).face && buttonOf(item).face.own ? 'icon-external-link' : ''"
                         testid="next-up-primary"
@@ -3732,7 +3897,7 @@ export default {
                           <UiText
                             v-if="workspaceCaptionOf(item).agent"
                             size="xs"
-                            :tone="workspaceCaptionOf(item).tone === 'asking' ? 'asking' : 'working'"
+                            :tone="['asking', 'waiting'].includes(workspaceCaptionOf(item).tone) ? workspaceCaptionOf(item).tone : 'working'"
                           >
                             · {{ workspaceCaptionOf(item).agent }}
                           </UiText>
@@ -3754,12 +3919,21 @@ export default {
                       aria-live="polite"
                       truncate
                       data-testid="next-up-resolved"
+                      :tone="outcomeOf(item).tone"
                     >
-                      {{ resolved[item.key].label }}
+                      {{ outcomeOf(item).text }}
                     </UiText>
                     <Spacer />
+                    <RoomAction
+                      v-if="outcomeOf(item).line"
+                      ref="lineActions"
+                      :line="outcomeOf(item).line"
+                      variant="tertiary"
+                      @done="lineChanged(item, $event)"
+                      @failed="lineRefused(item, $event)"
+                    />
                     <UiButton
-                      v-if="resolved[item.key].open"
+                      v-if="outcomeOf(item).open"
                       variant="link"
                       size="small"
                       data-testid="next-up-open-started"
@@ -3824,7 +3998,7 @@ export default {
               size="sm"
               tone="muted"
             >
-              Nothing else to start? {{ pickUp.title }}.
+              Nothing else to start? <TitleWords :text="pickUp.title" />.
             </UiText>
             <UiLink
               :href="pickUp.url"

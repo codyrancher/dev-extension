@@ -9,8 +9,8 @@
 // through the apiserver's proxy, so there is no telling two people apart here, and the extension
 // is one person's anyway. Search reads a plain-text copy of each note (`content_text`) instead of
 // its HTML, so a word like `strong` or `li` no longer matches every note that has bold or a list.
-// No `node:` imports of its own: gen-dev-api.mjs inlines this into server.mjs, whose names
-// these would collide with.
+// gen-dev-api.mjs inlines this into server.mjs, so its one `node:` import has a name of its own there.
+import cryptoStrata from 'node:crypto';
 
 /** The tables, Strata's own plus the plain-text search column. */
 export const STRATA_SCHEMA = `
@@ -151,6 +151,11 @@ export function strataNotes(db) {
     .all().map(strataNoteOut);
 }
 
+/** A mark of a note's title and content, for a write to say what it was typed over. Not its time, which is to the second. */
+function strataVersion(note) {
+  return cryptoStrata.createHash('sha256').update(JSON.stringify([note.title, note.content])).digest('hex').slice(0, 16);
+}
+
 export function strataNote(db, id) {
   const note = strataNoteOut(db.prepare(`${ STRATA_NOTE_WITH_LABELS } WHERE n.id = ? GROUP BY n.id`).get(id));
 
@@ -158,7 +163,7 @@ export function strataNote(db, id) {
     throw strataError(404, 'No such note.');
   }
 
-  return note;
+  return { ...note, version: strataVersion(note) };
 }
 
 /** Create a note under the page's own id, or overwrite it if that id is already there. */
@@ -178,9 +183,20 @@ export function strataCreateNote(db, body = {}, newId = () => crypto.randomUUID(
   return strataNote(db, id);
 }
 
+/**
+ * Change what `body` names. With `over`, the `version` the caller read, only a note that still says that is written: 409
+ * for one written since. The text it was read with is in the UPDATE itself, since two dev-api pods share the file while
+ * one takes over from the other.
+ */
 export function strataUpdateNote(db, id, body = {}) {
   const sets = [];
   const params = [];
+  const read = body.over === undefined ? null : strataNote(db, id);
+  const changedSince = () => strataError(409, 'The note changed meanwhile.');
+
+  if (read && read.version !== body.over) {
+    throw changedSince();
+  }
 
   if (body.title !== undefined) {
     sets.push('title = ?');
@@ -204,10 +220,11 @@ export function strataUpdateNote(db, id, body = {}) {
   }
   sets.push("updated_at = datetime('now')");
 
-  const changed = db.prepare(`UPDATE notes SET ${ sets.join(', ') } WHERE id = ?`).run(...params, id).changes;
+  const changed = db.prepare(`UPDATE notes SET ${ sets.join(', ') } WHERE id = ?${ read ? ' AND title = ? AND content = ?' : '' }`)
+    .run(...params, id, ...(read ? [read.title, read.content] : [])).changes;
 
   if (!changed) {
-    throw strataError(404, 'No such note.');
+    throw read ? changedSince() : strataError(404, 'No such note.');
   }
 
   return strataNote(db, id);

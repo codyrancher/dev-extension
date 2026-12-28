@@ -23,7 +23,7 @@ import {
   reviewCommentFrom, writeAllowed, writeEffect, withWrites, applyToIssue, opsFor, CONFIRM_MS,
   ISSUE_QUERY, issueDetailFrom, itemSummary, itemGen, clockQuery, clockOf, clockParts, clockFieldsRefused, feedMoves,
   CLOCK_POLL_MS, FEED_POLL_MS, REVALIDATE_MS, VIEWED_KEEP_MS, READ_CONCURRENCY, RETRY_MS, CLOCK_BATCH, CLOCK_ACCEPT,
-  PULL_PARTS, PUSH_PARTS, partsUnion, isFullRead, partShape, partCurrent, metaCounts, metaParts, writeParts, itemOpen,
+  PULL_PARTS, PUSH_PARTS, partsUnion, isFullRead, partShape, partCurrent, partPage, partFull, partJoin, PART_PAGES_MAX, metaCounts, metaParts, writeParts, itemOpen,
   CI_BAD_CONCLUSIONS, ciJobId, ciFromParts, GH_THREADS_QUERY, threadsFrom,
 } from './github-store.mjs';
 import { latestRuns, ciFromRest } from '../ci-runs.mjs';
@@ -40,10 +40,12 @@ export const GH_SERVICE_VERSION = 1;
 const GH_CALL_MAX_MS = 120_000;
 /** The most of a raw body passed on: the skills tarball is a few hundred kilobytes. */
 export const GH_RAW_MAX_BYTES = 64 * 1024 * 1024;
-/** Entries one PUT /github/wanted or POST /github/mark may carry: past any real set of workspaces. */
-const GH_WANTED_MAX = 5_000;
 /** How long a token GitHub refused is not sent again by anything that repeats. */
 export const GH_REFUSED_MS = 5 * 60_000;
+/** The open alerts read of one repository: past any that is looked after, and an end to one that is not. */
+const GH_ALERTS_MAX = 1_000;
+/** Entries one PUT /github/wanted or POST /github/mark may carry: past any real set of workspaces. */
+const GH_WANTED_MAX = 5_000;
 
 /**
  * The board columns a fix moves its issue to, in the order they are tried: what the page's
@@ -146,12 +148,13 @@ export function failure(status, message) {
 
 /**
  * A path on api.github.com, or a 400. Only ever a path: it is appended to the one origin this
- * service talks to, and a `//host` or anything URL-shaped is refused rather than resolved.
+ * service talks to, and a `//host`, anything URL-shaped and a part that is `.` or `..` are refused
+ * rather than resolved.
  */
 export function ghApiPath(asked) {
   const p = String(asked || '');
 
-  if (!/^\/[^/\\]/.test(p) || /\s/.test(p) || p.length > 2000 || new URL(`https://api.github.com${ p }`).host !== 'api.github.com') {
+  if (!/^\/[^/\\]/.test(p) || /\s/.test(p) || p.length > 2000 || /[/\\](?:\.|%2e){1,2}(?=[/\\]|$)/i.test(p.split(/[?#]/)[0]) || new URL(`https://api.github.com${ p }`).host !== 'api.github.com') {
     throw failure(400, 'A GitHub API path, starting with one /, is wanted.');
   }
 
@@ -163,6 +166,77 @@ export function ghSecretValue(store, key) {
   const value = store?.data?.[key];
 
   return value ? Buffer.from(value, 'base64').toString('utf8').trim() : '';
+}
+
+/** How long a token read from a store is used before the store is asked again: a Settings save is seen within it. */
+const PERSON_TOKEN_HOLD_MS = 60_000;
+
+/**
+ * One store key (GH_TOKEN, JIRA_TOKEN, CONFLUENCE_TOKEN) of the person a call names (`x-dev-owner`), read from that
+ * person's store by name (multi-user phase 2, S18). A call naming nobody gets '' and no store is read. Held per person,
+ * because one holding for everybody would hand the first caller's token to the second, which would act as the wrong
+ * person and look like it worked.
+ *
+ * @param {object} deps
+ * @param {string} deps.key the store's data key
+ * @param {(owner: string, fresh?: boolean) => Promise<object|null>} deps.store the person's secret store, read by
+ *   name (`fresh`: not one held more than seconds)
+ * @param {() => Error} deps.none the refusal of a call whose person has no token
+ * @param {() => {owner?: string}} [deps.asking] whose request is being served
+ */
+export function personToken({
+  key, store, none, asking = () => ({}), now = () => Date.now(),
+}) {
+  const held = new Map();
+
+  /** The token of `owner`, else of the person being served; `fresh` for one saved since the last read. */
+  async function token(owner, fresh = false) {
+    const caller = String(owner || asking().owner || '');
+
+    if (!caller) {
+      return '';
+    }
+    const kept = held.get(caller);
+
+    if (!fresh && kept?.token && now() - kept.at < PERSON_TOKEN_HOLD_MS) {
+      return kept.token;
+    }
+    // Not in the held store: a token saved a moment ago is looked for in a fresh read, so the first calls after
+    // connecting are made with it rather than answered that there is none (2026-12-01b, N1, N7).
+    const value = (!fresh && ghSecretValue(await store(caller), key)) || ghSecretValue(await store(caller, true), key);
+
+    held.set(caller, { at: now(), token: value });
+
+    return value;
+  }
+
+  /**
+   * One call made by `send(token)`, or `none()` when there is no token. One the provider refuses is looked for again,
+   * and the call made once more with a newer one: the token held can be a minute older than the one just saved.
+   */
+  async function call(send) {
+    const first = await token();
+
+    if (!first) {
+      throw none();
+    }
+    const response = await send(first);
+    const newer = response.status === 401 ? await token('', true).catch(() => '') : '';
+
+    if (!newer || newer === first) {
+      return response;
+    }
+    await response.body?.cancel?.().catch?.(() => {});
+
+    return send(newer);
+  }
+
+  /** Every token held now: what the HTTP layer makes sure no answer carries. */
+  function values() {
+    return [...held.values()].map((kept) => kept.token).filter((value) => value && value.length >= 8);
+  }
+
+  return { token, call, values };
 }
 
 /**
@@ -186,8 +260,6 @@ export function githubService({
 
   /** The token GitHub last refused, as the header it was sent in, and until when no read sends it. */
   let refused = { as: '', until: 0 };
-
-  const ghRefused = (token) => !!token && refused.as === `Bearer ${ token }`;
 
   /** A change is a person's press and does not repeat, so it is always sent. */
   const ghChanges = (url, init) => (url.endsWith('/graphql') ? /^\{"query":"(?:\\n|\s)*mutation\b/.test(init.body) : (init.method || 'GET') !== 'GET');
@@ -237,44 +309,10 @@ export function githubService({
 
   // ── The token ─────────────────────────────────────────────────────────────────────────────
 
-  /** One entry per person: a call names its person (multi-user phase 2), and a call that names nobody reads none. */
-  const ghTokens = new Map();
-
-  /**
-   * The GitHub token of `asked`, else of the person being served (`x-dev-owner`; the store's own person for its
-   * loops, which server.mjs runs as them), cached for a minute per person.
-   *
-   * Per person because a cache for everybody would hand the first caller's token to the second, which is the one
-   * failure here worse than refusing: it would act on GitHub as the wrong person. Nobody gets '' without any store
-   * being read (S18); the HTTP layer refuses a call naming nobody before it gets here.
-   */
-  async function githubToken(asked) {
-    const caller = String(asked || asking().owner || '');
-
-    if (!caller) {
-      return '';
-    }
-    const held = ghTokens.get(caller);
-    const again = ghRefused(held?.token);
-
-    if (held && Date.now() - held.at < 60_000 && held.token && !again) {
-      return held.token;
-    }
-
-    // Not in the held store: a token saved a moment ago (Connect GitHub) is looked for in a fresh read, so the first
-    // reads after it are made with it rather than answered "No GitHub token" for half a minute (2026-12-01b, N1, N7).
-    // So is the one that replaces a refused token.
-    const token = (!again && ghSecretValue(await store(caller), 'GH_TOKEN')) || ghSecretValue(await store(caller, true), 'GH_TOKEN');
-
-    ghTokens.set(caller, { at: Date.now(), token });
-
-    return token;
-  }
-
-  /** Every token held now: what the HTTP layer makes sure no answer carries. */
-  function ghTokenValues() {
-    return [...ghTokens.values()].map((held) => held.token).filter((token) => token && token.length >= 8);
-  }
+  /** The person being served is `x-dev-owner`'s, or the store's own for its loops, which server.mjs runs as them. */
+  const ghTokens = personToken({
+    key: 'GH_TOKEN', store, asking, none: () => failure(503, 'No GitHub token is set. Add one in Workbench\'s Settings.'),
+  });
 
   /** Whose token this is - so a page can tell the person's own threads from everyone else's. Per person. */
   const ghViewers = new Map();
@@ -282,7 +320,7 @@ export function githubService({
   async function githubViewer() {
     const key = String(asking().owner || '');
     const held = ghViewers.get(key);
-    const token = await githubToken().catch(() => '');
+    const token = await ghTokens.token().catch(() => '');
 
     // The login of the token it was read with: one saved since may be another account's.
     if (held && Date.now() - held.at < held.keep && (!token || token === held.token)) {
@@ -348,59 +386,96 @@ export function githubService({
   // item's roles did, `concerns` when a feed shows something asked of the person. Every frame
   // carries the store's `rev` and this process's `gen`, since a restart starts the revs again.
 
-  const ghStreamSubs = new Set();
+  /** Who follows the stream: how each is sent a frame, and told it has ended. */
+  const ghStreamSubs = new Map();
 
   function ghStreamSend(frame) {
     const out = {
       version: GH_SERVICE_VERSION, gen: ghStore.gen, rev: ghStore.rev, at: new Date().toISOString(), ...frame,
     };
 
-    for (const send of ghStreamSubs) {
+    for (const send of ghStreamSubs.keys()) {
       try {
         send(out);
       } catch { /* a subscriber that has gone is taken off by its own close */ }
     }
   }
 
-  /** Follow the stream: `send` hears the full frame now and every frame after; the answer stops it. */
-  function ghStreamOpen(send) {
+  /** Follow the stream: `send` hears the full frame now and every frame after, `ended` that no more will come; the answer stops it. */
+  function ghStreamOpen(send, ended = () => {}) {
     ghStoreLoad();
     send({
       version: GH_SERVICE_VERSION, gen: ghStore.gen, at: new Date().toISOString(), kind: 'full', ...ghStoreList(),
     });
-    ghStreamSubs.add(send);
+    ghStreamSubs.set(send, ended);
 
     return () => ghStreamSubs.delete(send);
   }
 
   // ── The client ────────────────────────────────────────────────────────────────────────────
 
-  async function ghRest(method, apiPath, body) {
-    const token = await githubToken();
-
-    if (!token) {
-      throw failure(503, 'No GitHub token is set. Add one in Workbench\'s Settings.');
-    }
-
-    const response = await fetch(`https://api.github.com${ apiPath }`, {
+  /** One call to GitHub as the person being served, given up after `timeoutMs`: one that never answers would hold whatever waits on it for good. */
+  async function ghFetch(apiPath, {
+    method = 'GET', body = null, accept = 'application/vnd.github+json', headers = {}, timeoutMs = 60_000,
+  } = {}) {
+    const response = await ghTokens.call((token) => fetch(`https://api.github.com${ apiPath }`, {
       method,
-      // A GitHub call that never answers must not hold whatever is waiting on it for good.
-      signal:  AbortSignal.timeout(60_000),
+      signal:  AbortSignal.timeout(timeoutMs),
       headers: {
-        authorization: `Bearer ${ token }`,
-        accept:        'application/vnd.github+json',
-        'user-agent':  'dev-extension',
-        ...(body ? { 'content-type': 'application/json' } : {}),
+        authorization: `Bearer ${ token }`, accept, 'user-agent': 'dev-extension', ...(body === null ? {} : { 'content-type': 'application/json' }), ...headers,
       },
-      body: body ? JSON.stringify(body) : undefined,
-    });
+      ...(body === null ? {} : { body: JSON.stringify(body) }),
+    }));
+
+    noteRate(response, apiPath);
+
+    return response;
+  }
+
+  /**
+   * What the rate limits say, kept for GET /github/status, and until when a limit that is spent holds the loops: they
+   * stop asking rather than being refused, which GitHub counts against a token too. A secondary limit says how long.
+   */
+  function noteRate(response, apiPath) {
+    // Search and the like have small limits of their own, which say nothing about the store's reads.
+    const which = { graphql: 'graphql', core: 'rest' }[response.headers.get('x-ratelimit-resource') || (apiPath === '/graphql' ? 'graphql' : 'core')];
+    const rate = rateOf(response);
+    const wait = [403, 429].includes(response.status) ? Number(response.headers.get('retry-after')) * 1000 : 0;
+
+    if (!which) {
+      return;
+    }
+    if (rate) {
+      ghStore[which === 'graphql' ? 'headerRate' : 'restRate'] = rate;
+    }
+    if (wait) {
+      ghStore.holdUntil[which] = Date.now() + wait;
+    } else if (rate?.remaining === 0) {
+      ghStore.holdUntil[which] = Date.parse(rate.resetAt);
+    }
+  }
+
+  /** A reply's rate limit, null when it says none. */
+  function rateOf(response) {
+    const [remaining, reset] = ['remaining', 'reset'].map((name) => Number(response.headers.get(`x-ratelimit-${ name }`) ?? NaN));
+
+    return reset >= 0 && remaining >= 0 ? { remaining, resetAt: new Date(reset * 1000).toISOString() } : null;
+  }
+
+  async function ghRest(method, apiPath, body) {
+    return (await ghRestPage(method, apiPath, body)).body;
+  }
+
+  /** One REST answer and the path of the page after it, '' for none. */
+  async function ghRestPage(method, apiPath, body) {
+    const response = await ghFetch(apiPath, { method, body: body || null });
     const text = await response.text();
 
     if (!response.ok) {
       throw Object.assign(failure(502, `GitHub ${ method } ${ apiPath } -> ${ response.status }: ${ text.slice(0, 400) }`), { github: response.status });
     }
 
-    return text ? JSON.parse(text) : null;
+    return { body: text ? JSON.parse(text) : null, next: /<https:\/\/api\.github\.com([^>]+)>;\s*rel="next"/.exec(response.headers.get('link') || '')?.[1] || '' };
   }
 
   /*
@@ -416,22 +491,8 @@ export function githubService({
    * anything else, with GitHub's own words.
    */
   async function ghConditional(apiPath, held) {
-    const token = await githubToken();
+    const response = await ghFetch(apiPath, { headers: held?.etag ? { 'if-none-match': held.etag } : {} });
 
-    if (!token) {
-      throw failure(503, 'No GitHub token is set. Add one in Workbench\'s Settings.');
-    }
-    const response = await fetch(`https://api.github.com${ apiPath }`, {
-      signal:  AbortSignal.timeout(60_000),
-      headers: {
-        authorization: `Bearer ${ token }`,
-        accept:        'application/vnd.github+json',
-        'user-agent':  'dev-extension',
-        ...(held?.etag ? { 'if-none-match': held.etag } : {}),
-      },
-    });
-
-    noteRestRate(response);
     if (response.status === 304 && held) {
       return { status: 304 };
     }
@@ -446,25 +507,9 @@ export function githubService({
     };
   }
 
-  /** What the REST rate limit says, kept for GET /github/status: the store's reads come out of it. */
-  function noteRestRate(response) {
-    const remaining = Number(response.headers.get('x-ratelimit-remaining'));
-    const reset = Number(response.headers.get('x-ratelimit-reset'));
-
-    if (Number.isFinite(remaining) && reset && response.headers.get('x-ratelimit-resource') !== 'graphql') {
-      ghStore.restRate = { remaining, resetAt: new Date(reset * 1000).toISOString() };
-    }
-  }
-
+  /** A query's data, or its errors thrown: for one that has no use for part of an answer. */
   async function graphql(query, variables) {
-    const token = await githubToken();
-    const response = await fetch('https://api.github.com/graphql', {
-      method:  'POST',
-      headers: { authorization: `Bearer ${ token }`, 'content-type': 'application/json', 'user-agent': 'dev-extension' },
-      body:    JSON.stringify({ query, variables }),
-      signal:  AbortSignal.timeout(60_000),
-    });
-    const body = await response.json();
+    const body = await graphqlPartial(query, variables);
 
     if (body.errors?.length) {
       throw new Error(body.errors.map((e) => e.message).join('; '));
@@ -477,31 +522,14 @@ export function githubService({
    * A reply that can be partly an error - an id that resolves to nothing - and still be the rest.
    * `accept` asks for a preview's fields (the clock's, CLOCK_ACCEPT).
    */
-  async function graphqlPartial(query, variables, accept = '') {
-    const token = await githubToken();
-
-    if (!token) {
-      throw new Error('No GitHub token is set. Add one in Workbench\'s Settings.');
-    }
-    const response = await fetch('https://api.github.com/graphql', {
-      method:  'POST',
-      headers: {
-        authorization: `Bearer ${ token }`, 'content-type': 'application/json', 'user-agent': 'dev-extension', ...(accept ? { accept } : {}),
-      },
-      body:    JSON.stringify({ query, variables }),
-      // A request that never answers would hold the clock for good.
-      signal:  AbortSignal.timeout(60_000),
-    });
-    const remaining = Number(response.headers.get('x-ratelimit-remaining'));
-    const reset = Number(response.headers.get('x-ratelimit-reset'));
-
-    if (Number.isFinite(remaining) && reset) {
-      ghStore.headerRate = { remaining, resetAt: new Date(reset * 1000).toISOString() };
-    }
+  async function graphqlPartial(query, variables, accept) {
+    const response = await ghFetch('/graphql', { method: 'POST', body: { query, variables }, accept });
     const body = await response.json().catch(() => ({}));
 
-    if (!response.ok || (!body.data && body.errors?.length)) {
-      throw new Error(`GitHub ${ response.status }: ${ (body.errors || []).map((e) => e.message).join('; ') || body.message || 'no answer' }`);
+    if (!response.ok || !body.data) {
+      const why = (body.errors || []).map((e) => e.message).join('; ') || body.message || 'no answer';
+
+      throw failure(502, response.ok ? why : `GitHub ${ response.status }: ${ why }`);
     }
 
     return body;
@@ -524,13 +552,10 @@ export function githubService({
   const LOG_TAIL_BYTES = 256_000;
 
   async function jobLogTail(repo, jobId, keepBytes = LOG_TAIL_BYTES, capBytes = 25_000_000) {
-    const token = await githubToken();
-    const response = await fetch(`https://api.github.com/repos/${ repo }/actions/jobs/${ jobId }/logs`, {
-      headers: { authorization: `Bearer ${ token }`, 'user-agent': 'dev-extension' }, redirect: 'follow',
-    });
+    const response = await ghFetch(`/repos/${ repo }/actions/jobs/${ jobId }/logs`, { timeoutMs: GH_CALL_MAX_MS });
 
     if (!response.ok || !response.body) {
-      return '';
+      throw failure(502, response.status === 410 ? 'GitHub no longer keeps that job\'s log.' : `GitHub would not give that job's log: it answered ${ response.status }.`);
     }
 
     const reader = response.body.getReader();
@@ -677,9 +702,14 @@ export function githubService({
 
     const jobId = ciJobId(run.details_url || run.html_url);
     let log = null;
+    let logError = '';
 
     if (jobId) {
-      const tail = await jobLogTail(repo, jobId).catch(() => '');
+      const tail = await jobLogTail(repo, jobId).catch((e) => {
+        logError = String(e?.message || e);
+
+        return '';
+      });
 
       if (tail) {
         log = { ...failureExcerpt(tail), jobId };
@@ -693,6 +723,7 @@ export function githubService({
       },
       annotations,
       log,
+      ...(logError ? { logError } : {}),
     };
   }
 
@@ -724,7 +755,7 @@ export function githubService({
       };
     }
 
-    const tail = await jobLogTail(repo, jobId).catch(() => '');
+    const tail = await jobLogTail(repo, jobId);
     const lines = cleanLines(tail);
 
     return {
@@ -786,7 +817,7 @@ export function githubService({
             }
           }
         }
-      }`, { search: `repo:${ repo } is:pr is:open author:app/dependabot` }).catch(() => null);
+      }`, { search: `repo:${ repo } is:pr is:open author:app/dependabot` });
 
     return (data?.search?.nodes || []).filter(Boolean).map((n) => {
       const m = String(n.title || '').match(BOT_TITLE_RE);
@@ -816,14 +847,25 @@ export function githubService({
     });
   }
 
+  /** Every open alert, a page of 100 at a time. */
+  async function openDependabotAlerts(repo) {
+    const alerts = [];
+
+    for (let at = `/repos/${ repo }/dependabot/alerts?state=open&per_page=100`; at && alerts.length < GH_ALERTS_MAX;) {
+      const page = await ghRestPage('GET', at);
+
+      alerts.push(...(Array.isArray(page.body) ? page.body : []));
+      at = page.next;
+    }
+
+    return alerts;
+  }
+
   async function fetchDependabot(repo) {
-    const [alerts, prs] = await Promise.all([
-      ghRest('GET', `/repos/${ repo }/dependabot/alerts?state=open&per_page=100`),
-      openDependabotPrs(repo),
-    ]);
+    const [alerts, prs] = await Promise.all([openDependabotAlerts(repo), openDependabotPrs(repo)]);
     const byTitle = new Map();
 
-    for (const a of Array.isArray(alerts) ? alerts : []) {
+    for (const a of alerts) {
       const title = a.security_advisory?.summary || a.security_advisory?.ghsa_id || 'Unknown advisory';
       let group = byTitle.get(title);
 
@@ -996,6 +1038,8 @@ export function githubService({
     wantedAt:     0,
     restRate:     null,
     graphRate:    null,
+    /** Until when a spent limit holds the loops' calls of each kind (noteRate). */
+    holdUntil:    { rest: 0, graphql: 0 },
     reads:        0,
     /** Reads by what asked for them, and parts read by name, since this process started (B4a). */
     readsBy:      {},
@@ -1283,26 +1327,37 @@ export function githubService({
     const { repo, number } = item;
     const paths = pullPaths(repo, number);
     const parts = { ...item.parts };
+    const missed = [];
     const asked = new Set(!parts.meta || isFullRead(want) ? PULL_PARTS : want);
     const readPart = async(name, apiPath, optional) => {
       const had = parts[name];
       // A part held in an older shape is read without its ETag: a 304 would keep the old shape.
       const held = had?.path === apiPath && partCurrent(name, had) ? had : null;
+      // A list's pages after its first, each with its own ETag: a new comment moves the last page and not the first.
+      const etags = held ? [held.etag, ...(held.more || [])] : [];
+      const read = [];
 
       try {
-        const got = await ghConditional(apiPath, held);
+        do {
+          const at = read.length;
+          const got = await ghConditional(at ? `${ apiPath }&page=${ at + 1 }` : apiPath, etags[at] ? { etag: etags[at] } : null);
 
-        if (got.status !== 304) {
+          read.push(got.status === 304 ? { etag: etags[at], value: partPage(held.value, at) } : { etag: got.etag, value: PART_FROM[name](got.body), body: got.body });
+        } while (partFull(read.at(-1).value) && read.length < PART_PAGES_MAX);
+        if (read.length !== Math.max(etags.length, 1) || read.some((page) => 'body' in page)) {
+          const more = read.slice(1).map((page) => page.etag);
+
           parts[name] = {
-            path: apiPath, etag: got.etag, shape: partShape(name), value: PART_FROM[name](got.body), ...(name === 'meta' ? { counts: metaCounts(got.body) } : {}),
+            path: apiPath, etag: read[0].etag, shape: partShape(name), value: partJoin(read.map((page) => page.value)), ...(more.length ? { more } : {}), ...(name === 'meta' ? { counts: metaCounts(read[0].body) } : {}),
           };
         }
       } catch (e) {
-        // A part that would not read this time is kept as it was and read again next time. The
-        // pull request itself is not optional: without it there is nothing to show.
+        // A part that would not read this time is kept as it was and read again soon. The pull
+        // request itself is not optional: without it there is nothing to show.
         if (!optional) {
           throw e;
         }
+        missed.push(['checkRuns', 'statuses'].includes(name) ? 'checks' : name);
       }
     };
     const others = ['files', 'comments', 'discussion', 'reviews', 'commits'];
@@ -1347,6 +1402,8 @@ export function githubService({
       // A read that failed keeps what was held, as a REST part that would not read does.
       if (threads) {
         parts.threads = { path: 'graphql:reviewThreads', value: threads };
+      } else {
+        missed.push('comments');
       }
     }
     item.parts = parts;
@@ -1354,14 +1411,14 @@ export function githubService({
     // The comments of the token owner's own unsubmitted review, which only the review gives: read
     // with the reviews or the comments, and kept as they were by a read of neither.
     if (asked.has('reviews') || asked.has('comments') || !Array.isArray(item.pending)) {
-      const reviews = parts.reviews?.value || [];
+      const reviews = (parts.reviews?.value || []).filter((r) => r.state === 'PENDING');
 
-      item.pending = (await Promise.all(reviews
-        .filter((r) => r.state === 'PENDING')
-        .map((r) => ghConditional(`/repos/${ repo }/pulls/${ number }/reviews/${ r.id }/comments?per_page=100`, null).then((got) => got.body || []).catch(() => [])))).flat();
+      await Promise.all(reviews.map((r) => ghConditional(`/repos/${ repo }/pulls/${ number }/reviews/${ r.id }/comments?per_page=100`, null))).then((got) => {
+        item.pending = got.flatMap((one) => one.body || []);
+      }, () => missed.push('reviews'));
     }
 
-    return { changed: ghStoreTakePull(item), parts: partsUnion([...asked]) };
+    return { changed: ghStoreTakePull(item), parts: partsUnion([...asked]), missed };
   }
 
   /**
@@ -1431,6 +1488,11 @@ export function githubService({
           item.fullAt = Date.now();
         }
         item.readClock = clockAtRead || item.readClock || null;
+        // Once more, and no more than once: a part this token may not read would never be read.
+        if (done.missed?.length && why !== 'recheck') {
+          item.recheckAt = Date.now() + GH_RECHECK_MS;
+          item.recheckParts = partsUnion(item.recheckParts || [], done.missed);
+        }
         if (done.changed) {
           ghStoreChanged(item, why, done.parts);
         } else {
@@ -1485,10 +1547,12 @@ export function githubService({
 
   /** The reads that are due, a few at a time, the ones a person is waiting on first. */
   function ghStoreDrain() {
-    if (!ghStore.running) {
+    const now = Date.now();
+
+    // With no requests left the marks wait for the tick after the limit resets, and nothing is asked to be refused.
+    if (!ghStore.running || now < ghStore.holdUntil.rest) {
       return;
     }
-    const now = Date.now();
     // What a person just did comes first: their write confirmed, or what a page asked to be read now.
     const rank = (item) => (['refresh', 'write', 'confirm'].includes(item.dirty) ? 0 : item.roles.workspaces.length ? 1 : 2);
     const due = [...ghStore.items.values()]
@@ -1527,7 +1591,7 @@ export function githubService({
   async function ghStoreClockTick() {
     const now = Date.now();
 
-    if (now < ghStore.clock.nextAt) {
+    if (now < Math.max(ghStore.clock.nextAt, ghStore.holdUntil.graphql)) {
       return;
     }
     const short = ghStore.headerRate?.remaining < 500;
@@ -1594,7 +1658,7 @@ export function githubService({
       };
 
       ghStore.feeds.set(repo, feed);
-      if (now < feed.nextAt) {
+      if (now < Math.max(feed.nextAt, ghStore.holdUntil.rest)) {
         continue;
       }
       feed.nextAt = now + FEED_POLL_MS;
@@ -1768,22 +1832,9 @@ export function githubService({
 
   /** One write to GitHub's REST API, with GitHub's own status on a refusal so a page can tell one from another. */
   async function ghRestWrite(method, apiPath, body) {
-    const token = await githubToken();
-
-    if (!token) {
-      throw failure(503, 'No GitHub token is set. Add one in Workbench\'s Settings.');
-    }
-    const response = await fetch(`https://api.github.com${ apiPath }`, {
-      method,
-      signal:  AbortSignal.timeout(60_000),
-      headers: {
-        authorization: `Bearer ${ token }`, accept: 'application/vnd.github+json', 'user-agent': 'dev-extension', ...(body ? { 'content-type': 'application/json' } : {}),
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    const response = await ghFetch(apiPath, { method, body: body || null });
     const text = await response.text();
 
-    noteRestRate(response);
     if (!response.ok) {
       throw failure(response.status >= 400 && response.status < 500 ? response.status : 502, `GitHub ${ method } ${ apiPath } answered ${ response.status }: ${ text.slice(0, 300) }`);
     }
@@ -1851,12 +1902,7 @@ export function githubService({
   async function ghSetIssueStatus(asked, wanted) {
     const [owner, name] = asked.repo.split('/');
 
-    // Checked first, as a REST write checks it: without one GitHub's answer has no data and no
-    // errors, which would read as an issue on no board rather than as nothing having been asked.
-    if (!await githubToken()) {
-      throw failure(503, 'No GitHub token is set. Add one in Workbench\'s Settings.');
-    }
-    const said = (e) => failure(502, `GitHub would not ${ e.what } the board status of ${ asked.repo }#${ asked.number }: ${ String(e?.message || e).slice(0, 300) }`);
+    const said = (e) => (e.status === 503 ? e : failure(502, `GitHub would not ${ e.what } the board status of ${ asked.repo }#${ asked.number }: ${ String(e?.message || e).slice(0, 300) }`));
     const items = await graphql(GH_ISSUE_STATUS_QUERY, { owner, name, number: asked.number })
       .then((data) => data?.repository?.issue?.projectItems?.nodes || [])
       .catch((e) => {
@@ -2041,7 +2087,9 @@ export function githubService({
       revalidate:  {
         every: REVALIDATE_MS, open: held.filter((item) => item.detail && itemOpen(item)).length, closed: held.filter((item) => item.detail && !itemOpen(item)).length, marked: ghStore.revalidated,
       },
-      rate:        { rest: ghStore.restRate, graphql: ghStore.graphRate || ghStore.headerRate || null },
+      rate:        {
+        rest: ghStore.restRate, graphql: ghStore.graphRate || ghStore.headerRate || null, heldUntil: iso(Math.max(...Object.values(ghStore.holdUntil).filter((at) => at > now), 0)),
+      },
       recent:      ghStore.log,
       // What dev-api last said is wanted, and when: a store holding nothing new is one nobody told.
       wanted:      ghStore.wanted ? { at: iso(ghStore.wanted.at), items: ghStore.wanted.items.length, watch: ghStore.wanted.watch.length } : null,
@@ -2068,25 +2116,12 @@ export function githubService({
     if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
       throw failure(400, `${ method } is not a method this passes to GitHub.`);
     }
-    const token = await githubToken();
-
-    if (!token) {
-      throw failure(503, 'No GitHub token is set. Add one in Workbench\'s Settings.');
-    }
-    const body = asked?.body;
-    const response = await fetch(`https://api.github.com${ apiPath }`, {
+    const response = await ghFetch(apiPath, {
       method,
-      signal:  AbortSignal.timeout(Math.min(Number(asked?.timeoutMs) || 60_000, GH_CALL_MAX_MS)),
-      headers: {
-        authorization: `Bearer ${ token }`,
-        accept:        /^application\/(vnd\.github[\w.+-]*|json)$/.test(String(asked?.accept || '')) ? asked.accept : 'application/vnd.github+json',
-        'user-agent':  'dev-extension',
-        ...(body !== undefined && body !== null ? { 'content-type': 'application/json' } : {}),
-      },
-      body: body !== undefined && body !== null ? JSON.stringify(body) : undefined,
+      body:      asked?.body ?? null,
+      accept:    /^application\/(vnd\.github[\w.+-]*|json)$/.test(String(asked?.accept || '')) ? asked.accept : undefined,
+      timeoutMs: Math.min(Number(asked?.timeoutMs) || 60_000, GH_CALL_MAX_MS),
     });
-
-    noteRestRate(response);
     const text = await response.text();
     let parsed = text;
 
@@ -2110,27 +2145,9 @@ export function githubService({
     if (!query || query.length > 200_000) {
       throw failure(400, 'A GraphQL query is wanted.');
     }
-    const token = await githubToken();
+    const response = await ghFetch('/graphql', { method: 'POST', body: { query, variables: asked?.variables || {} } });
 
-    if (!token) {
-      throw failure(503, 'No GitHub token is set. Add one in Workbench\'s Settings.');
-    }
-    const response = await fetch('https://api.github.com/graphql', {
-      method:  'POST',
-      headers: { authorization: `Bearer ${ token }`, 'content-type': 'application/json', 'user-agent': 'dev-extension' },
-      body:    JSON.stringify({ query, variables: asked?.variables || {} }),
-      signal:  AbortSignal.timeout(60_000),
-    });
-    const remaining = Number(response.headers.get('x-ratelimit-remaining'));
-    const reset = Number(response.headers.get('x-ratelimit-reset'));
-    let rate = null;
-
-    if (Number.isFinite(remaining) && reset) {
-      rate = { remaining, resetAt: new Date(reset * 1000).toISOString() };
-      ghStore.headerRate = rate;
-    }
-
-    return { status: response.status, body: await response.json().catch(() => ({})), rate };
+    return { status: response.status, body: await response.json().catch(() => ({})), rate: rateOf(response) };
   }
 
   /**
@@ -2139,21 +2156,9 @@ export function githubService({
    * followed, as fetch follows them.
    */
   async function ghRaw(asked) {
-    const apiPath = ghApiPath(asked?.path);
-    const token = await githubToken();
-
-    if (!token) {
-      throw failure(503, 'No GitHub token is set. Add one in Workbench\'s Settings.');
-    }
-
-    return fetch(`https://api.github.com${ apiPath }`, {
-      redirect: 'follow',
-      signal:   AbortSignal.timeout(GH_CALL_MAX_MS),
-      headers:  {
-        authorization: `Bearer ${ token }`,
-        accept:        /^application\/(vnd\.github[\w.+-]*|json|octet-stream)$/.test(String(asked?.accept || '')) ? asked.accept : 'application/vnd.github+json',
-        'user-agent':  'dev-extension',
-      },
+    return ghFetch(ghApiPath(asked?.path), {
+      accept:    /^application\/(vnd\.github[\w.+-]*|json|octet-stream)$/.test(String(asked?.accept || '')) ? asked.accept : undefined,
+      timeoutMs: GH_CALL_MAX_MS,
     });
   }
 
@@ -2171,6 +2176,7 @@ export function githubService({
   function stop() {
     ghStore.running = false;
     ghTimers.splice(0).forEach((timer) => clearTimeout(timer));
+    ghStreamSubs.forEach((ended) => ended());
   }
 
   return {
@@ -2178,11 +2184,11 @@ export function githubService({
     start,
     stop,
     tick:       ghStoreTick,
-    tokens:     ghTokenValues,
+    tokens:     ghTokens.values,
     // The token itself, for the one route that hands it out: a workspace's credential helper (step
     // B3, credential-service.mjs), with the workspace's owner named. Held in the same cache as every
     // other call's, so `tokens` above has it and no other answer can carry it.
-    token:      githubToken,
+    token:      ghTokens.token,
     list:       ghStoreList,
     detail:     async(repo, number, kind) => ghStoreAnswer(await ghStoreDetail(repo, number, kind)),
     peek:       ghStorePeek,

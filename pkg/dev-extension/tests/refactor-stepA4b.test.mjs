@@ -31,6 +31,7 @@ import { forkTitle } from '../pane-fork.mjs';
 import { execCallKey } from '../call-counter.mjs';
 import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
 import { agentsListingEmpty } from '../dev-api/agents-listing.mjs';
+import { openCapacity } from './capacity-open.mjs';
 import { serverPods } from './server-pods-rig.mjs';
 // What /seed holds for a source file: an .mjs without its comments (scripts/seed-strip.mjs).
 import { seedCopyOf } from '../../../scripts/seed-strip.mjs';
@@ -161,7 +162,7 @@ const FAKE_TMUX = [
   'cmd=$1; shift',
   "t=''",
   'while [ $# -gt 0 ]; do case "$1" in -t) t=$2; shift 2 ;; *) shift ;; esac; done',
-  'id=${t#mc-}',
+  't=${t#=}; t=${t%:}; id=${t#mc-}',
   'case "$cmd" in',
   '  has-session) [ -f "$PANES_UP/$id" ] ;;',
   '  display-message) [ -f "$PANES_UP/$id" ] && cat "$PANES_UP/$id" ;;',
@@ -416,7 +417,7 @@ test('a fork with nothing to copy is a 409 that says so; one elsewhere or onto i
 // ── dev-api: the routes as they ship, served over HTTP against that agents-api ──────────────
 
 /** What A4a's lifecycle uses, and what A4b adds. */
-const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'newConversation', 'conversationsIn', 'paneOf', 'paneAlive', 'stageContext', 'queueFirstMessage',
+const HELPERS = ['agentsApi', 'agentsApiWrite', 'newConversation', 'conversationsIn', 'paneOf', 'paneAlive', 'stageContext', 'queueFirstMessage',
   'unqueueMessage', 'markOrigin', 'heldConversations', 'endHeldConversation', 'paneWrite', 'paneStartStatus', 'wsStartPane',
   'conversationsRing', 'conversationsListFresh', 'conversationCli', 'conversationPaneStart', 'conversationPrepare', 'conversationCreate', 'conversationRename', 'conversationEnd',
   'conversationQueue', 'conversationUnqueue', 'conversationContext', 'conversationStartedAdapter', 'conversationStart', 'conversationFork', 'conversationScreen',
@@ -425,7 +426,9 @@ const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'newConversation', 'c
   // Chats P1 (B1): a new conversation's runtime, its owner's setting; nobody acts here, so it is the default's.
   'conversationAdapterFor', 'preferredAdapterFor',
   // Chats P1 (B2): the runtime a start asks for, only of an agents-api that says it gives it to a never-run one alone.
-  'paneStartAdapter'];
+  'paneStartAdapter',
+  // The start itself, past the guard on room.
+  'conversationStartNow'];
 
 /** The A4b block of the route table, as it ships. */
 function routeTable() {
@@ -519,6 +522,9 @@ async function devApiRig(t, { agentsUrl = `http://127.0.0.1:${ port }`, deleting
     installationNamed: async() => null,
     // Since phase 3's N=42 a workspace nobody owns is an administrator's to start in: these requests are one's.
     routeGuard:        { caller: async() => ({ class: 'person', admin: true }) },
+    capacity:           openCapacity,
+    CAPACITY_ALONE_MS:  0,
+    conversationRowFor: async() => null,
     agentsHeld:      held,
     agentsListingEmpty,
     agentPlacesAdopted,
@@ -897,7 +903,7 @@ test('the routes are dev-api\'s own: dispatched with their bodies, documented, a
   assert.match(slice('conversationPaneStart'), /return wsStartPane\(workspace, id, cli === 'agy' \? 'agy' : '', \{ patient, adapter \}\);/);
   assert.match(slice('conversationPaneStart'), /return paneWrite\('\/conversations\/start', \{ id, cli, \.\.\.\(runs \? \{ adapter: runs \} : \{\}\) \}, \{ timeoutMs: PANE_START_WAIT_MS \}, patient\);/);
   // The page's start is not patient: a person is waiting on it (refactor-stepA5a.test.mjs).
-  assert.match(slice('conversationStart'), /await conversationPaneStart\(id, cli\)\.catch\(/);
+  assert.match(slice('conversationStartNow'), /await conversationPaneStart\(id, cli\)\.catch\(/);
   assert.doesNotMatch(slice('conversationPaneStart') + slice('wsStartPane'), /podExec|inAgent\(|\/seed\/shell\.sh/);
   // The A4a block's exec fallback is gone, now that this has shipped and been verified (0.3.770).
   // The A steps' own transitional code; step B3 marks its own the same way (`TRANSITIONAL (step B3)`).
@@ -956,6 +962,7 @@ async function pageRig() {
     "const DEV_API = '/dev-api';",
     'const devFetch = async(url: string, init: any = {}) => rig.fetch(url, init);',
     'const forgetPushedLists = () => { rig.forgot = (rig.forgot || 0) + 1; };',
+    'const noteChatStart = () => null;',
     'const conversationHandle = async(workspace: string, id: string, title = "", cli = "") => ({ workspace, id, title, cli });',
     lineOf(conversationsSource, 'const CONVERSATION_CALL_MS'),
     lineOf(conversationsSource, 'const launchesMade'),
@@ -963,7 +970,7 @@ async function pageRig() {
     lineOf(conversationsSource, 'const ADAPTERS'),
     lineOf(conversationsSource, 'const adapterOf'),
     ...['export async function conversationApi(', 'export function conversationPath(', 'export async function createConversation(',
-      'export async function startConversationPane(', 'export async function forkConversation(', 'export async function startPaneDetached('].map((h) => fnOf(conversationsSource, h)),
+      'export async function startInLine(', 'export async function startConversationPane(', 'export async function forkConversation(', 'export async function startPaneDetached('].map((h) => fnOf(conversationsSource, h)),
     lineOf(agentSource, 'export const PROJECT_NAME_RE'),
     ...['function assertProject(', 'export function isProjectSession(', 'export async function startAgentSession(', 'export async function startProjectSession(',
       'export async function queueSessionPrompt(', 'export async function stageSessionContext(', 'export async function sessionPane(',
@@ -1000,7 +1007,7 @@ test('the page makes, renames and ends a conversation in one dev-api call each',
   rig.answers.push({ id: 'p-other-1' });
   await assert.rejects(mod.startProjectSession('ws'), /not one of ws's conversations/);
   rig.answers.push({ id: 'x; rm -rf /' });
-  await assert.rejects(mod.startProjectSession('ws'), /when asked for a conversation/);
+  await assert.rejects(mod.startProjectSession('ws'), { message: 'The conversation did not start. Try again.' });
   // An id goes into the URL only once it is one.
   await assert.rejects(mod.renameAgentSession('../x', 't'), /is not a conversation id/);
 });
@@ -1033,7 +1040,7 @@ test('the page queues, stages, starts, forks and reads a pane through dev-api, a
     ['POST', '/dev-api/conversations/agent-4/fork', { title: 'Fork of Plan', cli: 'agy', by: 'panel' }],
     ['POST', '/dev-api/conversations/p-ws-2/fork', { title: 'Fork of Review', cli: '' }],
     ['POST', '/dev-api/conversations', {
-      workspace: 'ws', cli: 'agy', start: true, prepare: true, from: '',
+      workspace: 'ws', cli: 'agy', start: true, prepare: true, from: '', room: 'wait',
     }],
   ]);
   // A fork waits for its copy, and a prepared start for the workspace's preparation.
@@ -1128,7 +1135,7 @@ function execSites() {
  */
 const ALLOWED = {
   // The exec primitives and the wrappers that are one, which every site below goes through.
-  'pod.ts':                     { podExecResult: ['execUrl'], podExecOnce: ['podExecResult'], inPod: ['podExecOnce'] },
+  'pod.ts':                     { podExecResult: ['execUrl'], podExecOnce: ['podExecResult'], inPod: ['podExecResult'] },
   'api.ts':                     { podExecOnce: ['podExecDetail'] },
   'api-workspaces.ts':          { inAgentPod: ['podExecOnce'] },
   // A pane outside the agent pod (a `kubectl exec` command, or a pod the host found itself), which
@@ -1143,10 +1150,10 @@ const ALLOWED = {
     // A dialog's choice is decided against the screen as it is now, and an answer's own words typed (2026-11-26).
     screenNow: ['run'], typeText: ['run'],
   },
-  // Not yet given a step: the file explorer's and the file viewer's listings and reads (also the
+  // Not yet given a step: the file viewer's listings and reads (also the
   // chat's thumbnails), and the tools in a workspace's own pod. And an image pasted into a terminal
   // on a pod that is not the agent pod.
-  'pod.ts ':                    { writeImageToPod: ['inPod'], statPodPath: ['inPod'], listPodEntries: ['inPod'], listPodDir: ['inPod'], readPodFileBase64: ['inPod'] },
+  'pod.ts ':                    { writeImageToPod: ['inPod'], statPodPath: ['inPod'], listPodDir: ['inPod'], readPodFileBase64: ['inPod'] },
   'workspace-tools.ts':         { ran: ['podExecDetail'] },
   // Step 11: the node's housekeeping a tab does when dev-api is not doing it. The artifacts kept on a
   // delete that nothing called any more (removeWorkspaceTree, captureWorkspaceArtifacts) went in step 21.
@@ -1171,7 +1178,7 @@ test('no lifecycle or read path of the agent pod execs, or falls back to exec', 
     'agent.ts': ['export async function agentSessions(', 'async function sessionOrigins(', 'export async function panelSessions(', 'export async function startAgentSession(',
       'export async function projectSessions(', 'export async function startProjectSession(', 'export async function queueSessionPrompt(', 'export async function stageSessionContext(',
       'export async function sessionPane(', 'export async function forkAgentSession(', 'export async function renameAgentSession(', 'export async function endAgentSession(', 'function sessionList('],
-    'conversations.ts': ['export async function latestAgentReport(', 'export async function forkConversation(', 'export async function startPaneDetached(',
+    'conversations.ts': ['export async function forkConversation(', 'export async function startPaneDetached(',
       'export async function renameConversation(', 'export async function endConversation(', 'export async function queuePrompt(', 'export async function createConversation('],
   };
 
@@ -1289,6 +1296,5 @@ test('a renamed tab takes its new label from the rename that answered, not from 
   const at = rail.indexOf('async renameLive(conversation, title) {');
   const body = rail.slice(at, rail.indexOf('\n    },', at));
 
-  assert.match(body, /const renamed = await renameConversation\([^)]*\)\.then\(\(\) => true\)\.catch\(\(\) => false\);/);
-  assert.match(body, /if \(renamed\) \{\s+this\.conversations = this\.conversations\.map\(\(c\) => \(c\.id === conversation\.id \? \{ \.\.\.c, title \} : c\)\);/);
+  assert.match(body, /await renameConversation\([^\n]*\);\n\s+this\.conversations = this\.conversations\.map\(\(c\) => \(c\.id === conversation\.id \? \{ \.\.\.c, title \} : c\)\);/);
 });

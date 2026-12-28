@@ -61,23 +61,13 @@ export function browserCookieParams(cookies) {
  * which browser this is, so a sign-in from a fresh context is not a new device to GitHub.
  */
 export function githubCookieParams(cookies, { session = true } = {}) {
-  return (cookies || [])
+  return browserCookieParams((cookies || [])
     .filter((c) => {
       const domain = String(c?.domain || '').replace(/^\./, '');
 
       return domain === 'github.com' || domain.endsWith('.github.com');
     })
-    .filter((c) => session || !GITHUB_SESSION_COOKIES.includes(c.name))
-    .map((c) => ({
-      name:     c.name,
-      value:    c.value,
-      domain:   c.domain,
-      path:     c.path || '/',
-      secure:   !!c.secure,
-      httpOnly: !!c.httpOnly,
-      ...(c.sameSite ? { sameSite: c.sameSite } : {}),
-      ...(c.session || !(c.expires > 0) ? {} : { expires: c.expires }),
-    }));
+    .filter((c) => session || !GITHUB_SESSION_COOKIES.includes(c.name)));
 }
 
 /** The value of GitHub's session cookie in a jar, or '' for none: whether two jars hold the same sign-in. */

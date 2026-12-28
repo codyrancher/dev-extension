@@ -19,7 +19,7 @@ const read = (rel) => fs.readFileSync(path.join(PKG, rel), 'utf8');
 // What the agent in lte-issue-14099 said, as the designer's capture showed it (build 2486).
 const SAID = 'I opened draft PR [rancher/dashboard#19929](https://github.com/rancher/dashboard/pull/19929) and all 22 required CI checks pass. Assigning a reviewer, ticking that box and marking it ready are left for you.\n\n**Test media comment:** posted on the PR [here](https://github.com/rancher/dashboard/pull/19929#issuecomment-7046290418), with the e2e videos first and the screenshots below. I stopped the hourly check and marked the pending-comment memory note as done.\n\n**Branch:** the two commits had been ';
 const stopped = (said, title = 'Require a cluster to register before AKS import can be created') => ({
-  task: 'agent-stopped', key: 'conv:c', conversation: 'c', workspace: 'lte-issue-14099', title, data: { said },
+  task: 'agent-report', key: 'conv:c', conversation: 'c', workspace: 'lte-issue-14099', title, data: { said },
 });
 
 // ── §1.3 The agent's status sentence ──
@@ -57,7 +57,7 @@ test('agentLine: the first sentence, then the first later one that speaks to the
 // ── §3 The agent mark ──
 
 test('agentFigure: the Dev mark on every agent waiting on the person, in the asking color, the error color when stuck', () => {
-  for (const task of ['agent-plan', 'agent-permission', 'agent-question', 'agent-stopped', 'stalled']) {
+  for (const task of ['agent-plan', 'agent-permission', 'agent-question', 'stalled']) {
     assert.deepEqual(agentFigure({ task }), { icon: 'dev-agent', tone: 'asking', label: 'Agent waiting on you' }, task);
   }
   assert.deepEqual(agentFigure({ task: 'agent-stuck' }), { icon: 'dev-agent', tone: 'error', label: 'Agent stopped on an error' });
@@ -65,7 +65,7 @@ test('agentFigure: the Dev mark on every agent waiting on the person, in the ask
     assert.equal(agentFigure({ task }), null, `${ task }: its decision is not an agent's`);
   }
   // An agent's card always has a prep line for the mark to stand before: its words, else what the task is.
-  for (const task of ['agent-plan', 'agent-permission', 'agent-question', 'agent-stopped', 'agent-stuck', 'stalled']) {
+  for (const task of ['agent-plan', 'agent-permission', 'agent-question', 'agent-report', 'agent-stuck', 'stalled']) {
     assert.ok(prepLineOf({ task, data: {} })?.text, task);
   }
   assert.equal(prepLineOf({ task: 'agent-question', data: {} }).text, TASKS['agent-question'].label);
@@ -94,10 +94,10 @@ test('the caret (nextup-workspace-modal.md §2.3): putting it off, then leaving;
     ['Open on GitHub', 'Go to the workspace page'],
   ]);
   assert.deepEqual(red.menu, red.groups.flat());
-  // The screenshot's agent card: Reply, then the same caret as any card.
+  // The screenshot's agent card: its report, then the same caret as any card.
   const agent = nextUpRowActions(stopped(SAID), now);
 
-  assert.equal(agent.primary.label, 'Reply');
+  assert.equal(agent.primary.label, 'Review the agent\'s report');
   assert.deepEqual(agent.groups.map((g) => g.map((m) => m.label)), [['Open workspace'], ['Snooze 1 hour', 'Snooze 4 hours', 'Snooze until tomorrow 9:00', 'Snooze a week', 'Done'], ['Go to the workspace page']]);
   for (const task of Object.keys(TASKS)) {
     const { primary, menu, groups } = nextUpRowActions({ task, key: task, workspace: 'lte-issue-1', url: 'https://github.com/x', number: 1, data: {} }, now);
@@ -194,7 +194,7 @@ test('the Dev switcher pulses until the person has seen what live has, again for
 
   assert.match(shell, /liveWhy: this\.pulse \? this\.liveDiff\.why : ''/, 'the switcher says why while Live pulses');
   assert.match(shell, /return `dev-switcher-seen\.\$\{ this\.owner \|\| 'anyone' \}`;/);
-  assert.match(shell, /if \(this\.menu && fp && fp !== this\.switcherSeen\) \{\n\s+this\.switcherSeen = fp;\n\s+writeKept\(this\.switcherSeenKey, fp\);/);
+  assert.match(shell, /if \(fp && fp !== this\.switcherSeen\) \{\n\s+this\.switcherSeen = fp;\n\s+writeKept\(this\.switcherSeenKey, fp\);/);
   const brand = read('ui/base/UiBrandButton.vue');
 
   assert.doesNotMatch(brand, /::after|dev-halo/, 'no dot, pulsing or waiting');

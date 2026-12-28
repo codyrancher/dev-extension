@@ -24,6 +24,7 @@ import {
 } from '../dev-api/workspace-setup.mjs';
 import { agentsApiSupervisor, AGENTS_API_VERSION } from '../dev-api/agents-api.mjs';
 import { conversationProject } from '../conversation-id.mjs';
+import { openCapacity } from './capacity-open.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const server = fs.readFileSync(path.join(PKG, 'dev-api', 'server.mjs'), 'utf8');
@@ -124,6 +125,7 @@ function rig({
       return startAnswer(id, cli, opts);
     },
     paneStartStatus:        () => 502,
+    conversationRowFor:     async() => null,
     conversationsRing:      () => {},
     conversationsListFresh: async() => {},
     conversationOwnersSet:  async() => {},
@@ -153,9 +155,11 @@ function rig({
     // An automation's run is patient (chats P1 W5): here, nothing makes it wait.
     agentsApiHere:          () => ({ patiently: (what, fn) => fn() }),
     AGENTS_API_HOLD_PATIENCE_MS: 0,
+    capacity:               openCapacity,
+    CAPACITY_ALONE_MS:      0,
   };
   const made = built(stubs, ['newConversation', 'conversationAdapterFor', 'preferredAdapterFor', 'conversationCli', 'conversationStartedAdapter', 'conversationCreate',
-    'conversationStart', 'wsConversation', 'wsConversationGiven', 'startAutoRun', 'conversationFork'].map(slice).join('\n'), ['newConversation', 'conversationCreate', 'conversationStart', 'wsConversation',
+    'conversationStart', 'conversationStartNow', 'wsConversation', 'wsConversationGiven', 'startAutoRun', 'conversationFork'].map(slice).join('\n'), ['newConversation', 'conversationCreate', 'conversationStart', 'wsConversation',
     'startAutoRun', 'conversationFork']);
   const asked = () => sent.filter(([route]) => route === '/conversations/new').map(([, payload]) => payload.adapter);
 
@@ -369,6 +373,9 @@ function startRig({
     conversationProject,
     failure,
     paneStartStatus:      () => 502,
+    conversationRowFor:   async() => null,
+    capacity:             openCapacity,
+    CAPACITY_ALONE_MS:    0,
     conversationsRing:    (id) => ring.push(id),
     conversationsListFresh: async() => {},
     console:              { log: () => {}, error: () => {} },
@@ -414,7 +421,7 @@ function startRig({
   const code = [
     block('const PANE_START_WAIT_MS ='), block('const ADAPTERS_STRUCTURED ='), block('const PANE_SEND_FAILURE = {'),
     ...['paneWrite', 'wsStartPane', 'paneStartAdapter', 'preferredAdapterFor', 'conversationAdapterFor', 'conversationPaneStart', 'conversationCli',
-      'conversationStartedAdapter', 'conversationStart', 'personPodConversationStart', 'startAutoRun', 'newConversation', 'conversationFork', 'typeIntoPane', 'paneOf', 'firstMessageState',
+      'conversationStartedAdapter', 'conversationStart', 'conversationStartNow', 'personPodConversationStart', 'startAutoRun', 'newConversation', 'conversationFork', 'typeIntoPane', 'paneOf', 'firstMessageState',
       'wsStartRefused', 'wsFirstMissed', 'saidError'].map(slice),
     block('const WS_STEPS = {'),
   ].join('\n');
@@ -736,7 +743,8 @@ test('a message for an open structured conversation that its agent did not get i
   const wsConversationFor = (adapter) => built({
     conversationsIn:   async() => [{ id: 'p-ws-1', title: 'Review #9' }],
     paneAlive:         async() => true,
-    conversationDoc:   async() => ({ items: { 'p-ws-1': { state: 'idle', ...(adapter ? { adapter } : {}) } } }),
+    conversationRowFor: async() => ({ state: 'idle', ...(adapter ? { adapter } : {}) }),
+    partsPerson:       () => null,
     stageContext:      async() => {},
     queueFirstMessage: async() => assert.fail('a failure to send is not queued'),
     typeIntoPane:      async() => Promise.reject(failed),

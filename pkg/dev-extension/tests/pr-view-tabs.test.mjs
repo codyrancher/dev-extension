@@ -204,8 +204,8 @@ test('the primitives: UiTabBar and UiTabs give way to UiTabSwitcher on a phone; 
   assert.match(bar, /<UiTabSwitcher\n\s+v-if="mode === 'switcher'"[\s\S]{0,200}<div\n\s+v-else\n\s+class="ui-tab-bar"[\s\S]{0,120}role="tablist"/);
   assert.match(bar, /role="tab"[\s\S]{0,200}:aria-selected=/);
   assert.doesNotMatch(bar, /ui-tab-bar__label--short|@media\s*\([^)]*width/, 'no squeezed phone strip any more');
-  assert.match(tabs, /<UiTabSwitcher\n\s+v-if="mode === 'switcher' && sections\.length > 1"/);
-  assert.match(tabs, /\.ui-tabs--switcher > :deep\(ul\.tabs\) \{ display: none; \}/);
+  assert.match(tabs, /<UiTabBar\n\s+v-if="sections\.length > 1"/);
+  assert.match(tabs, /\.ui-tabs--own-strip > :deep\(ul\.tabs\) \{ display: none; \}/);
   assert.match(tabs, /count: t\.badge \|\| ''/, 'a 0 badge is not drawn, as Tabbed does not draw it');
   assert.match(tabs, /position:\s+sticky;/);
   // The switcher: a button saying what it opens, full width, its label left and its caret at the right end.

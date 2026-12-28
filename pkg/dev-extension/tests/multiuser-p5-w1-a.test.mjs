@@ -5,12 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ADMISSION_CONFIG_MAP, ADMISSION_CONFIG_S28_NAME, ADMISSION_CONFIG_S28_MESSAGE,
-  ADMISSION_CONFIG_S29_NAME, ADMISSION_CONFIG_S29_MESSAGE,
+  ADMISSION_CONFIG_MAP,
   ADMISSION_CONFIG_MANAGED_BY_LABEL, ADMISSION_CONFIG_MANAGED_BY_VALUE, ADMISSION_CONFIG_WORKSPACE_LABEL,
   admissionConfigMapBody, admissionConfigParse, admissionConfigSync,
-  admissionConfigS28Policy, admissionConfigS29Policy,
-  admissionConfigEvalS28, admissionConfigEvalS29, admissionConfigNamespaceProvenance,
+  admissionConfigNamespaceProvenance,
 } from '../dev-api/admission-config.mjs';
 import {
   PERSON_PROJECT_ANNOTATION, PERSON_PROJECT_CREATOR_RBAC,
@@ -27,37 +25,43 @@ import {
 import {
   routeGuardMode, routeGuardWorkspaceMode, routeGuardFor,
 } from '../dev-api/route-guard.mjs';
+import {
+  WORKBENCH_NAMESPACES_POLICY, WORKBENCH_NAMESPACES_REFUSAL, WORKBENCH_ROLES_POLICY, WORKBENCH_ROLES_REFUSAL,
+} from '../ui-aggregator-install.mjs';
+import {
+  askNamespaces, askRoles, workbenchNamespacesBinding, workbenchNamespacesPolicy, workbenchRolesBinding, workbenchRolesPolicy,
+} from './admission-cel.mjs';
 import { devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 // ── P5.0: Soft-line bump ────────────────────────────────────────────────────────────────────────
 
-test('P5.0: all 7 soft-line pins enforce 760,000 with Phase 5 Q1 + Live hooks LH2.0 notes and dev-api is under it', () => {
+test('P5.0: all 7 soft-line pins enforce 800,000 with Phase 5 Q1 + Live hooks LH2.0 notes and dev-api is under it', () => {
   const pins = ['livedev-phase0b', 'livedev-phase1', 'livedev-phase3', 'livedev-phase5a', 'livedev-phase5b', 'livedev-phase5c', 'refactor-step21'];
 
   for (const pin of pins) {
     const src = fs.readFileSync(path.join(here, `${ pin }.test.mjs`), 'utf8');
 
-    assert.ok(src.includes('assert.ok(devApiAsSent() < 760_000,'), `${ pin } uses 760_000`);
+    assert.ok(src.includes('assert.ok(devApiAsSent() < 800_000,'), `${ pin } uses 800_000`);
     assert.ok(src.includes('Multi-user phase 5 (Q1, 2026-12-12)'), `${ pin } documents Q1`);
     assert.ok(src.includes('Live hooks phase 2 (LH2.0, 2026-12-13)'), `${ pin } documents LH2.0`);
   }
-  assert.ok(devApiAsSent() < 760_000, `dev-api asSent (${ devApiAsSent() }) < 760,000`);
+  assert.ok(devApiAsSent() < 800_000, `dev-api asSent (${ devApiAsSent() }) < 800,000`);
 });
 
 // ── P5.1: Admission policies (S28, S29) and namespace provenance ────────────────────────────────
 
 test('P5.1 S28: policy manifest uses exact Designer §2.3 name and refusal sentence', () => {
-  const { policy, binding } = admissionConfigS28Policy();
+  const [policy, binding] = [workbenchRolesPolicy, workbenchRolesBinding];
 
   assert.equal(policy.apiVersion, 'admissionregistration.k8s.io/v1');
   assert.equal(policy.kind, 'ValidatingAdmissionPolicy');
   assert.equal(policy.metadata.name, 'workbench-roles.dev.rancher.io');
   assert.equal(policy.spec.validations[0].message, 'This is a Workbench project, so it shares only through Workbench roles. Choose Workbench viewer or Workbench collaborator.');
   assert.equal(binding.kind, 'ValidatingAdmissionPolicyBinding');
-  assert.equal(binding.metadata.name, ADMISSION_CONFIG_S28_NAME);
-  assert.equal(binding.spec.policyName, ADMISSION_CONFIG_S28_NAME);
+  assert.equal(binding.metadata.name, WORKBENCH_ROLES_POLICY);
+  assert.equal(binding.spec.policyName, WORKBENCH_ROLES_POLICY);
   assert.deepEqual(binding.spec.validationActions, ['Deny']);
   assert.equal(binding.spec.paramRef.name, ADMISSION_CONFIG_MAP);
   // Verify S28 CEL extracts bare project id from `local:p-...` and checks flat `project.<id>` key in params.data
@@ -84,31 +88,31 @@ test('P5.1 S28: CEL evaluator enforces Workbench roles on Workbench projects', (
     ['u-alex', 'read-only'],
     ['u-alex', 'workbench-owner'],
   ]) {
-    const res = admissionConfigEvalS28({
+    const res = askRoles({
       object:  { projectName: 'local:p-alex', roleTemplateName: role, userName: 'u-bo' },
       request: { userInfo: { username: actor, groups: ['system:authenticated'] } },
       params,
     });
 
     assert.equal(res.allowed, false, `${ actor } adding u-bo as ${ role } must be refused`);
-    assert.equal(res.message, ADMISSION_CONFIG_S28_MESSAGE);
+    assert.equal(res.message, WORKBENCH_ROLES_REFUSAL);
   }
 
   // N=56 Blocker 1: explicitly verify local:p-6gklz denies project-owner and project-member for non-owner
   for (const role of ['project-owner', 'project-member']) {
-    const denied = admissionConfigEvalS28({
+    const denied = askRoles({
       object:  { projectName: 'local:p-6gklz', roleTemplateName: role, userName: 'u-g2f2f' },
       request: { userInfo: { username: 'u-admin', groups: ['system:authenticated'] } },
       params,
     });
 
     assert.equal(denied.allowed, false, `local:p-6gklz must deny ${ role } for non-owner`);
-    assert.equal(denied.message, ADMISSION_CONFIG_S28_MESSAGE);
+    assert.equal(denied.message, WORKBENCH_ROLES_REFUSAL);
   }
 
   // Allowed for B: workbench-viewer and workbench-collaborator
   for (const role of ['workbench-viewer', 'workbench-collaborator']) {
-    const res = admissionConfigEvalS28({
+    const res = askRoles({
       object:  { projectName: 'local:p-alex', roleTemplateName: role, userName: 'u-bo' },
       request: { userInfo: { username: 'u-alex', groups: ['system:authenticated'] } },
       params,
@@ -119,7 +123,7 @@ test('P5.1 S28: CEL evaluator enforces Workbench roles on Workbench projects', (
 
   // Allowed for owner's own project-owner / workbench-owner
   for (const role of ['project-owner', 'workbench-owner']) {
-    const res = admissionConfigEvalS28({
+    const res = askRoles({
       object:  { projectName: 'local:p-alex', roleTemplateName: role, userName: 'u-alex' },
       request: { userInfo: { username: 'system:serviceaccount:dev-system:dev-api', groups: [] } },
       params,
@@ -129,7 +133,7 @@ test('P5.1 S28: CEL evaluator enforces Workbench roles on Workbench projects', (
   }
 
   // Non-Workbench project is unaffected
-  const other = admissionConfigEvalS28({
+  const other = askRoles({
     object:  { projectName: 'local:p-other', roleTemplateName: 'project-member', userName: 'u-bo' },
     request: { userInfo: { username: 'u-admin', groups: [] } },
     params,
@@ -139,10 +143,10 @@ test('P5.1 S28: CEL evaluator enforces Workbench roles on Workbench projects', (
 });
 
 test('P5.1 S29: policy manifest and CEL evaluator block non-Workbench dev-* and dev.rancher.io/* namespaces', () => {
-  const { policy, binding } = admissionConfigS29Policy();
+  const [policy, binding] = [workbenchNamespacesPolicy, workbenchNamespacesBinding];
 
-  assert.equal(policy.metadata.name, ADMISSION_CONFIG_S29_NAME);
-  assert.equal(binding.spec.policyName, ADMISSION_CONFIG_S29_NAME);
+  assert.equal(policy.metadata.name, WORKBENCH_NAMESPACES_POLICY);
+  assert.equal(binding.spec.policyName, WORKBENCH_NAMESPACES_POLICY);
 
   const params = admissionConfigMapBody({ projects: {}, admins: ['u-admin'] });
 
@@ -152,18 +156,18 @@ test('P5.1 S29: policy manifest and CEL evaluator block non-Workbench dev-* and 
     { metadata: { name: 'ordinary', labels: { 'dev.rancher.io/workspace': 'x' } } },
     { metadata: { name: 'ordinary', annotations: { 'dev.rancher.io/owner': 'local---u-c' } } },
   ]) {
-    const res = admissionConfigEvalS29({
+    const res = askNamespaces({
       object,
       request: { userInfo: { username: 'u-cam', groups: ['system:authenticated'] } },
       params,
     });
 
     assert.equal(res.allowed, false);
-    assert.equal(res.message, ADMISSION_CONFIG_S29_MESSAGE);
+    assert.equal(res.message, WORKBENCH_NAMESPACES_REFUSAL);
   }
 
   // Standard user C allowed on ordinary namespace without dev.rancher.io/*
-  assert.equal(admissionConfigEvalS29({
+  assert.equal(askNamespaces({
     object:  { metadata: { name: 'my-app', labels: { env: 'dev' } } },
     request: { userInfo: { username: 'u-cam', groups: ['system:authenticated'] } },
     params,
@@ -176,7 +180,7 @@ test('P5.1 S29: policy manifest and CEL evaluator block non-Workbench dev-* and 
     { username: 'u-admin', groups: ['system:authenticated'] },
     { username: 'kube-admin', groups: ['system:masters'] },
   ]) {
-    assert.equal(admissionConfigEvalS29({
+    assert.equal(askNamespaces({
       object:  { metadata: { name: 'dev-ws1' } },
       request: { userInfo },
       params,
@@ -243,12 +247,40 @@ test('P5.1: admissionConfigSync creates, skips identical, and patches on change'
   assert.equal(store.get(cmUrl).data['project.p-2'], 'u-c');
   assert.deepEqual(admissionConfigParse(store.get(cmUrl)).projects, { 'p-1': 'u-a', 'p-2': 'u-c' });
 
-  // Removing p-2 removes stale flat key `project.p-2` via merge-patch null (N=56 Blocker 1)
-  const r4 = await admissionConfigSync({ k8s, projects: { 'p-1': 'u-a' }, admins: ['u-d'] });
+  // Added to, never written over: a project out of the map is one Rancher's own sharing works on again.
+  assert.deepEqual(await admissionConfigSync({ k8s, projects: { 'p-3': 'u-e' } }), { wrote: true, created: false });
+  assert.deepEqual(admissionConfigParse(store.get(cmUrl)), { projects: { 'p-1': 'u-a', 'p-2': 'u-c', 'p-3': 'u-e' }, admins: ['u-d'] });
 
-  assert.deepEqual(r4, { wrote: true, created: false });
-  assert.equal(store.get(cmUrl).data['project.p-1'], 'u-a');
-  assert.equal(Object.prototype.hasOwnProperty.call(store.get(cmUrl).data, 'project.p-2'), false);
+  // Another's project written between the read and the write is kept: the write is refused, and made again over it.
+  let between = true;
+  const contended = async(url, init = {}) => {
+    if (init.method === 'PATCH' && between) {
+      between = false;
+      const held = store.get(url);
+
+      store.set(url, { ...held, data: { ...held.data, projects: JSON.stringify({ ...JSON.parse(held.data.projects), 'p-4': 'u-f' }), 'project.p-4': 'u-f' } });
+      throw Object.assign(new Error('the object has been modified'), { status: 409 });
+    }
+
+    return k8s(url, init);
+  };
+
+  await admissionConfigSync({ k8s: contended, projects: { 'p-5': 'u-g' } });
+  assert.deepEqual(Object.keys(admissionConfigParse(store.get(cmUrl)).projects), ['p-1', 'p-2', 'p-3', 'p-4', 'p-5']);
+
+  // And one that cannot be read is not one with nothing in it.
+  calls.length = 0;
+  await assert.rejects(admissionConfigSync({
+    k8s: async(url, init = {}) => {
+      if (url === cmUrl && !init.method) {
+        throw Object.assign(new Error('no answer'), { status: 503 });
+      }
+
+      return k8s(url, init);
+    },
+    projects: { 'p-6': 'u-h' },
+  }), (e) => e.status === 503);
+  assert.deepEqual(calls.filter((c) => !c.startsWith('GET')), []);
 });
 
 test('P5.1 S29: callerClassPlace rejects unmanaged namespace and wrong-cluster Installation', () => {

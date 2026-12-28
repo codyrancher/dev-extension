@@ -101,6 +101,9 @@ test('12, 13: a depth-2 agent is listed under its parent; the name is meta.name,
   const panel = m.panelOf(rows);
 
   assert.deepEqual(panel[0].rows.map((r) => r.id), ['p1', 'c1'], 'the child follows its parent');
+  const deeper = [...rows, { ...rows[1], id: 'g1', depth: 3, parentId: 'c1' }];
+
+  assert.deepEqual(m.panelOf(deeper)[0].rows.map((r) => r.id), ['p1', 'c1', 'g1'], 'and what the child started follows the child');
 });
 
 test('14: cost is the usage at the model\'s list rate, counted once per message, shown as $x.xx≈; no price shows tokens', () => {

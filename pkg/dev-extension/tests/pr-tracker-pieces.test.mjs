@@ -43,20 +43,6 @@ test('UiRichText: a clamp clips with a 24px fade, a link under it says so, and f
   assert.ok(JSON.parse(read('ui/catalog.json')).base.UiRichText.props.includes('clamp'));
 });
 
-test('UiPager: a box whose discussion asks the person carries the asking dot over the fresh one, and says so', () => {
-  const pager = read('ui/base/UiPager.vue');
-
-  assert.match(pager, /'ui-pager__marker--asking': !!item\.asking,/);
-  assert.match(pager, /const asks = item\.asking \? ', the agent asks you something' : '';/);
-  // The asking rule comes after the shared dot, so its color wins when both are set.
-  const dot = pager.indexOf('&--fresh::after,\n    &--asking::after {');
-  const asking = pager.indexOf('&--asking::after {\n      background: var(--status-asking);');
-
-  assert.ok(dot > 0 && asking > dot, 'asking\'s color after the shared dot');
-  assert.match(pager, /width: {9}6px;\n\s+height: {8}6px;/);
-  assert.doesNotMatch(pager, /picker|UiMenu|UiActionSheet/, 'boxes, no picker');
-});
-
 test('StickyBar: tone="raised" paints a raised box\'s ground, after the other grounds', () => {
   const sticky = read('ui/layout/StickyBar.vue');
 
@@ -126,15 +112,15 @@ test('the gone-draft rule counts the way the tracker says: to go, so nothing is 
   assert.equal(items[1].drafts[0].status, 'approved', 'the card itself is not changed');
 });
 
-test('ThreadCard: a drafted reply has a finding\'s actions, Discard behind ⋯ and asking first', () => {
+test('ThreadCard: a drafted reply has a finding\'s actions and Discard, which asks first', () => {
   const row = card.slice(card.indexOf('data-testid="dev-draft-actions"'), card.indexOf('A gone draft: nothing to mark'));
 
   assert.match(row, /:variant="t\.rd\.status === 'approved' \? 'success' : 'primary'"\n\s+left-icon="checkmark"\n\s+:aria-pressed="t\.rd\.status === 'approved' \? 'true' : 'false'"\n\s+data-testid="dev-draft-good"/);
   assert.match(row, /v-if="narrow"\n\s+size="large"\n\s+min-width="100%"/, 'the card\'s width at 44 on a phone');
   assert.match(row, /:size="narrow \? 'large' : 'small'"\n\s+variant="secondary"\n\s+:disabled="msgBusy === t\.id"\n\s+data-testid="dev-draft-edit"/);
   assert.match(row, /<DiscussButton\n\s+:size="narrow \? 'large' : 'small'"\n\s+:session="sessions\[msgKey\(t\)\] \|\| ''"\n\s+:open="!!discussing\[msgKey\(t\)\] && !!discussShown\[msgKey\(t\)\]"\n\s+data-testid="dev-draft-discuss"/);
-  assert.match(row, /:items="\[\{ id: 'discard', label: 'Discard draft', icon: 'icon-delete', danger: true, testid: 'dev-draft-discard' \}\]"/);
-  assert.match(row, /icon="icon-actions"\n\s+:size="narrow \? 'bar' : 'md'"\n\s+tone="default"\n\s+aria-label="More for this draft"/);
+  assert.match(row, /variant="secondary"\n\s+:disabled="msgBusy === t\.id"\n\s+data-testid="dev-draft-discard"\n\s+@click="dropDraft\(t\)"/);
+  assert.doesNotMatch(row, /<UiMenu/, 'a menu of one was a second press (2026-12-27)');
   assert.doesNotMatch(row, /variant="danger"/, 'no red Discard in sight');
   assert.match(card, /title: {8}'Discard this drafted reply\?',\n\s+message: {6}'It hasn\\'t been sent\.',/);
   // The mark is told to the host after dev-api took it.
@@ -204,8 +190,7 @@ test('reviewerStrip: the latest verdict wins over approved, and a strip\'s own r
 });
 
 test('Reviewers strip: its hooks, one line on a desktop, wrapping 44 rows and a bottom-sheet picker on a phone', () => {
-  assert.match(reviewers, /layout: \{\n\s+type: {6}String,\n\s+default: {3}'',\n\s+validator: \(v\) => \['', 'strip'\]\.includes\(v\),/);
-  assert.match(reviewers, /:data-testid="strip \? 'pr-reviewers' : null"\n\s+:data-pr-focus="strip \? 'reviewers' : null"/);
+  assert.match(reviewers, /data-testid="pr-reviewers"\n\s+data-pr-focus="reviewers"/);
   assert.match(reviewers, /emits: \['changed', 'error', 'asked', 'reviews'\],/);
   assert.doesNotMatch(reviewers, /No reviewers assigned yet/);
   assert.match(reviewers, /\n\s+nobody yet\n/);
@@ -213,24 +198,24 @@ test('Reviewers strip: its hooks, one line on a desktop, wrapping 44 rows and a 
   assert.match(reviewers, /if \(!row\.reviewed\) \{\n\s+return;\n\s+\}\n\s+event\.preventDefault\(\);\n\s+this\.\$emit\('reviews', row\.who\);/);
   assert.match(reviewers, /\{\{ row\.you \? 'you' : `@\$\{ row\.who \}` \}\}/);
   // GitHub-style reviewer widget: avatar badge, handle, state icon, and re-request refresh icon button.
-  for (const [state, words, tone] of [['approved', 'approved', 'done'], ['changes', 'changes requested', 'error'], ['commented', 'commented', 'muted'], ['dismissed', 'dismissed', 'muted'], ['awaiting', 'requested', 'attention'], ['again', 'asked again', 'attention']]) {
-    assert.match(reviewers, new RegExp(`${ state }: +\\{\\n\\s+icon: [^\\n]*badge: '${ words }', badgeTone: '${ tone }'`), state);
+  for (const [state, words, tone] of [['approved', 'Approved these changes', 'done'], ['changes', 'Requested changes', 'error'], ['commented', 'Commented without a verdict', 'muted'], ['dismissed', 'Their review was dismissed', 'muted'], ['awaiting', 'Has not reviewed yet', 'muted'], ['again', 'Reviewed, then asked again', 'attention']]) {
+    assert.match(reviewers, new RegExp(`${ state }: +\\{\\s+icon: [^\\n]*tone: '${ tone }', title: '${ words }'`), state);
   }
   assert.match(reviewers, /icon="icon-gear"\n\s+size="md"\n\s+:tone="open \? 'accent' : 'muted'"\n\s+aria-label="Edit reviewers"/);
   assert.match(reviewers, /:icon="busy === row\.who \? 'icon-spinner' : 'icon-refresh'"\n\s+size="sm"\n\s+tone="muted"/);
   assert.match(reviewers, /v-if="eligible\.length > 1"[\s\S]{0,300}Re-request all \(\{\{ eligible\.length \}\}\)/);
   // A phone: the same line wrapping in 44 rows (#19961's three reviewers took 191 px as a row each, now two rows):
   // each reviewer one group, the name a 44 tall link, Edit at the right of the row it lands on.
-  const phone = reviewers.slice(reviewers.indexOf('<Row\n        v-else\n'), reviewers.indexOf('</template>', reviewers.indexOf('<Row\n        v-else\n')));
+  const line = reviewers.slice(reviewers.indexOf('<Row\n      gap="4"\n'), reviewers.indexOf('<UiPopover'));
 
-  assert.match(phone, /^<Row\n\s+v-else\n\s+gap="4"\n\s+row-gap="0"\n\s+align="center"\n\s+wrap\n\s+>\n\s+<UiText size="md">\n\s+Reviewers/);
-  assert.doesNotMatch(phone, /StickyBar|<Stack/, 'no row per reviewer');
-  assert.match(phone, /<Row\n\s+v-for="row in stripRows"\n\s+:key="row\.who"\n\s+gap="2"\n\s+align="center"\n\s+:data-reviewer="row\.who"\n\s+>\n\s+<UiBadge\n\s+size="xs"\n\s+tone="muted"\n\s+>\n\s+\{\{ initial\(row\.who\) \}\}\n\s+<\/UiBadge>\n\s+<UiLink\n\s+:href="`https:\/\/github\.com\/\$\{ row\.who \}`"\n\s+:external="!row\.reviewed"\n\s+touch\n/);
-  assert.match(phone, /:icon="busy === row\.who \? 'icon-spinner' : 'icon-refresh'"[\s\S]{0,200}data-testid="pr-reviewer-rerequest"/);
-  assert.match(phone, /data-testid="pr-reviewer-state"/);
-  assert.match(phone, /data-testid="pr-reviewers-rerequest-all"/);
-  assert.match(phone, /<Row\n\s+fill\n\s+justify="end"\n\s+>\n\s+<UiButton\n\s+ref="trigger"\n\s+variant="tertiary"\n\s+size="small"\n\s+left-icon="gear"\n\s+aria-label="Edit reviewers"[\s\S]{0,200}data-testid="pr-reviewers-edit"[\s\S]{0,80}Edit\n\s+<\/UiButton>\n\s+<\/Row>\n\s+<\/Row>\n\s+$/);
-  assert.match(reviewers, /:sheet="strip && narrow"/);
+  assert.match(line, /^<Row\n\s+gap="4"\n\s+:row-gap="narrow \? '0' : '2'"\n\s+align="center"\n\s+wrap\n\s+>\n\s+<UiText\n\s+:size="narrow \? 'md' : 'sm'"\n\s+:tone="narrow \? 'default' : 'muted'"\n\s+>\n\s+Reviewers/);
+  assert.doesNotMatch(line, /StickyBar|<Stack/, 'no row per reviewer');
+  assert.match(line, /<Row\n\s+v-for="row in stripRows"\n\s+:key="row\.who"\n\s+gap="2"\n\s+align="center"\n\s+:data-reviewer="row\.who"\n\s+>\n\s+<UiBadge\n\s+size="xs"\n\s+tone="muted"\n\s+>\n\s+\{\{ initial\(row\.who\) \}\}\n\s+<\/UiBadge>\n\s+<UiLink\n\s+:href="`https:\/\/github\.com\/\$\{ row\.who \}`"\n\s+:external="!row\.reviewed"\n[^\n]+\n\s+touch\n/);
+  assert.match(line, /data-testid="pr-reviewer-state"/);
+  assert.match(line, /:icon="busy === row\.who \? 'icon-spinner' : 'icon-refresh'"[\s\S]{0,250}data-testid="pr-reviewer-rerequest"/);
+  assert.match(line, /<UiIconButton\n\s+v-if="!narrow"\n\s+ref="trigger"/);
+  assert.match(line, /<Row\n\s+v-else\n\s+fill\n\s+justify="end"\n\s+>\n\s+<UiButton\n\s+ref="trigger"\n\s+variant="tertiary"\n\s+size="small"\n\s+left-icon="gear"\n\s+aria-label="Edit reviewers"[\s\S]{0,200}data-testid="pr-reviewers-edit"[\s\S]{0,80}Edit\n\s+<\/UiButton>\n\s+<\/Row>\n\s+<\/Row>\n/);
+  assert.match(reviewers, /:sheet="narrow"/);
   // The link's phone target: 44 tall around its words, in UiLink itself.
   const link = read('ui/base/UiLink.vue');
 
@@ -251,7 +236,7 @@ test('Reviewers: a re-request asks first and sends one request; several go throu
   assert.match(reviewers, /GitHub notifies everyone you pick\./);
   assert.match(reviewers, /return n > 1 \? `Re-request \$\{ n \} reviews` : 'Re-request review';/);
   assert.match(reviewers, /:disabled="!rerequesting\.picked\.length"/);
-  assert.match(reviewers, /d\.busy = true;\n\s+await this\.askAgain\(\[\.\.\.d\.picked\]\);/, 'one request with every checked login');
+  assert.match(reviewers, /d\.busy = true;[\s\S]{0,250}\n\s+await this\.askAgain\(\[\.\.\.d\.picked\]\);/, 'one request with every checked login');
   assert.match(reviewers, /eligible\(\) \{\n\s+return this\.stripRows\.filter\(\(r\) => r\.eligible\)\.map\(\(r\) => r\.who\);/);
 });
 

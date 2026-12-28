@@ -25,6 +25,7 @@ import { renderFingerprint } from '../dev-api/render-bundles.mjs';
 import { roleOf } from '../workspace-roles.mjs';
 import { isFixWorkspace } from '../stage-derive.mjs';
 import { issueStage } from '../issue-stage.mjs';
+import { openCapacity } from './capacity-open.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -358,6 +359,8 @@ function requests(initial = []) {
   const store = new Map(initial.map((i) => [i.metadata.name, i]));
   const writes = [];
   const stubs = {
+    capacity:        openCapacity,
+    registrarAnswer: async() => ({ workspaces: [] }),
     setupRequest,
     resolveName,
     setupPlace,
@@ -697,7 +700,7 @@ test('the backfill moves no render, no status and no Bundle: the fingerprint, re
   assert.equal(renderFingerprint(app, inst), renderFingerprint(app, { ...inst, metadata: { ...inst.metadata, labels: { ...inst.metadata.labels, ...identityLabels({ name: 'lte-pr-1', app: 'lte-workspace' }) } } }));
   // The check renders only an Installation whose stamp is not its fingerprint. Since multi-user P1.7 that takes the
   // metadata of the values Secret an Installation names (its uid and version), which a label does not move either.
-  assert.match(server, /const fp = renderFingerprint\(app, instance, await renderValuesMeta\(instance\)\);\n\n\s+if \(instance\.metadata\?\.annotations\?\.\[RENDERED_INPUTS\] === fp\) \{\n\s+continue;/);
+  assert.match(server, /const fp = renderFingerprint\(app, instance, secret\);\n\n\s+if \(instance\.metadata\?\.annotations\?\.\[RENDERED_INPUTS\] === fp\) \{\n\s+continue;/);
   // render-core reads an Installation's spec and its name: never a label.
   assert.doesNotMatch(read('render-core.mjs'), /labels/);
   // What an Installation event moves a status for: role, repository, uid, deletion.
@@ -890,10 +893,10 @@ test('the page as Chrome runs it: the sidebar\'s groups, the workspace column, t
   assert.equal(out.leased[LONG], true, 'leased, by its row');
   assert.equal(out.leased['issue-18062'], false);
   assert.deepEqual(out.issueWorkspace, {
-    'rancher/dashboard#19999':      LONG,
-    'rancher/other#19999':          '',
-    'rancher/dashboard#18062':      'issue-18062',
-    'rancher/dashboard#5 location': { app: 'lte-workspace', name: 'issue-5' },
+    'rancher/dashboard#19999': LONG,
+    'rancher/other#19999':     '',
+    'rancher/dashboard#18062': 'issue-18062',
+    'rancher/dashboard#5':     '',
   });
   assert.equal(out.goneStage.stage, 'review');
 });

@@ -1,7 +1,9 @@
 // CDP session transport, GitHub user-attachments upload/fetch, and review attachment sanitizer.
 // Extracted from dev-api/server.mjs so it can be unit-tested and bundled cleanly via server-bundle.mjs.
 
+import cryptoBrowserUpload from 'node:crypto';
 import fsBrowserUpload from 'node:fs';
+import osBrowserUpload from 'node:os';
 import pathBrowserUpload from 'node:path';
 import { GITHUB_UPLOAD_PROBE, GITHUB_UPLOAD_REACT, githubUploadGuard } from './github-upload.mjs';
 
@@ -147,6 +149,10 @@ const BROWSER_UPLOAD_IN_PAGE = async({ b64, name, ct }) => {
 };
 
 const BROWSER_UPLOAD_ASSET_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+/** How long a fetched attachment is kept for the next read of it, and how much of the disk and how many: a before and an after can be 100 MB each. */
+const BROWSER_UPLOAD_ASSET_KEEP_MS = 10 * 60_000;
+const BROWSER_UPLOAD_ASSET_KEEP_BYTES = 256 * 1024 * 1024;
+const BROWSER_UPLOAD_ASSET_KEEP_MOST = 200;
 
 export function cleanAttachments(list) {
   if (!Array.isArray(list)) {
@@ -169,13 +175,99 @@ export function browserUploadFor({
   fetch: fetchFn = globalThis.fetch,
   fs: fsApi = fsBrowserUpload,
   path: pathApi = pathBrowserUpload,
+  read = (file) => fsApi.readFileSync(file),
   connect = cdpSession,
   evalInPage = evaluate,
   timeoutMs = 60_000,
   pollMs = 1000,
+  keepBytes = BROWSER_UPLOAD_ASSET_KEEP_BYTES,
+  keepMs = BROWSER_UPLOAD_ASSET_KEEP_MS,
 }) {
-  const assetCache = new Map();
+  /** address -> { flight, value }: `value` once it is fetched, and `flight` its promise from the start. */
+  const assets = new Map();
   const uploadCache = new Map();
+
+  function dropAsset(assetUrl, held) {
+    if (assets.get(assetUrl) === held) {
+      assets.delete(assetUrl);
+      held.value?.close?.();
+    }
+  }
+
+  /**
+   * An attachment's bytes, in a file and never whole in memory: a recording may be 100 MB, and is read a range at a
+   * time. The file has no name from the start, so its space is free again when it is closed or this process ends.
+   */
+  async function holdAsset(type, chunks) {
+    const at = pathApi.join(osBrowserUpload.tmpdir(), `dev-api-asset-${ cryptoBrowserUpload.randomUUID() }`);
+    const file = await fsBrowserUpload.promises.open(at, 'wx+', 0o600);
+    let size = 0;
+    let open = true;
+    const close = () => {
+      open = false;
+      file.close().catch(() => {});
+    };
+
+    try {
+      await fsBrowserUpload.promises.unlink(at);
+      for await (const chunk of chunks) {
+        size += chunk.length;
+        if (size > keepBytes) {
+          throw failure(413, 'the attachment is too large to hold');
+        }
+        await file.writeFile(chunk);
+      }
+    } catch (e) {
+      close();
+      throw e;
+    }
+
+    return {
+      type,
+      size,
+      close,
+      /** A descriptor of its own, the caller's to close, so a player's range is read to its end though this is dropped. */
+      open: () => {
+        if (!open) {
+          throw failure(503, 'the attachment is being fetched again: ask once more');
+        }
+
+        return fsBrowserUpload.openSync(`/proc/self/fd/${ file.fd }`, 'r');
+      },
+    };
+  }
+
+  /**
+   * One attachment, `{ type, size, open }`, or `{ type, size, tooBig: true }` for one that is not shown here. Asked for by
+   * every range a player reads, several at once, so it is fetched once and held: for ten minutes, and until newer ones
+   * need its room. The newest stays whatever its size.
+   */
+  function fetchGithubAsset(assetUrl) {
+    if (!assets.has(assetUrl)) {
+      const held = { value: null };
+
+      assets.set(assetUrl, held);
+      held.flight = readGithubAsset(assetUrl).then((value) => {
+        held.value = value;
+        setTimeout(dropAsset, keepMs, assetUrl, held).unref();
+        let room = keepBytes - [...assets.values()].reduce((sum, a) => sum + (a.value?.open ? a.value.size : 0), 0);
+
+        for (const [key, a] of assets) {
+          if (a.value && a !== held && (room < 0 || assets.size > BROWSER_UPLOAD_ASSET_KEEP_MOST)) {
+            room += a.value.open ? a.value.size : 0;
+            dropAsset(key, a);
+          }
+        }
+
+        return value;
+      }, (e) => {
+        dropAsset(assetUrl, held);
+        throw e;
+      });
+    }
+
+    return assets.get(assetUrl).flight;
+  }
 
   /**
    * One attachment OUT of `user-attachments`.
@@ -186,13 +278,7 @@ export function browserUploadFor({
    * shared signed-in browser, the same one the upload uses; there the bytes come back over CDP,
    * so only small ones (8 MB) - a big recording is meant to be opened on GitHub.
    */
-  async function fetchGithubAsset(assetUrl) {
-    const kept = assetCache.get(assetUrl);
-
-    if (kept && Date.now() - kept.at < 10 * 60_000) {
-      return kept.value;
-    }
-
+  async function readGithubAsset(assetUrl) {
     try {
       const direct = await fetchFn(assetUrl, {
         redirect: 'follow',
@@ -202,11 +288,7 @@ export function browserUploadFor({
 
       // A 404 comes back as GitHub's own HTML page, which is not the attachment.
       if (direct.ok && !/text\/html/.test(type)) {
-        const value = { type: type || 'application/octet-stream', body: Buffer.from(await direct.arrayBuffer()) };
-
-        assetCache.set(assetUrl, { at: Date.now(), value });
-
-        return value;
+        return await holdAsset(type || 'application/octet-stream', direct.body);
       }
       await direct.body?.cancel?.();
     } catch { /* the browser below is the other way */ }
@@ -276,26 +358,18 @@ export function browserUploadFor({
         }
         if (length > 8 * 1024 * 1024) {
           await signed.body?.cancel?.();
+
+          return { type, size: length, tooBig: true };
         }
-        const value = length > 8 * 1024 * 1024 ? { type, body: null, tooBig: length } : { type, body: Buffer.from(await signed.arrayBuffer()) };
 
-        assetCache.set(assetUrl, { at: Date.now(), value });
-
-        return value;
+        return await holdAsset(type, signed.body);
       }
       if (size > 8 * 1024 * 1024) {
-        const value = { type, body: null, tooBig: size };
-
-        assetCache.set(assetUrl, { at: Date.now(), value });
-
-        return value;
+        return { type, size, tooBig: true };
       }
       const got = await session.send('Network.getResponseBody', { requestId: main });
-      const value = { type, body: Buffer.from(got.body || '', got.base64Encoded ? 'base64' : 'utf8') };
 
-      assetCache.set(assetUrl, { at: Date.now(), value });
-
-      return value;
+      return await holdAsset(type, [Buffer.from(got.body || '', got.base64Encoded ? 'base64' : 'utf8')]);
     } finally {
       session.close();
       await fetchFn(`${ base }/json/close/${ opened.id }`).catch(() => {});
@@ -385,7 +459,7 @@ export function browserUploadFor({
         await new Promise((r) => setTimeout(r, pollMs));
       }
 
-      const href = await evalInPage(session, page.mode === 'classic' ? BROWSER_UPLOAD_IN_PAGE : GITHUB_UPLOAD_REACT, { b64: fsApi.readFileSync(file).toString('base64'), name, ct });
+      const href = await evalInPage(session, page.mode === 'classic' ? BROWSER_UPLOAD_IN_PAGE : GITHUB_UPLOAD_REACT, { b64: read(file).toString('base64'), name, ct });
 
       if (!href) {
         throw new Error(`GitHub accepted ${ name } but returned no href.`);

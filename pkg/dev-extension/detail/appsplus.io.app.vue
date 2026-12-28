@@ -1,9 +1,10 @@
 <script>
 import ResourceTabs from '@shell/components/form/ResourceTabs';
 import Tab from '@shell/components/Tabbed/Tab';
-import { UiBanner as Banner, UiButton as RcButton } from '../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
+import { UiBanner as Banner, UiButton as RcButton } from '../ui';
 import { APP_INSTANCE } from '../config/types';
 import { undeclaredWarnings } from '../render';
+import RenderedFiles from '../components/RenderedFiles.vue';
 import ValuesTable from '../components/ValuesTable.vue';
 
 /** An app's templates, and the instances currently running them. */
@@ -11,7 +12,7 @@ export default {
   name: 'DetailApp',
 
   components: {
-    ResourceTabs, Tab, Banner, RcButton, ValuesTable
+    ResourceTabs, Tab, Banner, RcButton, RenderedFiles, ValuesTable
   },
 
   props: {
@@ -80,16 +81,7 @@ export default {
         :label="t('appsPlus.app.templates')"
         :weight="10"
       >
-        <div
-          v-for="file in templates"
-          :key="file.name"
-          class="rendered"
-        >
-          <div class="rendered__name">
-            {{ file.name }}
-          </div>
-          <pre class="rendered__body">{{ file.content }}</pre>
-        </div>
+        <RenderedFiles :files="templates" />
         <Banner
           v-if="!templates.length"
           color="warning"
@@ -155,28 +147,6 @@ export default {
 </template>
 
 <style lang="scss" scoped>
-.rendered {
-  margin-bottom: 16px;
-
-  &__name {
-    font-family: monospace;
-    font-size: 12px;
-    padding: 6px 10px;
-    background: var(--nav-bg);
-    border: 1px solid var(--border);
-    border-bottom: none;
-    border-radius: var(--border-radius) var(--border-radius) 0 0;
-  }
-
-  &__body {
-    margin: 0;
-    padding: 10px;
-    border: 1px solid var(--border);
-    border-radius: 0 0 var(--border-radius) var(--border-radius);
-    overflow-x: auto;
-  }
-}
-
 .instance-list {
   list-style: none;
   margin: 0;

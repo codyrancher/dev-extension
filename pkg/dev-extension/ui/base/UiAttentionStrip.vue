@@ -24,6 +24,7 @@
  * been current once.
  */
 import UiIconButton from './UiIconButton.vue';
+import { openSuggestions } from '../../components/layers';
 import {
   stripState, boxName, stripBarName,
 } from '../attention-strip.mjs';
@@ -115,6 +116,11 @@ export default {
     gridShown() {
       return !this.condensed || this.open;
     },
+
+    /** The box Tab reaches: a list that got shorter still has one. */
+    tabAt() {
+      return Math.min(this.focusAt, this.items.length - 1);
+    },
   },
 
   watch: {
@@ -133,6 +139,18 @@ export default {
     condensed() {
       this.open = false;
     },
+
+    open(now) {
+      this.closeLayer?.();
+      this.closeLayer = now ? openSuggestions(() => {
+        this.open = false;
+        this.$nextTick(() => this.$refs.bar?.focus?.());
+      }) : null;
+    },
+  },
+
+  beforeUnmount() {
+    this.closeLayer?.();
   },
 
   methods: {
@@ -162,11 +180,6 @@ export default {
       }[event.key];
 
       if (to === undefined) {
-        if (event.key === 'Escape' && this.open) {
-          this.open = false;
-          this.$nextTick(() => this.$refs.bar?.focus?.());
-        }
-
         return;
       }
       event.preventDefault();
@@ -272,7 +285,7 @@ export default {
         type="button"
         class="ui-strip__box"
         :class="[`ui-strip__box--${ b.look.tone }`, { 'ui-strip__box--current': i === current, 'ui-strip__box--own': !!b.own, 'ui-strip__box--pulse': pulses(b), 'ui-strip__box--asking': !!b.asking }]"
-        :tabindex="i === focusAt ? 0 : -1"
+        :tabindex="i === tabAt ? 0 : -1"
         :aria-current="i === current ? 'true' : null"
         :aria-label="b.name"
         :data-state="b.state"

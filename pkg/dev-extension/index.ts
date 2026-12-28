@@ -21,11 +21,13 @@ import {
  * Rancher's Extensions page still matches it to its UIPlugin CR instead of showing a duplicate
  * Third-Party card and a permanent "Extensions changed - reload required" banner.
  */
-function stampSteppedAside(plugin: IPlugin): void {
+function stampSteppedAside(plugin: IPlugin & { id?: string }): void {
   const match = /^(.+)-(\d+\.\d+\.\d+.*)$/.exec(String(plugin?.id || ''));
 
   if (match && plugin) {
-    plugin.metadata = { name: match[1], version: match[2] };
+    plugin.metadata = {
+      name: match[1], version: match[2], description: '', icon: '',
+    };
   }
 }
 

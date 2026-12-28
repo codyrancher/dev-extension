@@ -447,27 +447,24 @@ export async function ensureAgentRequests(): Promise<void> {
  */
 let ensureAgentInFlight: Promise<void> | null = null;
 
-export function ensureAgent(): Promise<void> {
+export async function ensureAgent(): Promise<void> {
   // A live build never writes this: its version can outrank the release's (channel.ts).
   if (CHANNEL === 'live') {
-    return Promise.resolve();
-  }
-
-  if (ensureAgentInFlight) {
-    return ensureAgentInFlight;
+    return;
   }
 
   // The agent pod Extension Studio kept was retired here first while it existed; Studio and its
   // namespace were removed on 2026-11-12, so step 21 of the data-model refactor took that lookup out.
   // Its requests first, so a pod these make or replace starts with them; without them it starts as it did.
-  ensureAgentInFlight = ensureAgentRequests().catch(() => undefined)
+  ensureAgentInFlight ||= ensureAgentRequests().catch(() => undefined)
     .then(() => ensureCurrent([...sharedSteps(), ...agentSteps()]))
-    .then(() => ensureAgentCredentialPolicy().catch(() => undefined))
+    .then(async() => {
+      await ensureAgentCredentialPolicy().catch(() => undefined);
+    })
     .finally(() => {
       ensureAgentInFlight = null;
     });
-
-  return ensureAgentInFlight;
+  await ensureAgentInFlight;
 }
 
 /**

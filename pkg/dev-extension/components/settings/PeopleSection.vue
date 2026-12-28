@@ -3,45 +3,31 @@
 // access to people or one Rancher group, stop an agent or remove access (each with a required reason), and manage
 // people who no longer have access. Hooks column is omitted until Hooks ships.
 import {
-  Box, Row, Section, Stack, UiActionSheet, UiDialog, UiDisclosure, UiDot, UiInput, UiNoticeRow, UiRowTable, UiSkeleton,
-  UiSplitButton, UiStatusLine, UiText,
+  Box, Row, Section, Stack, UiDialog, UiDisclosure, UiDot, UiInput, UiNoticeRow, UiRowTable, UiSkeleton,
+  UiSplitButton, UiText,
 } from '../../ui';
 import ask from '../ask';
 import { NarrowMixin } from '../../design/narrow';
 import {
   listPeople, stopPersonAgent, removePersonAccess, restorePersonAccess, removePersonData, clearAccessGroup, meNow,
 } from '../../api';
+import { agoWords } from '../../time-format.mjs';
+import {
+  askThen, personAgent, personCanLoseAccess, personIsAdmin, personName, removeAccessQuestion, stopAgentQuestion, workspacesCount,
+} from './person-access.mjs';
 import PersonSheet from './PersonSheet.vue';
 import GiveAccessSheet from './GiveAccessSheet.vue';
 import GroupAccessSheet from './GroupAccessSheet.vue';
-
-function formatBytes(bytes) {
-  const n = Number(bytes);
-
-  if (!Number.isFinite(n) || n <= 0) {
-    return '0 B';
-  }
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let idx = 0;
-  let v = n;
-
-  while (v >= 1024 && idx < units.length - 1) {
-    v /= 1024;
-    idx += 1;
-  }
-
-  return `${ v >= 10 || idx === 0 ? Math.round(v) : v.toFixed(1) } ${ units[idx] }`;
-}
 
 export default {
   name: 'PeopleSection',
 
   components: {
-    Box, Row, Section, Stack, UiActionSheet, UiDialog, UiDisclosure, UiDot, UiInput, UiNoticeRow, UiRowTable, UiSkeleton,
-    UiSplitButton, UiStatusLine, UiText, PersonSheet, GiveAccessSheet, GroupAccessSheet,
+    Box, Row, Section, Stack, UiDialog, UiDisclosure, UiDot, UiInput, UiNoticeRow, UiRowTable, UiSkeleton,
+    UiSplitButton, UiText, PersonSheet, GiveAccessSheet, GroupAccessSheet,
   },
 
-  mixins: [ask, NarrowMixin],
+  mixins: [ask, askThen, NarrowMixin],
 
   props: {
     /** Optional initial data for previews/tests. */
@@ -52,6 +38,9 @@ export default {
     return {
       open:         true,
       loading:      !this.initialData,
+      /** The last read of the people failed; whoever was read before it stays on screen. */
+      unread:       false,
+      /** What a press could not do. */
       error:        '',
       people:       this.initialData?.people || [],
       group:        this.initialData?.group || null,
@@ -60,7 +49,6 @@ export default {
       selectedUser: null,
       giveOpen:     false,
       groupOpen:    false,
-      sheetRow:     null,
       busyId:       '',
     };
   },
@@ -91,13 +79,9 @@ export default {
       return this.removedPeople.map((p) => ({
         key:    String(p.userId || p.username || ''),
         person: p,
-        name:   String(p.name || p.displayName || p.username || p.userId || ''),
+        name:   personName(p),
         handle: p.username ? `@${ p.username }` : '',
-        summary: [
-          p.removedBy ? `Removed by ${ p.removedBy }${ p.removedOn ? ` on ${ p.removedOn }` : '' }` : 'Access removed',
-          `${ p.workspacesCount ?? 0 } workspace${ p.workspacesCount === 1 ? '' : 's' }`,
-          `${ formatBytes(p.diskBytes) } kept`,
-        ].join(' · '),
+        summary: `${ p.removedBy ? `Removed by ${ p.removedBy } ${ agoWords(p.removedOn) }`.trim() : 'Access removed' } · ${ workspacesCount(p) }`,
       }));
     },
 
@@ -106,7 +90,7 @@ export default {
     },
 
     sectionMeta() {
-      if (this.loading) {
+      if (this.loading || !this.people.length) {
         return '';
       }
       const n = this.activePeople.length;
@@ -128,13 +112,13 @@ export default {
       return [{ id: 'give-group', label: 'Give a group access' }];
     },
 
+    /** On a phone each row is one cell, with everything in it one under the other. */
     columns() {
-      return this.narrow ? ['minmax(0, 1fr)'] : ['minmax(0, 3fr)', '120px', '96px', '108px', '84px', '104px', 'auto'];
+      return this.narrow ? ['minmax(0, 1fr)'] : ['minmax(0, 3fr)', '140px', '110px', 'auto'];
     },
 
-    /** Hooks column is omitted until Hooks ships (phase5-plan-design.md §1.4). */
     head() {
-      return this.narrow ? [] : ['Person', 'Agent', 'Workspaces', 'Cost, 30 days', 'Disk', 'Last active', ''];
+      return this.narrow ? [] : ['Person', 'Agent', 'Workspaces', ''];
     },
 
     removedColumns() {
@@ -158,8 +142,8 @@ export default {
 
   methods: {
     async load() {
-      this.loading = true;
-      this.error = '';
+      this.loading = !this.people.length;
+      this.unread = false;
       try {
         const res = await listPeople();
 
@@ -169,38 +153,26 @@ export default {
           this.selectedUser = this.people.find((p) => p.userId === this.selectedUser.userId) || null;
         }
       } catch {
-        this.error = 'Could not read who uses Workbench.';
+        this.unread = true;
       } finally {
         this.loading = false;
       }
     },
 
+    workspacesCount,
+
+    isMe(p) {
+      return Boolean(this.myUserId && (p.userId === this.myUserId || p.username === this.myUserId));
+    },
+
     buildRow(p) {
-      const name = String(p.name || p.displayName || p.username || p.userId || '');
-      const isMe = Boolean(this.myUserId && (p.userId === this.myUserId || p.username === this.myUserId));
-      const isAdmin = Boolean(p.admin || p.access === 'admin');
-      const isGroupOnly = p.access === 'group';
-      const metaParts = [
-        p.username ? `@${ p.username }` : '',
-        isMe ? 'you' : '',
-        isAdmin ? 'administrator' : '',
-        isGroupOnly && p.groupName ? `through ${ p.groupName }` : '',
-      ].filter(Boolean);
-      const stateMap = {
-        running:      { label: 'Running', tone: 'done', pulse: false },
-        stopped:      { label: 'Stopped', tone: 'muted', pulse: false },
-        starting:     { label: 'Starting', tone: 'working', pulse: true },
-        'setting-up': { label: 'Setting up', tone: 'working', pulse: true },
-        failing:      { label: 'Failing', tone: 'error', pulse: false },
-        never:        { label: 'Never started', tone: 'muted', pulse: false },
-      };
-      const st = stateMap[p.agentState] || stateMap.stopped;
+      const isMe = this.isMe(p);
       const menu = [];
 
       if (p.agentState === 'running' && !isMe) {
         menu.push({ id: 'stop-agent', label: 'Stop their agent…' });
       }
-      if (!isAdmin && !isGroupOnly && !isMe && p.agentState !== 'setting-up') {
+      if (personCanLoseAccess(p, isMe)) {
         if (menu.length) {
           menu.push({ id: 'div', divider: true });
         }
@@ -208,19 +180,17 @@ export default {
       }
 
       return {
-        key:        String(p.userId || p.username || name),
-        person:     p,
-        name,
-        isMe,
-        meta:       metaParts.join(' · '),
-        agentLabel: st.label,
-        agentTone:  st.tone,
-        agentPulse: st.pulse,
-        workspaces: p.agentState === 'setting-up' ? 'n/a' : String(p.workspacesCount ?? 0),
-        cost:       p.agentState === 'setting-up' || p.cost30d === null || p.cost30d === undefined ? 'n/a' : `$${ Number(p.cost30d).toFixed(2) }`,
-        disk:       p.agentState === 'setting-up' || p.diskBytes === null || p.diskBytes === undefined ? 'n/a' : formatBytes(p.diskBytes),
-        lastActive: p.agentState === 'setting-up' ? 'n/a' : (p.lastActive || 'n/a'),
-        setupError: p.setupError || '',
+        key:    String(p.userId || p.username || ''),
+        person: p,
+        name:   personName(p),
+        meta:   [
+          p.username ? `@${ p.username }` : '',
+          isMe ? 'you' : '',
+          personIsAdmin(p) ? 'administrator' : '',
+          p.access === 'group' && p.groupName ? `through ${ p.groupName }` : '',
+        ].filter(Boolean).join(' · '),
+        agent:      personAgent(p),
+        workspaces: p.workspacesCount ?? 0,
         menu,
       };
     },
@@ -239,101 +209,47 @@ export default {
       }
     },
 
-    pickRow(row, id) {
-      this.sheetRow = null;
+    async pickRow({ person }, id) {
       if (id === 'open') {
-        this.openPerson(row);
-      } else if (id === 'stop-agent') {
-        this.askStopAgent(row.person);
-      } else if (id === 'remove-access') {
-        this.askRemoveAccess(row.person);
+        this.selectedUser = person;
+      } else if (await this.askThen(id === 'stop-agent' ? stopAgentQuestion(person, stopPersonAgent) : removeAccessQuestion(person, removePersonAccess))) {
+        await this.load();
       }
     },
 
     async pickRemoved(row, id) {
-      if (id === 'restore') {
-        this.busyId = row.key;
-        try {
-          await restorePersonAccess(row.person.userId);
-          await this.load();
-        } finally {
-          this.busyId = '';
-        }
-      } else if (id === 'remove-data') {
-        this.askRemoveData(row.person);
+      if (id === 'remove-data') {
+        await this.askRemoveData(row.person);
+
+        return;
       }
-    },
-
-    async askStopAgent(person) {
-      const name = String(person.name || person.username || person.userId);
-      const first = name.split(/\s+/)[0] || name;
-
+      this.busyId = row.key;
+      this.error = '';
       try {
-        const res = await this.askText({
-          title:        `Stop ${ name }'s agent?`,
-          message:      `${ first }'s conversations stop and are kept; they wake when ${ first } opens them. ${ first } sees that you stopped it, and why.`,
-          input:        true,
-          inputLabel:   'Why',
-          placeholder:  `${ first } sees this`,
-          confirmLabel: 'Stop it',
-          work:         (reason) => stopPersonAgent(person.userId, reason),
-        });
-
-        if (res !== null) {
-          await this.load();
-        }
+        await restorePersonAccess(row.person.userId);
+        await this.load();
       } catch (e) {
-        this.error = `Could not stop ${ first }'s agent: ${ e?.message || e }.`;
-      }
-    },
-
-    async askRemoveAccess(person) {
-      const name = String(person.name || person.username || person.userId);
-      const first = name.split(/\s+/)[0] || name;
-
-      try {
-        const res = await this.askText({
-          title:        `Remove ${ name }'s access?`,
-          message:      `${ first }'s agent stops and ${ first } can no longer open Workbench. ${ first }'s workspaces, conversations and notes are kept.`,
-          input:        true,
-          inputLabel:   'Why',
-          placeholder:  `${ first } sees this`,
-          confirmLabel: 'Remove access',
-          danger:       true,
-          work:         (reason) => removePersonAccess(person.userId, reason),
-        });
-
-        if (res !== null) {
-          await this.load();
-        }
-      } catch (e) {
-        this.error = `Could not remove ${ first }'s access: ${ e?.message || e }.`;
+        this.error = `Could not give ${ row.name } access again: ${ e?.message || e }.`;
+      } finally {
+        this.busyId = '';
       }
     },
 
     async askRemoveData(person) {
-      const name = String(person.name || person.username || person.userId);
-      const ws = person.workspacesCount ?? 0;
-      const conv = person.conversationsCount ?? 0;
-      const notes = person.notesCount ?? 0;
+      const name = personName(person);
 
-      try {
-        const res = await this.askText({
-          title:        `Remove everything ${ name } kept here?`,
-          message:      `${ ws } workspaces, ${ conv } conversations and ${ notes } notes, ${ formatBytes(person.diskBytes) }. This can't be undone.`,
-          input:        true,
-          inputLabel:   'Why',
-          placeholder:  'Kept with the record',
-          confirmLabel: 'Remove',
-          danger:       true,
-          work:         (reason) => removePersonData(person.userId, reason),
-        });
-
-        if (res !== null) {
-          await this.load();
-        }
-      } catch (e) {
-        this.error = `Could not remove ${ name }'s data: ${ e?.message || e }.`;
+      if (await this.askThen({
+        title:        `Remove everything ${ name } kept here?`,
+        message:      `${ workspacesCount(person) }, and every conversation, note and setting they kept. This can't be undone.`,
+        input:        true,
+        inputLabel:   'Why',
+        placeholder:  'Kept with the record',
+        confirmLabel: 'Remove',
+        danger:       true,
+        failed:       (e) => `Could not remove ${ name }'s data: ${ e?.message || e }.`,
+        work:         (reason) => removePersonData(person.userId, reason),
+      })) {
+        await this.load();
       }
     },
 
@@ -341,20 +257,15 @@ export default {
       const groupName = this.group?.name || 'this group';
       const groupOnlyCount = this.activePeople.filter((p) => p.access === 'group').length;
 
-      try {
-        const ok = await this.askQuestion({
-          title:        `Stop using ${ groupName }?`,
-          message:      `The ${ groupOnlyCount } ${ groupOnlyCount === 1 ? 'person who has' : 'people who have' } access only through it lose it. Their workspaces, conversations and notes are kept.`,
-          confirmLabel: 'Stop using it',
-          danger:       true,
-          work:         () => clearAccessGroup(),
-        });
-
-        if (ok) {
-          await this.load();
-        }
-      } catch (e) {
-        this.error = `Could not stop using ${ groupName }: ${ e?.message || e }.`;
+      if (await this.askThen({
+        title:        `Stop using ${ groupName }?`,
+        message:      `The ${ groupOnlyCount } ${ groupOnlyCount === 1 ? 'person who has' : 'people who have' } access only through it lose it. Their workspaces, conversations and notes are kept.`,
+        confirmLabel: 'Stop using it',
+        danger:       true,
+        failed:       (e) => `Could not stop using ${ groupName }: ${ e?.message || e }.`,
+        work:         () => clearAccessGroup(),
+      })) {
+        await this.load();
       }
     },
   },
@@ -392,17 +303,17 @@ export default {
 
     <Stack gap="4">
       <UiNoticeRow
-        v-if="error"
+        v-if="unread || error"
         as="div"
         tone="muted"
-        :message="error"
-        action-label="Try again"
+        :message="error || 'Could not read who uses Workbench.'"
+        :action-label="error ? '' : 'Try again'"
         data-testid="people-error"
         @action="load"
       />
 
       <UiRowTable
-        v-else-if="loading"
+        v-if="loading"
         :columns="columns"
         :head="head"
         :rows="placeholders"
@@ -422,7 +333,7 @@ export default {
         </template>
       </UiRowTable>
 
-      <template v-else>
+      <template v-else-if="people.length">
         <Box
           v-if="activePeople.length > 10"
           max-width="360px"
@@ -449,123 +360,58 @@ export default {
         >
           <template #cell="{ row, col }">
             <Stack
-              v-if="col === 0"
-              gap="1"
-              fill
+              gap="3"
+              :fill="narrow"
             >
-              <UiText weight="medium">
-                {{ row.name }}
-              </UiText>
-              <UiText
-                v-if="row.meta"
-                size="xs"
-                tone="muted"
+              <Stack
+                v-if="col === 0"
+                gap="1"
               >
-                {{ row.meta }}
-              </UiText>
-              <UiStatusLine
-                v-if="row.setupError"
-                state="error"
-              >
-                Could not set up {{ row.name }}: {{ row.setupError }}.
-              </UiStatusLine>
+                <UiText weight="medium">
+                  {{ row.name }}
+                </UiText>
+                <UiText
+                  v-if="row.meta"
+                  size="xs"
+                  tone="muted"
+                >
+                  {{ row.meta }}
+                </UiText>
+              </Stack>
               <Row
-                v-if="narrow"
+                v-if="narrow || col === 1"
                 gap="2"
                 align="center"
-                justify="between"
               >
-                <Row
-                  gap="1"
-                  align="center"
-                  wrap
-                >
-                  <UiDot
-                    :tone="row.agentTone"
-                    :pulse="row.agentPulse"
-                    size="sm"
-                  />
-                  <UiText
-                    size="xs"
-                    tone="muted"
-                  >
-                    {{ row.agentLabel }} · {{ row.workspaces }} workspaces · {{ row.cost }} · {{ row.disk }} · {{ row.lastActive }}
-                  </UiText>
-                </Row>
-                <UiSplitButton
-                  variant="secondary"
-                  small
-                  fit
-                  more-sheet
-                  :options="[{ id: 'open', label: 'Open' }]"
-                  value="open"
-                  :menu="row.menu"
-                  :label="`Open ${ row.name }`"
-                  :more-label="`More for ${ row.name }`"
-                  :testid="`people-row-action-${ row.key }`"
-                  @pick="(id) => pickRow(row, id)"
-                  @more="sheetRow = row"
-                >
-                  Open
-                </UiSplitButton>
+                <UiDot
+                  :tone="row.agent.tone"
+                  :pulse="!!row.agent.pulse"
+                  size="sm"
+                />
+                <UiText>{{ narrow ? `${ row.agent.label } · ${ workspacesCount(row.person) }` : row.agent.label }}</UiText>
               </Row>
+              <UiText
+                v-if="col === 2"
+                tabular
+              >
+                {{ row.workspaces }}
+              </UiText>
+              <UiSplitButton
+                v-if="narrow || col === 3"
+                variant="secondary"
+                small
+                :block="narrow"
+                :options="[{ id: 'open', label: 'Open' }]"
+                value="open"
+                :menu="row.menu"
+                :label="`Open ${ row.name }`"
+                :more-label="`More for ${ row.name }`"
+                :testid="`people-row-action-${ row.key }`"
+                @pick="(id) => pickRow(row, id)"
+              >
+                Open
+              </UiSplitButton>
             </Stack>
-
-            <Row
-              v-else-if="col === 1"
-              gap="2"
-              align="center"
-            >
-              <UiDot
-                :tone="row.agentTone"
-                :pulse="row.agentPulse"
-                size="sm"
-              />
-              <UiText>{{ row.agentLabel }}</UiText>
-            </Row>
-
-            <UiText
-              v-else-if="col === 2"
-              tabular
-            >
-              {{ row.workspaces }}
-            </UiText>
-
-            <UiText
-              v-else-if="col === 3"
-              tabular
-            >
-              {{ row.cost }}
-            </UiText>
-
-            <UiText
-              v-else-if="col === 4"
-              tabular
-            >
-              {{ row.disk }}
-            </UiText>
-
-            <UiText
-              v-else-if="col === 5"
-              tone="muted"
-            >
-              {{ row.lastActive }}
-            </UiText>
-
-            <UiSplitButton
-              v-else
-              variant="secondary"
-              small
-              :options="[{ id: 'open', label: 'Open' }]"
-              value="open"
-              :menu="row.menu"
-              :label="`Open ${ row.name }`"
-              :more-label="`More for ${ row.name }`"
-              :testid="`people-row-action-${ row.key }`"
-              @pick="(id) => pickRow(row, id)"
-            >
-              Open
-            </UiSplitButton>
           </template>
         </UiRowTable>
 
@@ -601,41 +447,48 @@ export default {
           >
             <template #cell="{ row, col }">
               <Stack
-                v-if="col === 0"
-                gap="1"
+                gap="3"
+                :fill="narrow"
               >
-                <UiText weight="medium">
-                  {{ row.name }}
-                </UiText>
+                <Stack
+                  v-if="col === 0"
+                  gap="1"
+                >
+                  <UiText weight="medium">
+                    {{ row.name }}
+                  </UiText>
+                  <UiText
+                    v-if="row.handle"
+                    size="xs"
+                    tone="muted"
+                  >
+                    {{ row.handle }}
+                  </UiText>
+                </Stack>
                 <UiText
-                  v-if="row.handle"
-                  size="xs"
+                  v-if="narrow || col === 1"
+                  size="sm"
                   tone="muted"
                 >
-                  {{ row.handle }}
+                  {{ row.summary }}
                 </UiText>
+                <UiSplitButton
+                  v-if="narrow || col === 2"
+                  variant="secondary"
+                  small
+                  :block="narrow"
+                  :options="[{ id: 'restore', label: 'Give access again' }]"
+                  value="restore"
+                  :menu="[{ id: 'remove-data', label: 'Remove their data…', danger: true }]"
+                  :label="`Give ${ row.name } access again`"
+                  :more-label="`More for ${ row.name }`"
+                  :busy="busyId === row.key"
+                  :testid="`people-removed-action-${ row.key }`"
+                  @pick="(id) => pickRemoved(row, id)"
+                >
+                  Give access again
+                </UiSplitButton>
               </Stack>
-              <UiText
-                v-else-if="col === 1"
-                size="sm"
-                tone="muted"
-              >
-                {{ row.summary }}
-              </UiText>
-              <UiSplitButton
-                v-else
-                variant="secondary"
-                small
-                :options="[{ id: 'restore', label: 'Give access again' }]"
-                value="restore"
-                :menu="[{ id: 'remove-data', label: 'Remove their data…', danger: true }]"
-                :label="`Give ${ row.name } access again`"
-                :busy="busyId === row.key"
-                :testid="`people-removed-action-${ row.key }`"
-                @pick="(id) => pickRemoved(row, id)"
-              >
-                Give access again
-              </UiSplitButton>
             </template>
           </UiRowTable>
         </UiDisclosure>
@@ -645,7 +498,7 @@ export default {
     <PersonSheet
       v-if="selectedUser"
       :person="selectedUser"
-      :is-me="Boolean(myUserId && (selectedUser.userId === myUserId || selectedUser.username === myUserId))"
+      :is-me="isMe(selectedUser)"
       @close="selectedUser = null"
       @changed="load"
     />
@@ -662,14 +515,6 @@ export default {
       :current-group="group?.name || ''"
       @close="groupOpen = false"
       @saved="load"
-    />
-
-    <UiActionSheet
-      v-if="narrow && sheetRow"
-      :title="sheetRow.name"
-      :items="sheetRow.menu"
-      @pick="(id) => pickRow(sheetRow, id)"
-      @close="sheetRow = null"
     />
 
     <UiDialog

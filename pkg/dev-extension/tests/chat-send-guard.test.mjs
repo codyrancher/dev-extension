@@ -233,7 +233,7 @@ test('the pane waits for its person: a question\'s AFK timer is a day, not a min
   assert.match(session, /^export CLAUDE_AFK_TIMEOUT_MS=\$\{CLAUDE_AFK_TIMEOUT_MS:-86400000\}$/m);
   assert.ok(86_400_000 < 2 ** 31 - 1, 'under the setTimeout ceiling, past which it fires at once');
   assert.match(shell, /new-session -d -x 200 -y 50 -s "mc-\$SESSION"/);
-  assert.match(fs.readFileSync(path.join(PKG, 'chat-read.mjs'), 'utf8'), /tmux capture-pane -p -t "mc-\$ID" \| tail -n 60/);
+  assert.match(fs.readFileSync(path.join(PKG, 'chat-read.mjs'), 'utf8'), /tmux capture-pane -p -t "=mc-\$ID:" \| tail -n 60/);
 });
 
 test('the hooks the chat reads are registered, and the PermissionRequest one decides nothing', () => {

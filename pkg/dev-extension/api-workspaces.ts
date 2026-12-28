@@ -747,21 +747,6 @@ function safeName(name: string): string {
  */
 export const ARTIFACT_TAG = '.set.json';
 
-/** One place artifacts come from: a workspace still running, or a set kept from a deleted one. */
-export interface ArtifactSource {
-  /** The workspace that made them, which for a kept set is also the set's name. */
-  workspace: string;
-  /** Whether the workspace is still there, which decides how its files are addressed. */
-  live: boolean;
-  /** What it is about, from the tag beside the files or from the name. 0 when neither says. */
-  issue: number;
-  pr: number;
-  /** When it was kept, or when its newest file was written. */
-  at: string;
-  /** How many files there are, which is all this listing needs to say about them. */
-  files: number;
-}
-
 /**
  * Tag every workspace's artifacts with what they are about, where that has not been done.
  *

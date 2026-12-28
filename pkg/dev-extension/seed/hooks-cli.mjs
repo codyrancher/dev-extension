@@ -2,7 +2,6 @@
 // `hooks` CLI helper shipped in /seed/hooks-cli.mjs (Live Hooks Phase 2, LH2.2; W-1..W-4, W-7).
 // Invoked via `$HOME/.local/bin/hooks` in the person's agent pod and private hooks workspace.
 import fs from 'node:fs';
-import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const DEFAULT_API = 'http://dev-api.dev-system.svc.cluster.local:8080';
@@ -22,7 +21,7 @@ export function hooksCliParseArgs(argv) {
 
       if (eq > 2) {
         flags[a.slice(2, eq)] = a.slice(eq + 1);
-      } else if (i + 1 < args.length && !args[i + 1].startsWith('--')) {
+      } else if (a !== '--json' && i + 1 < args.length && !args[i + 1].startsWith('--')) {
         flags[a.slice(2)] = args[++i];
       } else {
         flags[a.slice(2)] = true;
@@ -349,9 +348,9 @@ export async function hooksCliRun(argv, {
   }
 }
 
-const invoked = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
-
-if (invoked) {
+// By real path: /seed's files are a ConfigMap's symlinks, and node resolves import.meta.url but not argv[1]. Compared as
+// written they never matched, and every command exited 0 having done nothing.
+if (fs.existsSync(process.argv[1] || '') && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
   hooksCliRun(process.argv.slice(2))
     .then((res) => {
       if (res.stdout) {

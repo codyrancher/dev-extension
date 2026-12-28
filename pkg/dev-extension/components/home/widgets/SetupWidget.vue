@@ -12,7 +12,7 @@ import {
   Stack, Row, UiText, UiButton, UiIcon, UiLink, UiProgressBar, UiSkeleton, UiHeading, UiSplitButton,
 } from '../../../ui';
 import { NarrowMixin } from '../../../design/narrow';
-import { home, serviceState, noteGithubConnected } from '../../../home/home-data';
+import { home, noteGithubConnected } from '../../../home/home-data';
 import { requireSetup } from '../../../setup-status';
 import { DEV_PRODUCT, BLANK_CLUSTER, TOOLS_ROUTE, STRATA_ROUTE } from '../../../config/constants';
 import { ask as askConnect, onConnectionSaved } from '../../../connect';
@@ -86,15 +86,8 @@ export default {
       return this.step('cluster');
     },
 
-    /** GitHub's step: the one required step a person has (decision D1). Without a setup module, from the queue. */
+    /** GitHub's step: the one required step a person has (decision D1). */
     githubStep() {
-      if (this.status?.untracked) {
-        const github = serviceState('github');
-
-        return github === 'done' || github === 'unknown' ? null : {
-          id: 'github', label: 'Connect GitHub', required: true, state: github === 'failed' ? 'failed' : 'todo', why: '', detail: 'Your GitHub token stopped working.',
-        };
-      }
       const step = this.step('github');
 
       return step && step.state !== 'done' ? step : null;
@@ -201,15 +194,15 @@ export default {
         gap="2"
         fill
       >
-        <UiHeading :level="3">
-          {{ githubStep.state === 'failed' ? 'GitHub is disconnected' : 'Connect GitHub' }}
-        </UiHeading>
-        <UiText
-          v-if="githubStep.state === 'failed'"
-          as="p"
-        >
-          {{ githubStep.detail }}
-        </UiText>
+        <!-- Not connected yet, the card's own title and its button both say Connect GitHub. -->
+        <template v-if="githubStep.state === 'failed'">
+          <UiHeading :level="3">
+            GitHub is disconnected
+          </UiHeading>
+          <UiText as="p">
+            {{ githubStep.detail }}
+          </UiText>
+        </template>
         <!-- What works before GitHub, with the two pages as links: the side menu's icons have no words. -->
         <UiText
           v-else

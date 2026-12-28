@@ -98,7 +98,7 @@ const {
   findingsItem, reviewerSuggestions, findingsTitle, sectionTitle, prToGo, gatherEvidence, recomposeEvidence,
 } = await import(pathToFileURL(path.join(dir, 'workspace-rail.ts')).href);
 const {
-  countLine, findingsTally, itemTally, markState, isSkipped, shipWithoutQuestion, shippedLine, shipWithoutComments,
+  findingsTally, itemTally, markState, isSkipped, shipWithoutQuestion, shippedLine, shipWithoutComments,
 } = await import(pathToFileURL(path.join(dir, 'review-findings.ts')).href);
 
 globalThis.railReviewReads = [];
@@ -222,7 +222,6 @@ test('findingsTitle: "to go" is the findings not marked good, as the sheet\'s co
     all: 9, good: 1, ready: false, skipped: 0,
   });
   assert.equal(findingsTitle('findings', tally), 'Findings (8 to review)');
-  assert.equal(countLine(tally), '1 marked good · 8 to go', 'the count line beside it says the same 8');
   assert.equal(findingsTitle('findings', { all: 2, good: 2 }), 'Findings (all 2 marked good)', 'nothing to go: said as the count line says it');
   assert.equal(findingsTitle('findings', null), 'Findings (0 to review)', 'none unsent');
   assert.equal(findingsTitle('findings-so-far', tally), 'Findings so far (9)', 'while the agent files them, every one found');
@@ -349,8 +348,6 @@ test('a skipped finding is kept apart: never a box of the walk, never to go, cou
     all: 6, good: 1, ready: false, skipped: 3,
   });
   assert.deepEqual(findingsTally([...item.items, ...item.skipped]), itemTally(item), 'one tally, however it is handed the findings');
-  assert.equal(countLine(itemTally(item)), '1 marked good · 5 to go · 3 skipped');
-  assert.equal(countLine(itemTally(item), true), '1 good · 5 to go · 3 skipped');
   assert.equal(findingsTitle('findings', itemTally(item)), 'Findings (5 to review)', 'the link badge counts what is to go, as the count line does');
   assert.equal(sectionTitle({ id: 'findings', title: '', items: [item] }), 'Findings (5 to review)');
   assert.deepEqual(prToGo(detail({ localComments: skipping([2, 3, 4]) })), {
@@ -371,7 +368,6 @@ test('every finding skipped: nothing to go, no count line, the title and the shi
   assert.deepEqual(tally, {
     all: 0, good: 0, ready: false, skipped: 9,
   }, 'never ready: there is nothing to post');
-  assert.equal(countLine(tally), '', 'the skipped row and the shipped line say the rest');
   assert.equal(findingsTitle('findings', tally), 'Findings (9 skipped)');
   assert.equal(prToGo(detail({ localComments: all })).count, 0, 'the Pull request link has nothing to count');
   assert.equal(shippedLine(9), 'Approved on GitHub. 9 findings skipped.');

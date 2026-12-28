@@ -5,7 +5,7 @@
  * Two shapes, because these lists are read two ways. `aside` puts the label in a column beside
  * its value: the facts about one thing (a share, a tool, a pull request), read down. `tiles`
  * gives each fact a small box of its own, label over value, fitted across the width: the summary
- * at the top of a run or an event, taken in at a glance. `boxed` draws a border round either.
+ * at the top of a run or an event, taken in at a glance.
  *
  * Fed one of two ways. `rows` of `{ k, v, tone? }`, with a `value:<k>` slot for a value that is
  * more than text; `tone` is `ok`, `bad` or `warn`, in the status palette. Or `<dt>`/`<dd>` pairs
@@ -34,11 +34,6 @@ export default {
       default:   'aside',
       validator: (value) => ['aside', 'tiles', 'strip'].includes(value),
     },
-
-    boxed: {
-      type:    Boolean,
-      default: false,
-    },
   },
 };
 </script>
@@ -46,7 +41,7 @@ export default {
 <template>
   <dl
     class="dev-facts"
-    :class="[`dev-facts--${ layout }`, { 'dev-facts--boxed': boxed }]"
+    :class="`dev-facts--${ layout }`"
   >
     <div
       v-for="row in rows || []"
@@ -143,12 +138,6 @@ export default {
 
     /* Inline code (a branch) without a box of its own: the line stays 16 tall. */
     :deep(code) { padding: 0; border: 0; background: none; line-height: inherit; }
-  }
-
-  &--boxed {
-    padding:       12px 14px;
-    border:        1px solid var(--border);
-    border-radius: var(--dev-r-ctl, 4px);
   }
 }
 

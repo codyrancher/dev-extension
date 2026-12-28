@@ -311,8 +311,45 @@ export const OPENAPI = {
     '/workspaces/{name}/running': {
       post: {
         operationId: 'setWorkspaceRunning',
-        summary:     'Start or stop its pod: `{"running": true|false}`. `"manual": true` marks a person\'s Restart, after which nothing restarts it automatically.',
-        responses:   { 200: { description: '{name, running}.' }, 404: { description: 'No such workspace.' } },
+        summary:     'Start or pause it: `{"running": true|false}`. `"manual": true` marks a person\'s Restart, after which nothing restarts it automatically.',
+        description: 'With `"running": false, "pause": true` its agents are rested and its tools stopped as well. A start may have to wait for room: `room` is `wait` (it waits while this Rancher is busy or full), `now` (it starts anyway; at full an administrator\'s alone), `open` (a page that only shows it: neither started nor put in line, answered `held`), or left out (it waits only while full). `front` puts it next.',
+        responses:   { 200: { description: '{name, running}, with `line` when it waits, `held` when it was only opened, or `paused`, `rested` and `stopped`.' }, 404: { description: 'No such workspace.' }, 502: { description: 'Not paused: what still runs.' } },
+      },
+    },
+    '/workspaces/{name}/pause': {
+      get: {
+        operationId: 'getWorkspacePause',
+        summary:     'What pausing it would lose: `doing`, what it is at now, largest loss first, and `ask`, whether a person should be asked first. `idleSince` when it is at nothing.',
+        responses:   { 200: { description: '{name, doing: [{kind, since, what, tool}], ask, idleSince, mayPause, needsReason}.' } },
+      },
+    },
+    '/workspaces/me/pause': {
+      get: {
+        operationId: 'getMyToolPause',
+        summary:     'The same for `?tool=`, one of the caller\'s own tools that belongs to no workspace.',
+        responses:   { 200: { description: '{name: "me", tool, doing, ask, mayPause}.' } },
+      },
+    },
+    '/workspaces/me/running': {
+      post: {
+        operationId: 'pauseMyTool',
+        summary:     'Pause one of the caller\'s own tools that belongs to no workspace: `{"running": false, "pause": true, "tool": "u-<name>"}`.',
+        responses:   { 200: { description: '{name: "me", tool, running: false, paused: true}.' }, 400: { description: 'Anything but a pause.' } },
+      },
+    },
+    '/capacity': {
+      get: {
+        operationId: 'getCapacity',
+        summary:     'How much of this Rancher is in use and what waits for room: `level` ok, busy or full, the line in the order it starts, what uses the most, and which workspaces are slowed.',
+        description: 'Other people\'s work is a count and a share, never a name, except to an administrator. A reading that failed is `ok` with a `note`. On the event stream: pushed when the line moves, and with each reading.',
+        responses:   { 200: { description: '{level, since, reason, note, line, ahead, settingUp, ended, slowed, people, processor, memory, nodes, users, others, rest, checkedAt}.' } },
+      },
+    },
+    '/capacity/line': {
+      post: {
+        operationId: 'changeCapacityLine',
+        summary:     'Start now, or take out of the line, what waits: `{"do": "start"|"take-out", "ids": [...]}`. Its owner may, or an administrator; while this Rancher is full only an administrator starts one.',
+        responses:   { 200: { description: '{done, refused: [{id, why}], line}.' }, 400: { description: 'Neither, or no ids.' } },
       },
     },
     '/workspaces/{name}/start': {
@@ -576,7 +613,7 @@ export const OPENAPI = {
       delete: {
         operationId: 'revokeUserAccess',
         summary:     'Remove a user\'s Workbench access and scale down their workloads (S18).',
-        responses:   { 200: { description: '`{ ok, userId, scaledDown, removedBindings }`.' } },
+        responses:   { 200: { description: '`{ ok, userId, scaledDown, removedBindings }`.' }, 503: { description: 'Who has access could not be read, so nothing was changed.' } },
       },
     },
     '/access/groups': {
@@ -663,7 +700,7 @@ export const OPENAPI = {
       delete: {
         operationId: 'removePersonAccess',
         summary:     'Remove a person\'s Workbench access with a reason and scale down their workloads (S18).',
-        responses:   { 200: { description: '`{ ok, userId, scaledDown, removedBindings }`.' } },
+        responses:   { 200: { description: '`{ ok, userId, scaledDown, removedBindings }`.' }, 503: { description: 'Who has access could not be read, so nothing was changed.' } },
       },
     },
     '/people/{id}/restore': {
@@ -828,7 +865,7 @@ export const OPENAPI = {
       get: {
         operationId: 'systemFsList',
         summary:     'Read-only directory listing from the adopted agent pod (administrators only). Query `?path=/...`.',
-        responses:   { 200: { description: '{ path, entries, omitted, total }' }, 403: { description: 'Administrators only.' } },
+        responses:   { 200: { description: '{ path, pod, namespace, entries, omitted, total }: the pod is the one that was read.' }, 403: { description: 'Administrators only.' } },
       },
     },
     '/system/fs/file': {
@@ -1518,8 +1555,8 @@ export const OPENAPI = {
       post: {
         operationId: 'startConversationPane',
         summary:     'Start its pane detached, so its agent runs (and reads what is queued) with nobody attached.',
-        description: '`{ cli }` (`claude` or `agy`) for a conversation that has never run; otherwise its pane\'s own record says. A workspace\'s pane runs in the workspace\'s checkout with its commands tunnelled into the workspace\'s pod.',
-        responses:   { 200: { description: '`{ id, started: true, adapter?, fallback? }`: `adapter` is what agents-api started (`tmux`, `stream-json` or `acp`), absent from one too old to say; `fallback` when a structured start fell back to the terminal.' }, 400: { description: 'Not a CLI.' }, 502: { description: 'The pane did not start.' }, 503: { description: 'The agent pod is still installing the pane\'s tools (GET /system/agent-tools says how far): start it again when that is done.' } },
+        description: '`{ cli }` (`claude` or `agy`) for a conversation that has never run; otherwise its pane\'s own record says. A workspace\'s pane runs in the workspace\'s checkout with its commands tunnelled into the workspace\'s pod. One that has never run may have to wait for room (`room`, as for `/workspaces/{name}/running`): `{ id, started: false, line }`. `text` with `messageId` is queued for it first, once per id; for one that has run nothing is queued, and `taken` says whether that id went with its start.',
+        responses:   { 200: { description: '`{ id, started: true, adapter?, fallback?, taken? }`: `adapter` is what agents-api started (`tmux`, `stream-json` or `acp`), absent from one too old to say; `fallback` when a structured start fell back to the terminal.' }, 400: { description: 'Not a CLI.' }, 502: { description: 'The pane did not start.' }, 503: { description: 'The agent pod is still installing the pane\'s tools (GET /system/agent-tools says how far): start it again when that is done.' } },
       },
     },
     '/conversations/{id}/rest': {
@@ -1828,9 +1865,10 @@ export const OPENAPI = {
           '',
           '`annotations` is GitHub\'s own idea of where it broke - a path, a line and a message -',
           'with the "Process completed with exit code 1" rows dropped, and the failures sorted first.',
-          'Null `log` means the check is not an Actions job, in which case `summary` is all there is.',
+          'Null `log` means the check is not an Actions job, in which case `summary` is all there is, or that the',
+          'log would not read, and then `logError` says why.',
         ].join('\n'),
-        responses: { 200: { description: '{ pr, check, annotations, log }' } },
+        responses: { 200: { description: '{ pr, check, annotations, log, logError? }' } },
       },
     },
     '/my-work/pr/{num}/ci/{checkId}/log': {
@@ -1853,7 +1891,7 @@ export const OPENAPI = {
           'begins rather than the start of the job. `jobId` is null, and the text empty, for a check',
           'that is not an Actions job.',
         ].join('\n'),
-        responses: { 200: { description: '{ pr, check, name, url, jobId, text, lines, hits, truncated }' } },
+        responses: { 200: { description: '{ pr, check, name, url, jobId, text, lines, hits, truncated }' }, 502: { description: 'The log would not read; the message says why.' } },
       },
     },
     /*
@@ -2236,11 +2274,12 @@ export const OPENAPI = {
       },
     },
     '/strata/notes/{noteId}': {
-      get: { operationId: 'strataNote', summary: 'One note, deleted or not. ?format=markdown adds its markdown.', responses: { 200: { description: 'note' } } },
+      get: { operationId: 'strataNote', summary: 'One note, deleted or not, with its `version`, a mark of its title and content. ?format=markdown adds its markdown.', responses: { 200: { description: 'note' } } },
       put: {
         operationId: 'strataUpdateNote',
         summary:     'Change a note\'s title, content (HTML) or markdown (replaces the whole text), sort_order, pinned or pin_order.',
-        responses:   { 200: { description: 'note' } },
+        description: '`over`, the `version` the note was read at, writes only a note that still says that.',
+        responses:   { 200: { description: 'note' }, 409: { description: 'The note is no longer at `over`; nothing was written.' } },
       },
       delete: { operationId: 'strataDeleteNote', summary: 'Delete a note; it keeps its labels and lines for a restore.', responses: { 200: { description: '{ id, deleted }' } } },
     },

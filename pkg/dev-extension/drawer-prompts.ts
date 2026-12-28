@@ -1,8 +1,8 @@
-// The prompts the agent panel and the side menu's hints offer (onboarding P4, R16 and R18), built at run time from
+// The prompts the agent panel offers (onboarding P4, R16 and R18), built at run time from
 // what the person has: their top assigned open issue and My Work's widgets when My Work has read them, else the
-// default repository. My Work's data is loaded only when a prompt is wanted, so the panel and the menu, which are on
-// every page, carry none of it.
-import { drawerPrompts, makePrompt } from './make-prompts.mjs';
+// default repository. My Work's data is loaded only when a prompt is wanted, so the panel, which is on every page,
+// carries none of it.
+import { drawerPrompts } from './make-prompts.mjs';
 import { customizePrompts } from './first-run-copy.mjs';
 import { layoutOf, defaultLayout } from './home-layout.mjs';
 
@@ -35,9 +35,4 @@ export async function panelPrompts(): Promise<string[]> {
   await refreshPromptFacts();
 
   return drawerPrompts(known);
-}
-
-/** A side-menu heading's prompt (`workspace` or `rancher`), from what was last read. */
-export function headingPromptNow(kind: string, rancherVersion = ''): Json {
-  return makePrompt(kind, { rancherVersion, issue: known.issue, defaultRepo: known.defaultRepo });
 }

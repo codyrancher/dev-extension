@@ -7,11 +7,12 @@
  * are reconciled against the transcript the same way, and show up as the same turn.
  */
 import {
-  computed, nextTick, onMounted, ref, watch,
+  computed, nextTick, onBeforeUnmount, onMounted, ref, watch,
 } from 'vue';
 import type { ChatCommand } from '../../chat-conversation';
 import { markImages, useImageFont } from '../../draft-images.mjs';
 import AppIcon from '../icons/AppIcon.vue';
+import { openSuggestions } from '../layers';
 import MediaViewer from '../media/MediaViewer.vue';
 import {
   Box, Row, Stack, UiChip, UiMenuItem, UiText, UiTextarea,
@@ -112,6 +113,17 @@ watch(layer, (val) => {
 /** The menu is open while a name is still being typed and there is something to offer. */
 const menu = computed(() => !!props.typing && !dismissed.value && !!props.matches?.length);
 
+/** Escape puts the menu away while the box is typed in, before a dialog round the chat hears it (layers.ts). */
+let closeMenu: (() => void) | null = null;
+
+watch(() => menu.value && focused.value, (up) => {
+  closeMenu?.();
+  closeMenu = up ? openSuggestions(() => {
+    dismissed.value = true;
+  }) : null;
+});
+onBeforeUnmount(() => closeMenu?.());
+
 /**
  * Size the box to what is in it, up to the maximum the stylesheet sets.
  *
@@ -199,12 +211,6 @@ function onKeydown(event: KeyboardEvent): void {
     if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey && !event.isComposing)) {
       event.preventDefault();
       pick(props.matches?.[index.value] || props.matches?.[0]);
-
-      return;
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      dismissed.value = true;
 
       return;
     }

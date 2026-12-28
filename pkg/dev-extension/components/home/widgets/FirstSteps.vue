@@ -9,9 +9,14 @@ import {
 } from '../../../ui';
 import { NarrowMixin } from '../../../design/narrow';
 import PasteLink from '../PasteLink.vue';
+import TitleWords from '../../TitleWords.vue';
 import { home, homeRepo } from '../../../home/home-data';
 import { runAction, workspaceRoute } from '../../../home/run-action';
 import { workspaceEmbeds } from '../../../home/open-workspace';
+import { linesNow, room, watchRoom } from '../../../room';
+import { roomOutcomeWords } from '../../../room-words.mjs';
+import { pressedLine, waitingWork } from '../../../home/work-in-line.mjs';
+import RoomAction from '../../room/RoomAction.vue';
 import {
   firstStepsNow, firstStepsVisit, readFirstStepsStatuses, noteFirstSteps, markFirstSteps, firstStepsPreviewing,
 } from '../../../home/first-steps';
@@ -30,20 +35,44 @@ export default {
   name: 'HomeFirstSteps',
 
   components: {
-    Row, Stack, UiLink, UiList, UiListRow, UiModal, UiResultLine, UiSplitButton, UiStatusLine, UiText, PasteLink, WorkspaceModal, IssueListWidget,
+    Row, Stack, UiLink, UiList, UiListRow, UiModal, UiResultLine, UiSplitButton, UiStatusLine, UiText, PasteLink, RoomAction, TitleWords, WorkspaceModal, IssueListWidget,
   },
 
   mixins: [NarrowMixin],
 
   data() {
     return {
-      pasting: '', busy: '', said: {}, modal: null, browsing: false,
+      pasting: '', busy: '', said: {}, modal: null, browsing: false, room,
+      /** What a press here put in line, by its step: `{ line, at }` (home/work-in-line.mjs). */
+      held: {},
     };
+  },
+
+  mounted() {
+    this.stopRoom = watchRoom();
+  },
+
+  beforeUnmount() {
+    this.stopRoom?.();
   },
 
   computed: {
     view() {
       return firstStepsNow();
+    },
+
+    /** The steps, one whose workspace waits in line saying its place, with the line's button in place of its own. */
+    rows() {
+      const read = this.room.state === 'read' ? this.room.capacity : null;
+      const waiting = waitingWork(linesNow());
+
+      return (this.view?.rows || []).map((row) => {
+        const line = row.state === 'done' ? null : pressedLine(this.held[row.id], read) || waiting.get(row.workspace) || null;
+
+        return line ? {
+          ...row, line, state: 'in-line', words: roomOutcomeWords(line), sentence: '',
+        } : row;
+      });
     },
 
     /** The Browse list: today's issue widget itself, on the default repository's open, unassigned issues (R3). */
@@ -89,7 +118,7 @@ export default {
     },
 
     wordsTone(row) {
-      return { done: 'done', failed: 'attention' }[row.state] || (['question', 'ready'].includes(row.state) ? 'accent' : 'muted');
+      return { done: 'done', failed: 'attention', 'in-line': 'waiting' }[row.state] || (['question', 'ready'].includes(row.state) ? 'accent' : 'muted');
     },
 
     /** The words after the title; a done row's number is a link, so it is drawn apart from its words. */
@@ -161,7 +190,9 @@ export default {
           home.notice = null;
           this.pasting = '';
           this.browsing = false;
-          if (made) {
+          if (result.line) {
+            this.held = { ...this.held, [rowId]: { line: result.line, at: Date.now() } };
+          } else if (made) {
             this.openWorkspace(made, null, { title: `${ rowId === 'fix' ? 'Fix' : 'Review' } #${ item.number }${ item.title ? ` · ${ item.title }` : '' }`, item });
           }
         } else if (result.error) {
@@ -216,7 +247,7 @@ export default {
       label="First steps"
     >
       <UiListRow
-        v-for="row in view.rows"
+        v-for="row in rows"
         :key="row.id"
         :state="glyph(row)"
         :data-testid="`first-steps-${ row.id }`"
@@ -274,7 +305,7 @@ export default {
                 v-if="row.item.title"
                 size="sm"
               >
-                {{ row.item.title }}
+                <TitleWords :text="row.item.title" />
               </UiText>
             </Row>
             <UiResultLine
@@ -286,10 +317,16 @@ export default {
           </Stack>
         </template>
         <template
-          v-if="row.face && pasting !== row.id"
+          v-if="(row.face || row.line) && pasting !== row.id"
           #actions
         >
+          <RoomAction
+            v-if="row.line"
+            :line="row.line"
+            @failed="said = { ...said, [row.id]: $event }"
+          />
           <UiSplitButton
+            v-else
             :variant="row.face.variant"
             :options="[{ id: row.face.id, label: row.face.label }]"
             :menu="row.caret"

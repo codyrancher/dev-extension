@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 import { parseAgyTranscript, agyTailText, agyStepCostUsd } from '../agent-clis.mjs';
 import { canonicalTool } from '../chat-format.mjs';
-import { costIn, liveCostOf } from '../agent-conversations.mjs';
+import { agyStepCostUsd as podStepCostUsd, costIn, liveCostOf } from '../agent-conversations.mjs';
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'agy', 'transcripts');
 /** A fixture's lines as agy writes them, without the note line. */
@@ -202,6 +202,24 @@ test('a subagent\'s last line is its reply or call, never a tool\'s envelope, an
 
   assert.match(agyTailText(reply.slice(0, 400), () => ''), /^I have launched the Phase 4 Developer subagent/);
   assert.match(agyTailText(lines('07-tool-call-shapes.jsonl')[8].slice(0, 300), () => 'x'), /^manage_task: x$/);
+});
+
+test('cost: the page and the pod price a step the same, from the same table', () => {
+  // Two copies: agent-conversations.mjs runs in the agent pod and is kept out of the page (refactor-stepA3).
+  const pricing = (file) => {
+    const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', file), 'utf8');
+    const from = src.indexOf('const AGY_MODEL_RATES = [');
+
+    assert.ok(from > 0, file);
+
+    return src.slice(from, src.indexOf('\n}\n', src.indexOf('export function agyStepCostUsd(', from)));
+  };
+
+  assert.equal(pricing('agent-clis.mjs'), pricing('agent-conversations.mjs'), 'change a price in both');
+  const priced = { type: 'PLANNER_RESPONSE', model: 'gemini-4-flash', input_tokens: 1_000_000, cache_read_tokens: 1_000_000, output_tokens: 1_000_000 };
+
+  assert.ok(agyStepCostUsd(priced) > 0);
+  assert.equal(agyStepCostUsd(priced), podStepCostUsd(priced));
 });
 
 test('cost: a compaction is a model call too, and the hook\'s transcript_full path is the same session', () => {

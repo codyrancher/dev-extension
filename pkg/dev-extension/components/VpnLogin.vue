@@ -10,7 +10,7 @@
  * Tools page's VPN card.
  */
 import {
-  Box, Row, Stack, UiBanner, UiButton, UiField, UiIcon, UiLink, UiModal, UiSecretInput, UiText,
+  Box, Row, Stack, UiBanner, UiButton, UiField, UiModal, UiSecretInput, UiText,
 } from '../ui';
 import { vpnLogin, vpnDismiss } from '../vpn';
 import { promptForSecret } from '../secret-prompt';
@@ -21,7 +21,7 @@ export default {
   name: 'VpnLogin',
 
   components: {
-    Box, Row, Stack, UiBanner, UiButton, UiField, UiIcon, UiLink, UiModal, UiSecretInput, UiText,
+    Box, Row, Stack, UiBanner, UiButton, UiField, UiModal, UiSecretInput, UiText,
   },
 
   props: {
@@ -51,6 +51,13 @@ export default {
     /** The keys the last read of the store did not hold; none when it held them or could not be read. */
     missing() {
       return this.status?.configured === false ? this.status.missing || [] : [];
+    },
+
+    /** How the last login went, once there has been one: until then the pod's note is only that there has not. */
+    lastSaid() {
+      const note = this.status?.phase === 'off' ? '' : String(this.status?.note || '');
+
+      return note.startsWith('Nobody has logged in') ? '' : note;
     },
   },
 
@@ -137,8 +144,8 @@ export default {
           tone="secondary"
         >
           {{ copy.why }}
-          <template v-if="status.note && status.phase !== 'off'">
-            Last: {{ status.note }}
+          <template v-if="lastSaid">
+            Last: {{ lastSaid }}
           </template>
         </UiText>
       </Stack>
@@ -198,7 +205,7 @@ export default {
           data-testid="vpn-login-submit"
           @click="submit"
         >
-          {{ busy ? 'Connecting…' : 'Sign in' }}
+          {{ busy ? 'Connecting…' : 'Log in' }}
         </UiButton>
       </Row>
     </template>

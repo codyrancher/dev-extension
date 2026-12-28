@@ -247,15 +247,15 @@ export function extPersonGithub({ people, make, asking }) {
     ...service,
     wanted: async(body) => (await storeFor(named())).wanted(body),
     /** The change stream of the person the request names (ext-http.mjs refuses one that names nobody). */
-    stream(send) {
+    stream(send, ended = () => {}) {
       let close = null;
       let closed = false;
 
       Promise.resolve().then(() => storeFor(named())).then((one) => {
         if (!closed) {
-          close = one.stream(send);
+          close = one.stream(send, ended);
         }
-      }, () => {});
+      }, () => ended());
 
       return () => {
         closed = true;

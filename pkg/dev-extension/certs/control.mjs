@@ -49,6 +49,8 @@ const token = () => fs.readFileSync(`${ SA }/token`, 'utf8').trim();
 async function k8s(url, options = {}) {
   const response = await fetch(`${ API }${ url }`, {
     ...options,
+    // One sweep at a time, so a call that never ended would be the last.
+    signal:  AbortSignal.timeout(30_000),
     headers: { authorization: `Bearer ${ token() }`, 'content-type': options.patchType || 'application/json' },
   });
 
@@ -372,30 +374,30 @@ async function sweep() {
 const root = path.join(WORK, 'acme');
 
 http.createServer((req, res) => {
-  const asked = path.normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname));
-  const file = path.join(root, asked);
+  let body = null;
 
-  if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-    res.writeHead(404, { 'content-type': 'text/plain' });
-    res.end('not here\n');
+  // Anyone may ask, and what one asks for (`%`, `//`) may be no path at all: that too is only not here.
+  try {
+    const file = path.join(root, path.normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)));
 
-    return;
-  }
-  res.writeHead(200, { 'content-type': 'text/plain' });
-  res.end(fs.readFileSync(file));
+    body = file.startsWith(root) ? fs.readFileSync(file) : null;
+  } catch { /* no such file */ }
+  res.writeHead(body ? 200 : 404, { 'content-type': 'text/plain' });
+  res.end(body || 'not here\n');
 }).listen(PORT, () => console.log(`[certs] serving challenges on :${ PORT }, sweeping every ${ EVERY_MS / 1000 }s`));
 
 for (const dir of ['acme', 'certs', 'requests', 'failed']) {
   fs.mkdirSync(path.join(WORK, dir), { recursive: true });
 }
 
-const tick = async() => {
+/** The next sweep waits for this one: two would order the same certificate, and each takes down the other's solver. */
+async function tick() {
   try {
     await sweep();
   } catch (e) {
     console.error('[certs] sweep:', e.message || e);
   }
-};
+  setTimeout(tick, EVERY_MS);
+}
 
 tick();
-setInterval(tick, EVERY_MS);

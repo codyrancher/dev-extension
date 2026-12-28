@@ -30,8 +30,10 @@ export function ovpnParse(text) {
   const lines = rest.split('\n').map((l) => l.replace(/[#;].*$/, '').trim()).filter(Boolean);
   const directive = (name) => lines.filter((l) => l.split(/\s+/)[0].toLowerCase() === name).map((l) => l.split(/\s+/).slice(1));
   const port = (directive('port')[0] || [])[0] || '1194';
-  const proto = String((directive('proto')[0] || [])[0] || 'udp').replace(/-client$/, '').replace(/[46]$/, '');
-  const remotes = directive('remote').filter((args) => args[0]).map(([host, p, pr]) => `${ host }:${ p || port }/${ String(pr || proto).replace(/[46]$/, '') }`);
+  // `tcp4`, `tcp-client`: how a profile spells what VPN_REMOTE calls tcp (vpnRemotes takes no other spelling).
+  const plain = (proto) => String(proto).toLowerCase().replace(/-client$/, '').replace(/[46]$/, '');
+  const proto = (directive('proto')[0] || [])[0] || 'udp';
+  const remotes = directive('remote').filter((args) => args[0]).map(([host, p, pr]) => `${ host }:${ p || port }/${ plain(pr || proto) }`);
   const routes = directive('route').length + directive('route-ipv6').length;
 
   return {

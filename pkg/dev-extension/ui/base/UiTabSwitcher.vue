@@ -9,7 +9,7 @@
 // the page would show several sections at once on a phone and one on a desktop, with different addresses. The
 // switcher keeps the desktop's one section at a time, and the way to every other is one tap from anywhere.
 //
-// UiTabBar and UiTabs draw it instead of their strip at a phone's width (ui/tab-mode.mjs); it is not used alone.
+// UiTabBar draws it instead of its strip at a phone's width (ui/tab-mode.mjs); it is not used alone.
 import UiActionSheet from './UiActionSheet.vue';
 import UiBadge from './UiBadge.vue';
 

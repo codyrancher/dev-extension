@@ -37,14 +37,13 @@ import { CodeBlockNewline, TaskCheckboxNoScroll } from '../../strata/editor/exte
 import { TableExtensions } from '../../strata/editor/table';
 import { createLineLabelDecorations, refreshDecorations } from '../../strata/editor/lineLabelDecorations';
 import { getLineKeyAtCursor, getLineTextAtCursor, getLineNumberAtCursor } from '../../strata/editor/lineKeys';
-import { htmlToMarkdown, getImageIds } from '../../strata/editor/markdown';
 import { downloadNoteMarkdown } from '../../strata/editor/noteDownload';
+import { strataHtmlToMarkdown } from '../../dev-api/strata-markdown.mjs';
 import { sandBlowElement } from '../../strata/editor/sandBlow';
 import { useLabelsStore, useLineLabelsStore, strataProblem } from '../../strata/stores';
 import {
   api, imagePath, imageSrc, storedHtml
 } from '../../strata/api';
-import { parseNoteHtml } from '../../strata/parseHtml';
 import { prepareImage } from '../../strata/images';
 import {
   Box, Divider, Stack, UiInput
@@ -196,9 +195,6 @@ async function toggleLineLabel(labelId: string) {
 }
 
 // ── Editor ──
-let uploadingImage = false;
-let lastKnownImageIds = getImageIds(props.content);
-
 /** Pictures drawn from dev-api; the document keeps Strata's path. See storedHtml. */
 const StrataImage = Image.extend({
   renderHTML({ HTMLAttributes }) {
@@ -232,21 +228,9 @@ const editor = useEditor({
     }),
     TaskCheckboxNoScroll,
   ],
-  onUpdate({ editor: e }) {
-    if (uploadingImage) {
-      return;
-    }
-    const html = storedHtml(e.getHTML());
-    // A picture taken out of the text is deleted on the server.
-    const currentIds = getImageIds(html);
-
-    for (const id of lastKnownImageIds) {
-      if (!currentIds.has(id)) {
-        api.deleteImage(id).catch(() => {});
-      }
-    }
-    lastKnownImageIds = currentIds;
-    emit('update:content', html);
+  // A picture taken out of the text stays on the server: an undo, or a paste in another note, brings it back.
+  onUpdate() {
+    emit('update:content', noteHtml());
   },
   onSelectionUpdate() {
     const key = getLineKeyAtCursor(editor.value);
@@ -289,8 +273,9 @@ const editor = useEditor({
   },
 });
 
+/** The text as it is kept: without a picture still uploading, which only this page can draw. */
 function noteHtml(): string {
-  return storedHtml(editor.value?.getHTML() || '');
+  return storedHtml(editor.value?.getHTML() || '').replace(/<img[^>]*src="blob:[^>]*>/g, '');
 }
 
 watch(lineLabels, () => nextTick(refresh), { deep: true });
@@ -303,7 +288,6 @@ watch(() => props.highlightLineKey, () => nextTick(() => {
 watch(() => props.content, (val) => {
   if (editor.value && noteHtml() !== val) {
     editor.value.commands.setContent(val, false);
-    lastKnownImageIds = getImageIds(val);
     nextTick(refresh);
   }
 });
@@ -363,43 +347,48 @@ function pickImageFile(capture?: 'environment') {
   input.click();
 }
 
-async function insertImage(file: File) {
-  const e = editor.value;
+/** Swap the placeholder drawn for `src` for `picture`, or for nothing. False when it was taken out meanwhile. */
+function replacePlaceholder(src: string, picture?: { src: string; alt: string }): boolean {
+  const { view, isDestroyed } = editor.value!;
+  let at = -1;
 
-  if (!e) {
-    return;
-  }
-  const placeholder = URL.createObjectURL(file);
-
-  uploadingImage = true;
-  e.chain().focus().setImage({ src: placeholder, alt: 'Uploading...' }).run();
-  try {
-    await props.ensureCreated();
-    const result = await api.uploadImage(props.noteId, await prepareImage(file));
-    // The stored picture gets its file's name for alt, not the placeholder's "Uploading...".
-    const body = parseNoteHtml(noteHtml());
-
-    body.querySelectorAll('img').forEach((img) => {
-      if (img.getAttribute('src') === placeholder) {
-        img.setAttribute('src', imagePath(result.id, true));
-        img.setAttribute('alt', file.name.replace(/\.[^.]+$/, ''));
+  if (!isDestroyed) {
+    view.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'image' && node.attrs.src === src) {
+        at = pos;
       }
     });
-    const html = body.innerHTML;
+  }
+  if (at < 0) {
+    return false;
+  }
+  // Two steps, so that undo takes the picture out rather than going back to the placeholder.
+  view.dispatch(view.state.tr.delete(at, at + 1).setMeta('addToHistory', false));
+  if (picture) {
+    view.dispatch(view.state.tr.insert(at, view.state.schema.nodes.image.create(picture)));
+  }
 
-    e.commands.setContent(html, false);
-    lastKnownImageIds = getImageIds(html);
-    uploadingImage = false;
-    emit('update:content', html);
+  return true;
+}
+
+async function insertImage(file: File) {
+  const e = editor.value!;
+  const placeholder = URL.createObjectURL(file);
+
+  // After a selection rather than over it: this step is not one undo goes back to.
+  e.chain().focus().setTextSelection(e.state.selection.to).setImage({ src: placeholder, alt: 'Uploading...' }).setMeta('addToHistory', false).run();
+  try {
+    await props.ensureCreated();
+    const { id } = await api.uploadImage(props.noteId, await prepareImage(file));
+
+    // The stored picture gets its file's name for alt, not the placeholder's "Uploading...".
+    if (!replacePlaceholder(placeholder, { src: imagePath(id, true), alt: file.name.replace(/\.[^.]+$/, '') })) {
+      api.deleteImage(id).catch(() => {});
+    }
   } catch (err: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
-    const html = noteHtml().replace(new RegExp(`<img[^>]*src="${ placeholder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }"[^>]*>`, 'g'), '');
-
-    e.commands.setContent(html, false);
-    uploadingImage = false;
-    emit('update:content', html);
+    replacePlaceholder(placeholder);
     strataProblem.value = `The picture was not saved: ${ err?.message || err }`;
   } finally {
-    uploadingImage = false;
     URL.revokeObjectURL(placeholder);
   }
 }
@@ -422,7 +411,7 @@ async function copyNoteMarkdown() {
   } else {
     html = noteHtml();
   }
-  await navigator.clipboard.writeText(htmlToMarkdown(html));
+  await navigator.clipboard.writeText(strataHtmlToMarkdown(html).trimEnd());
 }
 
 function downloadNote() {
@@ -623,6 +612,7 @@ function uncheckAllItems() {
     <Box
       fill
       scroll="y"
+      data-strata-scroll
       @contextmenu="handleContextMenu"
     >
       <EditorContent :editor="editor" />

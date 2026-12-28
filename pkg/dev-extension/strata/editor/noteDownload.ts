@@ -1,4 +1,4 @@
-import { htmlToMarkdown } from './markdown';
+import { strataHtmlToMarkdown } from '../../dev-api/strata-markdown.mjs';
 import { extractImageId, imagePath, imageSrc } from '../api';
 import { parseNoteHtml } from '../parseHtml';
 
@@ -96,7 +96,7 @@ export async function downloadNoteMarkdown(title: string, html: string) {
     }
   }
 
-  const markdown = htmlToMarkdown(div.innerHTML);
+  const markdown = strataHtmlToMarkdown(div.innerHTML);
 
   if (Object.keys(media).length === 0) {
     triggerDownload(new Blob([markdown], { type: 'text/markdown' }), `${ baseName }.md`);

@@ -39,12 +39,15 @@ export function personStoreMe({ api = process.env.CLAUDE_HARNESS_API || PERSON_S
   }
 }
 
-/** The person's store's data, values still base64; {} when there is no person, no store, or it cannot be read. */
-export function personStoreData({ me = personStoreMe() } = {}) {
+/**
+ * The person's store's data, values still base64; {} when there is no person or no store, and `unread` when dev-api or
+ * the store did not answer, for a caller who must not take that for a store with nothing in it.
+ */
+export function personStoreData({ me = personStoreMe(), unread = {} } = {}) {
   const place = personStorePlace(me);
 
   if (!place) {
-    return {};
+    return me ? {} : unread;
   }
   try {
     const secret = JSON.parse(execFileSync('kubectl', ['get', 'secret', '-n', place.namespace, place.name, '-o', 'json'], {
@@ -53,7 +56,7 @@ export function personStoreData({ me = personStoreMe() } = {}) {
 
     return secret?.data && typeof secret.data === 'object' ? secret.data : {};
   } catch {
-    return {};
+    return unread;
   }
 }
 

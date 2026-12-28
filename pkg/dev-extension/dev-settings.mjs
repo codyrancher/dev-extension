@@ -70,6 +70,9 @@ export const DEV_SETTINGS_KEYS = {
   hooksToolsLimits: {
     env: 'DEV_HOOKS_TOOLS_LIMITS', about: 'JSON ceilings for user tools ({"cpu":2,"memory":"4Gi","maxRunning":2,"maxLeaseHours":8}). Unset: defaults',
   },
+  capacity: {
+    env: 'DEV_CAPACITY', about: 'JSON: when new work waits for room ({"guard":"off","governor":"off","setupsAtOnce":2,"reserveCores":2,"reservePercent":15,"busyAt":75,"fullAt":90,"memoryBusyAt":80,"memoryFullAt":90}, any of them). Unset: those numbers, with both on',
+  },
   // No env: the agent pod reads the ConfigMap itself, so an env here would name another connection than it takes.
   claudeConnection: {
     about: 'JSON {"via":"aws"|"login","workspace","region"}: how new conversations connect. Unset: the login',
@@ -296,6 +299,8 @@ export function devSettingsFrom(data = {}, env = {}) {
     hooksToolsUsers:      devSettingsHooksToolsUsers(devSettingsText(data, env, 'hooksToolsUsers')),
     hooksToolsImages:     devSettingsHooksToolsImages(devSettingsText(data, env, 'hooksToolsImages')),
     hooksToolsLimits:     devSettingsHooksToolsLimits(devSettingsText(data, env, 'hooksToolsLimits')),
+    // As text: capacitySettingsFrom (capacity.mjs) takes the default for whatever in it is no number in range.
+    capacity:             devSettingsText(data, env, 'capacity'),
     claudeConnection:     devSettingsClaude(devSettingsText(data, {}, 'claudeConnection')),
   };
 }

@@ -20,6 +20,8 @@ export interface Note {
   pinned: number;
   pin_order: number;
   label_ids: string[];
+  /** Which text this is, on a note read by itself: a save hands it back as `over`, and is refused over another (409). */
+  version?: string;
 }
 
 export interface Label {
@@ -158,6 +160,8 @@ async function read<T>(get: () => Promise<T>, final: (e: Error) => boolean = () 
 export const api = {
   getNotes:   () => read(() => call<Note[]>('/notes')),
   getNote:    (id: string) => read(() => call<Note>(`/notes/${ enc(id) }`), (e) => e?.message === NO_SUCH_NOTE),
+  /** The note as it is, asked once: a save compares with it, and has its own next try. */
+  noteNow:    (id: string) => call<Note>(`/notes/${ enc(id) }`),
   createNote: (data: Partial<Note>) => call<Note>('/notes', 'POST', data),
   updateNote: (id: string, data: Partial<Note>) => call<Note>(`/notes/${ enc(id) }`, 'PUT', data),
   deleteNote: (id: string) => call<void>(`/notes/${ enc(id) }`, 'DELETE'),

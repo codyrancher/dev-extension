@@ -265,8 +265,9 @@ while true; do
   # a stopped conversation sent something - Review pressed again, address the feedback, review the
   # new commits. The file was read and deleted above, claude resumed without it, and the message
   # was gone with nothing to say so.
+  # After `--`: a message that begins with a dash (a list) was an option claude does not know, and was lost.
   OPEN=()
-  [ -n "$PROMPT" ] && OPEN=("$PROMPT")
+  [ -n "$PROMPT" ] && OPEN=(-- "$PROMPT")
 
   # Trusted again right before claude reads its config, which leaves the race above a moment
   # wide; answer_trust covers what is left of it.

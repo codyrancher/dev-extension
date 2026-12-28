@@ -71,7 +71,7 @@ export function inboxStateCarryOver(prefs, local) {
   for (const [id, mark] of Object.entries(local || {})) {
     const there = prefs?.[id];
 
-    if (!there || (there.fp === mark.fp ? inboxStateAt(mark) > inboxStateAt(there) : inboxStateAt(mark) > inboxStateAt(there))) {
+    if (!there || inboxStateAt(mark) > inboxStateAt(there)) {
       ops.push({ op: 'set', path: `inbox.${ id }`, value: mark });
     }
   }

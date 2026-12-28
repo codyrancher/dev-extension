@@ -5,7 +5,6 @@
 // reads what it printed - a directory listing, a file's bytes, an image written in chunks. There
 // is no service pod behind any of it: the browser opens the socket, with the session cookie it
 // already has, which is what makes this extension something a Rancher can install on its own.
-import { FIND_FORMAT, parseListing } from './fs-listing.mjs';
 import { CHANNEL } from './channel';
 import { devFetch } from './api';
 import { forgetPod } from './pod-memo.mjs';
@@ -233,8 +232,15 @@ export interface PodTarget {
   home?: string;
 }
 
-function inPod(target: PodTarget, script: string, timeoutMs?: number): Promise<string> {
-  return podExecOnce(target.pod, asPodUser(script, target.home), timeoutMs, target.container || AGENT_CONTAINER, target.namespace || AGENT_NS);
+/** What a script printed there. Throws when it never ran: an exec that was dropped is not "no such file" or an empty directory. */
+async function inPod(target: PodTarget, script: string): Promise<string> {
+  const ran = await podExecResult(target.pod, asPodUser(script, target.home), EXEC_TIMEOUT_MS, target.container || AGENT_CONTAINER, target.namespace || AGENT_NS);
+
+  if (ran.transport) {
+    throw new Error(`The pod could not be reached: ${ ran.status }.`);
+  }
+
+  return ran.stdout;
 }
 
 /** Base64 goes into the pod this many characters at a time: an exec is URL arguments. */
@@ -269,31 +275,10 @@ export async function writeImageToPod(target: PodTarget, path: string, data: Arr
 
   const out = await inPod(target, `base64 -d ${ stage } > ${ quoted } && rm -f ${ stage } && wc -c < ${ quoted }`);
 
-  if (!parseInt(out.trim(), 10)) {
+  // Fewer bytes than were sent is a write that was refused partway, and half a picture.
+  if (!bytes.length || parseInt(out.trim(), 10) !== bytes.length) {
     throw new Error(`the image did not land in ${ label }`);
   }
-}
-
-/** One entry of a real directory, as fs-listing.mjs parses it out of `find -printf`. */
-export interface FsEntry {
-  name: string;
-  kind: 'dir' | 'file' | 'link' | 'other';
-  /** What a symlink resolves to, 'none' when it resolves to nothing. */
-  points: 'dir' | 'file' | 'link' | 'other' | 'none';
-  broken: boolean;
-  loop: boolean;
-  target: string;
-  links: number;
-  inode: number;
-  size: number;
-  mtime: number;
-}
-
-export interface FsListing {
-  entries: FsEntry[];
-  /** How many entries the cap left out, so a capped listing never reads as a complete one. */
-  omitted: number;
-  total: number;
 }
 
 /** Reading what a terminal is talking about, out of the pod it is attached to. */
@@ -313,59 +298,6 @@ export async function statPodPath(target: PodTarget, path: string): Promise<PodP
   const [kind, size] = out.trim().split(/\s+/);
 
   return { kind: (kind as PodPath['kind']) || 'none', size: parseInt(size, 10) || 0 };
-}
-
-/**
- * One directory, with what `lstat` knows about each entry: the listing a file explorer needs.
- *
- * `listPodDir` below answers names and a yes/no for directories, which is all a file picker
- * wants. It is not enough to understand this node's disk, which is held together by things a
- * name does not show: `bin/gh` is a symlink into a shared store, and a file under node_modules
- * usually has six other names in six other workspaces because a sweep collapsed them into one
- * inode. See fs-listing.mjs for the format and why the name is the last field.
- *
- * Reads, and nothing else. There is no write path here and no file contents - a listing is
- * metadata, and the explorer that uses it is for looking at the shape of the disk.
- */
-export async function listPodEntries(target: PodTarget, path: string): Promise<FsListing> {
-  const quoted = shellQuote(path);
-  // `-mindepth 1` so the directory does not list itself; stderr kept, because "Permission
-  // denied" is an answer and a silent empty directory is not. find's own lines do not parse as
-  // entries, so they are dropped by the parser and reported by the exit status instead.
-  const out = await inPod(
-    target,
-    `find ${ quoted } -maxdepth 1 -mindepth 1 -printf '${ FIND_FORMAT }' 2>/tmp/.fs-err; echo "FS-RC $?"; head -c 400 /tmp/.fs-err 2>/dev/null; rm -f /tmp/.fs-err`,
-  );
-  const rc = /FS-RC (\d+)/.exec(out);
-
-  /*
-   * No marker at all means the command did not run - and that has to be an error rather than an
-   * empty directory.
-   *
-   * This is how the first version of the explorer failed, on every path, while looking like it
-   * worked: the caller sent an empty pod name, every exec came back with nothing, `rc` was null,
-   * nothing threw, and a disk with 13 GiB on it was drawn as "This directory is empty." An empty
-   * answer and an answer that never arrived are different things, and a reader cannot tell them
-   * apart unless this says so.
-   */
-  if (!rc) {
-    throw new Error(`${ path } could not be read: the listing command did not run in ${ target.pod || 'an unnamed pod' }.`);
-  }
-  // The parser is plain JavaScript so `node --test` can load it, which costs this one cast:
-  // TypeScript reads `filter(Boolean)` there as "still possibly null" and the string fields as
-  // plain strings rather than as the unions FsEntry declares. The shape is pinned by
-  // tests/fs-listing.test.mjs instead, against output taken from a real run in the pod.
-  const listing = parseListing(out) as FsListing;
-
-  // A non-zero find with nothing listed is a directory that could not be read - say so, rather
-  // than drawing an empty directory that looks like an answer.
-  if (rc[1] !== '0' && !listing.entries.length) {
-    const why = out.split('FS-RC')[1]?.split('\n').slice(1).join(' ').trim();
-
-    throw new Error(why || `${ path } could not be read in this pod`);
-  }
-
-  return listing;
 }
 
 /** One directory, directories first - the order a file manager uses. */

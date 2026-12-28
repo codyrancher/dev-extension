@@ -204,3 +204,10 @@ test('R2: agents-api /healthz no longer reports loginSync or panesAddress', asyn
   assert.equal('loginSync' in answer, false, 'R2: loginSync removed from /healthz');
   assert.equal('panesAddress' in answer, false, 'R2: panesAddress removed from /healthz');
 });
+
+test('a cluster that does not answer is waited for so long and no longer: a pane starts behind this read', () => {
+  const source = fs.readFileSync(new URL('../seed/claude-credentials.mjs', import.meta.url), 'utf8');
+  const at = source.indexOf("execFileSync('kubectl'");
+
+  assert.match(source.slice(at, source.indexOf('});', at)), /\btimeout: +\d/);
+});

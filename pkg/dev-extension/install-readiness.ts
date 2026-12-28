@@ -8,7 +8,7 @@
 // Admins only: it reads Deployments, pods, events, an APIService and CRDs, which nobody else may. Everybody else
 // reads the same facts from dev-api's GET /system/health (status.ts).
 import {
-  devFetch, clusterBase, askUiAggregatorApiService, probeDevApiHealth, DEV_SYSTEM_NAMESPACE, OUR_VERSION,
+  devFetch, clusterBase, askUiAggregatorApiService, probeDevApiHealth, readMe, forgetSecretStore, DEV_SYSTEM_NAMESPACE, OUR_VERSION,
 } from './api';
 import { resetUiAggReadRoad } from './ui-aggregator-write.mjs';
 import { releaseSetupHold } from './setup-hold.mjs';
@@ -20,6 +20,7 @@ import {
   installPodFailure, installApiServiceFailure, installDownloadOf, installPodPull, installRowRetrying, installPodsRunningSince,
 } from './install-messages.mjs';
 import { installSetupReady } from './install-phase.mjs';
+import { markerOf } from './install-situation.mjs';
 import { DEFAULT_APP } from './config/constants';
 import {
   installState, setInstallStep, markInstallWritten, registerInstallVerify,
@@ -216,10 +217,24 @@ export async function readInstallReadiness(): Promise<boolean> {
   // hold and showing "Dev is installed." (R14) so background pollers and Continue never hit a 409 lock.
   if (installState.setupStartedAt && !installState.setupDoneAt && installSetupReady(installState.steps)) {
     resetUiAggReadRoad();
-    if (!installState.following) {
+    if (installState.following) {
+      // The tab running setup still has the record to make: opened before it says done, every read here is refused.
+      if (!markerOf(devSystem)?.doneAt) {
+        return true;
+      }
+      await readMe(true);
+      forgetSecretStore();
+    } else {
       const { markSetupDone } = await import('./install-setup');
 
-      await markSetupDone().catch(() => undefined);
+      try {
+        await markSetupDone();
+      } catch (e: Json) {
+        // Read again like any other failed row: the next pass finds the service ready and asks once more.
+        setInstallStep('devApi', 'failed', 'Running, but it could not make your record yet. Trying again.', e?.message || String(e));
+
+        return true;
+      }
     }
     installState.setupDoneAt = Date.now();
     installState.setUp = true;

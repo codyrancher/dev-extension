@@ -4,14 +4,21 @@
 //
 // Changing either replaces the pod, which ends every workspace's browser context, so an existing Deployment is changed
 // only while nobody is using the browser. Pure, for node tests; api.ts's ensureGithubBrowserCurrent reads and writes.
+import { NODE_BUSY_PERCENT, NODE_BUSY_SH } from './node-busy.mjs';
 
 /**
  * Whether Chromium answers. One that is gone refuses the connection at once. One that takes it and says nothing (curl's
  * 28) is hung on an idle machine and only starved on a full one, where a restart makes it slower still: 21 of them in
- * four hours on 2026-12-27. So silence is no miss while the machine's load is twice its processors or more.
+ * four hours on 2026-12-27. So silence is no miss when the node was busy (node-busy.mjs) for as long as it lasted.
  */
 const SHARED_BROWSER_ASK = {
-  command: ['sh', '-c', 'curl -sf -m 15 -o /dev/null http://127.0.0.1:9222/json/version; said=$?; [ $said -eq 28 ] && [ "$(cut -d. -f1 /proc/loadavg)" -ge $((2 * $(nproc))) ] && exit 0; exit $said'],
+  command: ['sh', '-c', [
+    NODE_BUSY_SH,
+    'before=$(cpu_ticks)',
+    'curl -sf -m 15 -o /dev/null http://127.0.0.1:9222/json/version; said=$?',
+    `[ $said -eq 28 ] && [ "$(cpu_used "$before")" -ge ${ NODE_BUSY_PERCENT } ] && exit 0`,
+    'exit $said',
+  ].join('\n')],
 };
 
 /** Five minutes to start in, then a restart of the container after four misses in a row: a minute for one that is gone. */

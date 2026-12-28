@@ -208,7 +208,7 @@ test('the Bundles wanted are the Apps Plus model\'s: one per Fleet workspace, th
  */
 function fakeCluster({ fleet = [['local', 'fleet-local'], ['alpha', 'fleet-default']] } = {}) {
   const c = {
-    instances: new Map(), apps: new Map(), bundles: new Map(), fleet: new Map(fleet), fleetDenied: false, log: [], onInstallationEvent: () => {}, rv: 10,
+    instances: new Map(), apps: new Map(), bundles: new Map(), setups: new Map(), fleet: new Map(fleet), fleetDenied: false, log: [], onInstallationEvent: () => {}, rv: 10,
   };
   const fail = (status, message) => Promise.reject(Object.assign(new Error(message), { status }));
   const bundleKey = (ns, name) => `${ ns }/${ name }`;
@@ -324,7 +324,7 @@ function renderer(c, { holder = true } = {}) {
     informerSoon,
     outboundCalls:  { count: () => {} },
     console:        { log: () => {}, error: () => {} },
-    wsSetup:        { locks: new Map() },
+    wsSetup:        { locks: new Map(), records: c.setups },
     INSTANCES,
     APPS,
     APPS_PLUS_PREFIX: 'apps-plus-',
@@ -585,6 +585,24 @@ test('held back: an Installation whose App asks for a value it lacks is not rend
   await settled(r);
   assert.deepEqual(c.bundleWrites(), ['POST /apis/fleet.cattle.io/v1alpha1/namespaces/fleet-local/bundles']);
   await assert.rejects(r.wsRenderBundle('lte-gone', { why: 'setup' }), /has no Installation any more/);
+  // Waiting for room, or taken out of line before it was made: no Bundle, or its pod would start all the same.
+  const c3 = fakeCluster();
+  const r3 = renderer(c3);
+
+  c3.apps.set('lte-workspace', clone(LTE));
+  c3.add(anInstallation('lte-waits'));
+  c3.setups.set('lte-waits', { inLine: { id: 'q-1' } });
+  r3.rendersSoon();
+  await sleep(250);
+  assert.deepEqual(c3.writes(), []);
+  c3.setups.set('lte-waits', { takenOut: 'workspace' });
+  r3.rendersSoon();
+  await sleep(250);
+  assert.deepEqual(c3.writes(), []);
+  c3.setups.set('lte-waits', {});
+  r3.rendersSoon();
+  await settled(r3);
+  assert.equal(c3.bundleWrites().length, 1, 'its turn came');
   // Not the holder: nothing at all.
   const c2 = fakeCluster();
   const r2 = renderer(c2, { holder: false });
@@ -855,6 +873,15 @@ test('a winner that goes away mid-mint holds the wait for a minute, then another
     assert.equal(rig.handed.length, 1, 'one token handed over');
     assert.equal(rig.record.state, 'working');
     void first;
+
+    // The only tab open, and its mint failed once: the next push past half a minute tries again, not one in five minutes.
+    const alone = await tabs(1);
+
+    alone.rig.failMint.add(0);
+    assert.equal(await alone.mods[0].handRancherToken('lte-tok'), false);
+    alone.rig.failMint.clear();
+    skew += 31_000;
+    assert.equal(await alone.mods[0].handRancherToken('lte-tok'), true);
 
     // An older dev-api: no claim route (404), so each tab mints as every tab did before step 11.
     const old = await tabs(2, { claimRoute: false });

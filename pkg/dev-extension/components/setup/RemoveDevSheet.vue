@@ -7,7 +7,8 @@ import {
   Row, Stack, UiButton, UiCheckbox, UiField, UiInput, UiModal, UiRadioGroup, UiRowTable, UiSkeleton, UiStatusLine, UiText,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
-import { readRemovalFacts, startRemoval } from '../../install-remove';
+import { readRemovalFacts, readRemovalHolds, startRemoval } from '../../install-remove';
+import { plural } from '../../format.mjs';
 import { removalGroups, removalStays, removalMissing, REMOVAL_WORD } from '../../install-removal.mjs';
 
 export default {
@@ -31,7 +32,7 @@ export default {
 
   data() {
     return {
-      facts: this.previewFacts, error: '', deleteFolders: true, cloudsChoice: '', typed: '', attention: false, starting: false, word: REMOVAL_WORD,
+      facts: this.previewFacts, error: '', deleteFolders: true, cloudsChoice: '', typed: '', attention: false, starting: false, checking: 0, word: REMOVAL_WORD,
     };
   },
 
@@ -49,33 +50,18 @@ export default {
       return this.facts ? removalGroups({ ...this.facts, reinstall: this.reinstall }) : [];
     },
 
-    /** Per-person footprint rows (design.md §7.5, F2.3) when provided by readRemovalFacts / previewFacts. */
+    /** Who else loses their Workbench: a row each once there is more than the administrator (design.md §7.5, F2.3). */
     perPersonRows() {
-      const list = Array.isArray(this.facts?.perPerson) ? this.facts.perPerson : [];
+      const list = this.facts?.perPerson || [];
 
-      return list.map((p, i) => ({
-        key:  String(p.userId || p.name || i),
-        line: `${ p.name || p.username || 'Someone' } · ${ p.workspaces ?? 0 } workspaces · ${ p.conversations ?? 0 } conversations · ${ p.notes ?? 0 } notes`,
+      return list.length < 2 ? [] : list.map((p, i) => ({
+        key:  String(i),
+        line: [p.name, plural(p.workspaces, 'workspace'), ...(p.machines ? [plural(p.machines, 'machine')] : [])].join(' · '),
       }));
     },
 
-    perPersonLead() {
-      const list = Array.isArray(this.facts?.perPerson) ? this.facts.perPerson : [];
-
-      if (!list.length) {
-        return '';
-      }
-      const ws = list.reduce((s, p) => s + Number(p.workspaces || 0), 0);
-      const conv = list.reduce((s, p) => s + Number(p.conversations || 0), 0);
-      const notes = list.reduce((s, p) => s + Number(p.notes || 0), 0);
-
-      return `Removes Workbench for ${ list.length } ${ list.length === 1 ? 'person' : 'people' }: ${ ws } workspaces, ${ conv } conversations and ${ notes } notes.`;
-    },
-
     stays() {
-      return this.facts ? removalStays({
-        repo: this.facts.repo, keepFolders: !this.deleteFolders, clouds: this.facts.clouds || [], cloudsChoice: this.cloudsChoice,
-      }) : [];
+      return this.facts ? removalStays({ ...this.facts, keepFolders: !this.deleteFolders, cloudsChoice: this.cloudsChoice }) : [];
     },
 
     missing() {
@@ -97,7 +83,14 @@ export default {
       this.facts = await readRemovalFacts();
     } catch (e) {
       this.error = String(e?.message || e).slice(0, 300);
+
+      return;
     }
+    this.checking = this.facts.checkouts.length;
+    const { unpushed, unchecked } = await readRemovalHolds(this.facts.checkouts).catch(() => ({ unpushed: [], unchecked: this.facts.checkouts.map((c) => c.name) }));
+
+    this.facts = { ...this.facts, unpushed, unchecked };
+    this.checking = 0;
   },
 
   methods: {
@@ -163,12 +156,11 @@ export default {
           data-testid="remove-dev-groups"
         >
           <UiText
-            v-if="perPersonLead"
+            v-if="perPersonRows.length"
             as="p"
             weight="medium"
-            data-testid="remove-dev-per-person-lead"
           >
-            {{ perPersonLead }}
+            Removes Workbench for {{ perPersonRows.length }} people.
           </UiText>
           <UiRowTable
             v-if="perPersonRows.length"
@@ -203,6 +195,13 @@ export default {
               {{ g.text }}
             </template>
           </UiStatusLine>
+          <UiStatusLine
+            v-if="checking"
+            state="running"
+            data-testid="remove-dev-checking"
+          >
+            Checking {{ checking }} {{ checking === 1 ? 'workspace' : 'workspaces' }} for work that isn't on GitHub.
+          </UiStatusLine>
         </Stack>
         <Stack gap="3">
           <UiText
@@ -222,7 +221,7 @@ export default {
               size="sm"
               tone="muted"
             >
-              Conversations, checkouts and the shared browser's GitHub session are lost. Turn this off to keep them for a later setup.
+              Conversations, notes, checkouts and the shared browser's GitHub session are lost. Turn this off to keep them for a later setup.
             </UiText>
           </Stack>
           <Stack
@@ -289,7 +288,7 @@ export default {
         <UiButton
           variant="danger"
           :size="narrow ? 'large' : 'medium'"
-          :busy="!facts || starting"
+          :busy="!facts || !!checking || starting"
           :aria-label="`${ faceLabel } from ${ host }`"
           data-testid="remove-dev-face"
           @click="pick('remove')"

@@ -73,6 +73,8 @@ export const PREFS_PATCH_FIELDS = {
   'focus.feedModes':   'map',
   // New conversation runtime: 'structured' (default: ACP for Antigravity, stream-json for Claude Code) or 'tmux' (legacy PTY).
   chatAdapter:      'value',
+  // The tours the person has played (tour-play.ts), by id: What's new says New until its tour is one of them.
+  playedTours:      'list',
 };
 
 /** The values a `value` field may be set to, where it is a choice rather than any string (a typo is refused, not kept). */

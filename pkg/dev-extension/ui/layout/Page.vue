@@ -33,15 +33,6 @@ export default {
       default: false,
     },
     /**
-     * `content`: the page is one column of at most `--dev-content-max` (1200px), left-aligned at the
-     * inset beside the sidebar and never centered (the desktop audit's §1, 2026-11-27). `full`: edge to edge.
-     */
-    width: {
-      type:      String,
-      default:   'full',
-      validator: (v) => ['full', 'content'].includes(v),
-    },
-    /**
      * A page of boxed card widgets (My Work): on a phone each boxed section gives up its side padding and
      * side borders, so the page's own inset is the only one and a card is the screen less 10px a side.
      */
@@ -70,7 +61,6 @@ export default {
     class="dev-page ui-page"
     :class="{
       'ui-page--fill': fill,
-      'ui-page--content': width === 'content',
       'ui-page--cards': cards,
       'ui-page--phone-actions-foot': phoneActions === 'foot',
     }"
@@ -138,11 +128,6 @@ export default {
       flex: none;
     }
   }
-
-  /* Each of the page's blocks, its header included, stops at the column's width; nothing centers them. */
-  &--content > * {
-    max-width: var(--dev-content-max, 1200px);
-  }
 }
 
 /*
@@ -157,8 +142,12 @@ export default {
 }
 
 @media (max-width: 760px) {
+  /* The page scrolls in the shell's main here (design/mobile.css), not in a box of its own inside that. */
   .ui-page {
-    padding: var(--dev-inset) var(--dev-inset) var(--dev-space-6);
+    --dev-page-foot: var(--dev-space-6);
+
+    padding:    var(--dev-inset) var(--dev-inset) var(--dev-page-foot);
+    overflow-y: visible;
   }
 
   .ui-page--fill {

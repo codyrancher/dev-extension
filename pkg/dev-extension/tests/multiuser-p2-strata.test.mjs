@@ -68,7 +68,9 @@ const callerOf = {
  * server.mjs's notes over a temp node: `records` is every person record there is (none adopted: before Finish).
  * `asked` logs each GitHub call with the person it was made as; `made` each record personEnsure made.
  */
-function notes({ records = [recordA, recordC], logins = { [A]: 'ana', [C]: 'cyd' }, env = '' } = {}) {
+function notes({
+  records = [recordA, recordC], logins = { [A]: 'ana', [C]: 'cyd' }, env = '', running = async() => {},
+} = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-p2-strata-'));
   const workspaces = path.join(root, 'dev-workspaces');
   const users = path.join(root, 'dev-users');
@@ -135,6 +137,7 @@ function notes({ records = [recordA, recordC], logins = { [A]: 'ana', [C]: 'cyd'
       asked.push({
         as: await as(), call: 'run', repo, login,
       });
+      await running();
 
       return {
         changed: true, commit: 'c0ffee1', uploaded: ['a'], removed: [],
@@ -145,6 +148,8 @@ function notes({ records = [recordA, recordC], logins = { [A]: 'ana', [C]: 'cyd'
     docsMigrationDeps:      async() => ({}),
     migrateP2DocsCarry:     async(owner) => carried.push(owner),
   };
+  const post = server.indexOf("['POST', /^\\/strata\\/backup$/");
+  const route = `${ server.slice(server.indexOf('async(m, url, body, req) => {', post), server.indexOf("\n  }, 'p'],", post)) }\n}`;
   const code = [
     line('const STRATA_DIR = '), line('const strataOpening = '), line('const STRATA_STORES = '), slice('strataStoreOf'), slice('strataDbAt'),
     slice('strataPlaceOf'), slice('strataDb'), line('const withStrata = '),
@@ -152,8 +157,9 @@ function notes({ records = [recordA, recordC], logins = { [A]: 'ana', [C]: 'cyd'
     slice('strataBackupEnvFor'), slice('strataBackupRepo'), slice('strataBackupLocal'), slice('strataBackupNow'), slice('strataBackupDue'),
     line('let strataTicking = '), slice('strataBackupTick'), slice('strataBackupAnswer'),
     slice('personFinish'), slice('personUnsaved'), slice('personFinished'), line('const personMaking = '), slice('personMade'), slice('personHere'),
+    `const strataBackupPost = ${ route };`,
   ].join('\n');
-  const fns = built(stubs, code, ['withStrata', 'strataDb', 'strataDbAt', 'strataPlaceOf', 'strataBackupNow', 'strataBackupTick', 'strataBackupAnswer', 'strataBackupLocal', 'personHere', 'STRATA_DIR']);
+  const fns = built(stubs, code, ['strataBackupPost', 'withStrata', 'strataDb', 'strataDbAt', 'strataPlaceOf', 'strataBackupNow', 'strataBackupTick', 'strataBackupAnswer', 'strataBackupLocal', 'personHere', 'STRATA_DIR']);
   const url = (q = '') => new URL(`http://dev-api/strata/notes${ q }`);
   const req = (owner, method = 'GET') => ({ caller: callerOf[owner] || { class: 'person', names: [owner], username: owner.replace(/^local---/, ''), admin: true }, method });
   const list = (owner) => fns.withStrata((db) => strataNotes(db))(null, url(), null, req(owner));
@@ -256,7 +262,7 @@ test('each person\'s backup runs as them, to their own repository; C\'s choice l
 });
 
 test('STRATA_BACKUP_REPO is the adopted person\'s choice alone, and a person\'s answer is their own', async() => {
-  const n = notes({ env: 'ana/notes-env' });
+  const n = notes({ env: 'ana/notes-env', running: () => new Promise((r) => setTimeout(r, 40)) });
   const aPlace = await n.strataPlaceOf(n.req(A));
   const cPlace = await n.strataPlaceOf(n.req(C));
 
@@ -271,4 +277,10 @@ test('STRATA_BACKUP_REPO is the adopted person\'s choice alone, and a person\'s 
   assert.equal((await n.strataBackupAnswer(null, cPlace)).running, false);
   await running;
   assert.equal((await n.strataBackupAnswer(null, aPlace)).running, false);
+  // Kept here only, chosen while a backup runs: the running one ended by writing its repository over that choice.
+  const going = n.strataBackupNow(aPlace, 'scheduled');
+  const answer = await n.strataBackupPost(null, null, { local: true }, n.req(A, 'POST'));
+
+  await going;
+  assert.deepEqual([answer.local, (await n.strataBackupAnswer(null, aPlace)).local], [true, true]);
 });

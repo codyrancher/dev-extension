@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import * as docsWork from '../docs-work.mjs';
+import * as roomWords from '../room-words.mjs';
 import {
   DOCS_WORK_REPOS, DOCS_WORK_PROMPT, docsWorkRepoFor, docsWorkCodeRepoOf, docsWorkName, docsWorkspaceOf, docsWorkPrompt, docsWorkIssueOf,
   docsWorkForkFound, docsWorkPressPrompt, docsWorkSkillFor,
@@ -551,8 +552,9 @@ test('Start doc asks the skills gate before the author and the fork, and makes n
     '../jira':                { actionForBug: () => '', TRIAGE_ACTIONS: {} },
     '../review-prompt.mjs':   { ANSWER_FEEDBACK_TEMPLATE },
     '../docs-work.mjs':       docsWork,
+    '../room-words.mjs':      roomWords,
     './home-data':            { homeStore: () => ({}), homeRepo: () => 'rancher/dashboard', noteWorkspace: () => {} },
-    './run-action':           { credentialOf: () => '', editedPrompt: () => '' },
+    './run-action':           { editedPrompt: () => '' },
     '../action-registry.mjs': { editedTemplate },
     '../actions-store':       { actionsDoc: () => null },
     '../skills-gate':         { skillsGateCheck: async(id, repo) => log.push(`gate ${ id } ${ repo }`) && refusal },
@@ -623,7 +625,7 @@ test('the docs workspace\'s Feedback button, pressed the way the rail presses it
     return vue.slice(start, end + 6);
   };
   const methods = built({
-    docsWorkPressPrompt, railActionId, railContextId, actionButton, actionPrompt, actionsDoc: () => null, skillPrompt: rail.skillPrompt, skillTemplate: rail.skillTemplate, ACTION_TEMPLATES: rail.ACTION_TEMPLATES,
+    docsWorkPressPrompt, railActionId, railContextId, actionButton, actionPrompt, OPEN_PR: 'open-pr-view', actionsDoc: () => null, skillPrompt: rail.skillPrompt, skillTemplate: rail.skillTemplate, ACTION_TEMPLATES: rail.ACTION_TEMPLATES,
   }, `const methods = { ${ ['railButton', 'runRailAction', 'pickSplit', 'runSkill', 'keyOf', 'templateOf'].map(member).join(',\n') } };`, 'methods');
   const press = async(repo, name) => {
     const sent = [];
@@ -923,8 +925,9 @@ test('Start doc on a Longhorn card asks the gate for the Longhorn skill, then th
     '../jira':                { actionForBug: () => '', TRIAGE_ACTIONS: {} },
     '../review-prompt.mjs':   { ANSWER_FEEDBACK_TEMPLATE },
     '../docs-work.mjs':       docsWork,
+    '../room-words.mjs':      roomWords,
     './home-data':            { homeStore: () => ({}), homeRepo: () => 'rancher/dashboard', noteWorkspace: () => {} },
-    './run-action':           { credentialOf: () => '', editedPrompt: () => '' },
+    './run-action':           { editedPrompt: () => '' },
     '../action-registry.mjs': { editedTemplate },
     '../actions-store':       { actionsDoc: () => null },
     '../skills-gate':         { skillsGateCheck: async(id, repo) => log.push(`gate ${ id } ${ repo } ${ skillsGateNeed(id, repo)?.skill }`) && '' },

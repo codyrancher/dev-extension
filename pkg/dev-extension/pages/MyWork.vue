@@ -25,11 +25,12 @@ import {
   home, useSources, setHomeStore, refreshHome, serviceState,
 } from '../home/home-data';
 import { layoutSource, watchLayout } from '../home/layout-source';
+import { useNow } from '../now';
 import { WIDGETS } from '../home/widgets';
 import { promptAgentWith } from '../overlay';
 import { meNow, readMe } from '../api';
 import { meRecordAgentOwn } from '../me-record.mjs';
-import { ago } from '../chat-state.mjs';
+import { agoWords } from '../time-format.mjs';
 import { readKept, writeKept } from '../page-memory.mjs';
 import {
   FACTS_KEPT, FACTS_WAIT_MS, factsFromKept, keptFacts, factsToDraw,
@@ -57,10 +58,12 @@ export default {
     Page, Stack, Row, Tiles, Tile, Card, UiButton, UiHeading, UiText, UiDialog, UiSplitButton, UiLoading, UiEmptyState, HomeFrame, ConversationAskChips, TrustSheet,
   },
 
+  // The age of the last read grows while nothing new is read.
+  setup: () => ({ now: useNow(30_000) }),
+
   data() {
     return {
       home,
-      layoutSource,
       /** Why you can trust it (components/trust/TrustSheet.vue): how a fix and a review are made here. */
       trustOpen:    false,
       /** Widgets opened or closed on this visit: the layout says how each starts. */
@@ -81,16 +84,7 @@ export default {
 
   computed: {
     setupReady() {
-      const status = home.setup;
-
-      if (!status || !status.checked) {
-        return true;
-      }
-      if (status.untracked) {
-        return serviceState('github') !== 'todo' && serviceState('github') !== 'failed';
-      }
-
-      return !!status.ready;
+      return !home.setup?.checked || !!home.setup.ready;
     },
 
     jiraConnected() {
@@ -104,9 +98,9 @@ export default {
       return firstStepsShown();
     },
 
-    /** Whether the facts below are read yet: setup's sources (checked, or not followed) and the person's prefs. */
+    /** Whether the facts below are read yet: setup's sources and the person's prefs. */
     factsKnown() {
-      return !!home.setup && (!!home.setup.checked || !!home.setup.untracked) && home.prefs !== null;
+      return !!home.setup?.checked && home.prefs !== null;
     },
 
     /** What decides which of the layout's widgets are drawn, as read now. */
@@ -221,7 +215,7 @@ export default {
     },
 
     updated() {
-      return home.queue.checkedAt ? ago(home.queue.checkedAt) : '';
+      return agoWords(home.queue.checkedAt, this.now);
     },
 
     /** Sample prompt for the Refresh split button's Edit My Work option. */

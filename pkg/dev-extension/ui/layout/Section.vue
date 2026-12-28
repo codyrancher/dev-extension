@@ -12,8 +12,6 @@
 //            the head is the control: it opens the body, goes to a route, or says `go` for a
 //            way somewhere that is not a route (a dialog). Its role, focus and keys are here,
 //            once, rather than on every card that folds.
-//   inline   the caption is a column on the left and the things are a row beside it - the
-//            workspace page's strips. On a phone the caption goes over them instead.
 //
 // The head is a div and never a <header>: Rancher styles every bare HEADER as a 48px grid
 // (shell assets/styles/global/_layout.scss), which is how two of the old boxes came to be 48px
@@ -82,16 +80,6 @@ export default {
       default: 'plain',
     },
 
-    /**
-     * The box's inset, when boxed. A section is a block of a page and gets room; an inline one
-     * is a line tall and gets a step less.
-     */
-    pad: {
-      type:      [String, Number],
-      default:   null,
-      validator: step,
-    },
-
     collapsible: {
       type:    Boolean,
       default: false,
@@ -111,11 +99,6 @@ export default {
 
     /** The whole head is a press that emits `go`, for a way somewhere that is not a route. */
     go: {
-      type:    Boolean,
-      default: false,
-    },
-
-    inline: {
       type:    Boolean,
       default: false,
     },
@@ -181,11 +164,7 @@ export default {
     },
 
     gapStep() {
-      return this.gap ?? (this.inline ? 5 : 4);
-    },
-
-    padStep() {
-      return this.pad ?? (this.inline ? 4 : null);
+      return this.gap ?? 4;
     },
 
     root() {
@@ -193,14 +172,12 @@ export default {
     },
 
     rootProps() {
-      return this.boxed ? { pad: this.padStep, gap: this.gapStep, tone: this.tone } : {};
+      return this.boxed ? { gap: this.gapStep, tone: this.tone } : {};
     },
 
     // A box draws its own gap; the head of one that is a control reaches out by its inset.
     rootStyle() {
-      return this.boxed
-        ? { '--dev-section-pad': this.padStep === null ? 'var(--dev-card-pad)' : spaceVar(this.padStep) }
-        : { gap: spaceVar(this.gapStep) };
+      return this.boxed ? { '--dev-section-pad': 'var(--dev-card-pad)' } : { gap: spaceVar(this.gapStep) };
     },
   },
 
@@ -237,7 +214,7 @@ export default {
     :is="root"
     v-bind="rootProps"
     class="dev-section"
-    :class="[`dev-section--${ variant }`, { 'dev-section--inline': inline, 'dev-section--boxed': boxed, 'dev-section--phone-actions-foot': phoneActions === 'foot' }]"
+    :class="[`dev-section--${ variant }`, { 'dev-section--boxed': boxed, 'dev-section--phone-actions-foot': phoneActions === 'foot' }]"
     :style="rootStyle"
   >
     <component
@@ -447,31 +424,14 @@ h4.dev-section__title { font-size: 13px; }
   text-transform: uppercase;
 }
 
-// Two classes, to outrank Card's own `flex-direction` whichever stylesheet lands last.
-.dev-section.dev-section--inline {
-  flex-direction: row;
-  align-items:    center;
-
-  > .dev-section__head {
-    flex: 0 0 96px;
-  }
-}
-
 @media (max-width: 760px) {
-  .dev-section__head {
+  // Only a head with controls wraps, to put them under its title: a chevron alone stays at the end of the first line.
+  .dev-section__head:has(> .dev-section__actions) {
     flex-wrap: wrap;
     gap:       var(--dev-space-2) var(--dev-space-3);
   }
 
   .dev-section__actions { flex-wrap: wrap; }
-
-  .dev-section.dev-section--inline {
-    flex-direction: column;
-    align-items:    stretch;
-    gap:            var(--dev-space-3) !important;
-
-    > .dev-section__head { flex: none; }
-  }
 
   .dev-section--phone-actions-foot .dev-section__foot-actions {
     display:        flex;

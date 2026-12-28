@@ -15,7 +15,6 @@ let loads = 0;
 
 async function loadPodModule({ channel = 'release', devFetch }) {
   const stubs = {
-    './fs-listing.mjs': { FIND_FORMAT: '', parseListing: () => [] },
     './channel':        { CHANNEL: channel },
     './api':            { devFetch },
     './pod-memo.mjs':   { forgetPod: () => {} },

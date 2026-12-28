@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  tourWriteRule, tourStorageNote, tourStoragePutBack, tourStorageNotes, tourWriteIsChoice, TOUR_STORAGE_COPIES
+  tourWriteRule, tourStorageNote, tourStoragePutBack, tourStorageNotes, tourWriteIsChoice, tourWriteIsPlayed, TOUR_STORAGE_COPIES
 } from '../tour-writes.mjs';
 import { uiAggDevApiUrl } from '../ui-aggregator-write.mjs';
 
@@ -130,6 +130,15 @@ test('a preferences write is a choice unless it only sets the inbox\'s marks', (
   assert.equal(tourWriteIsChoice(body('inboxes')), true, 'only the inbox\'s own key');
   for (const odd of ['', 'not json', '{}', '{"ops":"x"}']) {
     assert.equal(tourWriteIsChoice(odd), true, `${ odd || 'empty' }: not operations, so taken as a choice`);
+  }
+});
+
+test('the one preferences write a tour lets out is the note that it was played, by itself', () => {
+  const body = (...paths) => JSON.stringify({ ops: paths.map((path) => ({ op: 'add', path, value: 'x' })) });
+
+  assert.equal(tourWriteIsPlayed(body('playedTours')), true);
+  for (const other of [body(), body('playedTours', 'focus.nextUpFilter'), body('trackedIssues'), 'not json', '{}']) {
+    assert.equal(tourWriteIsPlayed(other), false, other);
   }
 });
 

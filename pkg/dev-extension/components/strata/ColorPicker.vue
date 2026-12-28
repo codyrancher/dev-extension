@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { LABEL_COLORS } from '../../strata/colors';
+import { COLOR_NAMES, LABEL_COLORS } from '../../strata/colors';
 import { Row, UiChip } from '../../ui';
 
 defineProps<{ modelValue: string }>();
@@ -10,18 +10,17 @@ const emit = defineEmits<{ (e: 'update:modelValue', color: string): void }>();
   <Row
     gap="3"
     wrap
-    role="radiogroup"
-    aria-label="Colour"
+    role="group"
+    aria-label="Color"
   >
     <UiChip
       v-for="c in LABEL_COLORS"
       :key="c"
       swatch
       :color="c"
-      role="radio"
       :selected="modelValue === c"
-      :aria-checked="modelValue === c"
-      :aria-label="c"
+      :aria-pressed="modelValue === c"
+      :aria-label="COLOR_NAMES[c]"
       :data-testid="`strata-swatch-${ c.slice(1) }`"
       @click="emit('update:modelValue', c)"
     />

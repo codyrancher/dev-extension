@@ -11,9 +11,6 @@ import { fileURLToPath } from 'node:url';
 
 import { personIdNamespace } from '../person-id.mjs';
 import {
-  TOOL_SCOPES, parseToolYamlToModel, serializeToolModelToYaml, toolStarterYaml,
-} from '../hooks/tool-yaml.mjs';
-import {
   HOOKS_VALIDATE_KINDS, hooksValidateHook, hooksValidateManifest, hooksValidateToolYaml,
 } from '../dev-api/hooks-validate.mjs';
 import {
@@ -39,7 +36,7 @@ import {
   hookEventsValidateEvent,
 } from '../dev-api/hook-events.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
-import { inboxItems, inboxView } from '../inbox-items.mjs';
+import { inboxAskPage, inboxItems, inboxView } from '../inbox-items.mjs';
 import {
   WIDGET_TYPES, checkConfig, layoutOf, layoutReadme, titleOf,
 } from '../home-layout.mjs';
@@ -102,38 +99,6 @@ function makeFakeK8s() {
 }
 
 // ── 1. Standing personal `tool` hooks ────────────────────────────────────────────────────────────
-
-test('tool-yaml: round-trips scope: personal, omits lease, enforces scratch mount, keeps workspace default', () => {
-  assert.deepEqual(TOOL_SCOPES, ['workspace', 'personal']);
-  const wsYaml = toolStarterYaml({ name: 'notebook', image: 'ghcr.io/example/nb:1' });
-
-  assert.doesNotMatch(wsYaml, /^scope:/m);
-  assert.match(wsYaml, /^lease: 90$/m);
-  assert.equal(parseToolYamlToModel(wsYaml).scope, 'workspace');
-
-  const personalYaml = toolStarterYaml({ name: 'status-feed', image: 'ghcr.io/example/feed:1', scope: 'personal' });
-
-  assert.match(personalYaml, /^scope: personal$/m);
-  assert.doesNotMatch(personalYaml, /^lease:/m);
-  assert.match(personalYaml, /  - scratch/);
-  const parsed = parseToolYamlToModel(personalYaml);
-
-  assert.equal(parsed.scope, 'personal');
-  assert.equal(parsed.storage, 'scratch');
-
-  const forcedScratch = serializeToolModelToYaml({
-    name:    'status-feed',
-    label:   'Status feed',
-    scope:   'personal',
-    image:   'ghcr.io/example/feed:1',
-    port:    '8080',
-    storage: 'workspace',
-  });
-
-  assert.match(forcedScratch, /  - scratch/);
-  assert.doesNotMatch(forcedScratch, /  - workspace/);
-  assert.doesNotMatch(forcedScratch, /^lease:/m);
-});
 
 test('hooks-validate: validates tool scope, rejects workspace mount on personal tool, preserves scope in meta', () => {
   const validPersonal = [
@@ -395,6 +360,14 @@ test('ui-aggregator-api allowlist permits hook-events, session-asks, and /tools/
   assert.equal(uiAggDevApiAllowed('POST', '/tools/me/u-status-feed/stop'), true);
 });
 
+test('inbox-items: a route ask opens its page however the hook wrote the address', () => {
+  for (const url of ['status-feed/settings', '/dashboard/dev/c/_/status-feed/settings', '/dev/c/_/status-feed/settings']) {
+    const kept = hookEventsValidateAsk({ source: 'feed', label: 'Status Feed', mode: 'route', url }).url;
+
+    assert.equal(inboxAskPage(kept), 'status-feed/settings', url);
+  }
+});
+
 test('inbox-items: renders sessionAsks under Needs you for all users and resurfaces on new fingerprint', () => {
   const ask = {
     id:          'portal-auth',
@@ -495,7 +468,7 @@ test('hooks-validate & hooks-store: widget kind validates SFC like page, mirrors
     });
     assert.equal(fs.existsSync(path.join(tmpDir, 'u-alice', 'hooks', 'work', 'status-card.vue')), true);
 
-    const personalToolYaml = toolStarterYaml({ name: 'feed-bridge', image: 'ghcr.io/example/feed:1', scope: 'personal' });
+    const personalToolYaml = 'kind: tool\nname: feed-bridge\nlabel: Feed bridge\nwhat: A standing personal container tool.\nscope: personal\nimage: ghcr.io/example/feed:1\nport: 8888\nmounts:\n  - scratch\n';
 
     await store.put(caller, 'feed-bridge', { kind: 'tool', source: personalToolYaml });
     const parsedTool = hooksStoreParseConfigMap(fake.cms.get(`${ personIdNamespace('u-alice') }/hook-feed-bridge`));

@@ -5,7 +5,7 @@
 // tab or another device all see the same steps.
 //
 // Pure, for node tests; setup-status.ts reads the sources and adds each step's `start()`.
-import { GITHUB_SCOPE_NAMES, githubTokenNewUrl } from './github-scopes.mjs';
+import { githubTokenNewUrl } from './github-scopes.mjs';
 import { meRecordFinished } from './me-record.mjs';
 
 /** Steps in the order they are drawn. */
@@ -19,8 +19,7 @@ export const SETUP_INTEGRATION_KEYS = {
   vpn:        ['VPN_REMOTE', 'VPN_USERNAME', 'VPN_PASSWORD', 'VPN_CA', 'VPN_TLS_AUTH'],
 };
 
-/** The scopes the token link asks for, and the link: github-scopes.mjs's one list. */
-export const SETUP_GITHUB_SCOPES = GITHUB_SCOPE_NAMES;
+/** GitHub's new-token page with the scopes ticked (github-scopes.mjs's one list). */
 export const SETUP_GITHUB_TOKEN_URL = githubTokenNewUrl();
 
 /** The phases in which the person can act on the cluster: dev-api answers and nothing is being set up. */
@@ -76,10 +75,7 @@ function setupGithubStep(keys, github) {
     tokenUrl: SETUP_GITHUB_TOKEN_URL,
   };
 
-  if (!keys) {
-    return { ...step, state: 'todo', detail: '' };
-  }
-  if (!keys.includes('GH_TOKEN')) {
+  if (!keys?.includes('GH_TOKEN')) {
     return { ...step, state: 'todo', detail: '' };
   }
   // A saved token that stopped working: one card, one sentence, one Replace token (P3, section 7).
@@ -146,8 +142,6 @@ function setupIntegrationStep(id, keys, later) {
  *   me        GET /me's answer (multi-user P2.2), or null: whether the person's record is finished
  *   agentOwn  whether they have an agent of their own (me-record.mjs meRecordAgentOwn): true, false, or null while
  *             GET /me has not answered. Left out, as before phase 2: true
- *   adopted   whether that agent is the adopted one (me-record.mjs meRecordAdopted), the same way: what reaches the
- *             shared browser and the VPN until phase 4 (decision 12). Left out: true
  */
 export function setupStatusOf(src) {
   const s = src || {};
@@ -212,7 +206,6 @@ export function setupStatusOf(src) {
     // open things as they are needed), never by redirecting anybody.
     adminSetupNeeded:    admin && checked && (['needs-consent', 'bootstrapping'].includes(phase) || cluster.state === 'failed'),
     agentOwn,
-    adopted:             s.adopted === undefined ? true : s.adopted,
     // The person's record is finished (multi-user P2.13). Since R2 every queue is its person's own, so nothing here says
     // whose GitHub a list is read with.
     finished:            meRecordFinished(s.me),
@@ -228,7 +221,7 @@ export const SETUP_MISSING_FROM_STEPS = ['github', 'jira', 'confluence', 'figma'
  * decided as requireSetup decides each need and asking nothing. null when it could not be read, which the chat takes
  * as no:
  *   status   setupStatusOf's answer, read just now
- *   keys     the person's secret keys it was made from; empty is how a failed read of the store answers (api.ts)
+ *   keys     the person's secret keys it was made from, or null while unread
  *   github   GitHub's verdict on their token: `unreachable` is a token nobody could check
  *   session  dev-api's GET /github/session, for the shared browser's sign-in
  */
@@ -238,7 +231,7 @@ export function setupCredentialMissing(service, {
   if (service === 'github-signin') {
     return session && session.reachable !== false && typeof session.signedIn === 'boolean' ? !session.signedIn : null;
   }
-  if (!Array.isArray(keys) || !keys.length) {
+  if (!Array.isArray(keys)) {
     return null;
   }
   if (service === 'registry') {

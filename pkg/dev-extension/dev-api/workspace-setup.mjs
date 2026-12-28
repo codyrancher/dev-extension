@@ -901,14 +901,15 @@ export function setupTokenClaim(record, by, now = Date.now()) {
 
 /** Whether the runner should take this record now. */
 export function setupDue(record, now = Date.now()) {
-  return (record.state === 'working' || record.state === 'waiting') && (record.retryAt || 0) <= now;
+  return !record.inLine && (record.state === 'working' || record.state === 'waiting') && (record.retryAt || 0) <= now;
 }
 
 /** Whether a record has been finished long enough to be forgotten. */
 export function setupExpired(record, now = Date.now()) {
   const at = Date.parse(record.finishedAt || '');
 
-  if (!Number.isFinite(at)) {
+  // Forgotten, one taken out of line would be made after all by the render check.
+  if (!Number.isFinite(at) || record.takenOut === 'workspace') {
     return false;
   }
 
@@ -951,6 +952,7 @@ export function setupSummary(record) {
     // record is read back from the node's shared disk.
     said:         setupSaid(record.said),
     needs:        record.needs || '',
+    ...(record.takenOut ? { takenOut: true } : {}),
     // A restart of agents-api it waits on (CC-5): what the page says, in the person's own time.
     ...(record.held ? { held: record.held } : {}),
     attempts:     record.attempts || 0,
@@ -965,26 +967,6 @@ export function setupSummary(record) {
     // Who asked for it last, when the page's request came through ui-aggregator-api (C4a).
     ...(record.by ? { by: record.by } : {}),
   };
-}
-
-/**
- * The agent pod's answer about one conversation's first message (deliveryScript in server.mjs):
- *   'taken'   the queue file is gone and the pane is running - claude read it.
- *   'waiting' the queue file is still there and the pane is running - claude has not started yet,
- *             or started without reading it.
- *   'nopane'  there is no pane.
- */
-export function deliveryOf(out) {
-  const said = String(out || '').trim().split('\n').pop() || '';
-
-  if (said === 'TAKEN') {
-    return 'taken';
-  }
-  if (said === 'QUEUED') {
-    return 'waiting';
-  }
-
-  return 'nopane';
 }
 
 /**

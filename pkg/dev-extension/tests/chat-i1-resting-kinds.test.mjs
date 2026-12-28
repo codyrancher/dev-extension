@@ -47,7 +47,7 @@ function rig(t) {
   for (const d of [sessions, home, bin]) {
     fs.mkdirSync(d, { recursive: true });
   }
-  fs.writeFileSync(path.join(bin, 'tmux'), '#!/bin/sh\n[ "$1" = has-session ] || exit 1\nfor a in $ALIVE; do [ "$3" = "mc-$a" ] && exit 0; done\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'tmux'), '#!/bin/sh\n[ "$1" = has-session ] || exit 1\nfor a in $ALIVE; do [ "$3" = "=mc-$a" ] && exit 0; done\nexit 1\n', { mode: 0o755 });
   const script = fs.readFileSync(path.join(SEED, 'agent', 'sessions.sh'), 'utf8')
     .replace(/^if \[ "\$\(id -u\)" = 0 \]; then[\s\S]*?^fi$/m, '')
     .replace('SESSIONS=/workspace/sessions', `SESSIONS=${ sessions }`)

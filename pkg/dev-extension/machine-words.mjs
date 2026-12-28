@@ -11,8 +11,6 @@
 
 import { windowsPath } from './machine-paths.mjs';
 
-export const MACHINE_STATES = ['new', 'connecting', 'connected', 'key-refused', 'password-refused', 'host-key-changed', 'unreachable'];
-
 /** How long a sign-in prompt is quoted, as the machine sent it. */
 export const MACHINE_PROMPT_MAX = 60;
 

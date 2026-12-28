@@ -132,7 +132,7 @@ test('the status row says it waits for the machine in place of working and Stop,
   const state = pane.indexOf('data-testid="chat-status-state"');
 
   assert.ok(stop > 0 && stop < wait && wait < state, 'after Stop, before what the conversation itself is doing');
-  assert.match(pane.slice(pane.lastIndexOf('<UiButton', stop), stop), /v-if="view === 'main' && working && !machineWaiting"/, 'no Stop while it waits');
+  assert.match(pane.slice(pane.lastIndexOf('<UiButton', stop), stop), /v-if="view === 'main' && working && !machineWaiting && !typedBy"/, 'no Stop while it waits');
   const row = pane.slice(pane.lastIndexOf('<Row', wait), pane.indexOf('</Row>', wait));
 
   assert.match(row, /^<Row\n\s+v-if="view === 'main' && machineWaiting"\n\s+gap="2"\n\s+align="center"\n\s+role="status"\n\s+data-testid="chat-machine-waiting"\n\s+>\n\s+<UiDot\n\s+tone="waiting"\n\s+size="sm"\n\s+\/>/);

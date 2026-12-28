@@ -19,8 +19,8 @@
 // A factory, like github-service.mjs, so the tests run it whole against a fake Jira: everything it
 // touches outside itself is handed in. Inlined into server.mjs, so its top-level names start with
 // `jira`/`JIRA`.
-import { failure } from './github-service.mjs';
-import { atlassianToken, atlassianRestPath, atlassianBody } from './atlassian.mjs';
+import { failure, personToken } from './github-service.mjs';
+import { atlassianRestPath, atlassianBody } from './atlassian.mjs';
 import { devSettingsMissing } from '../dev-settings.mjs';
 /**
  * The most of one attachment passed either way. A reproduction's recording is the largest thing a
@@ -66,8 +66,8 @@ export function jiraFileName(raw) {
 export function jiraService({
   fetch, store, asking = () => ({}), base: baseOf = '',
 }) {
-  const jiraTokens = atlassianToken({
-    key: 'JIRA_TOKEN', store, asking,
+  const jiraTokens = personToken({
+    key: 'JIRA_TOKEN', store, asking, none: () => failure(400, 'No Jira token. Connect Jira when Workbench asks for it.'),
   });
 
   /** Where Jira is, or the 400 that names the setting: there is no default Jira. */
@@ -81,15 +81,9 @@ export function jiraService({
     return base;
   }
 
-  /** The caller's token, or the 400 that has said what to do about it since the harness. */
-  async function jiraBearer() {
-    const token = await jiraTokens.token();
-
-    if (!token) {
-      throw failure(400, 'No Jira token. Connect Jira when Workbench asks for it.');
-    }
-
-    return token;
+  /** One call to Jira as the person being served. */
+  function jiraFetch(url, { headers = {}, timeoutMs = 60_000, ...init } = {}) {
+    return jiraTokens.call((token) => fetch(url, { ...init, headers: { authorization: `Bearer ${ token }`, ...headers }, signal: AbortSignal.timeout(timeoutMs) }));
   }
 
   /**
@@ -106,17 +100,12 @@ export function jiraService({
     if (!JIRA_METHODS.includes(method)) {
       throw failure(400, `${ method } is not passed to Jira; ${ JIRA_METHODS.join(', ') } are.`);
     }
-    const token = await jiraBearer();
-    const sent = asked?.body;
-    const response = await fetch(`${ base }${ apiPath }`, {
+    const sent = asked?.body ?? null;
+    const response = await jiraFetch(`${ base }${ apiPath }`, {
       method,
-      signal:  AbortSignal.timeout(Math.min(Number(asked?.timeoutMs) || 60_000, JIRA_CALL_MAX_MS)),
-      headers: {
-        authorization: `Bearer ${ token }`,
-        accept:        'application/json',
-        ...(sent !== undefined && sent !== null ? { 'content-type': 'application/json' } : {}),
-      },
-      body: sent !== undefined && sent !== null ? JSON.stringify(sent) : undefined,
+      timeoutMs: Math.min(Number(asked?.timeoutMs) || 60_000, JIRA_CALL_MAX_MS),
+      headers:   { accept: 'application/json', ...(sent === null ? {} : { 'content-type': 'application/json' }) },
+      body:      sent === null ? undefined : JSON.stringify(sent),
     });
 
     return { status: response.status, body: await atlassianBody(response) };
@@ -134,11 +123,7 @@ export function jiraService({
       throw failure(400, 'An attachment\'s id is a number.');
     }
     const base = jiraBaseNow();
-    const token = await jiraBearer();
-    const record = await fetch(`${ base }/rest/api/2/attachment/${ id }`, {
-      headers: { authorization: `Bearer ${ token }`, accept: 'application/json' },
-      signal:  AbortSignal.timeout(60_000),
-    });
+    const record = await jiraFetch(`${ base }/rest/api/2/attachment/${ id }`, { headers: { accept: 'application/json' } });
     const meta = await atlassianBody(record);
 
     if (!record.ok) {
@@ -152,10 +137,7 @@ export function jiraService({
     if (!at || at.origin !== new URL(base).origin) {
       throw failure(502, 'Jira named a place for that attachment\'s bytes that is not Jira; they are not fetched with the token.');
     }
-    const response = await fetch(at.href, {
-      headers: { authorization: `Bearer ${ token }` },
-      signal:  AbortSignal.timeout(JIRA_CALL_MAX_MS),
-    });
+    const response = await jiraFetch(at.href, { timeoutMs: JIRA_CALL_MAX_MS });
 
     if (!response.ok || !response.body) {
       await response.body?.cancel?.().catch?.(() => {});
@@ -183,15 +165,11 @@ export function jiraService({
       throw failure(413, `${ filename } is ${ bytes.length } bytes; at most ${ JIRA_ATTACHMENT_MAX_BYTES } go onto a ticket from here.`);
     }
     const base = jiraBaseNow();
-    const token = await jiraBearer();
     const form = new FormData();
 
     form.append('file', new Blob([bytes]), filename);
-    const response = await fetch(`${ base }/rest/api/2/issue/${ issue }/attachments`, {
-      method:  'POST',
-      headers: { authorization: `Bearer ${ token }`, 'X-Atlassian-Token': 'no-check' },
-      body:    form,
-      signal:  AbortSignal.timeout(JIRA_CALL_MAX_MS),
+    const response = await jiraFetch(`${ base }/rest/api/2/issue/${ issue }/attachments`, {
+      method: 'POST', headers: { 'X-Atlassian-Token': 'no-check' }, body: form, timeoutMs: JIRA_CALL_MAX_MS,
     });
 
     return { status: response.status, body: await atlassianBody(response) };

@@ -90,7 +90,7 @@ test('nodeUsersMissing adds what a live pod lacks once, keeps everything else as
 });
 
 test('a new install\'s dev-api Deployment has the homes\' volume and mount', () => {
-  const at = API.indexOf('await ensure(\'apps.deployments\', namespace, API_NAME, {');
+  const at = API.indexOf('await ensureApi(\'apps.deployments\', namespace, API_NAME, {');
   const body = API.slice(at, API.indexOf('\n  });\n', at));
 
   assert.ok(at > 0);
@@ -126,6 +126,7 @@ const clusterBase = (cluster: string) => \`/k8s/clusters/\${ cluster }\`;
 const BASE = clusterBase('local');
 const activeBase = () => BASE;
 const noteInstall = (what: string, why: string | null) => rig.noted.push({ what, why });
+${ API.slice(API.indexOf('function noteFailed('), API.indexOf('\n}\n', API.indexOf('function noteFailed(')) + 3) }
 const markInstallWriting = (name: string) => rig.writing.push(name);
 const verifyInstallNow = () => undefined;
 async function devFetch(url: string, init: Json = {}) {

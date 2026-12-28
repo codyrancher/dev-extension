@@ -153,14 +153,15 @@ const tableTools: { id: string; svg: string; title: string; action: () => void }
 
 <template>
   <Box
-    scroll="x"
     role="toolbar"
     aria-label="Formatting"
     data-testid="strata-toolbar"
   >
+    <!-- Two rows on a phone: scrolled sideways, nothing said that there was more of it. -->
     <Row
       gap="2"
       align="center"
+      wrap
     >
       <template
         v-for="(tool, i) in tools"

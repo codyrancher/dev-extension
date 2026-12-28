@@ -2,6 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import zlib from 'node:zlib';
 import {
   SHIPPED_KEY, repoOwnsKey, seedKeyFor, untar, fnv, overrideKey, skillDescription, skillFileNames, aiSkillsUnreadable, aiSkillsStoreFor,
@@ -147,4 +148,33 @@ test('aiSkillsStoreFor: reads snapshot, merges overrides into agentSeed/listSkil
 
   // Non-agent caller refused on agentSeedSkills
   await assert.rejects(() => store.agentSeedSkills({}), (e) => e.status === 403);
+});
+
+test('a prompt or a skill put back to what ships: nothing saved is done, and one that could not be taken out is said', async() => {
+  const writes = [];
+  let status = 0;
+  const store = aiSkillsStoreFor({
+    k8s: async(p, { method = 'GET', body } = {}) => {
+      if (status) {
+        throw makeFailure(status, `answered ${ status }`);
+      }
+      writes.push([method, p.split('/').pop(), JSON.parse(body).data]);
+    },
+    namespace: 'dev-system',
+    failure:   makeFailure,
+  });
+  const both = () => [store.writeConfigValue('prompt__fixIssue', null), store.dropSkillOverride('demo', 'helper.sh')];
+
+  await Promise.all(both());
+  assert.deepEqual(writes, [['PATCH', 'dev-skills', { prompt__fixIssue: null }], ['PATCH', 'dev-skills', { 'file__demo__helper.sh': null }]]);
+  status = 404;
+  await Promise.all(both());
+  status = 503;
+  for (const wrote of both()) {
+    await assert.rejects(wrote, (e) => e.status === 503);
+  }
+  // The page is told, too: DELETE /prompts/<name> answered ok whatever became of it.
+  const server = fs.readFileSync(new URL('../dev-api/server.mjs', import.meta.url), 'utf8');
+
+  assert.ok(server.includes('await writeConfigValue(`prompt__${ m[1] }`, null);\n'));
 });

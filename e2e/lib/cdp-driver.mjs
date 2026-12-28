@@ -1,28 +1,65 @@
 // Zero-dependency CDP browser driver for standard-mode E2E validation and presentation videos.
 //
-// Connects to an existing Chromium CDP endpoint (default: the cluster's github-browser at
-// 10.43.67.110:9222, or $CLAUDE_BROWSER_CDP) in its own isolated Target.createBrowserContext so
-// it never disturbs any user tabs or cookies. Supports desktop/mobile viewports, screenshots, and
-// screencast-to-MP4 recording via ffmpeg.
+// Connects to an existing Chromium CDP endpoint (cdpDriverEndpoint says which) in its own isolated
+// Target.createBrowserContext so it never disturbs any user tabs or cookies. Supports desktop/mobile
+// viewports, screenshots, and screencast-to-MP4 recording via ffmpeg.
 import fs from 'node:fs';
 import path from 'node:path';
 import { lookup } from 'node:dns/promises';
 import { spawn } from 'node:child_process';
 
-const DEFAULT_CDP = process.env.E2E_CDP || process.env.CLAUDE_BROWSER_CDP || 'http://github-browser.dev-system.svc.cluster.local:9222';
+/** dev-api's CDP relay (dev-api/browser-relay.mjs, BROWSER_RELAY_PREFIX). */
+export const CDP_DRIVER_RELAY = '/browser/cdp';
 const FFMPEG_BIN = process.env.E2E_FFMPEG
   || (fs.existsSync('/workspaces/.shared/playwright/ffmpeg-1013/ffmpeg-linux')
     ? '/workspaces/.shared/playwright/ffmpeg-1013/ffmpeg-linux'
     : 'ffmpeg');
 
-async function resolveCdpOrigin(raw) {
-  const url = new URL((raw || DEFAULT_CDP).trim());
+/**
+ * The CDP endpoint to drive: `asked`, else E2E_CDP, else CLAUDE_BROWSER_CDP. The shared browser is not reachable directly:
+ * its NetworkPolicy admits dev-api alone, and everything else goes through dev-api's relay, which refuses a workspace
+ * pod without its person's proof. So the relay is reached through DEV_PROOF_API when a command dev-shell ran has one:
+ * dev-shell's broker adds the proof there, websockets too. With nothing named, that is the default; with no
+ * DEV_PROOF_API either, this says how to get one rather than waiting on an address that never answers.
+ */
+export function cdpDriverEndpoint(asked = '', env = process.env) {
+  const proven = env.DEV_PROOF_API ? `${ String(env.DEV_PROOF_API).replace(/\/+$/, '') }${ CDP_DRIVER_RELAY }` : '';
+  const named = String(asked || env.E2E_CDP || env.CLAUDE_BROWSER_CDP || '').trim().replace(/\/+$/, '');
 
+  if (!named) {
+    if (proven) {
+      return proven;
+    }
+    throw new Error('No browser to drive: run this through dev-shell, whose DEV_PROOF_API reaches dev-api\'s browser relay (' +
+      `${ CDP_DRIVER_RELAY }), or set E2E_CDP to a Chromium's CDP address. The shared browser itself admits only dev-api.`);
+  }
+
+  // A leased workspace's CLAUDE_BROWSER_CDP names the relay on dev-api, which answers 403 without the proof.
+  return proven && new URL(named).pathname === CDP_DRIVER_RELAY ? proven : named;
+}
+
+/**
+ * The browser's websocket at `base`'s address: Chromium names its own (127.0.0.1:9222), and the relay names its path
+ * already (`/browser/cdp/devtools/...`), so its prefix is added only when it is not there.
+ */
+export function cdpDriverSocketUrl(base, named) {
+  const at = new URL(base);
+  const prefix = at.pathname.replace(/\/+$/, '');
+  const path = new URL(named).pathname;
+
+  return `${ at.origin.replace(/^http/, 'ws') }${ path.startsWith(`${ prefix }/`) ? path : `${ prefix }${ path }` }`;
+}
+
+/** The endpoint as a base for `/json/*` and `/devtools/*`: its path kept (the relay's), a Chromium's host by address. */
+async function resolveCdpBase(raw) {
+  const url = new URL(cdpDriverEndpoint(raw));
+
+  // Chromium refuses a Host that is a name; the relay sets its own.
   if (!['localhost', '127.0.0.1'].includes(url.hostname) && !/^[0-9.]+$/.test(url.hostname) && !url.hostname.includes(':')) {
     url.hostname = (await lookup(url.hostname)).address;
   }
 
-  return url.origin;
+  return `${ url.origin }${ url.pathname.replace(/\/+$/, '') }`;
 }
 
 class CdpSocket {
@@ -423,9 +460,14 @@ export class CdpPage {
 }
 
 export async function openCdpBrowser({ cdpUrl = '', width = 1440, height = 900, isMobile = false } = {}) {
-  const origin = await resolveCdpOrigin(cdpUrl);
-  const version = await fetch(`${ origin }/json/version`).then((r) => r.json());
-  const wsUrl = version.webSocketDebuggerUrl.replace(/^ws:\/\/[^/]+/, origin.replace(/^http/, 'ws'));
+  const base = await resolveCdpBase(cdpUrl);
+  const answer = await fetch(`${ base }/json/version`);
+
+  if (!answer.ok) {
+    throw new Error(`${ base }/json/version answered ${ answer.status }: ${ (await answer.text()).slice(0, 200) }`);
+  }
+  const version = await answer.json();
+  const wsUrl = cdpDriverSocketUrl(base, version.webSocketDebuggerUrl);
   const sock = new CdpSocket(wsUrl);
 
   await sock.connect();

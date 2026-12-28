@@ -478,7 +478,9 @@ export function aiSkillsStoreFor({
 
   async function writeConfigValue(key, value) {
     if (value === null) {
-      await k8s(`/api/v1/namespaces/${ namespace }/configmaps/${ skillsMap }`, { method: 'PATCH', body: JSON.stringify({ data: { [key]: null } }) });
+      // No ConfigMap has nothing to take out; any other refusal is one, and what was saved still stands.
+      await k8s(`/api/v1/namespaces/${ namespace }/configmaps/${ skillsMap }`, { method: 'PATCH', body: JSON.stringify({ data: { [key]: null } }) })
+        .catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
 
       return;
     }
@@ -490,14 +492,7 @@ export function aiSkillsStoreFor({
     });
   }
 
-  async function writeSkillOverride(name, content, path = 'SKILL.md') {
-    await k8sUpsertConfigMapFn(k8s, {
-      namespace,
-      name:   skillsMap,
-      data:   { [overrideKey(name, path)]: content },
-      labels: { 'dev.rancher.io/kind': 'skills' },
-    });
-  }
+  const writeSkillOverride = (name, content, path = 'SKILL.md') => writeConfigValue(overrideKey(name, path), content);
 
   /** The file committed to the skills repository, on the branch every workspace is laid out from. */
   async function commitSkill(name, content, message, path = 'SKILL.md') {
@@ -528,15 +523,7 @@ export function aiSkillsStoreFor({
     return { committed: true, url: result.commit?.html_url || result.content?.html_url || '' };
   }
 
-  async function dropSkillOverride(name, path = 'SKILL.md') {
-    try {
-      await k8s(`/api/v1/namespaces/${ namespace }/configmaps/${ skillsMap }`, { method: 'PATCH', body: JSON.stringify({ data: { [overrideKey(name, path)]: null } }) });
-    } catch (e) {
-      if (e.status !== 404) {
-        throw e;
-      }
-    }
-  }
+  const dropSkillOverride = (name, path = 'SKILL.md') => writeConfigValue(overrideKey(name, path), null);
 
   /**
    * Save one file of a skill: the override for every workspace, and - when asked - the commit to

@@ -14,6 +14,7 @@ import {
   footerStatus, rancherStatus, browserStatus, setupStatus, tokenWaits, stuckSetups, nextStuckAt, unseenProblems, TOKEN_GRACE_MS, FOOTER_LEVELS,
 } from '../footer-status.mjs';
 import { machineNewKeyUnread } from '../machine-words.mjs';
+import { roomSign } from '../room-words.mjs';
 
 const GiB = 1024 ** 3;
 const room = (health, tight = []) => ({
@@ -51,6 +52,7 @@ test('each Rancher\'s row and what the item says of it', () => {
   assert.deepEqual(at(instance('alpha', { phase: 'error', detail: 'Provisioning failed', room: null })), ['problem', 'dot', 'error', 'Failed', 'alpha failed']);
   assert.equal(rancherStatus(instance('alpha', { phase: 'error', detail: 'Provisioning failed', room: null })).detail, 'Provisioning failed', 'its detail under it');
   assert.deepEqual(at(instance('alpha', { room: null })), ['problem', 'dot', 'error', 'Not connected', 'alpha is not connected'], 'ready, and its cluster missing: not a spinner');
+  assert.deepEqual(at(instance('alpha', { direct: true, room: null })), ['up', 'dot', 'done', '', ''], 'made directly on EC2: up, and never a cluster here');
   assert.deepEqual(at(instance('alpha', { room: null }), { clustersKnown: false }).slice(0, 3), ['unknown', 'dot', 'muted'], 'a list that never came proves nothing');
   assert.deepEqual(at(host({ room: null })).slice(0, 3), ['unknown', 'dot', 'muted'], 'nor of this Rancher');
   assert.deepEqual(at(instance('alpha', { phase: 'installing', step: 2, room: null })), ['working', 'spinner', 'waiting', 'Creating · 3 of 4', 'Creating alpha']);
@@ -202,15 +204,16 @@ test('the room\'s shortfall, structured, from the same thresholds as its issues 
 
 const { placeMenu } = await import('../menu-place.mjs');
 const { openLayer, depthOf } = await import('../components/layers.ts');
+const focus = await import('../components/focus.ts');
 const { aimAt, hoverOpen } = await import('../components/hover-open.ts');
 const footerModule = await import('../footer-status.mjs');
 
 const UiPopover = compile('components/DevPopover.vue', {
-  placeMenu, depthOf, openLayer, hoverOpen, aimAt,
+  placeMenu, depthOf, openLayer, hoverOpen, aimAt, ...focus,
 });
 const ui = (names, tag = 'div') => Object.fromEntries(names.map((n) => [n, stub(n, { tag })]));
 const HoverCard = compile('components/HoverCard.vue', {
-  ...ui(['Box', 'Row', 'Stack', 'UiIcon', 'UiLink', 'UiText']), UiPopover,
+  ...ui(['Box', 'Row', 'Stack', 'UiIcon', 'UiLink', 'UiText']), UiPopover, NarrowMixin: { data: () => ({ narrow: false }) },
 });
 
 mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
@@ -277,7 +280,7 @@ function removeMachine(calls) {
 
 /** DevSidebar with everything it imports recorded: its chores, its reads, and the footer's item. */
 function sidebar({
-  mode = 'footer', admin = true, ranchers = [host(), instance('alpha')], clusters = [{ id: 'local' }, { id: 'c-alpha' }], handFails = false, component = null,
+  mode = 'footer', admin = true, ranchers = [host(), instance('alpha')], clusters = [{ id: 'local' }, { id: 'c-alpha' }], handFails = false, component = null, narrow = false, capacity = null,
 } = {}) {
   const calls = {
     watched: {}, sweeps: [], picker: 0, setups: null, handed: [], reads: [], stops: [], due: 0, nudged: [], asked: [], useKeyFails: false,
@@ -310,7 +313,6 @@ function sidebar({
     readableBytes:           (n) => `${ n } B`,
     refreshWorkspaceApis:    async() => {},
     runHousekeepingFallback: async() => {},
-    listApps:                async() => [],
     reconcileUnrendered:     async() => {},
     releaseTerminating:      async() => {},
     ensureDefaultApp:        async() => {},
@@ -349,12 +351,8 @@ function sidebar({
     DevDestinations:       stub('DevDestinations'),
     UsageMeters:           stub('UsageMeters'),
     DevDialog:             stub('DevDialog'),
-    DEFAULT_RANCHER_VERSION: 'v2.0.0',
     HoverCard,
     RancherAccess:           stub('RancherAccess'),
-    hoverCard:               {
-      data: () => ({ card: null }), methods: { openCard() {}, keepCard() {}, hideCard() {}, dropCard() {} },
-    },
     RancherPicker: {
       name: 'RancherPicker',
       mounted() {
@@ -362,11 +360,8 @@ function sidebar({
       },
       render: () => Vue.h('div', { 'data-stub': 'RancherPicker' }),
     },
-    NarrowMixin:        { data: () => ({ narrow: false }) },
-    headingPromptNow:   () => ({}),
-    refreshPromptFacts: async() => {},
-    promptAgentWith:    async() => {},
-    ...ui(['Box', 'Divider', 'Spacer', 'Stack', 'UiBanner', 'UiCopyText', 'UiProgressBar', 'UiSpinner']),
+    NarrowMixin:        { data: () => ({ narrow }) },
+    ...ui(['Box', 'Divider', 'Spacer', 'Stack', 'UiBanner', 'UiProgressBar', 'UiSpinner']),
     ...ui(['UiDot', 'UiText', 'UiLink'], 'span'),
     UiIconButton: stub('UiIconButton', { tag: 'button' }),
     UiNavItem:    stub('UiNavItem', { tag: 'button', slots: ['glyph', 'name', 'detail', 'trail'] }),
@@ -376,11 +371,14 @@ function sidebar({
 
       return () => calls.stops.push(p);
     },
-    requireSetup:       async() => true,
     WorkspaceModalStub: stub('WorkspaceModal'),
     // The machines (designs/machines): read on their own path, each row its card, the fixes drawn outside the list.
     machinesIn:         (doc) => (Array.isArray(doc?.machines) ? doc.machines : []),
     machineNewKeyUnread,
+    RoomSign:           stub('RoomSign'),
+    room:               { capacity, state: capacity ? 'read' : 'none' },
+    roomSign,
+    watchRoom:          () => () => calls.stops.push('room'),
     nudge:              (p, opts) => calls.nudged.push([p, opts]),
     MachineCard:        machineCard,
     RemoveMachine:      removeMachine(calls),
@@ -404,7 +402,7 @@ function sidebar({
 
   // What the last page load drew, which the column draws before its first read (the module reads it as it loads).
   localStorage.setItem('dev-extension.nav', JSON.stringify({
-    ranchers, clusters: clusters.map((c) => ({ health: 'ok', issues: [], ...c })), workspaces: [], apps: [],
+    ranchers, clusters: clusters.map((c) => ({ health: 'ok', issues: [], ...c })),
   }));
   // `component`: the same module again, as a second mount in one page load is (its seen problems are the module's).
   const Sidebar = component?.Sidebar || compile('components/DevSidebar.vue', deps, source);
@@ -437,20 +435,18 @@ test('every chore runs with the list shut: the picker, the setups watch and its 
     side.calls.reads.length = 0;
     await side.calls.sweeps[0].fn();
     assert.deepEqual([...side.calls.reads].sort(), ['clusters', 'ranchers', 'workspaces'], `${ mode }: which reads everything`);
-    if (mode === 'footer') {
-      assert.ok(side.item(), 'the footer draws its item');
-      assert.equal(side.calls.watched['/system/health']?.every, 30_000, 'and, for an administrator, watches the health its browser row reads, as often as the item it replaces did');
-    } else {
-      assert.equal(side.item(), null, 'the drawer draws no item');
-      assert.equal(side.calls.watched['/system/health'], undefined, 'nor reads the health');
-      assert.equal(side.host.querySelector('[data-testid="dev-footer-status-said"]'), null, 'nor has a live region to say it in');
-      assert.ok(side.host.querySelector('[data-stub="UsageMeters"]'), 'the drawer keeps its meters');
+    assert.ok(side.item(), `${ mode }: its item is drawn`);
+    assert.equal(side.calls.watched['/system/health']?.every, 30_000, `${ mode }: and, for an administrator, the health its browser row reads is watched`);
+    if (mode === 'drawer') {
+      const meters = side.host.querySelector('[data-stub="UsageMeters"]');
+
+      assert.ok(side.item().compareDocumentPosition(meters) & window.Node.DOCUMENT_POSITION_FOLLOWING, 'over the meters');
     }
     const due = side.calls.due;
 
     side.unmount();
     assert.ok(side.calls.stops.includes('/registrar') && side.calls.stops.includes('setups') && side.calls.stops.includes('sweep'), `${ mode }: and stops each on unmount`);
-    assert.equal(side.calls.stops.includes('/system/health'), mode === 'footer', `${ mode }: the health watch too`);
+    assert.ok(side.calls.stops.includes('/system/health'), `${ mode }: the health watch too`);
     mock.timers.tick(TOKEN_GRACE_MS);
     assert.equal(side.calls.due, due, `${ mode }: and the stuck clock is not left running`);
   }
@@ -513,6 +509,34 @@ test('the item: its words and name, the list on hover with each row, and the sha
   await flush();
   assert.equal(theirs.item().getAttribute('aria-label'), 'Ranchers and machines: All up');
   assert.equal(theirs.calls.watched['/system/health'], undefined, 'no administrator\'s read for anyone else');
+});
+
+test('a busy or full Rancher says so beside This Rancher in the list, and the item still says All up', async(t) => {
+  const row = async(options) => {
+    const side = sidebar(options);
+
+    t.after(() => side.unmount());
+    await flush();
+    assert.ok(options.item.test(side.item().textContent), side.item().textContent);
+    click(side.item());
+    await flush();
+    const el = listPanel().querySelector('[data-rancher="host"]');
+    const said = [el.getAttribute('aria-label'), el.querySelector('[data-stub="UiDot"]').getAttribute('tone'), el.querySelector('[data-stub="UiText"]')?.textContent.trim() || ''];
+
+    side.unmount();
+    assert.ok(side.calls.stops.includes('room'), 'the reading let go of');
+
+    return said;
+  };
+  const up = /All up/;
+
+  assert.deepEqual(await row({ capacity: { level: 'busy' }, item: up }), ['This Rancher, busy', 'attention', 'Busy']);
+  assert.deepEqual(await row({ capacity: { level: 'full' }, item: up }), ['This Rancher, full', 'error', 'Full']);
+  assert.deepEqual(await row({ capacity: { level: 'ok' }, item: up }), ['This Rancher', 'done', '']);
+  assert.deepEqual(await row({ item: up }), ['This Rancher', 'done', ''], 'an older dev-api, or a reading that failed');
+  assert.deepEqual(await row({
+    capacity: { level: 'busy' }, item: /low on disk/, clusters: [{ id: 'local', health: 'warn', tight: [{ what: 'disk', free: '3 GiB', health: 'warn' }] }, { id: 'c-alpha' }],
+  }), ['This Rancher, low on disk: 3 GiB free', 'attention', 'Low on disk: 3 GiB free'], 'what it is short of says more');
 });
 
 test('a problem pulses UiDot\'s own pulse until the list is opened, and the live region says it once', async(t) => {
@@ -710,10 +734,29 @@ test('a Rancher row opens its card to the list\'s left, with its actions reachab
   assert.equal(document.activeElement, row, 'back to its row');
 });
 
+test('a Rancher made directly on EC2 has no Delete, which could only fail: nothing here holds it', async(t) => {
+  const side = sidebar({ ranchers: [host(), instance('alpha', { direct: true, clusterId: '' })] });
+
+  t.after(() => side.unmount());
+  await flush();
+  side.item().focus();
+  click(side.item(), 0);
+  await flush();
+  const row = listPanel().querySelector('[data-rancher="local/alpha"]');
+
+  row.focus();
+  key(row, 'ArrowLeft');
+  await flush();
+  const card = document.querySelector('.dev-popover[role="dialog"]');
+
+  assert.ok(card.querySelector('[data-testid="dev-rancher-copy"]'), 'its address still copies');
+  assert.equal(card.querySelector('[data-testid="dev-rancher-delete"]'), null);
+});
+
 test('the shell: one footer item drawn by the sidebar, and the phone\'s drawer as it was', () => {
   const shell = read('pages/DevShell.vue');
 
-  assert.match(shell, /v-if="!narrow && !blockingSetup"\n\s+#footer\n\s+>\n\s+<UsageMeters layout="footer" \/>\n\s+<Spacer \/>\n\s+<!--[\s\S]*?-->\n\s+<DevSidebar mode="footer" \/>\n\s+<\/template>/);
+  assert.match(shell, /v-if="!narrow && !blockingSetup"\n\s+#footer\n\s+>\n\s+<UsageMeters layout="footer" \/>\n\s+<RoomSign bar \/>\n\s+<Spacer \/>\n\s+<!--[\s\S]*?-->\n\s+<DevSidebar mode="footer" \/>\n\s+<\/template>/);
   assert.doesNotMatch(shell, /SharedBrowserStatus/);
   assert.ok(!fs.existsSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'components', 'SharedBrowserStatus.vue')));
   assert.match(shell, /<template\n\s+v-if="narrow"\n\s+#nav\n\s+>\n\s+<DevSidebar\n\s+mode="drawer"/);
@@ -726,7 +769,25 @@ const machineOf = (name, extra = {}) => ({
   id: `${ name }000000`.slice(0, 10), name, host: `${ name }.lan`, port: 22, user: 'dev', signIn: 'key', publicKey: `ssh-ed25519 AAAA workbench-${ name }`, pinned: null, state: 'connected', detail: {}, tools: {}, made: '', workspaces: [], ...extra,
 });
 
-test('the footer reads the person\'s machines on their own topic, every 15 s with no socket; the drawer reads none', async(t) => {
+test('a phone\'s drawer opens the same list as a sheet, on a press', async(t) => {
+  const side = sidebar({ mode: 'drawer', narrow: true });
+
+  t.after(() => side.unmount());
+  await flush();
+  side.calls.watched['/me/machines'].cb({ machines: [machineOf('home')] });
+  await flush();
+  pointer(side.item(), 'pointerenter');
+  mock.timers.tick(1000);
+  await flush();
+  assert.equal(listPanel(), null);
+  click(side.item());
+  await flush();
+  assert.ok(listPanel().className.includes('dev-popover--sheet'));
+  assert.ok(listPanel().querySelector('[data-stub="MachineCard"][data-machine="home000000"]'));
+  assert.ok(listPanel().querySelector('[data-testid="dev-footer-add-machine"]'));
+});
+
+test('the footer reads the person\'s machines on their own topic, every 15 s with no socket', async(t) => {
   const side = sidebar();
 
   t.after(() => side.unmount());
@@ -734,12 +795,6 @@ test('the footer reads the person\'s machines on their own topic, every 15 s wit
   assert.equal(side.calls.watched['/me/machines']?.every, 15_000);
   side.unmount();
   assert.ok(side.calls.stops.includes('/me/machines'), 'and stops when it goes');
-  const drawer = sidebar({ mode: 'drawer' });
-
-  t.after(() => drawer.unmount());
-  await flush();
-  assert.equal(drawer.calls.watched['/me/machines'], undefined, 'a phone has no footer: its machines are on their workspaces\' pages');
-  assert.equal(drawer.host.querySelector('[data-stub="RemoveMachine"]'), null, 'nor their dialogs');
 });
 
 test('each machine is a row after a rule under the Ranchers, its card off it, in the item\'s words, and Add a machine last', async(t) => {

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   ACTIONS, needsOf, rowActions, prRows, issueRows, alertRows, sortReviewing, waitingOnMe,
-  subjectOf, parseIssueKey, parseWorkLink, firstWork, inRepos,
+  parseIssueKey, firstWork, inRepos, checkBadges,
 } from '../row-actions.mjs';
 import { LIST_ACTIONS } from '../home-layout.mjs';
 
@@ -32,7 +32,6 @@ test('my pull request: Fix CI when red, Merge when approved and green and not a 
   assert.equal(rowActions('mine', { ...pr, checks: red, runs: [{ id: 9 }] }).primary.id, 'fix-ci');
   assert.ok(!ids(rowActions('mine', { ...pr, checks: red, approved: true })).includes('merge'), 'no Merge on a red row, not even disabled');
   assert.equal(rowActions('mine', { ...pr, checks: green, approved: true, mergeState: 'CLEAN' }).primary.id, 'merge');
-  assert.equal(ACTIONS.merge.confirm, true, 'Merge asks first');
   assert.equal(rowActions('mine', { ...pr, checks: pending, approved: true }).primary.id, 'open-github');
   assert.equal(rowActions('mine', { ...pr, checks: green, approved: true, draft: true }).primary.id, 'open-github');
   assert.ok(ids(rowActions('mine', { ...pr, draft: true, checks: green })).includes('mark-ready'));
@@ -206,18 +205,12 @@ test('advisories order critical, high, medium, low, and stop at the lowest sever
   assert.deepEqual(alertRows(groups, 'high').map((g) => g.severity), ['critical', 'high']);
 });
 
-test('what an item is about, and what people type and paste', () => {
-  assert.deepEqual(subjectOf({ url: 'https://github.com/rancher/dashboard/pull/19799', what: 'PR #19799' }), { repo: 'rancher/dashboard', pr: 19799, issue: 0, alert: '' });
-  assert.deepEqual(subjectOf({ what: 'Issue #12', key: 'issue:x' }), { repo: '', pr: 0, issue: 12, alert: '' });
-  assert.equal(subjectOf({ key: 'alert:ghsa-x' }).alert, 'ghsa-x');
+test('what people type and paste', () => {
   assert.equal(parseIssueKey('19152', 'rancher/dashboard'), 'rancher/dashboard#19152');
   assert.equal(parseIssueKey('#19152', 'rancher/dashboard'), 'rancher/dashboard#19152');
   assert.equal(parseIssueKey('a/b#3', 'rancher/dashboard'), 'a/b#3');
   assert.equal(parseIssueKey('https://github.com/a/b/issues/4', ''), 'a/b#4');
   assert.equal(parseIssueKey('nope', 'rancher/dashboard'), null);
-  assert.deepEqual(parseWorkLink('see https://github.com/a/b/pull/12#discussion'), { kind: 'pr', repo: 'a/b', number: 12 });
-  assert.deepEqual(parseWorkLink('https://github.com/a/b/issues/3'), { kind: 'issue', repo: 'a/b', number: 3 });
-  assert.equal(parseWorkLink('19152'), null);
 });
 
 test('the first piece of work: the top review request and the top assigned issue, by number and title', () => {
@@ -228,4 +221,10 @@ test('the first piece of work: the top review request and the top assigned issue
 
   assert.deepEqual(firstWork(work).map((w) => w.label), ['Review #6: Asked', 'Fix #1: Bug']);
   assert.deepEqual(firstWork({ reviewing: [], issues: [] }), []);
+});
+
+test('checks as badges: what fails and what runs, that they pass, and nothing where there are none', () => {
+  assert.deepEqual(checkBadges({ total: 5, failing: 2, pending: 1 }), [{ label: '2 failing', tone: 'error' }, { label: '1 running', tone: 'attention' }]);
+  assert.deepEqual(checkBadges({ total: 5, failing: 0, pending: 0 }), [{ label: 'Checks passing', tone: 'done' }]);
+  assert.deepEqual([checkBadges({ total: 0 }), checkBadges(null)], [[], []]);
 });

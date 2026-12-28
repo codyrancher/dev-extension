@@ -133,13 +133,17 @@ export default {
     },
 
     onKeydown(event) {
+      // Tab indents, so without a key that lets go of it a keyboard could never leave the editor.
+      const leaving = this.leaving;
+
+      this.leaving = event.key === 'Escape' || (leaving && event.key === 'Shift');
       if ((event.ctrlKey || event.metaKey) && String(event.key || '').toLowerCase() === 's') {
         event.preventDefault();
         this.$emit('save');
 
         return;
       }
-      if (event.key !== 'Tab' || this.readonly || this.disabled) {
+      if (event.key !== 'Tab' || leaving || this.readonly || this.disabled) {
         return;
       }
       event.preventDefault();
@@ -241,6 +245,7 @@ export default {
       :disabled="disabled"
       :placeholder="placeholder"
       :aria-label="ariaLabel"
+      :aria-description="readonly ? undefined : 'Tab indents. Press Escape, then Tab, to leave.'"
       :aria-readonly="readonly ? 'true' : undefined"
       :aria-invalid="errorLines.size > 0 ? 'true' : undefined"
       spellcheck="false"

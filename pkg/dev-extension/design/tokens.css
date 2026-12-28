@@ -93,8 +93,6 @@
   --dev-h6: var(--dev-font-xs);
   --dev-h6-lh: var(--dev-font-xs-lh);
 
-  /* The page's one column (the audit's §1): left-aligned at the inset beside the sidebar, never centered. */
-  --dev-content-max: 1200px;
   /* ── end of type ── */
 
   /* Prose at most this wide - about 110 characters at 13 px - in the chat and a description alike; code, tables and diffs are not prose. */
@@ -157,7 +155,6 @@
   --dev-nav-pad-l:  var(--dev-inset);
   --dev-nav-pad-r:  var(--dev-space-4);
   --dev-nav-gap:    var(--dev-space-3);
-  --dev-nav-action: 20px;
 
   /* Dialog widths, and the one fixed column this product has. */
   /* ── Corners ─────────────────────────────────────────────────────────
@@ -207,7 +204,6 @@
   --dev-modal-sm: 560px;
   --dev-modal:    720px;
   --dev-modal-lg: 900px;
-  --dev-side-col: 300px;
 
   /*
    * What sits over what, in four bands. There were eleven numbers between 1000 and 3100, each
@@ -406,7 +402,6 @@ body {
    */
   --dev-row-hover:     #2b2f37;
   --dev-row-current:   #2f333b;
-  --dev-tint-hero:     #2d333d;
   --dev-tint-selected: #363d4c;
 
   /*
@@ -422,6 +417,8 @@ body {
    */
   --dev-tint-ink-mix: 25%;
   --dev-tint-edge:    55%;
+  /* The same for a badge in any color at all (a GitHub label's), on the stronger fill of its scope too. */
+  --dev-label-ink-mix: 55%;
 
   /*
    * Something not yet seen (UiNavItem and the Dev switcher's `pulse`): how many times its tint and halo
@@ -480,11 +477,11 @@ body.theme-light {
   --dev-control-border: #82838a;
   --dev-row-hover:      #f2f3f7;
   --dev-row-current:    #eef0f4;
-  --dev-tint-hero:      #f5f7fb;
   --dev-tint-selected:  #ebeef6;
 
   --dev-tint-ink-mix: 58%;
   --dev-tint-edge:    12%;
+  --dev-label-ink-mix: 60%;
 
   /* Crisper on white, without the grey halo black shadows leave. */
   --dev-shadow-card:          0 1px 2px rgba(20, 20, 25, .06);
@@ -498,7 +495,7 @@ body.theme-light {
 }
 
 /*
- * The unseen pulse (UiNavItem, the Dev switcher): a breathing tint and halo behind what has not been
+ * The unseen pulse (UiNoticeRow, UiListRow): a breathing tint and halo behind what has not been
  * seen. Never its opacity, so its words keep their full contrast in every frame.
  */
 @keyframes dev-unseen {

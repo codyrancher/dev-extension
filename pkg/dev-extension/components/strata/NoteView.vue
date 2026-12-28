@@ -3,25 +3,28 @@
  * One note open: Strata's EditorView. Mounted once per note (the page keys it by id), so moving
  * from one note to another starts clean rather than carrying the last one's text.
  *
- * A note that does not exist yet is made on the first thing typed, labelled or pinned, under the
+ * A note that does not exist yet is made on the first thing typed, labeled or pinned, under the
  * id the URL already has, but only when the address asks for a new one (`?new=1`, New note's): an
  * unknown id without it is somebody else's note, or one that is gone, and draws "You can't open this
  * note" (P2.13 part 2). Once the note is made, `new=1` leaves the address, so a copy of it opens the
- * note rather than another blank editor. Title and text save 800 ms after the last change, and never
- * when nothing changed; leaving the page saves anything still waiting.
+ * note rather than another blank editor. How its text is saved, and never lost, is
+ * strata/note-saving.mjs's.
  */
 import {
-  ref, onMounted, onBeforeUnmount, watch, nextTick
+  computed, ref, shallowRef, onMounted, onBeforeUnmount, watch
 } from 'vue';
 import { useHostRouter, useHostRoute } from '../../strata/router';
 import NoteEditor from './NoteEditor.vue';
 import {
-  useNotesStore, loadStrata, strataProblem
+  useNotesStore, loadStrata, savingOf, strataProblem
 } from '../../strata/stores';
 import { api, NO_SUCH_NOTE } from '../../strata/api';
-import { DEV_PRODUCT, BLANK_CLUSTER, STRATA_ROUTE } from '../../config/constants';
+import type { Note } from '../../strata/api';
 import {
-  Row, Stack, UiBanner, UiButton, UiEmptyState, UiSplitButton, UiText
+  DEV_PRODUCT, BLANK_CLUSTER, STRATA_NOTE_ROUTE, STRATA_ROUTE
+} from '../../config/constants';
+import {
+  Box, Row, Stack, UiBanner, UiButton, UiEmptyState, UiSplitButton, UiText
 } from '../../ui';
 
 const props = defineProps<{ noteId: string }>();
@@ -33,9 +36,6 @@ const title = ref('');
 const content = ref('');
 const labelIds = ref<string[]>([]);
 const pinned = ref(false);
-const loaded = ref(false);
-const isNew = ref(false);
-const wasDeleted = ref(false);
 const highlightLineKey = ref<string | null>(null);
 const unreadable = ref('');
 /**
@@ -43,46 +43,34 @@ const unreadable = ref('');
  * such note of theirs and the address did not ask for a new one.
  */
 const cantOpen = ref(false);
-let created = false;
-let creating: Promise<void> | null = null;
-
-let saveTimer: ReturnType<typeof setTimeout> | undefined;
-let dirty = false;
-let applying = false;
-// What is known to be saved. The watchers below also fire for the load itself, and saving what
-// was just read would stamp it with a new time for nothing.
-let savedTitle = '';
-let savedContent = '';
-
-function take(note: { title: string; content: string; label_ids: string[]; pinned: number }) {
-  applying = true;
-  title.value = note.title;
-  content.value = note.content;
-  labelIds.value = [...(note.label_ids || [])];
-  pinned.value = !!note.pinned;
-  savedTitle = note.title;
-  savedContent = note.content;
-  nextTick(() => {
-    applying = false;
-  });
-}
+/** The note's text on its way to dev-api, once the note is read: nothing is drawn to type in, or saved, before that. */
+const saving = shallowRef<Awaited<ReturnType<typeof savingOf>> | null>(null);
+const other = computed(() => saving.value?.state.other);
 
 /** Whether the address asks for a new note: New note's `?new=1`. */
 function asksNew(): boolean {
   return String(route.value.query.new ?? '') === '1';
 }
 
+/** Draw the saving's text, with the rest of the note as dev-api answered it. */
+function show(note: Note | null) {
+  ({ title: title.value, content: content.value } = saving.value!.text());
+  labelIds.value = [...(note?.label_ids || [])];
+  pinned.value = !!note?.pinned;
+}
+
 async function load() {
   unreadable.value = '';
   cantOpen.value = false;
   await loadStrata();
+  const its = await savingOf(props.noteId);
+  const since = its.landed();
+  let note: Note | null = null;
+
   try {
     // Read on its own, fresh: the list may be minutes old.
-    const note = await api.getNote(props.noteId);
-
-    take(note);
+    note = await api.getNote(props.noteId);
     notesStore.upsert(note);
-    wasDeleted.value = !!note.deleted;
   } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
     if (e?.status === 403) {
       // Refused, whether or not the note exists, so the state says neither (S4; phase1-design.md 5.2).
@@ -97,20 +85,52 @@ async function load() {
 
       return;
     }
-    if (!asksNew()) {
+    if (!asksNew() && !its.unsent()) {
       // Not among this person's notes (another person's is theirs alone), and nothing asked for a new one: the same
       // state as a refusal, so the words never say which (design review R2-B3).
       cantOpen.value = true;
 
       return;
     }
-    isNew.value = true;
   }
+  its.open(note, since);
+  saving.value = its;
+  show(note);
   highlightLineKey.value = (route.value.query.hl as string) || null;
-  loaded.value = true;
 }
 
-onMounted(load);
+/** The page is looked at again, or the connection is back: send what is waiting, else draw what changed elsewhere. */
+async function lookAgain() {
+  const note = await saving.value?.refresh().catch(() => null);
+
+  if (note) {
+    notesStore.upsert(note);
+    show(note);
+  }
+}
+
+/** Put away: the tab may be closed without another word. */
+function visibilityChanged() {
+  if (document.visibilityState === 'hidden') {
+    saving.value?.save();
+  } else {
+    lookAgain();
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', visibilityChanged);
+  window.addEventListener('focus', lookAgain);
+  window.addEventListener('online', lookAgain);
+  load();
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', visibilityChanged);
+  window.removeEventListener('focus', lookAgain);
+  window.removeEventListener('online', lookAgain);
+  saving.value?.save();
+});
 
 /**
  * The note is made: the address loses `new=1`, in place and keeping the rest of its query (`hl`), so a copy of it never
@@ -131,59 +151,22 @@ function leaveNew() {
   });
 }
 
-function ensureCreated(): Promise<void> {
-  if (!isNew.value || created) {
-    return creating || Promise.resolve();
-  }
-  created = true;
-  creating = notesStore.createNote({ id: props.noteId, title: title.value, content: content.value }).then(() => {
-    leaveNew();
-  });
-
-  return creating;
-}
-
-async function save() {
-  dirty = false;
-  if (!title.value && !content.value && !created) {
-    return;
-  }
-  if (title.value === savedTitle && content.value === savedContent) {
-    return;
-  }
-  const t = title.value;
-  const c = content.value;
-
-  if (isNew.value && !created) {
-    await ensureCreated();
-  } else {
-    await notesStore.updateNote(props.noteId, { title: t, content: c });
-  }
-  savedTitle = t;
-  savedContent = c;
-}
-
-function scheduleAutoSave() {
-  if (applying || !loaded.value) {
-    return;
-  }
-  dirty = true;
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(save, 800);
-}
-
-watch(title, scheduleAutoSave);
-watch(content, scheduleAutoSave);
+watch(() => saving.value?.state.exists, (exists) => exists && leaveNew());
+watch(() => saving.value?.state.look, (times) => times && lookAgain());
+watch([title, content], () => saving.value?.changed({ title: title.value, content: content.value }));
 watch(() => route.value.query.hl, (hl) => {
   highlightLineKey.value = (hl as string) || null;
 });
 
-onBeforeUnmount(() => {
-  clearTimeout(saveTimer);
-  if (dirty) {
-    save();
+/** A label, a pin or a picture needs a note to be on. */
+async function ensureCreated() {
+  try {
+    await saving.value?.ensure();
+  } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
+    strataProblem.value = e?.message || String(e);
+    throw e;
   }
-});
+}
 
 async function toggleNoteLabel(labelId: string) {
   await ensureCreated();
@@ -205,18 +188,28 @@ async function handleTogglePin() {
 const listTo = { name: STRATA_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
 
 async function handleDelete() {
-  clearTimeout(saveTimer);
-  dirty = false;
-  if (isNew.value && !created) {
+  const its = saving.value!;
+
+  router.push(listTo);
+  // What was typed last goes first, so that Undo brings back all of it.
+  const sent = its.save();
+
+  if (!its.state.exists) {
+    await sent;
+  }
+  if (!its.state.exists) {
     // Nothing was ever saved, so there is nothing to delete or undo.
-    router.push(listTo);
+    its.forget();
 
     return;
   }
-  await creating;
   notesStore.lastDeletedNoteId = props.noteId;
-  router.push(listTo);
   await notesStore.deleteNote(props.noteId);
+}
+
+/** The version of this note that was written somewhere else, and is kept as a note of its own. */
+function openOther() {
+  router.push({ name: STRATA_NOTE_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id: other.value!.id } });
 }
 
 /** The one way on from a note this person can't open. */
@@ -228,20 +221,20 @@ async function restore() {
   const note = await notesStore.restoreNote(props.noteId);
 
   if (note) {
-    wasDeleted.value = false;
+    saving.value!.state.deleted = false;
   }
 }
 </script>
 
 <template>
   <Stack
-    v-if="loaded"
+    v-if="saving"
     gap="4"
     fill
     data-testid="strata-note"
   >
     <UiBanner
-      v-if="wasDeleted"
+      v-if="saving.state.deleted"
       color="warning"
     >
       <Row
@@ -261,6 +254,39 @@ async function restore() {
         </UiButton>
       </Row>
     </UiBanner>
+    <Box
+      v-if="other"
+      bordered
+      edge-tone="info"
+      radius="card"
+      pad="3"
+      role="status"
+    >
+      <Row
+        gap="4"
+        align="center"
+        wrap
+      >
+        <UiText size="md">
+          This note was also changed somewhere else. That version is kept as "{{ other.title }}".
+        </UiText>
+        <UiButton
+          variant="secondary"
+          size="small"
+          data-testid="strata-open-other"
+          @click="openOther"
+        >
+          Open it
+        </UiButton>
+      </Row>
+    </Box>
+    <UiBanner
+      v-if="saving.state.problem"
+      color="warning"
+      :label="`Your last changes aren't saved yet, and are sent again until they are. ${ saving.state.problem }`"
+      role="status"
+      data-testid="strata-unsaved"
+    />
     <UiBanner
       v-if="strataProblem"
       color="error"

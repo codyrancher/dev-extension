@@ -66,6 +66,26 @@ test('a review run left on the disk from before is settled like any run that nev
   assert.deepEqual(updates.map((u) => [u.id, u.state]), [['r1', 'failed']], 'the old one fails; the new one is left its five minutes');
 });
 
+test('a finished run keeps what its agent last said, read from its own person\'s pod', async() => {
+  const updates = [];
+  const free = {
+    autoRunNames:       () => ['nightly'],
+    autoRuns:           () => [{ id: 'r1', kind: 'agent', state: 'running', startedAt: new Date().toISOString(), conversation: 'agent-1' }],
+    autoPath:           () => '/nowhere',
+    updateAutoRun:      (name, id, change) => updates.push(change),
+    LIVE_RUN_STATES:    new Set(['running']),
+    conversationDoc:    async() => ({ items: { 'u-b/agent-1': { state: 'finished', stops: 1, transcript: '/workspace/t.jsonl' } } }),
+    agentsListingKey:   (id, pod) => `${ pod }/${ id }`,
+    partsPerson:        () => ({ owner: 'u-b' }),
+    listingPodOf:       (person) => person.owner,
+    agentRootOf:        (pod) => `/homes/${ pod }`,
+    detailOf:           (row, root = '/the-first-person') => ({ said: `FAKE ${ root }${ row.transcript.slice('/workspace'.length) }` }),
+  };
+
+  await new Function(...Object.keys(free), `${ fnOf(server, 'async function settleAutoRuns() {') }\nreturn settleAutoRuns;`)(...Object.values(free))();
+  assert.deepEqual(updates.map((u) => [u.state, u.result]), [['done', 'FAKE /homes/u-b/t.jsonl']]);
+});
+
 // ── 2. /workspaces/coded ─────────────────────────────────────────────────────────────────────
 
 test('the tab no longer asks dev-api which checkouts have commits; dev-api\'s statuses carry it', () => {

@@ -58,6 +58,24 @@ export default {
   },
 
   computed: {
+    /** The one control, whichever way it is laid out. */
+    action() {
+      return {
+        variant:      this.variant,
+        options:      [this.face],
+        value:        this.face.id,
+        menu:         this.menu,
+        label:        this.about ? `${ this.face.label }: ${ this.about }` : this.face.label,
+        moreLabel:    this.about ? `More for ${ this.about }` : 'More',
+        busy:         this.busy,
+        done:         this.done,
+        doneLabel:    this.doneLabel,
+        pulse:        this.pulse,
+        faceDisabled: this.faceDisabled,
+        testid:       this.testid,
+      };
+    },
+
     rows() {
       return this.menu.filter((r) => r.id);
     },
@@ -98,20 +116,9 @@ export default {
         {{ hint }}
       </UiText>
       <UiSplitButton
-        :variant="variant"
+        v-bind="action"
         block
         :more-sheet="true"
-        :options="[face]"
-        :value="face.id"
-        :menu="menu"
-        :label="about ? `${ face.label }: ${ about }` : face.label"
-        :more-label="about ? `More for ${ about }` : 'More'"
-        :busy="busy"
-        :done="done"
-        :done-label="doneLabel"
-        :pulse="pulse"
-        :face-disabled="faceDisabled"
-        :testid="testid"
         @pick="pick"
         @more="sheet = true"
       >
@@ -145,19 +152,8 @@ export default {
       </UiText>
       <Spacer />
       <UiSplitButton
-        :variant="variant"
+        v-bind="action"
         :face-min="faceMin || (rows.length ? '136px' : '168px')"
-        :options="[face]"
-        :value="face.id"
-        :menu="menu"
-        :label="about ? `${ face.label }: ${ about }` : face.label"
-        :more-label="about ? `More for ${ about }` : 'More'"
-        :busy="busy"
-        :done="done"
-        :done-label="doneLabel"
-        :pulse="pulse"
-        :face-disabled="faceDisabled"
-        :testid="testid"
         @pick="pick"
       >
         {{ face.label }}

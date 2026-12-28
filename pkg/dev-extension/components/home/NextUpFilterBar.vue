@@ -18,7 +18,8 @@
 // (workbench-views.mjs withViewChoice), so the field says everything applied and a saved view keeps all of it. Their
 // counts are within the filter less their own terms (`repoContext`, `milestoneContext`), as GitHub's suggestions are.
 // The tabs are a line of their own, and under them one line: the Views button, the filter filling the line, the two
-// pickers; on a phone the three buttons share a line and the filter has the line under it. A chosen picker or view is
+// pickers; on a phone they are one line of buttons, Filter the last, which opens the field's line under them (DS-23: five
+// lines of controls came before the first card). A chosen picker or view is
 // an outlined button with a checkmark and its value, the same in both themes (the review's third round: the kit's
 // tertiary fill is a strong navy in dark and a faint tint in light, so it cannot mean "on").
 //
@@ -95,6 +96,8 @@ export default {
   data() {
     return {
       open: false, repoSearch: '', panel: 'repo', opened: {}, milestonesOpen: false, milestoneSearch: '',
+      /** On a phone, whether the filter's own line is open under the buttons. */
+      fieldOpen: false,
     };
   },
 
@@ -315,6 +318,14 @@ export default {
       this.$nextTick(() => this.$refs.search?.focus?.());
     },
 
+    /** A phone's Filter button: its line, and the keyboard with it when it opens. */
+    toggleField() {
+      this.fieldOpen = !this.fieldOpen;
+      if (this.fieldOpen) {
+        this.$nextTick(() => this.$refs.field?.$el?.querySelector?.('input')?.focus());
+      }
+    },
+
     /** The button: open the picker on its Repository panel with its search empty and focused, or close it. */
     toggle() {
       if (this.open) {
@@ -425,8 +436,8 @@ export default {
     </Box>
     <!--
       The filter's line: the host's Views button (WorkbenchViews), its filter field (WorkbenchFilterField) taking what
-      the buttons leave, then the pickers, all a medium button's height. On a phone the field is a line of its own, so a
-      filter can be read, and the three buttons share the line under it.
+      the buttons leave, then the pickers, all a medium button's height. On a phone the field is a line of its own under
+      them, so a filter can be read, and is there once Filter is pressed.
     -->
     <Row
       gap="2"
@@ -468,9 +479,22 @@ export default {
       >
         {{ narrow ? shortMilestoneLabel : milestoneLabel }}
       </UiButton>
-      <!-- On a phone the field is the line under the buttons: the view, then the filter it set (the review, round 2). -->
+      <UiButton
+        v-if="narrow"
+        variant="secondary"
+        :left-icon="search ? 'checkmark' : ''"
+        size="medium"
+        :aria-expanded="fieldOpen ? 'true' : 'false'"
+        data-testid="workbench-filter-button"
+        @click="toggleField"
+      >
+        Filter
+      </UiButton>
+      <!-- Shut it is hidden rather than gone: what was typed a moment ago is still to be applied. -->
       <Box
         v-if="narrow"
+        v-show="fieldOpen"
+        ref="field"
         min-width="100%"
       >
         <slot name="field" />

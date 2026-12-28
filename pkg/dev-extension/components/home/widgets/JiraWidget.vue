@@ -208,14 +208,6 @@ export default {
                 </template>
               </WorkRow>
             </template>
-            <template #empty>
-              <UiText
-                size="sm"
-                tone="muted"
-              >
-                Nothing in this queue.
-              </UiText>
-            </template>
           </WorkList>
         </Section>
       </template>

@@ -30,6 +30,7 @@ import { conversationText } from '../dev-api/workspace-setup.mjs';
 import { conversationProject } from '../conversation-id.mjs';
 import { paneSendScript, paneReadyScript, PANE_SEND_RESULTS } from '../pane-send.mjs';
 import { expandImages } from '../draft-images.mjs';
+import { openCapacity } from './capacity-open.mjs';
 import { serverPods } from './server-pods-rig.mjs';
 // What /seed holds for a source file: an .mjs without its comments (scripts/seed-strip.mjs).
 import { seedCopyOf } from '../../../scripts/seed-strip.mjs';
@@ -178,7 +179,7 @@ const FAKE_TMUX = [
   '    *) break ;;',
   '  esac',
   'done',
-  'id=${t#mc-}',
+  't=${t#=}; t=${t%:}; id=${t#mc-}',
   'P="$D/panes/$id"',
   'case "$cmd" in',
   '  has-session) [ -f "$P/pid" ] ;;',
@@ -363,10 +364,10 @@ test('POST /conversations/type: pasted, entered and seen taken, the whole text o
   assert.equal(pane.composer(), '', 'and entered');
   const asked = tmuxLog(from);
 
-  assert.match(asked[0], /^display-message -p -t mc-p-ws-1 #\{pane_pid\}$/, 'whether the agent is in the pane, before anything else');
+  assert.match(asked[0], /^display-message -p -t =mc-p-ws-1: #\{pane_pid\}$/, 'whether the agent is in the pane, before anything else');
   assert.ok(asked.some((l) => l.startsWith('load-buffer -b say-p-ws-1 ')), 'its own buffer, so two conversations cannot paste each other\'s');
-  assert.ok(asked.includes('paste-buffer -b say-p-ws-1 -t mc-p-ws-1 -d -p'));
-  assert.ok(asked.includes('send-keys -t mc-p-ws-1 Enter'));
+  assert.ok(asked.includes('paste-buffer -b say-p-ws-1 -t =mc-p-ws-1: -d -p'));
+  assert.ok(asked.includes('send-keys -t =mc-p-ws-1: Enter'));
   assert.deepEqual(fs.readdirSync('/tmp').filter((f) => f.startsWith('.say-') && fs.statSync(path.join('/tmp', f)).mtimeMs > Date.now() - 10_000), [], 'nothing left behind in /tmp');
 });
 
@@ -415,7 +416,7 @@ test('POST /conversations/keys: pressed in the pane as argv, after a typing in f
   assert.equal(keyed.status, 200, keyed.answer.error);
   assert.equal(keyed.answer.sent, 3);
   assert.deepEqual(pane.keys(), ['Escape', '-l', "it's"], 'a key that looks like a flag is a key, after `--`');
-  assert.ok(tmuxLog().includes("send-keys -t mc-p-ws-5 -- Escape -l it's"));
+  assert.ok(tmuxLog().includes("send-keys -t =mc-p-ws-5: -- Escape -l it's"));
 
   // One writer per conversation: an Escape sent while a message is being typed waits for it.
   const [typed, pressed] = await Promise.all([post('/conversations/type', { id: 'p-ws-5', text: 'Then the tests.' }), sleep(50).then(() => post('/conversations/keys', { id: 'p-ws-5', keys: ['Escape'] }))]);
@@ -514,11 +515,14 @@ test('POST /conversations/thinking: the panes\' settings.json, written as their 
   assert.equal((await post('/conversations/thinking', { id: 'agent-3', on: false })).status, 200);
   assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')), { alwaysThinkingEnabled: false }, 'a file that was not there is made');
   fs.writeFileSync(settings, JSON.stringify({ model: 'opus', alwaysThinkingEnabled: false }));
+  const reading = fs.openSync(settings, 'r');
+
   assert.deepEqual((await post('/conversations/thinking', { id: 'p-ws-1', on: true })).answer, {
     version: AGENTS_API_VERSION, ok: true, error: '', id: 'p-ws-1', on: true,
   });
   assert.equal(fs.readFileSync(settings, 'utf8'), '{\n  "model": "opus",\n  "alwaysThinkingEnabled": true\n}\n');
   assert.equal(fs.statSync(settings).uid, ROOT ? 1000 : process.getuid());
+  assert.deepEqual(JSON.parse(fs.readFileSync(reading, 'utf8')), { model: 'opus', alwaysThinkingEnabled: false }, 'whole for a claude reading it meanwhile');
   assert.deepEqual((await post('/conversations/thinking', { id: 'p-ws-1', on: 'yes' })).answer.error, 'on is true or false.');
   fs.writeFileSync(settings, 'not json');
   const broken = await post('/conversations/thinking', { id: 'p-ws-1', on: true });
@@ -599,8 +603,8 @@ test('every pane route is behind the token, and an unknown path is still the 404
 // ── dev-api: the page's routes and its own pane calls, through that agents-api ─────────────
 
 /** What dev-api's pane calls are made of, as they ship. */
-const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'paneWrite', 'paneStartStatus', 'typeIntoPane', 'wsStartPane', 'conversationPaneStart', 'conversationType', 'conversationKeys',
-  'conversationRead', 'conversationThinking', 'conversationImage', 'readBytes', 'conversationCli', 'conversationStartedAdapter', 'conversationStart'];
+const HELPERS = ['agentsApi', 'agentsApiWrite', 'paneWrite', 'paneStartStatus', 'typeIntoPane', 'wsStartPane', 'conversationPaneStart', 'conversationType', 'conversationKeys',
+  'conversationRead', 'conversationThinking', 'conversationImage', 'readBytes', 'conversationCli', 'conversationStartedAdapter', 'conversationStart', 'conversationStartNow'];
 
 /** The A5a block of the route table, as it ships, and the page's start beside it. */
 function routeTable() {
@@ -679,6 +683,9 @@ async function devApiRig(t, { agentsFetch = null, clock = null } = {}) {
     conversationsRing: () => {},
     // Which runtime a start asks for is chats P1's (B2, its own tests): here, what it was before, none.
     paneStartAdapter:  async(id, cli, adapter) => adapter || '',
+    capacity:           openCapacity,
+    CAPACITY_ALONE_MS:  0,
+    conversationRowFor: async() => null,
     AGENT_CONTAINER: 'agent',
     CONV_ID_PATTERN,
     convRoute,
@@ -928,7 +935,7 @@ test('a background pane start gives up after two minutes with the 503 a page wou
   const steps = server.slice(server.indexOf('const WS_STEPS = {'), server.indexOf('\n};\n', server.indexOf('const WS_STEPS = {')));
 
   // `onHold || true`: chats P1's B3 hands the hold through, and the start still waits.
-  assert.equal([...steps.matchAll(/await wsStartPane\(record\.name, c\.id, c\.cli, \{ patient: (onHold \|\| )?true \}\)/g)].length, 2);
+  assert.equal([...steps.matchAll(/wsStartPane\(record\.name, c\.id, c\.cli, \{ patient: (onHold \|\| )?true \}\)/g)].length, 2);
   assert.match(steps, /await typeIntoPane\(c\.id, c\.prompt \|\| '', \{ patient: (onHold \|\| )?true \}\)/);
   // An automation's run waits a held restart out, all of it (chats P1 W5): tests/chat-p1-held-create.test.mjs.
   assert.match(slice('startAutoRun'), /await conversationPaneStart\(id, '', \{ patient: patience \}\);/);
@@ -964,7 +971,8 @@ test('a message for an open conversation that cannot be typed into yet is queued
   const wsConversation = built({
     conversationsIn:   async() => [{ id: 'p-ws-1', title: 'Review #9' }],
     paneAlive:         async() => true,
-    conversationDoc:   async() => ({ items: { 'p-ws-1': { state: 'idle' } } }),
+    conversationRowFor: async() => ({ state: 'idle' }),
+    partsPerson:       () => null,
     stageContext:      async(id) => done.push(`context ${ id }`),
     queueFirstMessage: async(id, text) => {
       done.push(`queue ${ id } ${ text }`);
@@ -1071,12 +1079,13 @@ async function pageRig() {
     lineOf(conversationsSource, 'const CONVERSATION_CALL_MS'),
     lineOf(conversationsSource, 'const PANE_CALL_MS'),
     lineOf(conversationsSource, 'const PANE_READ_CALL_MS'),
+    'const noteChatStart = () => null;',
     // What a start ran, as its answer says (chats B3).
     lineOf(conversationsSource, 'const ADAPTERS'),
     lineOf(conversationsSource, 'const adapterOf = '),
     lineOf(conversationsSource, 'const startedAs = '),
     fnOf(conversationsSource, 'const SEND_FAILURE'),
-    ...['export async function conversationApi(', 'export function conversationPath(', 'export async function startConversationPane(', 'export async function sendToPane(',
+    ...['export async function conversationApi(', 'export function conversationPath(', 'export async function startInLine(', 'export async function startConversationPane(', 'export async function sendToPane(',
       'export async function typeIntoConversation(', 'export async function pressConversationKeys(', 'export async function readConversationPlace(',
       'export async function conversationReady(', 'export async function setConversationThinking(', 'export async function writeConversationImage('].map((h) => fnOf(conversationsSource, h)),
   ]);
@@ -1176,6 +1185,7 @@ async function chatRig(inAgentPod) {
     "const pressConversationKeys = async(id: string, keys: string[]) => { rig.calls.push(['keys', id, keys]); };",
     "const readConversationPlace = async(id: string, what: string, extra = {}) => { rig.calls.push(['read', id, what, extra]); return { text: rig.read, ready: rig.ready }; };",
     "const conversationReady = async(id: string) => { rig.calls.push(['ready', id]); return rig.ready; };",
+    'const chatLine = { waits: { value: false } };',
     "const setConversationThinking = async(id: string, on: boolean) => { rig.calls.push(['thinking', id, on]); };",
     "const writeConversationImage = async(id: string, name: string, bytes: Uint8Array) => { rig.calls.push(['image', id, name, bytes.length]); return rig.imagePath || `/workspace/.images/${ id }/${ name }`; };",
     'const parseMcpList = (out: string) => [out];',

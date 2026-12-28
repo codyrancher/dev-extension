@@ -245,18 +245,6 @@ export function installCheckArch(node) {
   };
 }
 
-/** The time line, last in the list: what the measured run took. */
-export function installTimeLine(measured = INSTALL_MEASURED) {
-  return {
-    id:     'time',
-    state:  'info',
-    text:   `About ${ installMeasuredWords(measured) } and ${ measured.gigabytes } GB of downloads on a node that has none of the images.`,
-    fix:    '',
-    quote:  '',
-    blocks: false,
-  };
-}
-
 /**
  * `leftover`: what an earlier Dev left on this cluster, from read-only facts:
  *   `devSystem`, `devAgents`  the namespaces, or null; `phase: 'Terminating'` is a removal that did not finish

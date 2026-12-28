@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   itemKey, parseItemKey, itemFileName, newItem, takeDetail, isWanted, PART_FROM, assemblePull,
-  issueDetailFrom, itemSummary, clockQuery, clockOf, clockMoved, feedMoves, newerId, textHash, threadsFrom,
+  issueDetailFrom, itemSummary, clockQuery, clockOf, clockParts, feedMoves, newerId, textHash, threadsFrom,
 } from '../ext-api/github-store.mjs';
 import { ciFromRest } from '../ci-runs.mjs';
 
@@ -219,11 +219,9 @@ test('the clock query asks every item by alias, and a clock that moved says so',
   });
   assert.equal(clockOf(null), null);
   assert.equal(clockOf({ __typename: 'Issue', updatedAt: 't', state: 'OPEN' }).kind, 'issue');
-  assert.equal(clockMoved(null, pr), true, 'never seen: read it once');
-  assert.equal(clockMoved(pr, { ...pr }), false);
-  assert.equal(clockMoved(pr, { ...pr, checks: 'SUCCESS' }), true, 'a check finishing moves no updatedAt');
-  assert.equal(clockMoved(pr, { ...pr, head: 'h2' }), true, 'a push to a fork');
-  assert.equal(clockMoved(pr, null), false);
+  assert.deepEqual(clockParts(pr, { ...pr }), []);
+  assert.deepEqual(clockParts(pr, { ...pr, checks: 'SUCCESS' }), ['checks'], 'a check finishing moves no updatedAt');
+  assert.ok(clockParts(pr, { ...pr, head: 'h2' }).includes('checks'), 'a push to a fork');
 });
 
 test('event ids compare as the growing numbers they are', () => {

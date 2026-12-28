@@ -1,17 +1,16 @@
 <script>
-// Tab strip wrapping Rancher's Tabbed component with mobile-friendly table defaults.
+// Rancher's Tabbed under Workbench's own tab strip (UiTabBar), with mobile-friendly table defaults.
 //
-// On a phone (ui/tab-mode.mjs) Tabbed's strip gives way to one section switcher (UiTabSwitcher), sticky at the top
-// of the page's scroller, listing Tabbed's own tabs; choosing one selects it in Tabbed, so its panels and its URL
-// hash work as they do on a desktop.
+// The strip lists Tabbed's own tabs in place of Tabbed's strip, and choosing one selects it in Tabbed, so its panels
+// and its URL hash work as Rancher's do. On a phone UiTabBar is one section switcher, sticky here at the top of the
+// page's scroller.
 import Tabbed from '@shell/components/Tabbed';
-import UiTabSwitcher from './UiTabSwitcher.vue';
-import { onTabsModeChange, windowTabsMode } from '../tab-mode.mjs';
+import UiTabBar from './UiTabBar.vue';
 
 export default {
   name: 'UiTabs',
 
-  components: { Tabbed, UiTabSwitcher },
+  components: { Tabbed, UiTabBar },
 
   props: {
     defaultTab: {
@@ -25,7 +24,7 @@ export default {
       default: false,
     },
 
-    /** What the tabs choose between: a phone's switcher says it, and its sheet is titled with it. */
+    /** What the tabs choose between: the strip's name for a screen reader, and the title of a phone's sheet. */
     label: {
       type:    String,
       default: 'Sections',
@@ -35,12 +34,12 @@ export default {
   emits: ['changed'],
 
   data() {
-    return { mode: windowTabsMode(), mounted: false };
+    return { mounted: false };
   },
 
   computed: {
     /**
-     * Tabbed's tabs as the switcher lists them, once Tabbed has them (they register as they mount). A badge only when
+     * Tabbed's tabs as the strip lists them, once Tabbed has them (they register as they mount). A badge only when
      * Tabbed draws one: it hides a 0.
      */
     sections() {
@@ -60,13 +59,6 @@ export default {
 
   mounted() {
     this.mounted = true;
-    this.stopMode = onTabsModeChange((mode) => {
-      this.mode = mode;
-    });
-  },
-
-  beforeUnmount() {
-    this.stopMode?.();
   },
 
   methods: {
@@ -79,19 +71,19 @@ export default {
 
 <template>
   <div class="ui-tabs-host">
-    <UiTabSwitcher
-      v-if="mode === 'switcher' && sections.length > 1"
-      class="ui-tabs__switcher"
+    <UiTabBar
+      v-if="sections.length > 1"
+      class="ui-tabs__strip"
       :model-value="shown"
       :tabs="sections"
-      :label="label"
+      :aria-label="label"
       @update:model-value="choose"
     />
     <Tabbed
       ref="tabbed"
       :default-tab="defaultTab || undefined"
       class="ui-tabs"
-      :class="{ 'ui-tabs--responsive-tables': responsiveTables, 'ui-tabs--switcher': mode === 'switcher' && sections.length > 1 }"
+      :class="{ 'ui-tabs--responsive-tables': responsiveTables, 'ui-tabs--own-strip': sections.length > 1 }"
       @changed="$emit('changed', $event)"
     >
       <slot />
@@ -100,49 +92,39 @@ export default {
 </template>
 
 <style lang="scss" scoped>
-// The host adds no box of its own: the switcher and Tabbed lay out as Tabbed alone did.
+// The host adds no box of its own: the strip and Tabbed lay out as Tabbed alone did.
 .ui-tabs-host { display: contents; }
 
-// The switcher stays at the top of the page's scroller while a tab's content scrolls under it.
+// A phone's switcher stays at the top of the page's scroller while a tab's content scrolls under it.
 // Pulls over the page's top and side inset with an opaque backdrop so scrolled content never peeks behind or above it.
-.ui-tabs__switcher {
-  position:      sticky;
-  top:           calc(-1 * var(--dev-page-top, var(--dev-space-2)));
-  z-index:       3;
-  margin-top:    calc(-1 * var(--dev-space-2));
-  margin-inline: calc(-1 * var(--dev-inset));
-  padding:       var(--dev-space-2) var(--dev-inset) var(--dev-space-3);
-  background:    var(--body-bg);
-}
-
 @media (max-width: 760px) {
-  .ui-tabs__switcher {
-    top:         calc(-1 * var(--dev-inset));
-    margin-top:  calc(-1 * var(--dev-inset));
-    padding-top: var(--dev-inset);
+  .ui-tabs__strip {
+    position:      sticky;
+    top:           calc(-1 * var(--dev-inset));
+    z-index:       3;
+    margin-top:    calc(-1 * var(--dev-inset));
+    margin-inline: calc(-1 * var(--dev-inset));
+    padding:       var(--dev-inset) var(--dev-inset) var(--dev-space-3);
+    background:    var(--body-bg);
   }
 }
 
-// The switcher is the strip on a phone: Tabbed's own strip is not drawn, its panels are.
-.ui-tabs--switcher > :deep(ul.tabs) { display: none; }
+// Tabbed's own strip is not drawn, and its panel is not boxed: under the strip it is the page's content.
+.ui-tabs--own-strip > :deep(ul.tabs) { display: none; }
+
+.ui-tabs--own-strip > :deep(ul.tabs + .tab-container) {
+  padding: var(--dev-space-5) 0 0;
+  border:  0;
+}
+
+@media (max-width: 760px) {
+  .ui-tabs--own-strip > :deep(ul.tabs + .tab-container) { padding-top: 0; }
+}
 
 @media (max-width: 760px) {
   .ui-tabs--responsive-tables {
-    :deep(table.sortable-table) { min-width: 0; }
-
-    :deep(table.sortable-table td) {
-      overflow-wrap: anywhere;
-      white-space:   normal;
-    }
-
-    :deep(.sortable-table-header) { flex-wrap: wrap; }
-
+    :deep(table.sortable-table td) { overflow-wrap: anywhere; }
     :deep(table.sortable-table tbody td:nth-child(2))::before { content: none !important; }
-
-    :deep(.sortable-table-header .bulk),
-    :deep(.sortable-table-header .search) { flex: 1 1 100%; min-width: 0; }
-
-    :deep(.sortable-table-header .search input) { width: 100%; min-width: 0; }
   }
 }
 </style>

@@ -18,7 +18,7 @@
 // The AsyncLocalStorage is handed in: server.mjs imports the class, and a second import of it here would be a second
 // declaration of the name in the one scope the bundle has.
 import { personIdOf, personIdNamespace } from '../person-id.mjs';
-import { personRecordsFrom, PERSON_RECORD_AGENT_POD, PERSON_RECORD_KINDS } from './person-record.mjs';
+import { personRecordsFrom, PERSON_RECORD_AGENT_POD } from './person-record.mjs';
 
 /** The one agent pod there is until phase 3, as a record's `agentPod` names it. */
 export const PERSON_SCOPE_AGENT_POD = PERSON_RECORD_AGENT_POD;
@@ -26,10 +26,6 @@ export const PERSON_SCOPE_AGENT_POD = PERSON_RECORD_AGENT_POD;
 export const PERSON_SCOPE_ADOPTED_BY = 'person-adopt';
 /** Each fallback R1 counted (section 1). R2 deleted them, and the counts stay in the report, reading 0. */
 export const PERSON_SCOPE_BORROWED = ['standingOwner', 'onlyStore', 'newestOwner', 'legacyPlace', 'adminLegacyOwner'];
-/** The kinds copied into `dev-u-<id>`; each is read from there once `moved` names it, and from the old place before. */
-export const PERSON_SCOPE_COPIED = PERSON_RECORD_KINDS;
-/** The folders a record names in `paths`, one per kind of data kept on the node. */
-export const PERSON_SCOPE_PATH_KINDS = ['notes', 'automations', 'artifacts', 'githubStore'];
 
 /** What an agent loop's context holds in place of a person: read as the agent pod's person when the loop acts. */
 const PERSON_SCOPE_AGENT_LOOP = Object.freeze({ agentLoop: true });

@@ -28,7 +28,7 @@ import {
 import { whenSetupReleased } from './setup-hold.mjs';
 import { findChartRepo } from './release-repo';
 import { subscribeNow } from './now';
-import { releaseInstallOf, RELEASE_INSTALL_NAMESPACE, RELEASE_INSTALL_CHART } from './release-install.mjs';
+import { releaseInstallCompare, releaseInstallOf, RELEASE_INSTALL_NAMESPACE, RELEASE_INSTALL_CHART } from './release-install.mjs';
 import {
   releaseTrackOf, releaseTrackHistoryAdd, releaseTrackActive, RELEASE_TRACK_HISTORY,
 } from './release-track.mjs';
@@ -296,7 +296,6 @@ function facts(): Json {
     visitStart:    VISIT_START,
     lastRan:       updates.lastRan,
     phase:         installState.phase,
-    meRecord:      meNow.record,
     stampedOnly:   stampedOnlySources(),
     origin:        typeof window !== 'undefined' ? window.location.origin : '',
     now:           updates.now,
@@ -314,8 +313,8 @@ export function updatesView(preview = ''): Json {
 /**
  * An update made on Rancher's Extensions page (U5, criterion 8) writes no record, and the checks start from one: the
  * first administrator's page of the new version writes it as a press would have, `installed` and from the version this
- * Rancher last verified, once a load. Dev then checks it and rolls it back the same way. A fresh install, with nothing
- * run before it, has nothing to compare and is left alone.
+ * Rancher last verified, once a load. Dev then checks it and rolls it back the same way. Setup records the version it
+ * installed (install-setup.ts), so the first update has one to go back to; with none recorded it is left alone.
  */
 let adopted = false;
 
@@ -376,19 +375,8 @@ function listedNow(target = ''): string[] {
   return releasePhase1Keep(releaseUpdatesListed((updates.index || []).map((e: Json) => e.version)), releasePhase1Floor(ran));
 }
 
-/** Above zero when `a` is the later version. */
-function releaseUpdatesLater(a: string, b: string): boolean {
-  const x = String(a).split('.').map(Number);
-  const y = String(b).split('.').map(Number);
-
-  for (let i = 0; i < 3; i++) {
-    if ((x[i] || 0) !== (y[i] || 0)) {
-      return (x[i] || 0) > (y[i] || 0);
-    }
-  }
-
-  return false;
-}
+/** Whether `a` is the later version. */
+const releaseUpdatesLater = (a: string, b: string): boolean => releaseInstallCompare(a, b) > 0;
 
 // ── The clock ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -559,8 +547,6 @@ export function pressUpdate(version: string): Promise<void> {
     updates.refused = '';
     await readRepo().catch(() => undefined);
     const listed = listedNow(version);
-    // What the version's chart says it needs finished first (P2.13, P2.15) is release-install's to read and hold on
-    // (releaseHeld), as for every install.
     const out = await installByPress({ version, purpose: 'release' }, { listed: JSON.stringify(listed) });
 
     if (out.refused) {
@@ -691,7 +677,7 @@ export function pressRecheck(): Promise<void> {
 
       return {
         ...data,
-        install: JSON.stringify({ ...record, loadedAt: at, loadedBy: RELEASE_INSTALL_TAB }),
+        install: JSON.stringify({ ...record, loadedAt: at, loadedBy: RELEASE_INSTALL_TAB, ranAt: at }),
         verify:  JSON.stringify({
           ...track.verify, state: track.verify.rollback ? 'rolling-back' : 'verifying', deadline: '', finishedAt: '', checkedAt: '',
         }),

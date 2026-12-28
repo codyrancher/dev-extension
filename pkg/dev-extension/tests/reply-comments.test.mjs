@@ -126,7 +126,7 @@ test('the face: findings and drafted replies gone through together, one walk, un
     id: 'send-replies', label: 'Send 1 reply', variant: 'primary', external: false, description: 'Comments on GitHub with 1 reply, without a verdict',
   });
   assert.equal(face({ findings: null, replies: { all: 3, good: 1 } }).label, 'Review 2 replies');
-  // The agent's run and the new commits come first, as they did; a face that writes waits on the items to go.
+  // Nothing posts while the agent is still adding to it; the new commits come first, and a face that writes waits on the items to go.
   assert.equal(face({ runActive: true }).id, 'show-agent');
   const reReview = { myReview: { state: 'COMMENTED', at: '2026-12-01T00:00:00Z' }, since: { shas: ['a'] }, findingAfterNewCommits: false };
 
@@ -141,7 +141,7 @@ test('the face: findings and drafted replies gone through together, one walk, un
   assert.equal(order.indexOf('post-all-comments'), order.indexOf('post-comments-only') + 1);
 });
 
-test('the main button carries the rows\' descriptions and waits, and the phone\'s sheet still marks the face', () => {
+test('the main button carries the rows\' descriptions and waits, on a phone\'s sheet as in the caret', () => {
   const state = { ...theirs, findings: null, eligible: ['reviewer-one'] };
   const face = prFace(state);
   const offered = [face, ...prMenu(state).filter((r) => !r.divider)].map((r) => ({
@@ -180,7 +180,7 @@ test('the main button carries the rows\' descriptions and waits, and the phone\'
   assert.match(pr, /id: prActionId\(r\.id\), host: r\.id, label: r\.label, description: r\.description, disabled: r\.disabled,/);
   assert.doesNotMatch(pr, /\s+tab: {20}tab\.value,\n/, 'the face is the same on every tab');
   assert.match(ab, /\.\.\.\(item\.disabled \? \{ disabled: true \} : \{\}\),/);
-  assert.match(ab, /description: \[row\.note \? 'The button\\'s face' : '', row\.description\]\.filter\(Boolean\)\.join\(' · '\)/);
+  assert.match(ab, /\.\.\.\(row\.description \? \{ description: row\.description \} : \{\}\), \.\.\.\(row\.disabled/, 'the sheet\'s rows too');
   const sheet = read('ui/base/UiActionSheet.vue');
 
   assert.match(sheet, /choose\(row\) \{\n\s+if \(row\.disabled\) \{\n\s+return;/);

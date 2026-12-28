@@ -51,12 +51,6 @@ export default {
       default: false,
     },
 
-    /** Constrain to a single compact line (30px height, no overflow). */
-    singleLine: {
-      type:    Boolean,
-      default: false,
-    },
-
     spellcheck: {
       type:    Boolean,
       default: true,
@@ -81,7 +75,6 @@ export default {
       'ui-textarea--mono':       mono,
       'ui-textarea--fill':       fill,
       'ui-textarea--borderless': borderless,
-      'ui-textarea--single':     singleLine,
     }"
     :value="modelValue"
     :placeholder="placeholder"
@@ -137,13 +130,6 @@ export default {
       outline:      none;
       border-color: transparent;
     }
-  }
-
-  &--single {
-    min-height: 30px;
-    max-height: 30px;
-    padding:    4px var(--dev-space-2);
-    overflow:   hidden;
   }
 
   // Dev's one ring (design/tokens.css), offset onto the page, and the field's edge in the accent. A borderless

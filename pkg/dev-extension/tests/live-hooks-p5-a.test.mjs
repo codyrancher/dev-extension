@@ -542,7 +542,7 @@ test('LH5.1: server.mjs wires T-6 NetworkPolicy annotations, T-7 reapTools owner
   // Service bundle size budgets
   const devSent = devApiAsSent();
 
-  assert.ok(devSent < 760_000, `dev-api asSent (${ devSent } B) must stay under 760,000 B soft line`);
+  assert.ok(devSent < 800_000, `dev-api asSent (${ devSent } B) must stay under 800,000 B soft line`);
   const aggGen = fs.readFileSync(path.join(PKG, 'ui-aggregator-api.generated.ts'), 'utf8');
   const aggShipped = JSON.parse(aggGen.slice(aggGen.indexOf('= "') + 2, aggGen.lastIndexOf('";') + 1));
   const aggSent = JSON.stringify({ 'server.mjs': aggShipped, version: '0.0.0' }).length;

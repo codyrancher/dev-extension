@@ -294,11 +294,10 @@ test('the menu button pulses for a hook failing or a hang, says why in its name,
 
   for (const [watcher, open] of [['menu(open) {', 'menu'], ['drawer(open) {', 'drawer']]) {
     const seen = [];
-    const run = member('  watch: {', watcher, {
-      markHookFailuresSeen: () => seen.push('seen'), writeKept: () => undefined, SWITCHER_SEEN_MS: 0, setTimeout: () => 0, clearTimeout: () => undefined,
-    });
+    const run = member('  watch: {', watcher);
     const self = {
-      readLab: () => undefined, drawerMoved: () => undefined, liveTab: true, [open]: true,
+      readLab:   () => undefined, drawerMoved: () => undefined, liveTab: true, [open]: true,
+      menuShown: member('  methods: {', 'menuShown(open) {', { markHookFailuresSeen: () => seen.push('seen'), clearTimeout: () => undefined }),
     };
 
     run.call(self, true);

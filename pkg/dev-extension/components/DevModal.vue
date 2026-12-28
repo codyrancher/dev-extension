@@ -13,6 +13,7 @@
 // Now there is one, and on a phone it is the screen.
 import { RcButton } from '@components/RcButton';
 import { markRaw } from 'vue';
+import { focusBack, focusPath, keepTab } from './focus';
 import { depthOf, openLayer, pressBegan } from './layers';
 import { modalStack } from './modal-stack';
 import { isNarrow } from '../design/narrow';
@@ -372,7 +373,7 @@ export default {
           return true;
         }
         if (e.key === 'Tab') {
-          this.keepTab(e);
+          keepTab(e, this.$refs.panel);
 
           return true;
         }
@@ -426,7 +427,7 @@ export default {
       document.addEventListener('focusout', this.onViewport, true);
       this.followViewport();
     }
-    this.returnTo = document.activeElement;
+    this.returnTo = focusPath();
     // After paint, because the panel and everything in it has to exist to be focused. Focus
     // stays on an explicit [autofocus] field or a child that already claimed focus; otherwise
     // focus the panel itself rather than the close button so the X never opens highlighted.
@@ -464,14 +465,14 @@ export default {
     } else if (this.inPage) {
       modalStack.inPage = Math.max(0, modalStack.inPage - 1);
     }
-    /*
-     * Back where it came from, if that is still somewhere.
-     *
-     * A button that opened a modal is often removed by what the modal did - approving a pull
-     * request takes its own button away - so the element may no longer be in the document.
-     */
-    if (this.returnTo?.isConnected) {
-      this.returnTo.focus?.({ preventScroll: true });
+    // A dialog opened from in here, still up or closing with it, keeps the focus, and gives it back where this would.
+    const over = shown.filter((dialog) => dialog.returnTo.includes(this.$refs.panel));
+
+    over.forEach((dialog) => {
+      dialog.returnTo = this.returnTo;
+    });
+    if (!over.length) {
+      focusBack(this.returnTo);
     }
   },
 
@@ -535,43 +536,6 @@ export default {
         window.open(item.href, '_blank', 'noopener');
       }
       this.$emit('menu', id);
-    },
-
-    /** Everything inside the panel a person can Tab to, in document order. */
-    focusable() {
-      const panel = this.$refs.panel;
-
-      if (!panel) {
-        return [];
-      }
-
-      return [...panel.querySelectorAll(
-        'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      )].filter((el) => el.offsetParent !== null || el === document.activeElement);
-    },
-
-    /** Tab at either end of the dialog wraps to the other, rather than leaving it. */
-    keepTab(e) {
-      const stops = this.focusable();
-
-      if (!stops.length) {
-        e.preventDefault();
-        this.$refs.panel?.focus?.();
-
-        return;
-      }
-
-      const first = stops[0];
-      const last = stops[stops.length - 1];
-      const on = document.activeElement;
-
-      if (e.shiftKey && (on === first || !this.$refs.panel?.contains(on))) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && (on === last || !this.$refs.panel?.contains(on))) {
-        e.preventDefault();
-        first.focus();
-      }
     },
 
     /**
@@ -690,7 +654,7 @@ export default {
             v-if="sheetHeader && menu.length"
             class="dev-modal__menu"
             :items="menu"
-            value=""
+            :aria-label="title || undefined"
             @select="pickMenu"
           >
             <template #toggle="{ open, toggle }">

@@ -318,11 +318,14 @@ export default {
         Open the full page
       </UiButton>
     </template>
+    <!-- Keyed, as the router keys the page: one workspace's page never becomes another's while it is open. -->
     <WorkspaceDetail
       v-if="name"
+      :key="name"
       :name="name"
       :link="link"
       embedded
+      @deleted="close('deleted')"
     />
     <WorkspacePr
       v-else-if="pr"

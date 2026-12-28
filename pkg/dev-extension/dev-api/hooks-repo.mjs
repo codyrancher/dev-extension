@@ -7,9 +7,10 @@
 //   hooks/<id>.context.md  - optional agent context markdown
 //   hooks/<id>.skill.md    - optional agent skill markdown
 //
-// Uses GitHub's Git Data API (same pattern as strata-backup.mjs) so dev-api needs no git binary or clone.
-// Never pushes to a public repository. Pure apart from the injected `gh(method, path, body)` and `hash(bytes)` helpers.
+// Pushed by github-files.mjs, as the notes' backup is. Pure apart from the injected `gh(method, path, body)` and `hash(bytes)` helpers.
 // Inlined into server.mjs by scripts/gen-dev-api.mjs: every top-level name starts with `hooksRepo` or `HOOKS_REPO_`.
+
+import { githubFilesFailure, githubFilesPush } from './github-files.mjs';
 
 export const HOOKS_REPO_MARK = '<!-- workbench-hooks-repo -->';
 
@@ -118,165 +119,35 @@ export function hooksRepoFiles(hooks = [], { rancher = '' } = {}) {
   return { files, hookCount: manifestHooks.length, manifest };
 }
 
-function hooksRepoGhFailure(what, answer) {
-  const detail = answer?.body?.message || (typeof answer?.body === 'string' ? answer.body : '');
+/** `raw` as an owner/name repository; a 400 when none is set. */
+function hooksRepoWanted(raw) {
+  const repo = hooksRepoNormalize(raw);
 
-  return Object.assign(new Error(`GitHub: ${ what } answered ${ answer?.status }${ detail ? `: ${ detail }` : '' }`), { status: 502 });
-}
-
-/**
- * Push all hooks to `repo`, creating it as a private repository if it does not exist yet
- * (when `owner === login`). Never pushes to a public repository.
- */
-export async function hooksRepoPush({
-  hooks, gh, hash, repo, login, rancher = '', message = '', wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-}) {
-  const cleanRepo = hooksRepoNormalize(repo);
-
-  if (!cleanRepo) {
+  if (!repo) {
     throw Object.assign(new Error('No hooks repository is configured.'), { status: 400 });
   }
-  const [owner, name] = cleanRepo.split('/');
-  let created = false;
-  let info = await gh('GET', `/repos/${ owner }/${ name }`);
 
-  if (info.status === 404) {
-    if (owner.toLowerCase() !== String(login || '').toLowerCase()) {
-      throw Object.assign(new Error(`${ cleanRepo } does not exist, and only a repository under ${ login || 'your account' } can be created here.`), { status: 404 });
-    }
-    info = await gh('POST', '/user/repos', {
-      name,
-      private:     true,
-      auto_init:   true,
-      description: 'Private Workbench hooks synced from Rancher.',
-    });
-    if (info.status >= 300) {
-      throw hooksRepoGhFailure('creating the repository', info);
-    }
-    created = true;
-  } else if (info.status >= 300) {
-    throw hooksRepoGhFailure('reading the repository', info);
-  }
-  if (!info.body?.private) {
-    throw Object.assign(new Error(`${ cleanRepo } is public. Hooks are only pushed to a private repository.`), { status: 409 });
-  }
+  return repo;
+}
 
-  const branch = info.body.default_branch || 'main';
-  let ref = null;
-
-  for (let k = 0; k < 6; k++) {
-    ref = await gh('GET', `/repos/${ owner }/${ name }/git/ref/heads/${ encodeURIComponent(branch) }`);
-    if (ref.status < 300 || !created) {
-      break;
-    }
-    await wait(2000);
-  }
-  if (ref.status >= 300) {
-    throw hooksRepoGhFailure(`reading ${ branch }`, ref);
-  }
-  const head = ref.body.object.sha;
-  const commit = await gh('GET', `/repos/${ owner }/${ name }/git/commits/${ head }`);
-
-  if (commit.status >= 300) {
-    throw hooksRepoGhFailure('reading the last commit', commit);
-  }
-  const baseTree = commit.body.tree.sha;
-  const tree = await gh('GET', `/repos/${ owner }/${ name }/git/trees/${ baseTree }?recursive=1`);
-
-  if (tree.status >= 300) {
-    throw hooksRepoGhFailure('reading the tree', tree);
-  }
-
-  const existing = new Map((tree.body.tree || []).filter((e) => e.type === 'blob').map((e) => [e.path, e.sha]));
-  let keepReadme = false;
-
-  if (existing.has('README.md')) {
-    const readme = await gh('GET', `/repos/${ owner }/${ name }/git/blobs/${ existing.get('README.md') }`);
-    const text = readme.status < 300 ? Buffer.from(readme.body.content || '', 'base64').toString('utf8') : '';
-
-    keepReadme = !created && !text.includes(HOOKS_REPO_MARK);
-  }
-
+/** Push all hooks to `repo` in one commit when a file changed (github-files.mjs); never to a public repository. */
+export async function hooksRepoPush({
+  hooks, repo, rancher = '', message = '', ...rest
+}) {
+  const wanted = hooksRepoWanted(repo);
   const { files, hookCount } = hooksRepoFiles(hooks, { rancher });
-  const wanted = new Map();
-  const upload = [];
-
-  for (const file of files) {
-    if (file.path === 'README.md' && keepReadme) {
-      continue;
-    }
-    wanted.set(file.path, true);
-    const sha = hash(file.bytes);
-
-    if (existing.get(file.path) !== sha) {
-      upload.push(file);
-    }
-  }
-  const remove = [];
-
-  for (const p of existing.keys()) {
-    if ((p === 'hooks.json' || p.startsWith('hooks/')) && !wanted.has(p)) {
-      remove.push(p);
-    }
-  }
-  remove.sort();
-
-  if (!upload.length && !remove.length) {
-    return {
-      changed: false, commit: head, repo: cleanRepo, branch, created, hookCount, uploaded: [], removed: [],
-    };
-  }
-
-  const entries = [];
-
-  for (const file of upload) {
-    const blob = await gh('POST', `/repos/${ owner }/${ name }/git/blobs`, {
-      content:  file.bytes.toString('base64'),
-      encoding: 'base64',
-    });
-
-    if (blob.status >= 300) {
-      throw hooksRepoGhFailure(`uploading ${ file.path }`, blob);
-    }
-    entries.push({
-      path: file.path, mode: '100644', type: 'blob', sha: blob.body.sha,
-    });
-  }
-  for (const p of remove) {
-    entries.push({
-      path: p, mode: '100644', type: 'blob', sha: null,
-    });
-  }
-
-  const newTree = await gh('POST', `/repos/${ owner }/${ name }/git/trees`, { base_tree: baseTree, tree: entries });
-
-  if (newTree.status >= 300) {
-    throw hooksRepoGhFailure('writing the tree', newTree);
-  }
-  const commitMsg = message || `Sync ${ hookCount } Workbench hook${ hookCount === 1 ? '' : 's' }`;
-  const newCommit = await gh('POST', `/repos/${ owner }/${ name }/git/commits`, {
-    message: commitMsg, tree: newTree.body.sha, parents: [head],
+  const pushed = await githubFilesPush({
+    ...rest,
+    files,
+    repo:         wanted,
+    owns:         (p) => p === 'hooks.json' || p.startsWith('hooks/'),
+    mark:         HOOKS_REPO_MARK,
+    description:  'Private Workbench hooks synced from Rancher.',
+    refusePublic: 'Hooks are only pushed to a private repository.',
+    message:      message || `Sync ${ hookCount } Workbench hook${ hookCount === 1 ? '' : 's' }`,
   });
 
-  if (newCommit.status >= 300) {
-    throw hooksRepoGhFailure('writing the commit', newCommit);
-  }
-  const moved = await gh('PATCH', `/repos/${ owner }/${ name }/git/refs/heads/${ encodeURIComponent(branch) }`, { sha: newCommit.body.sha });
-
-  if (moved.status >= 300) {
-    throw hooksRepoGhFailure(`moving ${ branch }`, moved);
-  }
-
-  return {
-    changed:   true,
-    commit:    newCommit.body.sha,
-    repo:      cleanRepo,
-    branch,
-    created,
-    hookCount,
-    uploaded:  upload.map((f) => f.path),
-    removed:   remove,
-  };
+  return { ...pushed, hookCount };
 }
 
 async function hooksRepoReadFile(gh, owner, name, filePath, ref) {
@@ -286,14 +157,17 @@ async function hooksRepoReadFile(gh, owner, name, filePath, ref) {
     return null;
   }
   if (res.status >= 300) {
-    throw hooksRepoGhFailure(`reading ${ filePath }`, res);
+    throw githubFilesFailure(`reading ${ filePath }`, res);
   }
   let content = res.body?.content || '';
 
   if (!content && res.body?.sha) {
     const blob = await gh('GET', `/repos/${ owner }/${ name }/git/blobs/${ res.body.sha }`);
 
-    content = blob.status < 300 ? blob.body?.content || '' : '';
+    if (blob.status >= 300) {
+      throw githubFilesFailure(`reading ${ filePath }`, blob);
+    }
+    content = blob.body?.content || '';
   }
 
   return Buffer.from(String(content), 'base64').toString('utf8');
@@ -301,11 +175,7 @@ async function hooksRepoReadFile(gh, owner, name, filePath, ref) {
 
 /** Pull hooks from a GitHub repository containing `hooks.json` and `hooks/*`. */
 export async function hooksRepoPull({ gh, repo }) {
-  const cleanRepo = hooksRepoNormalize(repo);
-
-  if (!cleanRepo) {
-    throw Object.assign(new Error('No hooks repository is configured.'), { status: 400 });
-  }
+  const cleanRepo = hooksRepoWanted(repo);
   const [owner, name] = cleanRepo.split('/');
   const info = await gh('GET', `/repos/${ owner }/${ name }`);
 
@@ -313,13 +183,13 @@ export async function hooksRepoPull({ gh, repo }) {
     throw Object.assign(new Error(`${ cleanRepo } was not found on GitHub.`), { status: 404 });
   }
   if (info.status >= 300) {
-    throw hooksRepoGhFailure('reading the repository', info);
+    throw githubFilesFailure('reading the repository', info);
   }
   const branch = info.body.default_branch || 'main';
   const ref = await gh('GET', `/repos/${ owner }/${ name }/git/ref/heads/${ encodeURIComponent(branch) }`);
 
   if (ref.status >= 300) {
-    throw hooksRepoGhFailure(`reading ${ branch }`, ref);
+    throw githubFilesFailure(`reading ${ branch }`, ref);
   }
   const commit = ref.body.object.sha;
   const manifestText = await hooksRepoReadFile(gh, owner, name, 'hooks.json', commit);

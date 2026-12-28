@@ -157,7 +157,7 @@ export function routeGuardAdminPasses(caller, object = null) {
 
 /** The words a person's route answers before Finish (design B2), by the caller's `finish`; `setup` with nothing to adopt. */
 export const ROUTE_GUARD_UNFINISHED = {
-  needed: 'Workbench\'s update isn\'t finished, so it shows nobody\'s work yet. An administrator finishes it on any Workbench page.',
+  needed: 'Workbench\'s data here is from before multi-user, and this version can\'t take it over yet. Nothing on this Rancher has been changed or deleted.',
   setup:  'Workbench\'s setup isn\'t finished, so it shows nobody\'s work yet. An administrator finishes it on any Workbench page.',
 };
 

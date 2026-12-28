@@ -14,7 +14,7 @@
 // A sheet closed after the first step leaves the machine in the list as `Not set up`, and its card's Finish adding opens
 // this again (`machine`): before the pin, at the key; after it, at the sign-in.
 import {
-  Row, Stack, UiActionSheet, UiCode, UiField, UiInput, UiModal, UiResultLine, UiSecretInput, UiSplitButton, UiText,
+  Row, Stack, UiCode, UiField, UiInput, UiModal, UiResultLine, UiSecretInput, UiSplitButton, UiText,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
 import {
@@ -36,7 +36,7 @@ export default {
   name: 'AddMachineSheet',
 
   components: {
-    Row, Stack, UiActionSheet, UiCode, UiField, UiInput, UiModal, UiResultLine, UiSecretInput, UiSplitButton, UiText,
+    Row, Stack, UiCode, UiField, UiInput, UiModal, UiResultLine, UiSecretInput, UiSplitButton, UiText,
   },
 
   mixins: [NarrowMixin],
@@ -84,7 +84,6 @@ export default {
       /** The key is being tried by itself: a password can be typed meanwhile. */
       trying:  false,
       result:  null,
-      moreSheet: false,
       example: SSH_COMMAND_EXAMPLE,
       ids:     { result: `add-machine-result-${ seq }`, password: `add-machine-password-${ seq }` },
     };
@@ -197,7 +196,6 @@ export default {
     },
 
     async pick(id) {
-      this.moreSheet = false;
       if (this.busy) {
         return;
       }
@@ -604,23 +602,13 @@ export default {
           :busy="busy"
           :face-disabled="faceDisabled"
           :block="narrow"
-          :more-sheet="narrow && caret.length > 0"
           :more-label="`More for ${ title }`"
           testid="add-machine-face"
           @pick="pick"
-          @more="moreSheet = true"
         >
           {{ face.label }}
         </UiSplitButton>
       </Row>
     </template>
-
-    <UiActionSheet
-      v-if="moreSheet && caret.length"
-      :title="title"
-      :items="caret"
-      @pick="pick"
-      @close="moreSheet = false"
-    />
   </UiModal>
 </template>

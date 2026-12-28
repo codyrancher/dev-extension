@@ -22,7 +22,8 @@
 #
 # Rendered with the values of whoever opened the panel (their git identity, GitHub login and attribution preference,
 # and the cluster's settings), read with the credential rancher-credential.sh writes, so it runs after that:
-# session-render.mjs. Without node, the template's markers are taken out and nothing else.
+# session-render.mjs. When that fails, a guide already there is kept: the template with only its markers taken out has
+# both sides of every {{#if}}, so it contradicts itself, and it is written only where there is no guide yet.
 WORKDIR=$1
 HOME_DIR=$2
 SHELL_PREFIX=$3
@@ -48,6 +49,7 @@ if env "HOME=$HOME_DIR" node "$SEED/session-render.mjs" "$SEED/session-claude.md
   mv "$GUIDE_DIR/CLAUDE.md.new" "$GUIDE_DIR/CLAUDE.md"
 else
   rm -f "$GUIDE_DIR/CLAUDE.md.new"
+  [ ! -s "$GUIDE_DIR/CLAUDE.md" ] || exit 0
   sed -e 's/{{[^}]*}}//g' "$SEED/session-claude.md" > "$GUIDE_DIR/CLAUDE.md"
 fi
 

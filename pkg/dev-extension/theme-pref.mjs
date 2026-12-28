@@ -34,11 +34,6 @@
 /** What the pref may be set to, as Rancher's own `options` list has it. */
 export const THEMES = ['light', 'dark', 'auto'];
 
-/** One spelling for the two that exist: the account's copy is written `ui-dark`, the cookie `dark`. */
-export function normalTheme(value) {
-  return String(value ?? '').trim().replace(/^ui-/, '');
-}
-
 /**
  * Whether a theme write now is the person's own, from what the page can see.
  *

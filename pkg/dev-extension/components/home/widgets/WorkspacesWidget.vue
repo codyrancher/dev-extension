@@ -2,7 +2,7 @@
 // Recent workspaces: the ones you were last in, most recent first, one press away. What Dev opening
 // straight into your last workspace used to give, kept on the page that Dev opens on now.
 import {
-  UiText, UiLink, UiNoticeRow, UiBadge, UiItemCard, UiSplitButton,
+  UiText, UiLink, UiNoticeRow, UiItemCard, UiSplitButton,
 } from '../../../ui';
 import { emptySentence, workspaceItemName } from '../../../first-run-copy.mjs';
 import WorkList from '../WorkList.vue';
@@ -10,13 +10,13 @@ import { home } from '../../../home/home-data';
 import { workspaceRoute } from '../../../home/run-action';
 import { knownStatus, statusLine } from '../../../workspace-status';
 import { listSharedWorkspaces, markWorkspaceSeen } from '../../../api';
-import { ago } from '../../../chat-state.mjs';
+import { agoWords as ago } from '../../../time-format.mjs';
 
 export default {
   name: 'HomeWorkspacesWidget',
 
   components: {
-    UiText, UiLink, UiNoticeRow, UiBadge, UiItemCard, UiSplitButton, WorkList,
+    UiText, UiLink, UiNoticeRow, UiItemCard, UiSplitButton, WorkList,
   },
 
   props: {
@@ -70,8 +70,13 @@ export default {
         .sort((a, b) => b.openedAt - a.openedAt || String(b.createdAt).localeCompare(String(a.createdAt)));
     },
 
+    /** Until both lists are read: what one holds is drawn meanwhile, and nothing is said to be empty. */
     loading() {
-      return !home.workspacesLoaded && !this.sharedLoaded;
+      return !home.workspacesLoaded || !this.sharedLoaded;
+    },
+
+    count() {
+      return this.loading ? null : this.rows.length;
     },
 
     /** What a workspace is and what makes one, when there is none (onboarding P4, R10). */
@@ -81,18 +86,13 @@ export default {
   },
 
   watch: {
-    rows: {
+    count: {
       immediate: true,
-      handler(list) {
-        if (home.workspacesLoaded || this.sharedLoaded) {
-          home.counts = { ...home.counts, [this.widget.id]: list.length };
+      handler(count) {
+        if (count !== null) {
+          home.counts = { ...home.counts, [this.widget.id]: count };
         }
       },
-    },
-    sharedLoaded(loaded) {
-      if (loaded) {
-        home.counts = { ...home.counts, [this.widget.id]: this.rows.length };
-      }
     },
   },
 
@@ -128,7 +128,6 @@ export default {
     opened(row) {
       return row.openedAt ? `opened ${ ago(new Date(row.openedAt).toISOString()) }` : `made ${ ago(row.createdAt) }`;
     },
-
   },
 };
 </script>

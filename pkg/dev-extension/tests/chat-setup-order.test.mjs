@@ -32,6 +32,7 @@ globalThis.sessionStorage = dom.window.sessionStorage;
 
 /** The stand-in TypeScript modules: each name answers as the real one does with nothing read yet. */
 const STAND_INS = `
+import { computed, ref } from ${ JSON.stringify(VUE) };
 export const rig = globalThis.__setupRig;
 const none = () => undefined;
 export const parseTranscript = () => ({ messages: [], agents: [], notes: [] });
@@ -65,6 +66,13 @@ export const conversationBorn = () => 0;
 export const conversationLaunch = () => null;
 export const restConversation = async () => ({});
 export const startedAdapter = () => '';
+export const startInLine = async () => ({});
+// As chat-line.ts: its immediate watch reads what the chat handed over inside the call, with nothing waiting.
+export function useChatLine({ id, row, own, pending }) {
+  void [id.value, row.value, own.value, pending.value.length];
+  return { line: computed(() => null), out: computed(() => null), waits: computed(() => false), say: none, settle: none };
+}
+export const useWorkspaceWake = () => ({ words: computed(() => ''), sent: async () => {} });
 export const parseMcpList = () => [];
 export const isSafeOptionValue = () => true;
 export const noOptions = () => ({ read: false, failed: false, models: [], efforts: [], model: '', modelSource: '', effort: '', modelEfforts: {} });

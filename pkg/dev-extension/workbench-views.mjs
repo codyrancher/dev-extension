@@ -269,15 +269,3 @@ export function viewKeeps(view, facts, options = {}) {
 export function viewId(name) {
   return lower(name).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'view';
 }
-
-/**
- * A GitHub project view's link read: `{ owner, kind: 'organization'|'user', number, view }`, or null. `view` is 0 for a
- * project's own link (its first view).
- */
-export function projectViewLink(url = '') {
-  const m = /github\.com\/(orgs|users)\/([\w.-]+)\/projects\/(\d+)(?:\/views\/(\d+))?/i.exec(String(url || ''));
-
-  return m ? {
-    owner: lower(m[2]), kind: lower(m[1]) === 'orgs' ? 'organization' : 'user', number: Number(m[3]), view: Number(m[4]) || 0,
-  } : null;
-}

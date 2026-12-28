@@ -6,6 +6,7 @@
 import {
   Box, Card, Row, Stack, UiBadge, UiInput, UiText,
 } from '../ui';
+import { openSuggestions } from './layers';
 
 export default {
   name: 'CloudCredentialInput',
@@ -61,6 +62,11 @@ export default {
         .sort((a, b) => Number(!a.name.toLowerCase().startsWith(q)) - Number(!b.name.toLowerCase().startsWith(q)) || a.name.localeCompare(b.name));
     },
 
+    /** Whether the list is up: what Escape puts away before it reaches the dialog. */
+    showing() {
+      return this.open && this.suggestions.length > 0;
+    },
+
     selectedDriver() {
       return this.options.find((c) => c.id === this.value)?.driver || '';
     },
@@ -75,12 +81,22 @@ export default {
         this.query = this.labelFor(this.value);
       }
     },
+    showing(up) {
+      this.closeLayer?.();
+      this.closeLayer = up ? openSuggestions(() => {
+        this.open = false;
+      }) : null;
+    },
   },
 
   mounted() {
     if (!this.value) {
       this.$nextTick(() => this.$refs.input?.focus());
     }
+  },
+
+  beforeUnmount() {
+    this.closeLayer?.();
   },
 
   methods: {
@@ -128,9 +144,6 @@ export default {
       } else if (event.key === 'Enter' && this.open && this.active >= 0 && this.suggestions[this.active]) {
         event.preventDefault();
         this.pick(this.suggestions[this.active]);
-      } else if (event.key === 'Escape' && this.open) {
-        event.stopPropagation();
-        this.open = false;
       }
     },
   },
@@ -165,7 +178,7 @@ export default {
       </UiBadge>
     </Row>
     <Box
-      v-if="open && suggestions.length"
+      v-if="showing"
       tone="surface"
       bordered
       radius="ctl"

@@ -147,6 +147,22 @@ test('2. a tool added to the registry reaches every CLI with a script of its own
   }
 });
 
+test('2. a store that could not be read keeps every tool, and a CLI never reads a config half written', (t) => {
+  const seed = seedWithProbe(t, { PROBE_KEY: 'FAKE-probe-key' });
+  const home = homeWith(t, { claude: { mcpServers: {} } });
+  const pass = () => spawnSync(process.execPath, [path.join(seed.dir, 'mcp-sync.mjs'), 'sync', home], { encoding: 'utf8', env: seed.env, timeout: 10_000 }).stdout;
+  const inode = fs.statSync(SINKS.claude.file(home)).ino;
+
+  assert.equal(pass(), 'claude: probe; agy: probe\n');
+  assert.notEqual(fs.statSync(SINKS.claude.file(home)).ino, inode, 'another file in its place, not the same one emptied and filled');
+  assert.deepEqual(fs.readdirSync(home).sort(), ['.claude.json', '.gemini']);
+  // The store out of reach, then dev-api restarting, as it does with each release.
+  for (const command of ['kubectl', 'curl']) {
+    fs.writeFileSync(path.join(seed.dir, 'bin', command), '#!/bin/sh\nexit 7\n');
+    assert.equal(pass(), 'claude: probe; agy: probe\n', command);
+  }
+});
+
 test('7. the launcher hands the key to the server\'s environment only: not argv, a file or stdout; and stops it', async(t) => {
   const seed = seedWithProbe(t, { PROBE_KEY: 'FAKE-probe-key' });
   const { TOOL_MCP_WRAPPER } = await import(pathToFileURL(path.join(PKG, 'agent-mcp.ts')).href);

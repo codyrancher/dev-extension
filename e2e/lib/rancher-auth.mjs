@@ -1,6 +1,28 @@
 // Authenticate a CDP page against a Rancher instance, either by injecting a bearer token cookie
 // (fast path when RANCHER_TOKEN is available) or via the Rancher login API + cookie.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { sleep } from './cdp-driver.mjs';
+
+/** `RANCHER_URL` and `RANCHER_TOKEN` as Workbench's panel left them in `~/.rancher/env`; empty when nobody opened it. */
+export function loadRancherEnv() {
+  const out = {};
+  const file = path.join(os.homedir(), '.rancher', 'env');
+
+  if (!fs.existsSync(file)) {
+    return out;
+  }
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    const m = /^\s*(?:export\s+)?([A-Z0-9_]+)=(.*)$/.exec(line);
+
+    if (m) {
+      out[m[1]] = m[2].replace(/^['"]|['"]$/g, '').trim();
+    }
+  }
+
+  return out;
+}
 
 /**
  * Sign into Rancher via `/v3-public/localProviders/local?action=login` when given username + password,

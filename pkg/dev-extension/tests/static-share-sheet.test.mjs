@@ -17,7 +17,7 @@ import {
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 const tools = source('components/WorkspaceTools.vue');
-const sheet = tools.slice(tools.indexOf('v-if="opened.shares"'), tools.indexOf('v-else-if="opened.self"'));
+const sheet = tools.slice(tools.indexOf('v-if="sharesOpen"'));
 const script = tools.slice(0, tools.indexOf('</script>'));
 
 const ABSENT = { exists: false, state: 'absent' };
@@ -33,7 +33,7 @@ test('nothing shared: no rows, and the sheet offers the prompts only once the sh
   assert.match(sheet, /v-else\n[^]*Reading…/);
   assert.match(sheet, /Nothing is shared yet/);
   // Read once, whatever it found: a failed read of either kind leaves it empty rather than unread.
-  const read = script.slice(script.indexOf('async readShares() {'), script.indexOf('openEntry(entry) {'));
+  const read = script.slice(script.indexOf('async readShares() {'), script.indexOf('openShares() {'));
 
   assert.match(read, /this\.sharesRead = true;\n\s*\},/);
 });
@@ -137,9 +137,9 @@ test('a press on a prompt hands the rail its { title, text } and closes the shee
   assert.match(sheet, /<UiCopyButton\n\s*:text="prompt\.text"\n\s*label="Copy prompt"/);
   assert.equal((tools.match(/sendPrompt\(/g) || []).length, 2, 'defined once and called from the press alone');
   assert.equal((tools.match(/\$emit\('prompt'/g) || []).length, 1);
-  const send = script.slice(script.indexOf('    sendPrompt(prompt) {'), script.indexOf('    leaseMinutes() {'));
+  const send = script.slice(script.indexOf('    sendPrompt(prompt) {'), script.indexOf('    memberToolOwner(ut) {'));
 
-  assert.match(send, /this\.\$emit\('prompt', sharePromptSent\(prompt\)\);\n\s*this\.closeEntry\(\);/);
+  assert.match(send, /this\.\$emit\('prompt', sharePromptSent\(prompt\)\);\n\s*this\.sharesOpen = false;/);
   assert.match(script, /emits: \['notice', 'error', 'prompt'\]/);
 
   // Up through the links to the rail, which sends it the way it sends the pull request view's prompts.
@@ -166,7 +166,6 @@ test('the intro says what the sheet is and what it is for, and nothing of storag
     assert.equal((line.match(/[.!?](\s|$)/g) || []).length, 1, `one sentence: ${ line }`);
     assert.doesNotMatch(line, /\b(stor(e|ed|age)|kept|keeps|token|secret|saved|handled|Installation|App)\b/i, line);
   }
-  assert.match(script, /what:\s+STATIC_SHARE_COPY\.what,\n\s*why:\s+STATIC_SHARE_COPY\.why,/);
-  assert.match(sheet, /\{\{ opened\.what \}\}[^]*\{\{ opened\.why \}\}/);
+  assert.match(sheet, /\{\{ STATIC_SHARE_COPY\.what \}\}[^]*\{\{ STATIC_SHARE_COPY\.why \}\}/);
   assert.doesNotMatch(tools, /its dashboard and its Storybook, and any an agent made/);
 });

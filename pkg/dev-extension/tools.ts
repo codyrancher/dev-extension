@@ -8,6 +8,8 @@
 import { devApi, devApiUrl } from './http';
 import { DEFAULT_LEASE_MINUTES, TOOL_KINDS, ToolKind } from './config/constants';
 import { SHARED_BROWSER_USE } from './browser-session.mjs';
+import { roomInLine } from './room-words.mjs';
+import type { RoomLine } from './room';
 import type { WorkspaceRequest } from './workspace-service';
 
 export type { ToolKind };
@@ -28,6 +30,8 @@ export interface Tool {
   running: boolean;
   /** Whether it is answering yet. Pod tools only. */
   ready?: boolean;
+  /** It waits in line and starts by itself (room.ts), while it says `running` and not `ready`: read this one first. */
+  line?: RoomLine | null;
   /** When the lease runs out (ISO), and what it was granted for. */
   expires?: string;
   minutes?: number;
@@ -154,9 +158,13 @@ export async function allTools(): Promise<Tool[]> {
   return (await devApi('/tools').catch(() => null))?.tools || [];
 }
 
-export async function startTool(workspace: string, kind: AnyToolKind, minutes = DEFAULT_LEASE_MINUTES, values: Record<string, unknown> = {}): Promise<Tool> {
+/**
+ * Start a tool, or put it in line while this Rancher is busy: then the answer has `line`, which the page a person pressed
+ * on gives to room.ts's startAnswered. `room` is empty for what no person pressed (a hook), which asks as it always did.
+ */
+export async function startTool(workspace: string, kind: AnyToolKind, minutes = DEFAULT_LEASE_MINUTES, values: Record<string, unknown> = {}, room: 'wait' | '' = 'wait'): Promise<Tool> {
   return devApi(`/tools/${ encodeURIComponent(workspace) }/${ kind }`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ minutes, values }),
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ minutes, values, ...(room ? { room } : {}) }),
   });
 }
 
@@ -208,6 +216,9 @@ export function leaseLeft(tool: Tool): string {
 export function toolState(tool: Tool): string {
   if (tool.error) {
     return tool.error;
+  }
+  if (tool.line) {
+    return roomInLine(tool.line);
   }
   if (!tool.running) {
     return 'not running';

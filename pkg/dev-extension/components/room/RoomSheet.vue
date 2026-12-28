@@ -1,0 +1,386 @@
+<script>
+// The one sheet about a Rancher that is busy or full (designs/capacity/design.md, sections 2, 3 and 5): why, what was
+// pressed and its place in line, and what uses the most, with Pause. Mounted once, in the shell; it opens by itself for
+// a press that has to wait, once in a busy spell (room.ts), and from Make room, the sidebar's sign and the bell.
+//
+// Everything pressed is in line already, so closing it loses nothing. While it is open its rows keep their places: only
+// the numbers change, and a new row goes to the end.
+import {
+  Row, Stack, UiBanner, UiButton, UiDialog, UiDisclosure, UiLinkAction, UiList, UiListRow, UiModal, UiProgressBar, UiSkeleton, UiStatusLine, UiText,
+} from '../../ui';
+import ask from '../ask';
+import SetupAction from '../setup/SetupAction.vue';
+import RoomLine from './RoomLine.vue';
+import RoomUser from './RoomUser.vue';
+import { subscribeNow } from '../../now';
+import {
+  closeRoom, levelNow, lineLeft, lineNow, linesNow, openRoomPreview, pause, readRoomAgain, room, startNow, takeOut, watchRoom,
+} from '../../room';
+import {
+  ROOM_USERS_UNREAD, roomBar, roomPressedWords, roomSheetAction, roomSheetWords, roomUserKey, roomUsers,
+} from '../../room-words.mjs';
+
+export default {
+  name: 'RoomSheet',
+
+  components: {
+    RoomLine, RoomUser, Row, SetupAction, Stack, UiBanner, UiButton, UiDialog, UiDisclosure, UiLinkAction, UiList, UiListRow, UiModal, UiProgressBar, UiSkeleton, UiStatusLine, UiText,
+  },
+
+  mixins: [ask],
+
+  data() {
+    return {
+      room,
+      now:     Date.now(),
+      busy:    false,
+      error:   '',
+      /** "Show them": the pressed things by name. */
+      showing: false,
+      /** "Show 4 more": every row of what uses the most. */
+      all:     false,
+      /** The largest users as they were first drawn, `{ key, idle }`, and what each was when last seen. */
+      order:   [],
+      seen:    {},
+      /** Row key -> `{ state, why }` of its pause. */
+      pausing: {},
+      reading: false,
+    };
+  },
+
+  computed: {
+    open() {
+      return this.room.sheet.open;
+    },
+
+    /** It was read, and says what is so: not a reading that failed, nor one that says it could not tell. */
+    known() {
+      return this.room.state === 'read' && !this.room.capacity?.note;
+    },
+
+    eased() {
+      return this.known && levelNow() === 'ok';
+    },
+
+    level() {
+      return levelNow() === 'ok' ? this.room.sheet.level : levelNow();
+    },
+
+    words() {
+      return roomSheetWords({
+        level: this.level, reason: this.known ? this.room.capacity.reason : this.room.sheet.reason, capacity: this.known ? this.room.capacity : null, eased: this.eased,
+      });
+    },
+
+    bar() {
+      return this.known ? roomBar(this.room.capacity) : null;
+    },
+
+    unreadWords() {
+      return ROOM_USERS_UNREAD;
+    },
+
+    /** What was just pressed and still waits. */
+    pressed() {
+      return this.room.sheet.pressed.filter((line) => !lineLeft(line)).map(lineNow);
+    },
+
+    /** What the line under the words is about: what was pressed, else everything of the person's that waits. */
+    waiting() {
+      return this.pressed.length ? this.pressed : linesNow();
+    },
+
+    waitingWords() {
+      return this.eased ? '' : roomPressedWords(this.waiting);
+    },
+
+    action() {
+      return this.eased ? null : roomSheetAction(this.pressed, this.level);
+    },
+
+    /** What uses the most, a row that has left the reading kept with nothing to its name while the sheet is open. */
+    users() {
+      const listed = this.known ? this.room.capacity.users || [] : [];
+      const keys = new Set(listed.map(roomUserKey));
+      const gone = this.order.filter(({ key }) => !keys.has(key) && this.seen[key]).map(({ key }) => ({ ...this.seen[key], share: 0 }));
+
+      return roomUsers(this.known ? { ...this.room.capacity, users: [...listed, ...gone] } : null, { order: this.order, all: this.all, now: this.now });
+    },
+  },
+
+  watch: {
+    open(now) {
+      if (now) {
+        Object.assign(this, {
+          busy: false, error: '', showing: false, all: false, order: [], seen: {}, pausing: {}, now: Date.now(),
+        });
+        this.keepOrder();
+      }
+    },
+
+    'room.capacity': {
+      handler() {
+        this.keepOrder();
+      },
+      deep: true,
+    },
+  },
+
+  mounted() {
+    this.stopRoom = watchRoom();
+    this.stopClock = subscribeNow(60_000, (t) => {
+      this.now = t;
+    });
+    openRoomPreview();
+  },
+
+  beforeUnmount() {
+    this.stopRoom?.();
+    this.stopClock?.();
+  },
+
+  methods: {
+    close() {
+      closeRoom();
+    },
+
+    keepOrder() {
+      if (!this.open || !this.known) {
+        return;
+      }
+      const users = this.room.capacity.users || [];
+      const have = new Set(this.order.map(({ key }) => key));
+
+      this.order = [...this.order, ...users.filter((user) => !have.has(roomUserKey(user))).map((user) => ({ key: roomUserKey(user), idle: !user.ask }))];
+      this.seen = { ...this.seen, ...Object.fromEntries(users.map((user) => [roomUserKey(user), user])) };
+    },
+
+    async again() {
+      this.reading = true;
+      await readRoomAgain();
+      this.reading = false;
+    },
+
+    async pick(id) {
+      if (id === 'wait') {
+        this.close();
+
+        return;
+      }
+      const ids = this.pressed.map((line) => line.id);
+
+      this.busy = true;
+      this.error = '';
+      try {
+        await (id === 'start' ? startNow(ids[0]) : takeOut(ids));
+        this.close();
+      } catch (e) {
+        this.error = e?.message || String(e);
+      } finally {
+        this.busy = false;
+      }
+    },
+
+    async pauseOne({ key, user }) {
+      const say = (state, why = '') => {
+        this.pausing = { ...this.pausing, [key]: state ? { state, why } : null };
+      };
+
+      if (this.pausing[key]?.state === 'pausing') {
+        return;
+      }
+      try {
+        const done = await pause(user, (question) => this.askText(question), () => say('pausing'));
+
+        say(done ? 'paused' : '');
+      } catch (e) {
+        say('refused', e?.message || String(e));
+      }
+    },
+  },
+};
+</script>
+
+<template>
+  <UiModal
+    v-if="open"
+    :title="words.title"
+    width="md"
+    testid="dev-room-sheet"
+    @close="close"
+  >
+    <Stack gap="5">
+      <Stack gap="2">
+        <UiText
+          v-if="words.what"
+          as="p"
+        >
+          {{ words.what }}
+        </UiText>
+        <UiText
+          as="p"
+          tone="muted"
+          role="status"
+        >
+          {{ words.next }}
+        </UiText>
+      </Stack>
+
+      <Stack
+        v-if="waitingWords"
+        gap="2"
+        data-testid="dev-room-waiting"
+      >
+        <UiStatusLine state="waiting">
+          {{ waitingWords }}
+        </UiStatusLine>
+        <UiDisclosure
+          v-if="waiting.length > 1"
+          v-model:open="showing"
+        >
+          <template #summary>
+            Show them
+          </template>
+          <RoomLine
+            :lines="waiting"
+            :first="waiting.length"
+          />
+        </UiDisclosure>
+      </Stack>
+
+      <UiBanner
+        v-if="error"
+        color="error"
+        closable
+        :label="error"
+        @close="error = ''"
+      />
+
+      <Stack
+        gap="3"
+        data-testid="dev-room-users"
+      >
+        <Stack gap="2">
+          <UiText
+            weight="medium"
+            role="heading"
+            aria-level="3"
+          >
+            {{ users.heading }}
+          </UiText>
+          <UiProgressBar
+            v-if="bar"
+            v-bind="bar"
+            value-width="96px"
+          />
+        </Stack>
+
+        <Stack
+          v-if="room.state === 'unread'"
+          gap="2"
+          aria-busy="true"
+        >
+          <UiSkeleton
+            v-for="n in 3"
+            :key="n"
+            size="control"
+          />
+        </Stack>
+        <Row
+          v-else-if="!known"
+          gap="3"
+          align="center"
+          wrap
+          data-testid="dev-room-unread"
+        >
+          <UiText>{{ unreadWords }}</UiText>
+          <UiButton
+            variant="secondary"
+            size="small"
+            :busy="reading"
+            @click="again"
+          >
+            Try again
+          </UiButton>
+        </Row>
+        <template v-else>
+          <UiText
+            v-if="users.note"
+            as="p"
+            tone="muted"
+          >
+            {{ users.note }}
+          </UiText>
+          <template
+            v-for="part in [{ id: 'idle', label: 'Idle', rows: users.idle }, { id: 'busy', label: 'In use', rows: users.busy }]"
+            :key="part.id"
+          >
+            <Stack
+              v-if="part.rows.length"
+              gap="1"
+            >
+              <UiText
+                size="sm"
+                tone="muted"
+              >
+                {{ part.label }}
+              </UiText>
+              <UiList :label="part.label">
+                <RoomUser
+                  v-for="row in part.rows"
+                  :key="row.key"
+                  :row="row"
+                  :pausing="pausing[row.key]"
+                  @pause="pauseOne(row)"
+                />
+              </UiList>
+            </Stack>
+          </template>
+          <Row v-if="users.more">
+            <UiLinkAction
+              data-testid="dev-room-users-more"
+              @click="all = true"
+            >
+              Show {{ users.more }} more
+            </UiLinkAction>
+          </Row>
+          <UiList
+            v-if="users.others || users.rest"
+            label="The rest"
+          >
+            <UiListRow
+              v-for="row in [users.others, users.rest].filter(Boolean)"
+              :key="row.text"
+              muted
+            >
+              <template #title>
+                {{ row.text }} · {{ row.share }}
+              </template>
+            </UiListRow>
+          </UiList>
+        </template>
+      </Stack>
+    </Stack>
+
+    <template
+      v-if="action"
+      #footer
+    >
+      <SetupAction
+        bare
+        :face="action.face"
+        :menu="action.menu"
+        :about="words.title"
+        :busy="busy"
+        testid="dev-room-sheet-action"
+        @pick="pick"
+      />
+    </template>
+  </UiModal>
+  <UiDialog
+    v-if="asking"
+    v-bind="asking.question"
+    @confirm="asking.answer(true, $event)"
+    @cancel="asking.answer(false)"
+  />
+</template>

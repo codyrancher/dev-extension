@@ -20,12 +20,8 @@ import {
   checkUserToolsAccess,
   formatRunningWorkspacesMeta,
   formatYourToolsSummary,
-  parseToolYamlToModel,
-  serializeToolModelToYaml,
-  toolStarterYaml,
 } from '../hooks/tool-yaml.mjs';
-import { hooksValidateToolYaml } from '../dev-api/hooks-validate.mjs';
-import { hookAdminInboxItems, hookDeleteCopy, hookStarterTemplate } from '../hooks/ui-state.mjs';
+import { hookAdminInboxItems, hookDeleteCopy } from '../hooks/ui-state.mjs';
 import { HOOK_PROMPT_KINDS, hookPromptHelp } from '../hooks/prompt-help.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -71,38 +67,6 @@ test('LH5.2: checkUserToolsAccess enforces D3 grants and T-11 cluster switch', (
     ).allowed,
     true,
   );
-});
-
-test('LH5.2: tool YAML round-trips through parseToolYamlToModel / serializeToolModelToYaml and passes hooksValidateToolYaml', () => {
-  const starter = toolStarterYaml({ name: 'notebook', label: 'Notebook server' });
-  const validated = hooksValidateToolYaml(starter);
-
-  assert.equal(validated.ok, true, validated.errors.join('; '));
-  assert.equal(validated.spec.toolKind, 'u-notebook');
-  assert.deepEqual(validated.spec.mounts, ['scratch']);
-
-  const parsed = parseToolYamlToModel(starter, 'notebook');
-
-  assert.equal(parsed.name, 'notebook');
-  assert.equal(parsed.label, 'Notebook server');
-  assert.equal(parsed.storage, 'scratch');
-
-  // Switch storage to workspace (Designer Guardrail #2) + add env + ready path
-  parsed.storage = 'workspace';
-  parsed.envText = 'FOO=bar\nHELLO=world';
-  parsed.ready = '/healthz';
-  const updatedYaml = serializeToolModelToYaml(parsed);
-  const revalidated = hooksValidateToolYaml(updatedYaml);
-
-  assert.equal(revalidated.ok, true, revalidated.errors.join('; '));
-  assert.deepEqual(revalidated.spec.mounts, ['workspace']);
-  assert.equal(revalidated.spec.env.FOO, 'bar');
-  assert.equal(revalidated.spec.ready, '/healthz');
-
-  // hookStarterTemplate supports kind: 'tool'
-  const fromTemplate = hookStarterTemplate({ kind: 'tool', id: 'demo', title: 'Demo Tool' });
-
-  assert.equal(hooksValidateToolYaml(fromTemplate).ok, true);
 });
 
 test('LH5.2/LH5.3: singular/plural copy helpers follow Designer Guardrail #3', () => {
@@ -161,9 +125,6 @@ test('LH5.2: HooksPage adds Tools section, tool example prompt, and :mono="false
 
   assert.doesNotMatch(src, /<style\b/i);
   assert.match(tpl, /add a tool/);
-  assert.match(tpl, /title="Tools"/);
-  assert.ok(tpl.indexOf('title="Pages"') < tpl.indexOf('title="Tools"'));
-  assert.ok(tpl.indexOf('title="Tools"') < tpl.indexOf('title="Shared code"'));
   assert.match(src, /Open on the Tools page/);
   assert.match(src, /Image not allowed/);
   assert.match(src, /Not allowed for you/);
@@ -201,6 +162,7 @@ test('LH5.3: WorkspaceTools allows Viewers to open running u-* tools (D11, Guard
   assert.match(tpl, /workspace-tools-viewer-user-tools/);
   assert.match(tpl, /Running · \{\{ memberToolOwner\(ut\) \}\}'s tool/);
   assert.match(tpl, /Stop \{\{ memberToolTitle\(ut\) \}\}…/);
+  assert.equal((tpl.match(/v-if="toolHref\(ut\)"\n\s+:href="toolHref\(ut\)"\n\s+external\n\s+:data-testid="`workspace-tools-user-open-/g) || []).length, (tpl.match(/:data-testid="`workspace-tools-user-open-/g) || []).length, 'no Open without an address, which a viewer\'s tool does not have');
   assert.match(src, /adminStopUserTool/);
   assert.match(tpl, /confirm-label="Stop it"/);
   assert.doesNotMatch(tpl, /cancel-label/);
@@ -386,11 +348,9 @@ test('LH5.5: HookPromptHelp.vue uses HoverCard + UiIconButton + UiCopyText with 
 test('LH5.5: HookPromptHelp is wired in HooksPage and Tools with exact gating and testids', () => {
   const hooksPage = read('pages/HooksPage.vue');
 
-  assert.match(hooksPage, /<HookPromptHelp[\s\S]*?kind="nav"[\s\S]*?testid="dev-hooks-help-nav"/);
-  assert.match(hooksPage, /<HookPromptHelp[\s\S]*?kind="page"[\s\S]*?testid="dev-hooks-help-page"/);
-  assert.match(hooksPage, /<HookPromptHelp[\s\S]*?kind="chat"[\s\S]*?testid="dev-hooks-help-chat"/);
-  assert.match(hooksPage, /v-if="canAddTools"[\s\S]*?#badges[\s\S]*?<HookPromptHelp[\s\S]*?kind="tool"[\s\S]*?testid="dev-hooks-help-tool"/);
-  assert.match(hooksPage, /<HookPromptHelp[\s\S]*?kind="module"[\s\S]*?testid="dev-hooks-help-module"/);
+  // One help a section, and none beside Tools for somebody who may not add one.
+  assert.match(hooksPage, /canAdd:\s*section\.kind !== 'tool' \|\| this\.canAddTools/);
+  assert.match(hooksPage, /v-if="section\.canAdd"\s*#badges[\s\S]*?<HookPromptHelp[\s\S]*?:kind="section\.kind"[\s\S]*?:testid="`dev-hooks-help-\$\{ section\.kind \}`"/);
 
   const toolsPage = read('pages/Tools.vue');
 

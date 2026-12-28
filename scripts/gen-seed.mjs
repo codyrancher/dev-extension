@@ -21,6 +21,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { seedCopyOf } from './seed-strip.mjs';
+import { readJsonOr, writeJsonAtomic } from './server-bundle.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SEED = path.join(here, '..', 'pkg', 'dev-extension', 'seed');
@@ -113,22 +114,6 @@ async function files() {
 }
 
 const KEEP_LIVE_SEEDS = 5;
-
-function readJsonOr(file, fallback = null) {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return fallback;
-  }
-}
-
-function writeJsonAtomic(file, value) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${ file }.${ process.pid }.tmp`;
-
-  fs.writeFileSync(tmp, `${ JSON.stringify(value, null, 2) }\n`);
-  fs.renameSync(tmp, file);
-}
 
 function writeLiveSeed(dir, map, error = null) {
   fs.mkdirSync(dir, { recursive: true });

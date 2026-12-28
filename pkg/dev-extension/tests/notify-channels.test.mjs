@@ -85,8 +85,9 @@ test('criterion 3: each save or start shows its result on its own button, and it
 
   assert.match(automations, /Starting…/);
   assert.match(automations, /Started ✓/);
-  assert.match(automations, /Not started: \{\{ ran\[row\.name\]\.error \}\}/);
-  assert.match(automations, /:aria-describedby="ran\[row\.name\] && ran\[row\.name\]\.error \? `automation-run-error-\$\{ row\.name \}` : undefined"/);
+  assert.match(automations, /`Not started: \$\{ e\.message \|\| e \}`/);
+  // Drawn beside the button, and spoken: an error as an alert (automations-page.test.mjs presses each).
+  assert.match(read('components/automations/AutomationActions.vue'), /:role="said\.tone === 'error' \? 'alert' : 'status'"/);
 });
 
 test('criterion 5: no error is shown in a toast or a banner that goes away by itself', () => {

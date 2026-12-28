@@ -12,12 +12,13 @@ import {
   CONNECTIONS, CONNECTION_ORDER, CONNECTION_VPN_CODE, connectionOf, connectionGithubCreateUrl,
   connectionGithubOutcome, connectionCheckOutcome, connectionWrongKind, connectionHint, connectionMetaWrite, connectionMetaRead,
   connectionRow, connectionGroups, connectionRemoveText, connectionInboxItem, connectionAuthorFrom, connectionAuthorErrors,
-  connectionAuthorSentence, connectionSuccess, connectionEmptyLine, connectionMadeTokens, connectionInlineFields,
+  connectionAuthorSentence, connectionSuccess, connectionEmptyLine, connectionInlineFields,
   connectionLooksSecret, connectionWidgetLine, connectionShapeOf, connectionAwsVpcs, connectionAwsRefusal, connectionAwsChoices,
   connectionDailyDue, CONNECTION_CHECK_EVERY_MS, connectionAwsRegionGuess, connectionAwsRegionValid, connectionAwsReuseChoices,
   CONNECTION_AWS_REGIONS, connectionAccountShown, connectionSharedRow, connectionRancherOauthOutcome, connectionCertEmailOutcome,
 } from '../connections.mjs';
 import { ovpnParse, ovpnSummary, ovpnStoreValues, ovpnFirstHost } from '../ovpn-profile.mjs';
+import { vpnRemotes } from '../vpn-pod.mjs';
 import { devSettingsFrom, DEV_SETTINGS_FIXED } from '../dev-settings.mjs';
 import { secretFromList, secretStoreOwnerName, secretOwnerForPerson } from '../secret-stores.mjs';
 import { uiAggOwnerName } from '../ui-aggregator-api/owner-name.mjs';
@@ -213,7 +214,10 @@ test('Connections\' rows: status in words, the second line in its order, one spl
   assert.deepEqual([unchecked.statusText, unchecked.tone, unchecked.face.label], ['Saved, not checked yet', 'secondary', 'Edit']);
   assert.deepEqual(unchecked.line, ['jira.example.com']);
   assert.deepEqual(connectionRow('vpn', { set: true, meta: { hint: 'Saved' }, now: NOW }).line, [], 'no "Saved" beside "Saved, not connected"');
-  assert.equal(connectionRow('vpn', { set: true, meta: {}, now: NOW }).statusText, 'Saved, not connected', 'the VPN is checked by connecting it');
+  const vpn = connectionRow('vpn', { set: true, meta: {}, words: 'Needs a login', now: NOW });
+
+  // The VPN is checked by connecting it, and says so in Tools' words with Tools' button (the designer, DS-26).
+  assert.deepEqual([vpn.statusText, vpn.face.label, vpn.caret.filter((r) => r.id && !r.divider).map((r) => r.label)], ['Needs a login', 'Log in', ['Edit', 'Remove']]);
   const passed = connectionRow('jira', { set: true, meta: { identity: 'Mona Lisa (mona)', hint: '••••a1b2', checkedAt: '2026-11-28T11:59:30Z' }, now: NOW });
 
   assert.deepEqual([passed.statusText, passed.line[0]], ['Connected', 'Mona Lisa (mona)']);
@@ -248,7 +252,6 @@ test('a destructive confirm is drawn in the destructive color: Remove, Sign out 
   assert.match(read('components/SplitButton.vue'), /validator: \(v\) => \['', 'primary', 'secondary', 'danger'\]\.includes\(v\)/);
   assert.match(read('components/SplitButton.vue'), /\.split-btn__secondary\.split-btn__danger \{\n\s+border-color: var\(--status-error/);
   assert.match(read('components/connect/ConnectSheet.vue'), /:variant="removing \? 'danger' : 'primary'"/);
-  assert.match(read('components/connect/ConnectionsSection.vue'), /variant="danger"\n\s+:options="\[\{ id: 'revoke', label: 'Revoke' \}\]"/);
 });
 
 test('Remove says what stops and where to revoke, and that Dev cannot (criterion 18)', () => {
@@ -256,21 +259,7 @@ test('Remove says what stops and where to revoke, and that Dev cannot (criterion
     title: 'Remove your GitHub token?', stops: 'My Work lists, pushes from your workspaces and Notes backup will stop.', revoke: { url: 'https://github.com/settings/tokens', label: 'github.com/settings/tokens' }, face: 'Remove', done: 'Removed. Revoke it at GitHub to finish.',
   });
   assert.equal(connectionRemoveText('browser').title, 'Sign out of github.com in your agents\' browser?');
-  assert.equal(connectionRemoveText('made-token', { token: { name: 'Workspace lte-issue-12345' } }).stops, 'The workspace lte-issue-12345 loses its access to this Rancher until you open it again.');
   assert.equal(connectionRemoveText('jira', { settings: { jiraBase: 'https://jira.example.com' } }).revoke.url, 'https://jira.example.com/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens');
-});
-
-test('the tokens Dev made on the person\'s behalf are listed by what uses them, theirs only (criterion 22)', () => {
-  const made = connectionMadeTokens([
-    { id: 'token-aaaaa', userId: 'user-me', description: 'Extension Studio agent terminal', expiresAt: '2026-11-28T21:00:00Z', created: '2026-11-28T09:00:00Z' },
-    { id: 'token-bbbbb', userId: 'user-me', description: 'dev workspace lte-issue-12345', expiresAt: '', created: '2026-11-26T09:00:00Z' },
-    { id: 'token-ccccc', userId: 'user-me', description: 'share lte-pr-222: fetches the workspace build', expiresAt: '2026-12-28T09:00:00Z' },
-    { id: 'token-ddddd', userId: 'user-other', description: 'dev workspace lte-theirs' },
-    { id: 'token-eeeee', userId: 'user-me', description: 'kubectl on my laptop' },
-  ], 'user-me', NOW);
-
-  assert.deepEqual(made.map((t) => [t.name, t.endText]), [['Agent drawer', 'Ends in 9 hours'], ['Workspace lte-issue-12345', 'No end date'], ['Share of lte-pr-222', 'Ends Dec 28']]);
-  assert.deepEqual(made[1].line, ['Rancher token', 'Used by this workspace only', 'Made Nov 26']);
 });
 
 // ── Section 7: one item per credential that stopped working, none for one never saved (criteria 1, 20, 21) ─
@@ -354,6 +343,10 @@ test('a .ovpn profile is read for its servers, routes, CA and TLS key, and named
   assert.equal(ovpnStoreValues(profile).VPN_REMOTE, 'vpn1.example.com:1194/udp,vpn2.example.com:443/tcp');
   assert.equal(ovpnFirstHost(profile), 'vpn1.example.com');
   assert.equal(ovpnSummary(ovpnParse('client\nproto udp\n')).ok, false, 'a profile needs a server');
+  // OpenVPN's other spellings of tcp and udp, each as vpnRemotes reads it back: one it does not know is a server lost.
+  const spelled = ovpnParse('proto tcp4-client\nremote a.example.com 443\nremote b.example.com 443 tcp-client\nremote c.example.com 1194 udp6');
+
+  assert.deepEqual(vpnRemotes(ovpnStoreValues(spelled).VPN_REMOTE).map((r) => `${ r.host } ${ r.proto }`), ['a.example.com tcp', 'b.example.com tcp', 'c.example.com udp']);
 });
 
 // ── P-6: each person's own (criterion 19) ─────────────────────────────────────────────────────────────
@@ -507,7 +500,7 @@ test('Settings holds no credential field: Connections replaced the token groups,
   const sheet = read('components/connect/ConnectSheet.vue');
 
   assert.match(sheet, /outcome\.state === 'ok' && \(outcome\.canSave \|\| outcome\.signedIn\)/, 'a save follows an accepted check');
-  assert.match(sheet, /if \(this\.closed \|\| !outcome\) \{\n\s+return;/, 'an answer after Not now saves nothing');
+  assert.match(sheet, /if \(this\.closed\) \{\n\s+return;\n\s+\}\n\s+if \(!outcome\) \{\n\s+this\.fail\(/, 'an answer after Not now saves nothing, and a check that could not be made says so');
 });
 
 // ── Criterion 23: no stale words ──────────────────────────────────────────────────────────────────────
@@ -614,7 +607,7 @@ test('the first fix is confirmed on every way a fix starts (#7), and an agent\'s
 test('the agent\'s sign-in opens by itself at its first start, once per prompt, for whoever is looking (#6)', () => {
   const q = read('components/chat/ChatQuestion.vue');
 
-  assert.match(q, /const isClaudeLogin = computed\(\(\) => \(props\.dialog\.kind === 'login' \|\| props\.dialog\.kind === 'code'\) && \(props\.dialog\.cli \|\| 'claude'\) === 'claude'\);/);
+  assert.match(q, /const isClaudeLogin = computed\(\(\) => !props\.waitsOn && \(props\.dialog\.kind === 'login' \|\| props\.dialog\.kind === 'code'\) && \(props\.dialog\.cli \|\| 'claude'\) === 'claude'\);/);
   assert.match(q, /if \(isClaudeLogin\.value && !askedByItself\.has\(key\) && !askState\.open && !signinAsk\.open\) \{\n\s+askedByItself\.add\(key\);\n\s+signIn\(\);/);
   assert.match(q, /await askAgentSignin\(\{\n\s+url: +props\.dialog\.url \|\| '',/, 'in the one sign-in sheet, with this pane\'s page');
   assert.doesNotMatch(q, /isAdmin|installState|\.admin\b/, 'nothing here asks whether the person is an administrator');
@@ -769,7 +762,6 @@ test('GitHub OAuth app and Share certificates rows in Settings → Connections f
   assert.match(read('setup-status.ts'), /if \(need === 'cert-email'\) \{\n\s+if \(!await requireCertEmail\(\)\)/);
   assert.match(read('ranchers.ts'), /requireSetup\(\['aws', 'rancher-oauth'\]/);
   assert.match(read('previews.ts'), /requireSetup\(\['cert-email'\]/);
-  assert.match(read('components/DevSidebar.vue'), /item\?\.kind === 'rancher' && !await requireSetup\(\['aws', 'rancher-oauth'\]/);
   assert.match(read('pages/Settings.vue'), /id="instance-admins"/);
   assert.match(read('pages/Settings.vue'), /saveClusterSetting\('instanceAdminOrgs'/);
   assert.deepEqual(credentialWaits('RANCHER_EC2_CREDENTIAL must name a cattle-global-data secret').map((w) => w.service), ['aws']);

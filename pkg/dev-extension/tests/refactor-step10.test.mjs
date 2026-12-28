@@ -28,6 +28,7 @@ import { singleFlight } from '../dev-api/housekeeping.mjs';
 import { treeVolumesBaselineFixes } from '../dev-api/tree-volumes.mjs';
 import { automationWriteNameOk } from '../dev-api/automation-writes.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
+import { openCapacity } from './capacity-open.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { identityOf, identityRow } from '../workspace-identity.mjs';
 
@@ -470,7 +471,7 @@ test('errors wait, doubling: a LIST that fails, and a watch refused three times 
   }
 });
 
-test('a type this cluster does not have is said once and not asked again; a copy whose watch has been down too long is not answered from', async() => {
+test('a type this cluster does not have is said once and looked for again slowly; a copy whose watch has been down too long is not answered from', async() => {
   const api = await fakeApiserver();
   const kind = api.kind('/api/v1/configmaps', { field: 'metadata.name=dev-terminal' }, [named('dev-terminal', { namespace: 'dev-a' })]);
   const lines = [];
@@ -487,7 +488,7 @@ test('a type this cluster does not have is said once and not asked again; a copy
     assert.equal(api.log.filter((l) => l.path === '/apis/nope.io/v1/things').length, 1, 'asked once');
     assert.match(lines.join('\n'), /missing: this cluster has no such type/);
     await sleep(60);
-    assert.equal(api.log.filter((l) => l.path === '/apis/nope.io/v1/things').length, 1, 'and not again');
+    assert.equal(api.log.filter((l) => l.path === '/apis/nope.io/v1/things').length, 1, 'and not again for a minute');
 
     assert.equal(informer.current('terminals'), true);
     // The apiserver goes away: the copy is current for staleMs after the watch closed, then not.
@@ -670,6 +671,7 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     fnOf(server, 'async function finishDeletes(instances, bundles) {'),
     fnOf(server, 'async function reconcileWorkspaces() {'),
     fnOf(server, 'async function reconcileTeardown() {'),
+    fnOf(server, 'async function toolNamespacesNow() {'),
     fnOf(server, 'async function reapTools() {'),
     fnOf(server, 'async function workspacesForStatus() {'),
     fnOf(server, 'async function automationDefs(force = false) {'),
@@ -778,7 +780,7 @@ test('a copy the informer cannot vouch for is LISTed instead, as a failed LIST w
     }
     assert.match(fnOf(server, 'async function reconcileTeardown() {'), /kubeList\('wsNamespaces'\) \|\| await k8s\(/);
     assert.doesNotMatch(fnOf(server, 'async function reconcileTeardown() {'), /k8s\(INSTANCES\)/, 'one Installations read, not two');
-    assert.match(fnOf(server, 'async function reapTools() {'), /kubeList\('toolNamespaces'\) \|\| await k8s\(/);
+    assert.match(fnOf(server, 'async function toolNamespacesNow() {'), /kubeList\('toolNamespaces'\) \|\| await k8s\(/);
     assert.match(callOf(server, 'const repairTerminals = singleFlight('), /kubeList\('terminals'\) \|\| await k8s\(/);
     assert.match(fnOf(server, 'async function automationDefs(force = false) {'), /const held = kube\.list\('agentDefs'\);/);
     assert.match(fnOf(server, 'async function downstreamState() {'), /kube\.list\('downstream'\)/);
@@ -872,13 +874,13 @@ test('a tool namespace moving publishes its workspace\'s /tools; a definition sa
 
 test('podTool answers a tool that is not running from the copy, and asks the apiserver for the one it has just started', async() => {
   const calls = [];
-  const build = (held) => new Function('kube', 'k8s', 'toolNs', 'TOOL_PORTS', 'TOOL_SCHEMES', 'TOOL_DRIVE_PORTS', 'LEASE_ANNOTATION', 'LEASE_MINUTES_ANNOTATION', 'podTrouble', `${ fnOf(server, 'async function podTool(workspace, kind, fresh = false, nsOverride = \'\') {') }\nreturn podTool;`)(
+  const build = (held) => new Function('kube', 'k8s', 'toolNs', 'TOOL_PORTS', 'TOOL_SCHEMES', 'TOOL_DRIVE_PORTS', 'LEASE_ANNOTATION', 'LEASE_MINUTES_ANNOTATION', 'podTrouble', 'capacity', `${ fnOf(server, 'async function podTool(workspace, kind, fresh = false, nsOverride = \'\') {') }\nreturn podTool;`)(
     { get: () => held },
     async(p) => {
       calls.push(p);
       throw Object.assign(new Error('404'), { status: 404 });
     },
-    (ws, kind) => `${ ws }-${ kind }`, {}, {}, {}, 'lease', 'minutes', () => '',
+    (ws, kind) => `${ ws }-${ kind }`, {}, {}, {}, 'lease', 'minutes', () => '', openCapacity,
   );
 
   assert.deepEqual(await build(null)('a', 'storybook'), { kind: 'storybook', workspace: 'a', running: false });
@@ -894,7 +896,7 @@ test('podTool answers a tool that is not running from the copy, and asks the api
 // ── The listing: the lease holder's alone, its document in memory ───────────────────────────────
 
 test('the conversation listing is lease-gated, and the holder reads its document once and then holds it', async() => {
-  assert.match(fnOf(server, 'async function listingWork() {'), /if \(noAgentPod \|\| !auto\.holder\) \{\n\s+return;\n\s+\}/);
+  assert.match(fnOf(server, 'async function listingWork() {'), /if \(!auto\.holder\) \{\n\s+return;\n\s+\}/);
   assert.match(fnOf(server, 'async function absorb(records, pod, podStartedMs, started, unheard = () => \'\') {'), /const doc = await conversationDoc\(!listingDocHeld\);\n\n\s+listingDocHeld = true;/);
   // Since step 12 the Lease's keeper calls holderLost for every way the lease is lost, and holderTook on taking it.
   assert.match(fnOf(server, 'function holderLost(why) {'), /listingDocHeld = false;/, 'every way the lease is lost forgets the held document');
@@ -906,6 +908,9 @@ test('the conversation listing is lease-gated, and the holder reads its document
     const fn = new Function('readDoc', 'CONVERSATIONS_DOC', 'CONVERSATIONS_KEY', 'AGENTS_LISTING_FLOOR_MS', 'freshDoc', 'auto', 'state', 'Date', `let memo = state.memo;\nlet listingDocHeld = state.held;\n${ fnOf(server, 'async function conversationDoc(force = false) {') }\nreturn conversationDoc;`)(
       async() => {
         reads++;
+        if (state.fails) {
+          throw state.fails;
+        }
 
         return { items: { read: true } };
       }, 'dev-conversations', 'conversations.json', 60_000, () => ({ items: {} }), state.auto, state, { now: () => state.now },
@@ -932,6 +937,23 @@ test('the conversation listing is lease-gated, and the holder reads its document
 
   await lost.fn();
   assert.equal(lost.reads(), 1, 'a process that lost the lease does not trust its memory');
+  // A read that fails is no empty document: a new holder folded into one and wrote it over everybody's.
+  const failing = run({
+    memo: { at: 0, doc: null }, held: false, auto: { holder: true }, now: 10 * 60_000, fails: Object.assign(new Error('timed out'), { status: 504 }),
+  });
+
+  await assert.rejects(failing.fn(true), /timed out/, 'so nothing is folded or written until it is read');
+  await assert.rejects(failing.fn(), /timed out/);
+  const behind = run({
+    memo: old, held: false, auto: { holder: false }, now: 10 * 60_000, fails: new Error('timed out'),
+  });
+
+  assert.deepEqual(await behind.fn(), old.doc, 'a reader keeps what it last read');
+  const torn = run({
+    memo: old, held: false, auto: { holder: true }, now: 10 * 60_000, fails: new SyntaxError('Unexpected end of JSON input'),
+  });
+
+  assert.deepEqual(await torn.fn(true), { items: {} }, 'one no read could parse starts again');
 });
 
 // ── /automations/defs, /registrar/downstream ─────────────────────────────────────────────────────

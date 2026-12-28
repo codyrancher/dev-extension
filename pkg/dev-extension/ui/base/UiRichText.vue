@@ -45,16 +45,13 @@ export default {
       default: false,
     },
 
-    /** Optional max height (e.g. '115px') to clip preview content. */
-    maxHeight: {
+    /**
+     * A still picture of a text another stylesheet draws (a note on its card), clipped at this height (a CSS length) and
+     * fading there when there is more: none of this one's type or spacing, and nothing in it to press or tab to.
+     */
+    preview: {
       type:    String,
       default: '',
-    },
-
-    /** Soft bottom fade when clipped with maxHeight. */
-    fade: {
-      type:    Boolean,
-      default: false,
     },
 
     /**
@@ -112,8 +109,6 @@ export default {
           'ui-rich--mono':       this.mono,
           'ui-rich--inline':     this.inline,
           'ui-rich--ghost':      this.ghost,
-          'ui-rich--clipped':    !!this.maxHeight,
-          'ui-rich--fade':       this.fade && !!this.maxHeight,
           'ui-rich--transcript': this.transcript,
         },
       ];
@@ -135,7 +130,7 @@ export default {
   },
 
   mounted() {
-    if (this.clamp) {
+    if (this.clamp || this.preview) {
       this.observe();
     }
     this.decorate();
@@ -313,7 +308,7 @@ export default {
     measure() {
       const el = this.$refs.body;
 
-      if (!el || !this.clamp || this.open) {
+      if (!el || !(this.clamp || this.preview) || this.open) {
         return;
       }
       this.overflows = el.scrollHeight > el.clientHeight + 1;
@@ -375,13 +370,21 @@ export default {
       {{ open ? 'Show less' : clampLabel }}
     </UiButton>
   </div>
+  <div
+    v-else-if="preview"
+    ref="body"
+    class="ui-rich-preview"
+    :class="{ 'ui-rich-preview--cut': overflows }"
+    :style="{ maxHeight: preview }"
+    inert
+    v-html="html"
+  />
   <component
     :is="inline ? 'span' : 'div'"
     v-else
     ref="body"
     class="ui-rich"
     :class="classes"
-    :style="maxHeight ? { maxHeight } : undefined"
     @click="onMediaPress"
     @keydown="onMediaKey"
     @error.capture="onMediaError"
@@ -405,6 +408,14 @@ export default {
   }
 }
 
+.ui-rich-preview {
+  min-width: 0;
+  overflow:  hidden;
+  color:     color-mix(in srgb, var(--body-text) 80%, var(--muted));
+
+  &--cut { mask-image: linear-gradient(to bottom, currentColor calc(100% - 24px), transparent 100%); }
+}
+
 .ui-rich {
   font-size:     13px;
   line-height:   1.5;
@@ -418,14 +429,6 @@ export default {
   &--size-sm { font-size: var(--dev-font-sm); line-height: var(--dev-font-sm-lh); }
   &--size-md { font-size: var(--dev-font-md); line-height: var(--dev-font-md-lh); }
   &--size-lg { font-size: var(--dev-font-base); line-height: var(--dev-font-base-lh); }
-
-  &--clipped {
-    overflow: hidden;
-  }
-
-  &--fade {
-    mask-image: linear-gradient(to bottom, currentColor 72%, transparent 100%);
-  }
 
   // A clamp's clip: hidden past its height, the last 24px fading to the ground, whatever color that is.
   &--clamped {

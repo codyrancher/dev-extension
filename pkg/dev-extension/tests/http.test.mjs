@@ -115,7 +115,6 @@ test('setup-gate.ts is removed and promptAgentWith gates every agent prompt call
   for (const file of [
     'pages/MyWork.vue',
     'components/hooks/HookPromptHelp.vue',
-    'components/DevSidebar.vue',
     'pages/WorkspaceDetail.vue',
   ]) {
     assert.match(read(file), /\bpromptAgentWith\(/, `${ file } uses promptAgentWith`);

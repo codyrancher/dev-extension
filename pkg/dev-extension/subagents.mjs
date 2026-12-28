@@ -492,14 +492,6 @@ function tagOf(text, name) {
 }
 
 /**
- * One `<task-notification>`, taken apart: whose it is, how it ended, and what it reported.
- * Null for text that is not one, and for a Monitor's event, which says the monitor is still going.
- */
-export function notificationOf(text, at = '') {
-  return notificationsOf(text, at).find((n) => n.status) || null;
-}
-
-/**
  * Every task a text's `<task-notification>`s name, one entry each: a notice can carry several, and one notice can
  * name several tasks that ended together (review round 1, 1), each taking that notice's status. A Monitor's event has
  * no status, and is kept with `status: ''`: the monitor spoke, and is still going.
@@ -783,7 +775,7 @@ export function subagentRows({ cli = 'claude', subs = [], ledger = newLedger(), 
       runFrom:     [
         fold?.resumedAt && fold.resumedAt > startedAt ? fold.resumedAt : s.partial && fold?.windowFrom ? fold.windowFrom : startedAt,
         // Working again after it said it had finished: resumed since, whatever else is known.
-        isLiveState(state) && note?.at && note.at > startedAt ? note.at : '',
+        isLive({ state }) && note?.at && note.at > startedAt ? note.at : '',
       ].reduce((a, b) => (b > a ? b : a), ''),
       endedAt,
       durationMs,
@@ -916,7 +908,7 @@ const URGENT = { waiting: 0, failed: 1 };
 
 /** Whether a row is still going: what the strip and the chip's "working" count. */
 export function isLive(row) {
-  return row.state === 'working' || row.state === 'starting' || row.state === 'waiting';
+  return ['working', 'starting', 'waiting'].includes(row.state);
 }
 
 /** Longest running first: what has been going longest is the one most worth a look. */
@@ -979,15 +971,9 @@ export function panelOf(rows, { filter = '', doneShown = 5, turnAt = '' } = {}) 
   const earlier = (r) => !!turnAt && !isLive(r) && r.state !== 'waiting' && (r.endedAt || r.lastAt || r.startedAt || '') < turnAt;
   const withChildren = (list) => {
     const ids = new Set(list.map((r) => r.id));
-    const top = list.filter((r) => !r.parentId || !ids.has(r.parentId));
-    const out = [];
+    const under = (r) => [r, ...list.filter((c) => c.parentId === r.id).flatMap(under)];
 
-    for (const r of top) {
-      out.push(r);
-      out.push(...list.filter((c) => c.parentId === r.id));
-    }
-
-    return out;
+    return list.filter((r) => !r.parentId || !ids.has(r.parentId)).flatMap(under);
   };
   const needs = kept.filter((r) => (r.state === 'waiting' || r.state === 'failed') && !earlier(r));
   const working = kept.filter((r) => r.state === 'working' || r.state === 'starting').sort(byStart);
@@ -1048,7 +1034,7 @@ export function typeChip(row) {
  * the last time, said once. Ten finishing at once are one sentence.
  */
 export function endedSince(before, rows) {
-  const ended = rows.filter((r) => (r.state === 'done' || r.state === 'failed') && before[r.id] && before[r.id] !== r.state && isLiveState(before[r.id]));
+  const ended = rows.filter((r) => (r.state === 'done' || r.state === 'failed') && before[r.id] && before[r.id] !== r.state && isLive({ state: before[r.id] }));
 
   if (!ended.length) {
     return '';
@@ -1058,10 +1044,6 @@ export function endedSince(before, rows) {
   const say = (list, word) => (list.length === 1 ? `${ list[0].name } ${ word }` : list.length ? `${ list.length } subagents ${ word }` : '');
 
   return [say(done, 'finished'), say(failed, 'failed')].filter(Boolean).join('; ');
-}
-
-function isLiveState(state) {
-  return state === 'working' || state === 'starting' || state === 'waiting';
 }
 
 /* ── agy ───────────────────────────────────────────────────────────────────────────────────── */

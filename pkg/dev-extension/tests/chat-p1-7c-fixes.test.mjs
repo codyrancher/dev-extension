@@ -51,7 +51,7 @@ test('finding 5: the phone\'s conversation dialog names the workspace as the pag
 
   assert.match(dialog, /^<ConversationModal\n\s+v-if="narrow && phoneChat"\n\s+:title="phoneChatName"\n\s+:about="title"\n/);
   // The heading's name, and the sidebar row's: the work's title, or the name without `lte-` (workspace-status.ts).
-  assert.match(rail, /\{\{ title \}\}/);
+  assert.match(rail, /<TitleWords :text="title" \/>/);
   assert.match(rail, / {4}title\(\) \{\n\s+return workspaceTitle\(this\.workspace, this\.status\?\.title \|\| ''\);/);
   assert.doesNotMatch(rail, /:about="workspace\.name"/);
 });

@@ -179,12 +179,3 @@ export function watchLayout(): () => void {
     stop?.();
   };
 }
-
-/** A layout document as the YAML an agent would write, for the prompt that asks to change it. */
-export function layoutYaml(doc: Json): string {
-  try {
-    return jsyaml.dump(doc, { lineWidth: 120, noRefs: true, schema: jsyaml.CORE_SCHEMA });
-  } catch {
-    return '';
-  }
-}

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  SHIP_WITHOUT, prMenu, feedEntries, chipCounts, filterEntries, filterName, isOutside,
+  SHIP_WITHOUT, prMenu,
 } from '../components/pr/pr-view.mjs';
 import { sectionFocus, sectionFallback } from '../workspace-link.mjs';
 
@@ -96,29 +96,7 @@ test('Delete in sight as a danger button beside Edit and Discuss at every size (
   assert.match(section, /async deleteFinding\(c\) \{\n\s+if \(!await this\.askQuestion\(\{\n\s+title: {8}'Delete this finding\?',\n\s+message: {6}'It hasn\\'t been posted, and deleting it can\\'t be undone\.',/);
 });
 
-test('"Not in your threads": others\' words since the review, outside the person\'s threads, never a bot or their draft', () => {
-  const since = { at: '2026-11-24T10:00:00Z', shas: [] };
-  const card = (id, msgs, extra = {}) => ({
-    id, where: extra.where || 'b.ts:1', thread: msgs.map(([who, at]) => ({ who, at, body: 'x' })), drafts: extra.drafts || [],
-  });
-  const items = [
-    { kind: 'thread', thread: card(1, [['me', '2026-11-23T10:00:00Z'], ['dev', '2026-11-25T10:00:00Z']]) },
-    { kind: 'thread', thread: card(2, [['other', '2026-11-25T10:00:00Z']]) },
-    { kind: 'thread', thread: card(3, [['ci[bot]', '2026-11-25T10:00:00Z']]) },
-    { kind: 'thread', thread: card(4, [['other', '2026-11-22T10:00:00Z']]) },
-    { kind: 'thread', thread: card(5, [['other', '2026-11-25T11:00:00Z']], { where: 'discussion' }) },
-    { kind: 'thread', thread: card(6, [['other', '2026-11-25T12:00:00Z']], { drafts: [{ id: 1, status: 'pending' }] }) },
-  ];
-  const entries = feedEntries({
-    items, viewer: 'me', own: false, since,
-  });
-
-  assert.deepEqual(entries.filter(isOutside).map((e) => e.key), ['t:2', 't:5']);
-  assert.equal(chipCounts(entries, { own: false, since }).outside, 2);
-  assert.equal(chipCounts(entries, { own: true, since: null }).outside, null, 'none on one\'s own');
-  assert.equal(filterName('outside'), 'outside');
-  assert.deepEqual(filterEntries(entries, 'outside', since).map((e) => e.key), ['t:2', 't:5']);
-  // The pull request view has no views to pick since the walk (2026-12-05): a link to this one lands on the first thing that needs the person.
+test('a link to a view the walk replaced (2026-12-05) lands on the first thing that needs the person', () => {
   assert.match(read('components/WorkspacePr.vue'), /if \(key\.startsWith\('filter:'\)\) \{\n\s+landNeedsYou\(\);/);
 });
 
@@ -154,7 +132,7 @@ test('the rail\'s Actions-row Ship it and Approve run the same: asked first by t
   const approve = rail.slice(rail.indexOf('    async openApprove() {'), rail.indexOf('/** Restart CI', rail.indexOf('    async openApprove() {')));
 
   assert.match(approve, /const live = \(await listComments\(pr, this\.repo\)\)\.filter\(\(c\) => !c\.submitted_at && c\.status !== 'skipped'\);/, 'counted fresh, whether the sheet is open or not');
-  assert.match(approve, /const note = await this\.askText\(shipWithoutQuestion\(pr, live\.length\)\);\n\n\s+if \(note === null\) \{\n\s+return;/, 'the same question, "Approve #N?" with none, and the same box');
+  assert.match(approve, /const note = await this\.askText\(shipWithoutQuestion\(pr, live\.length\)\);\n\n\s+if \(note === null\) \{\n\s+return false;/, 'the same question, "Approve #N?" with none, and the same box');
   assert.match(approve, /const \{ notice \} = await shipWithoutComments\(pr, this\.repo, live, \{\n\s+note,\n\s+approve: approveWithNothing,\n\s+mark: {4}\(c\) => updateComment\(pr, c\.id, \{ status: 'skipped' \}, this\.repo\)/);
   assert.match(approve, /this\.taskFinished\('review-submitted'\);/);
   assert.doesNotMatch(approve, /approvePr|deleteComment/, 'nothing deleted');

@@ -15,7 +15,7 @@ import {
 } from '../me-record.mjs';
 import { setupStatusOf, setupMine } from '../setup-status.mjs';
 import {
-  connectionGroups, CONNECTION_AGENT_ONLY, CONNECTION_ADOPTED_ONLY, CONNECTIONS,
+  connectionGroups, CONNECTION_AGENT_ONLY, CONNECTIONS,
 } from '../connections.mjs';
 import {
   inboxItems, inboxFinishedByTitle, INBOX_AGENT_ONLY, INBOX_ADMIN_ONLY,
@@ -86,14 +86,14 @@ test('Connections: Claude Code, the GitHub browser session and the VPN are absen
   // Phase 2's someone else has no agent of their own, and so is not the adopted agent's person either (since phase 3 the
   // browser and the VPN follow `adopted`, multiuser-p3-your-rows.test.mjs).
   const ids = (agentOwn) => {
-    const g = connectionGroups(states, { admin: true, agentOwn, adopted: agentOwn });
+    const g = connectionGroups(states, { admin: true, agentOwn });
 
     return [...g.yours, ...g.fold, ...g.shared, ...g.lab].map((r) => r.id);
   };
 
   // Phase 4: browser moved to CONNECTION_AGENT_ONLY (per-person browser), VPN moved to CONNECTION_ADMIN_ONLY.
-  assert.deepEqual([...CONNECTION_AGENT_ONLY, ...CONNECTION_ADOPTED_ONLY], ['agent', 'browser']);
-  for (const id of [...CONNECTION_AGENT_ONLY, ...CONNECTION_ADOPTED_ONLY]) {
+  assert.deepEqual(CONNECTION_AGENT_ONLY, ['agent', 'browser']);
+  for (const id of CONNECTION_AGENT_ONLY) {
     assert.ok(ids(true).includes(id), `${ id } for the agent's own person`);
     assert.ok(!ids(false).includes(id), `${ id } absent for someone else (B3)`);
     assert.ok(!ids(null).includes(id), `${ id } absent while unknown (R2-S1)`);
@@ -321,6 +321,8 @@ function runRig({ person, missing = '' }) {
     agentPod:        async() => ({ metadata: { namespace: 'dev-agents', name: 'agent-0' } }),
     autoCredential:  async() => missing,
     wsPersonId:      async() => '',
+    // A script asks for no room, so nothing here stands in for the line.
+    actionOf:        (def) => def.action,
   };
   const names = Object.keys(stubs);
   // eslint-disable-next-line no-new-func
@@ -334,7 +336,7 @@ function runRig({ person, missing = '' }) {
   return { ...fns, runs, said };
 }
 
-test('a run that did not run (design review W4): `skipped`, "didn\'t run" in the idle tone over its note, and no Assistant message', async() => {
+test('a run that did not run (design review W4): `skipped`, said "Skipped" in the idle tone, and no Assistant message', async() => {
   const { runStateWord, runStateTone, RUN_LIVE_STATES } = await import('../automation-run-state.mjs');
 
   // Without the person's credential in their own agent (F29.2): skipped, its own note, and nothing said in the Assistant.
@@ -349,26 +351,27 @@ test('a run that did not run (design review W4): `skipped`, "didn\'t run" in the
   noCredential.updateAutoRun('review-mine', 'r1', { state: 'done' });
   assert.deepEqual(noCredential.said, [{ key: 'r1', state: 'done', owner: A.owner }]);
   // The page's words and tone for it, and it is not under way.
-  assert.equal(runStateWord('skipped'), 'didn\'t run');
+  assert.equal(runStateWord('skipped'), 'Skipped');
   assert.equal(runStateTone('skipped'), 'idle');
   assert.ok(!RUN_LIVE_STATES.includes('skipped'));
-  assert.deepEqual(['failed', 'done', 'requested', 'running'].map((s) => [runStateWord(s), runStateTone(s)]), [['failed', 'error'], ['done', 'done'], ['queued', 'attention'], ['running', 'accent']]);
+  assert.deepEqual(['failed', 'done', 'requested', 'running'].map((s) => [runStateWord(s), runStateTone(s)]), [['Failed', 'error'], ['Done', 'done'], ['Queued', 'attention'], ['Running', 'accent']]);
   assert.match(read('ui/tokens/index.ts'), /export const TONES = \[[^\]]*'idle'\]/);
   assert.match(read('ui/base/UiText.vue'), /&--tone-idle\s+\{ color: var\(--status-idle\); \}/);
   assert.match(read('ui/base/UiDot.vue'), /&--tone-idle\s+\{ background: var\(--status-idle\);/);
-  // Wherever a run's state is drawn: the Last run cell ("didn't run 09:21:52 AM" over the note), the run list, RunLog.
+  // Wherever a run's state is drawn: the last run ("Skipped 4 days ago", automations-page.test.mjs), the run list, RunLog.
   const tab = read('components/automations/AutomationsTab.vue');
 
-  assert.match(tab, /:tone="runStateTone\(row\.last\.state\)"\n\s+>\n\s+\{\{ runStateWord\(row\.last\.state\) \}\}\n\s+<\/UiText>\n\s+<UiText\n\s+size="xs"\n\s+tone="muted"\n\s+>\n\s+\{\{ lastStamp\(row\.last\) \}\}/);
-  assert.match(tab, /state: {3}runStateWord\(run\.state\),/);
-  assert.equal((tab.match(/:tone="runStateTone\(row\.run\.state\)"/g) || []).length, 2, 'the run list\'s dot and word');
+  // Each by automation-words.mjs runSaid, which is runStateWord and runStateTone but for a run that waits in line.
+  assert.match(read('components/automations/LastRun.vue'), /:tone="said\.tone"\n\s+>\n\s+\{\{ said\.word \}\}/);
+  assert.match(tab, /state: {3}said\.word,/);
+  assert.equal((tab.match(/:tone="row\.said\.tone"/g) || []).length, 2, 'the run list\'s dot and word');
   const log = read('components/automations/RunLog.vue');
 
-  assert.match(log, /\{ k: 'State', v: runStateWord\(r\.state\) \}/);
-  assert.match(log, /:tone="runStateTone\(run\.state\)"\n\s+>\n\s+\{\{ runStateWord\(run\.state\) \}\}/);
+  assert.match(log, /\{ k: 'State', v: said\.value\.word \}/);
+  assert.match(log, /:tone="said\.tone"\n\s+>\n\s+\{\{ said\.word \}\}/);
   assert.match(log, /run\.state === 'failed' \|\| run\.state === 'skipped' \? 'No conversation was made\.'/);
-  // The run list's word is runRows' `state`, runStateWord's already.
-  assert.doesNotMatch(tab + log, /\{\{ (row\.last\.state|row\.run\.state|run\.state) \}\}/, 'no state drawn as its raw name');
+  // The run list's word is runRows' `state`, runSaid's already.
+  assert.doesNotMatch(tab + log, /\{\{ (row\.run\.state|run\.state) \}\}/, 'no state drawn as its raw name');
 });
 
 test('no Assistant count on the panel\'s tab or the header while the panel has no feed (design review W4)', async() => {

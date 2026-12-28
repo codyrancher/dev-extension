@@ -105,6 +105,12 @@ export default {
       loading:  true,
       error:    '',
       done:     '',
+      /** The files Apply will put on the ticket. */
+      staged:   [],
+      /** The workspace's own recordings and screenshots, to stage from. */
+      media:    [],
+      /** The file being uploaded from this machine, by name. */
+      busy:     '',
       /** Whether the conclusion is being corrected, and the draft of it while it is. */
       editing:  false,
       edit:     { reason: '' },
@@ -1078,7 +1084,7 @@ export default {
               variant="primary"
               size="small"
               :disabled="!!busy"
-              @click="$refs.file?.$el?.querySelector('input')?.click()"
+              @click="$refs.file?.click()"
             >
               <UiSpinner
                 v-if="busy"
@@ -1089,7 +1095,7 @@ export default {
             <UiInput
               ref="file"
               type="file"
-              accept="image/*,video/*,.txt,.log,.har,.json,.yaml,.yml"
+              hidden
               @change="stageUpload"
             />
             <UiText

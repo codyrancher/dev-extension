@@ -5,8 +5,8 @@
 // 13/600 accent, Dismiss 13/400 muted. On a phone the sentence is 15/22 and both words are 44px targets.
 //
 // The sentence is clamped to two lines with the whole of it in `title`, unless `wrap` asks for all of it. `label` is said before it to a screen reader
-// only (its severity), and `description` after it (when it began); neither is drawn. `unread` puts the accent dot on
-// the icon's corner and says "New".
+// only (its severity), and `description` after it (when it began); neither is drawn. `unread` has the
+// icon breathe and says "New".
 let ids = 0;
 
 export default {
@@ -219,7 +219,6 @@ export default {
 }
 
 .ui-notice-row__icon {
-  position:    relative;
   display:     flex;
   align-items: center;
   height:      var(--dev-font-base-lh);
@@ -227,16 +226,11 @@ export default {
 
   .icon { margin: 0; font-size: 16px; }
 
-  // Unseen: the accent dot on the icon's top-right corner (the cue that is not only color).
-  &--unread::after {
-    content:       '';
-    position:      absolute;
-    top:           0;
-    right:         -3px;
-    width:         6px;
-    height:        6px;
-    border-radius: 50%;
-    background:    var(--dev-accent);
+  // Unseen: a tint and halo that breathe behind it, never a dot; steady under reduced motion.
+  &--unread {
+    border-radius:    var(--dev-r-xs);
+    background-color: color-mix(in srgb, var(--dev-accent) 12%, transparent);
+    animation:        dev-unseen 2.4s ease-in-out var(--dev-unseen-cycles);
   }
 }
 

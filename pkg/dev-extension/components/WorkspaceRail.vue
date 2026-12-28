@@ -31,29 +31,28 @@ import { CONVERSATION_HEAD, createConversationHead } from '../conversation-head'
 import { conversationModalDiscussionHeading } from '../conversation-modal.mjs';
 import ApprovalDetails from './ApprovalDetails.vue';
 import VideoPlayer from './VideoPlayer.vue';
-import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
+import { CLI_CHOICES, NEW_CONVERSATION_CHOICES, cliMark } from '../agent-clis.mjs';
 import NewConversationModal from './NewConversationModal.vue';
 import { focusConversation } from '../chat-focus';
+import { chatInLine } from '../chat-line';
 import { readPrefs, onPrefs, patchPrefs } from '../prefs';
 import ask from './ask';
 import Facts from './ui/Facts.vue';
 import {
   FINDING_VERDICTS, postFindings, uploadBlocker, shipWithoutQuestion, shipWithoutComments,
 } from '../review-findings';
-import CommentDiscussion from './pr/CommentDiscussion.vue';
-import CommentAttachments from './pr/CommentAttachments.vue';
 import ArtifactViewer from './pr/ArtifactViewer.vue';
 import WorkspaceArtifacts from './WorkspaceArtifacts.vue';
 import StageSteps from './StageSteps.vue';
 import TrustSheet from './trust/TrustSheet.vue';
+import TitleWords from './TitleWords.vue';
 import CodeView from './code/CodeView.vue';
-import ThreadCard from './pr/ThreadCard.vue';
 import { fromRailRows } from './code/rows';
 import {
   readStatusNow, knownStatus, provisionalStatus, agentLabel, displayTone, setManualStage, clearManualStage, workspaceTitle, markSeen, noteRepo, statusNote
 } from '../workspace-status';
 import {
-  stepsFor, gatherEvidence, recomposeEvidence, forgetBranch, ago, commitFiles, combinedFiles, skillsFor, skillPrompt, skillTemplate, promptVars, expandPrompt, ACTION_TEMPLATES, sectionTitle, PR_VIEW_SECTIONS
+  stepsFor, gatherEvidence, recomposeEvidence, forgetBranch, ago, commitFiles, combinedFiles, skillsFor, skillPrompt, skillTemplate, contextClause, promptVars, expandPrompt, ACTION_TEMPLATES, sectionTitle, PR_VIEW_SECTIONS
 } from '../workspace-rail';
 import { openConversation } from '../reviews';
 // ── onboarding: the just-in-time setup gate (setup-status.ts) ──
@@ -65,7 +64,7 @@ import WorkspaceSetupStage from './WorkspaceSetupStage.vue';
 import { postEffect, REVIEW_NOTE_BOX, REVIEW_NOTE_LINE } from '../review-post.mjs';
 import { applicableAction, actionApplies, withDelete } from '../action-applies.mjs';
 import { stageFacts } from '../stage-facts.mjs';
-import { setTask } from '../pr-body.mjs';
+import { setTask, taskPositions } from '../pr-body.mjs';
 import { isProjectConversationId } from '../conversation-id.mjs';
 // Which conversation an action's prompt goes to, and what counts as a discussion rather than one
 // of the workspace's own. Pure and tested, because this has been wrong three times and each time
@@ -127,8 +126,7 @@ import { watch } from '../events';
 import { watchGithubItem, githubStore } from '../github-store';
 import JiraTriage from './JiraTriage.vue';
 import AsyncButton from '@shell/components/AsyncButton';
-import { deleteWorkspace, meNow } from '../api';
-import MembersSheet from './MembersSheet.vue';
+import { deleteWorkspace } from '../api';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE, WORKSPACE_ROUTE, AGENTS_ROUTE,
 } from '../config/constants';
@@ -136,8 +134,7 @@ import {
 // which is not something a media query can express.
 import { NarrowMixin } from '../design/narrow';
 import {
-  Box, Card, Grid, Row, Section, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiResultLine, UiRichText, UiSpinner, UiText, UiTextarea,
-  Divider, UiMenu, UiNavItem, // ── workspace design ── a phone's conversations as rows
+  Box, Card, Grid, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiCode, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiResultLine, UiRichText, UiSkeleton, UiSpinner, UiText, Divider,
 } from '../ui';
 
 const STATUS_MS = 15000;
@@ -179,6 +176,9 @@ const GITHUB_VERDICTS = ['requestChanges', 'shipWithComments', 'openApprove', 'p
 /** Grace window holding a previously-live conversation mounted across a transient state-api restart. */
 const REATTACH_GRACE_MS = 8_000;
 
+/** The stage button's own way into the pull request, by its action's id. */
+const OPEN_PR = 'open-pr-view';
+
 /** What a verdict of the Actions row records on GitHub, as its second line (review-post.mjs, R27). */
 function verdictEffect(run, findings = 0) {
   return run === 'openApprove' ? postEffect('ship', 0) : postEffect(run, Number(findings) || 0);
@@ -188,7 +188,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    Box, Card, Grid, Row, Section, Spacer, Stack, StickyBar, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiResultLine, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, AgentStateBody, ConversationModal, ConversationAskChips, ConversationViewSwitch, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, DiscussionContext, WorkspaceSetupStage, TrustSheet, MembersSheet,
+    Box, Card, Grid, Row, Spacer, Stack, StickyBar, Divider, UiBadge, UiButton, UiChip, UiCode, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiResultLine, UiRichText, UiSkeleton, UiSpinner, UiText, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, AgentStateBody, ConversationModal, ConversationAskChips, ConversationViewSwitch, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, ArtifactViewer, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, DiscussionContext, WorkspaceSetupStage, TitleWords, TrustSheet,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -210,10 +210,6 @@ export default {
     issue: {
       type:    Number,
       default: 0,
-    },
-    logTail: {
-      type:    String,
-      default: '',
     },
     /**
      * Where to land, `{ open, focus }` (workspace-link.mjs), when a host hands it rather than the address:
@@ -238,8 +234,8 @@ export default {
     },
   },
 
-  /** `rest`: the pull request view opened on its own has closed, and the rest of the workspace is drawn. */
-  emits: ['rest'],
+  /** `rest`: the pull request view opened on its own has closed, and the rest of the workspace is drawn. `deleted`: it is gone. */
+  emits: ['rest', 'deleted'],
 
   /*
    * The conversation on show gets a "New" divider over what the person has not read (ChatPane), from their read
@@ -283,7 +279,6 @@ export default {
       phoneChat: '',
       /** Whether the sheet open before a reload has been looked for (page-memory.mjs); once per workspace. */
       phoneRestored: false,
-      /** Whether this page pushed a history entry for the sheet, so back closes it. */
       /** The header the tab strip's conversation claims for its Terminal/Chat switch (conversation-head.ts). */
       tabHead:      createConversationHead(),
       /** The conversation being renamed in the phone card, and the text so far. */
@@ -334,17 +329,15 @@ export default {
        * be missing only because the stage the cached status gave was an older one.
        */
       columnRead:    false,
-      /** A box being written back, by its index, so it cannot be pressed twice. */
+      /** The first read of the workspace's conversations: '' while it is out, 'ok', or 'failed' until one answers. */
+      conversationsRead: '',
       // The task-box writes, one after another: see onBodyClick.
       taskWrites:    null,
       /** The stage the column currently shows, so a refresh of it is not allowed to shrink it. */
       evidenceStage: '',
-      /** The same for the status: one read at a time, and an older one landing cannot regress the stage. */
-      statusSeq:   0,
-      statusBusy:  false,
-      /** A GitHub read that failed is tried again soon: the in-cluster API restarts for a minute after a publish. */
-      statusRetry: 0,
-      statusRetryTimer: 0,
+      /** The status's read while one runs, and the one asked for meanwhile, which follows it (refreshStatus). */
+      statusReading: null,
+      statusNext:    null,
       /** The same for the column: a PR that would not read is asked for again rather than left out. */
       evidenceRetry: 0,
       evidenceRetryTimer: 0,
@@ -374,6 +367,8 @@ export default {
       settleTimer: null,
       /** A pushed pull request that arrived while the column was being read: composed once the read lands. */
       prPending:  null,
+      /** Which push is the newest, so one that waits on GitHub's failing checks never draws over a later one. */
+      pushSeq:    0,
       /** A GitHub read queued because the agent just stopped; cleared when the page goes. */
       agentSettleTimer: null,
       /** Which section of what came back is open over the page, by title; '' is none. */
@@ -502,7 +497,8 @@ export default {
     setupBanner() {
       const setup = this.setup;
 
-      if (!setup || setup.state === 'done') {
+      // One whose agent waits in line for room is said by its conversation, with its place (designs/capacity).
+      if (!setup || setup.state === 'done' || setup.line) {
         return null;
       }
       const which = (setup.conversations || []).map((c) => c.title || c.id).filter(Boolean).join(', ');
@@ -601,10 +597,11 @@ export default {
     /**
      * Whether this stage has nothing to serve: a fix whose PR is up and waiting on a person, or
      * one already merged. The dev server is released once when it does - a webpack compiling
-     * for somebody who is not coming back is the most expensive idle thing on this node.
+     * for somebody who is not coming back is the most expensive idle thing on this node. Only on
+     * its owner's visit: anybody else opening the page would stop a server the owner is using.
      */
     idleStage() {
-      return this.status?.kind === 'fix' && ['review', 'approved', 'merged'].includes(this.status?.stage);
+      return this.isOwner && this.status?.kind === 'fix' && ['review', 'approved', 'merged'].includes(this.status?.stage);
     },
 
     /**
@@ -738,21 +735,9 @@ export default {
       return `${ this.ownerDisplayName }'s workspace. You can read it.`;
     },
 
-    ownConversationsCount() {
-      const myOwner = meNow.record?.owner || '';
-
-      return (this.railConversations || []).filter((c) => {
-        if (c?.readOnly) {
-          return false;
-        }
-
-        return !myOwner || !c?.owner || c.owner === myOwner;
-      }).length;
-    },
-
-    /** Exact Designer N2.12 warning shown while a collaborator has 0 conversations in this workspace. */
+    /** Exact Designer N2.12 warning shown while a collaborator has 0 conversations in this workspace (the list is their own pod's, so all of it is theirs). */
     collaboratorFirstConvWarning() {
-      if (!this.isCollaborator || this.ownConversationsCount > 0) {
+      if (!this.isCollaborator || this.railConversations.length) {
         return '';
       }
 
@@ -1164,18 +1149,45 @@ export default {
         id: railActionId(a), host: a.key, label: a.label, description: a.description || '',
       })).filter((a) => a.id);
 
+      if (this.status.pr) {
+        offered.push({ id: OPEN_PR, host: OPEN_PR });
+      }
+
       return actionButton(context, {
         vars: this.railVars, facts: { ...this.actionFacts, stage: this.shown }, offered, face: lead ? railActionId(lead.chosen) : '', doc: actionsDoc(),
       });
     },
 
-    /** Whether the stage has a button: an action that can run now, or one the person emptied (its face is Edit actions…). */
+    /**
+     * Whether what the button is judged by is still being read: the status itself, or the pull request it names. Its
+     * place is held until then, so it neither says one thing and then another nor moves the page as it arrives.
+     */
+    railReading() {
+      const read = this.status?.pr ? !!this.prDetail : !!this.status && this.status !== this.provisional;
+
+      return !this.isViewer && !this.columnRead && !read;
+    },
+
+    /** Whether the stage has a button: anything that can run now, or one the person emptied (its face is Edit actions…). */
     railShown() {
-      if (this.isViewer) {
+      if (this.isViewer || this.railReading) {
         return false;
       }
 
-      return !!this.railButton && (!!this.railButton.face || this.railButton.empty);
+      return !!this.railButton && (this.railButton.items.length > 0 || this.railButton.empty);
+    },
+
+    /** What every drawing of the button is given: beside the stage, on a phone's bar, and under a conversation. */
+    railGiven() {
+      return {
+        vars:      this.railVars,
+        busy:      !!this.busy,
+        done:      this.railDone,
+        doneLabel: this.doneLabel(),
+        // With only deleting left there is nothing to put forward, and the button says Edit actions….
+        variant:   this.railButton.face ? 'primary' : 'secondary',
+        moreLabel: `More actions for ${ this.workspace.name }`,
+      };
     },
 
     /** Whether what just finished was one of the button's, for its tick. */
@@ -1321,6 +1333,11 @@ export default {
     /** "1 closed conversation", for the line under the strip and the empty state. */
     closedWords() {
       return closedLine(this.closedConversations.length);
+    },
+
+    /** How many rows the phone's list holds while its first read is out: as many as this browser last saw here. */
+    rowsHeld() {
+      return this.conversationsRead ? 0 : Math.max(1, Number(readKept(`conversation-rows.${ this.workspace.name }`)) || 1);
     },
 
     /** What the empty strip says: the closed ones when there are any, else that none was ever started. */
@@ -1647,40 +1664,6 @@ export default {
       this.$nextTick(() => this.watchMedia());
     },
 
-    /**
-     * A different workspace: everything about the last one goes, and that includes its
-     * conversations.
-     *
-     * This called `load()` alone, which reads the stage and the evidence. The conversations were
-     * read in `mounted` and never again - so moving between two workspaces (the same route, a
-     * different param, one component) left the strip showing the PREVIOUS workspace's tab with a
-     * terminal attached to the previous workspace's pane. A tab reading `Fix #7468` on a page
-     * about something else, and the scrollback of whatever was last resumed under it.
-     *
-     * The 15-second poll did not save it either: `refreshLive` sets which panes are up and only
-     * re-reads the list when the set of live ids CHANGES, which between two workspaces that each
-     * have one running conversation it does not.
-     *
-     * Cleared before the reads rather than after, so there is no tick where the new workspace is
-     * drawn with the old one's tabs.
-     */
-    'workspace.name'() {
-      // The sheet belongs to the workspace that opened it, and so does the order of its tabs.
-      this.tabOrder = readTabOrder(`rail:${ this.workspace?.name || '' }`);
-      this.phoneChat = '';
-      this.phoneRestored = false;
-      this.viewing = '';
-      this.conversations = [];
-      this.live = {};
-      this.liveShown = '';
-      this.currentConversation = '';
-      this.popped = false;
-      this.prPending = null;
-      this.load();
-      this.loadConversations();
-      this.refreshLive();
-    },
-
     /** A workspace whose record arrives with its repository later still reads from the right one. */
     'workspace.repo'(repo) {
       noteRepo(this.workspace.name, repo);
@@ -1763,7 +1746,6 @@ export default {
     // Each is everyWhileShown's stop: only while the tab is seen.
     this.timers.forEach((stop) => stop());
     this.stopEvidenceBeat?.();
-    clearTimeout(this.statusRetryTimer);
     clearTimeout(this.evidenceRetryTimer);
     clearTimeout(this.settleTimer);
     clearTimeout(this.agentSettleTimer);
@@ -1867,6 +1849,27 @@ export default {
       this.openPhoneChat(conversation);
     },
 
+    /** A conversation's accessible name: its title, and what it needs from the person. */
+    conversationSaid(c) {
+      const needs = this.unread[c.id];
+
+      return `${ c.title || 'Conversation' }${ needs === 'question' ? ', asking you a question' : needs ? ', unread reply' : '' }`;
+    },
+
+    /** What a phone's row says of its conversation, in the words a discussion's button uses (discussion-button.mjs), or null. */
+    phoneMark(c) {
+      const needs = this.unread[c.id];
+
+      if (needs === 'question') {
+        return { label: 'Needs you', tone: 'asking' };
+      }
+      if (c.agent === 'working') {
+        return { label: 'Working', tone: 'working' };
+      }
+
+      return needs ? { label: 'New reply', tone: 'accent' } : null;
+    },
+
     /** A phone row's menu: the desktop tab's set, Stop the agent only while it runs. */
     phoneActions(conversation) {
       return this.CONVERSATION_ACTIONS.filter((a) => a.id !== 'stop' || this.agentRunning(conversation));
@@ -1960,10 +1963,12 @@ export default {
        * draws it ticked too), and the writes go one after another behind it, each against the
        * description as GitHub has it at that moment and as a state, not a flip (`setTask`): an edit
        * made elsewhere is not put back, and a box somebody else ticked in between stays ticked. A
-       * refused write puts its box back and says so.
+       * press whose box is no longer the Nth there is refused. A refused write puts its box back and
+       * says so.
        */
       const n = Number(box.getAttribute('data-task'));
       const want = !!box.checked;
+      const { label } = taskPositions(item.taskBody)[n] || {};
       const settle = (body) => {
         item.taskBody = body;
         item.text = body;
@@ -1975,7 +1980,7 @@ export default {
       this.reviewerError = '';
       this.taskWrites = (this.taskWrites || Promise.resolve()).then(async() => {
         try {
-          await describePr(item.repo, item.pr, { body: setTask(await prBodyNow(item.repo, item.pr), n, want) });
+          await describePr(item.repo, item.pr, { body: setTask(await prBodyNow(item.repo, item.pr), n, want, label) });
         } catch (e) {
           settle(setTask(item.taskBody, n, !want));
           box.checked = !want;
@@ -2010,7 +2015,6 @@ export default {
       this.reviewerError = '';
       try {
         await this.markReady();
-        await this.refreshEvidence();
       } catch (e) {
         this.reviewerError = `It could not be marked ready: ${ e.message || e }`;
       } finally {
@@ -2043,28 +2047,21 @@ export default {
      * the reviewer may well want the app in front of them.
      */
     async stopForStage() {
-      const idle = ['review', 'approved', 'merged'];
-      let kept = false;
-
-      try {
-        kept = !!sessionStorage.getItem(`dev-extension.dev-server-kept.${ this.workspace.name }`);
-      } catch { /* no storage: the stop applies, which is the old behaviour */ }
-
       // ── workspace design ── a stop is a write: not until a person is here.
       if (!pageVisit().visited()) {
         this.stopDeferred = true;
 
         return;
       }
-      // Never against a person who has just started it, and never twice in one visit.
-      if (kept || this.autoStopped || !this.devServer.running || this.status?.kind !== 'fix' || !idle.includes(this.status?.stage)) {
+      // Never twice in one visit.
+      if (this.autoStopped || !this.devServer.running || !this.idleStage) {
         return;
       }
       this.autoStopped = true;
       try {
         await stopDevServer(this.workspace.name);
         this.devServer = { running: false, paused: true };
-        this.notice = 'The dev server is stopped while this waits on a reviewer; start it again from the button when you need it.';
+        this.notice = 'The dev server is stopped while this waits on a reviewer.';
       } catch (e) {
         console.debug(`[rail] stopping the dev server: ${ e?.message || e }`); // eslint-disable-line no-console
       }
@@ -2138,51 +2135,48 @@ export default {
       this.errorTone = 'error';
     },
 
-    async refreshStatus(asked = true) {
-      if (this.statusBusy) {
-        return;
-      }
+    /**
+     * The stage read again, after dev-api has read GitHub when that is `asked`. One read at a time: one asked for
+     * while another runs follows it, since what it is asked about (a review just sent) is newer than that read.
+     */
+    refreshStatus(asked = true) {
       // ── workspace design ── dev-api's read of GitHub is a write (status/refresh): a visit's, not a capture's.
       const github = asked && pageVisit().visited();
 
       if (asked && !github) {
         this.statusDeferred = true;
       }
-      const seq = ++this.statusSeq;
+      if (this.statusReading) {
+        if (github && !this.statusNext) {
+          this.statusNext = this.statusReading.then(() => {
+            this.statusNext = null;
 
-      this.statusBusy = true;
-      try {
-        const t0 = Date.now();
+            return this.refreshStatus(true);
+          });
+        }
 
-        // Into the store, which `status` is read from: nothing is copied back here, and a stage
-        // that moved - by this read, a push or the sidebar's poll - is followed by the watchers
-        // on `status.stage` and `status.agent`.
-        await readStatusNow(this.workspace.name, github);
-
-        if (seq !== this.statusSeq) {
-          return;
-        }
-        console.debug(`[rail] status ${ this.status?.stage } in ${ Date.now() - t0 } ms (github=${ github })`); // eslint-disable-line no-console
-        // A read that worked clears what an earlier one said: a dev-api restart is a minute.
-        if (github) {
-          this.error = '';
-          this.statusRetry = 0;
-        }
-        this.loadConversations();
-      } catch (e) {
-        console.debug(`[rail] status read failed (github=${ github }): ${ e?.message || e }`); // eslint-disable-line no-console
-        this.noteError(e);
-        // Tried again in a moment, a few times: the failure is usually the API's own restart.
-        if (github && this.statusRetry < 4) {
-          this.statusRetry++;
-          clearTimeout(this.statusRetryTimer);
-          this.statusRetryTimer = setTimeout(() => this.refreshStatus(true), 5000 * this.statusRetry);
-        }
-      } finally {
-        if (seq === this.statusSeq) {
-          this.statusBusy = false;
-        }
+        return this.statusNext || this.statusReading;
       }
+      this.statusReading = this.readStatus(github);
+
+      return this.statusReading;
+    },
+
+    async readStatus(github) {
+      const t0 = Date.now();
+
+      // Into the store, which `status` is read from: nothing is copied back here, and a stage
+      // that moved - by this read, a push or the sidebar's poll - is followed by the watchers
+      // on `status.stage` and `status.agent`. It does not throw: a dev-api that is away is said
+      // under the stage (staleLine).
+      await readStatusNow(this.workspace.name, github);
+      this.statusReading = null;
+      console.debug(`[rail] status ${ this.status?.stage } in ${ Date.now() - t0 } ms (github=${ github })`); // eslint-disable-line no-console
+      // Only "the API is restarting" goes by itself. What an action said stands until the next action.
+      if (github && this.errorTone === 'warning' && !statusNote(this.status).error) {
+        this.error = '';
+      }
+      this.loadConversations();
     },
 
     /**
@@ -2190,9 +2184,8 @@ export default {
      *
      * The guards below never let a refresh replace the column with fewer sections, because a
      * read whose source was briefly away composes fewer of them and would empty the column
-     * under whoever is reading it. A deletion is the one case where fewer is the truth: removing
-     * your only message from a thread removes the thread, and without this the draft stayed on
-     * screen after GitHub had already accepted the delete.
+     * under whoever is reading it. After an action that takes a section away (a triage step's
+     * conclusion applied to the ticket) fewer is the truth, once every source has answered.
      */
     async refreshEvidence(shrinkable = false) {
       // A workspace with no stages reads its column all the same, as stage '' (see compose).
@@ -2238,12 +2231,12 @@ export default {
         const failed = Object.values(out.failed || {}).some(Boolean) || sections.some((x) => x.title === 'The pull request could not be read');
 
         // The same rule the partials follow, which this line used to skip - and skipping it is
-        // what made the report and the recordings vanish mid-read: a read whose source was
+        // what made the recordings vanish mid-read: a read whose source was
         // away composes fewer sections, and this wrote those over the ones being read. A stage
         // already on the page is never replaced by less than it has; the failed read is tried
         // again below, and the fuller answer lands then. Not `!failed`, deliberately: a PR that
         // stays unreadable would freeze the column on its first draw for as long as it is open.
-        if (current() && (fresh || shrinkable || sections.length >= this.evidence.length)) {
+        if (current() && (fresh || (shrinkable && !failed) || sections.length >= this.evidence.length)) {
           this.evidence = sections;
           this.evidenceStage = stage;
         }
@@ -2251,13 +2244,13 @@ export default {
         clearTimeout(this.evidenceRetryTimer);
         if (failed && this.evidenceRetry < 5) {
           this.evidenceRetry++;
-          this.evidenceRetryTimer = setTimeout(() => this.refreshEvidence(), 4000 * this.evidenceRetry);
+          this.evidenceRetryTimer = setTimeout(() => this.refreshEvidence(shrinkable), 4000 * this.evidenceRetry);
         } else if (!failed) {
           this.evidenceRetry = 0;
         }
       } catch (e) {
         if (current()) {
-          this.error = e?.message || String(e);
+          this.noteError(e);
         }
       } finally {
         if (seq === this.readSeq) {
@@ -2322,11 +2315,6 @@ export default {
       }
     },
 
-    /**
-     * A step this review went through in an earlier round: after a first review, Submitted and
-     * Developer responded are behind you as well as ahead, so they keep their ticks rather than
-     * going back to being plain numbers.
-     */
     /** An edit made in the viewer, written back to the file it was opened from. */
     saveShot(text, was) {
       return saveArtifact(this.workspace.name, this.shot.path, text, was);
@@ -2449,8 +2437,10 @@ export default {
       this.done = null;
       this.busy = action.run;
       try {
-        await this[action.run](action.arg);
-        this.finished(action.run);
+        // `false` is a question answered no, or a press that was refused: nothing was done, so nothing says Done.
+        if (await this[action.run](action.arg) !== false) {
+          this.finished(action.run);
+        }
       } catch (e) {
         this.noteError(e);
       } finally {
@@ -2820,9 +2810,7 @@ export default {
         this.busy = 'focusAsk';
         this.error = '';
         try {
-          const conversation = await openConversation(this.workspace.name, 'Conversation', (note) => {
-            this.notice = note;
-          });
+          const conversation = await openConversation(this.workspace.name);
 
           // None yet while agents-api cannot take it (W5): the setup banner says it starts by itself.
           if (conversation) {
@@ -2861,7 +2849,7 @@ export default {
     varsNow() {
       return [
         ...promptVars(this.status, this.issue, this.workspace.name, this.repo),
-        { name: 'contextClause', value: this.status?.pr ? ` - its context: $CLAUDE_HARNESS_API/my-work/pr/${ this.status.pr }.` : '.', about: 'Where to read the PR, or just a full stop' },
+        contextClause(this.status),
       ];
     },
 
@@ -2891,9 +2879,13 @@ export default {
       if (!item || this.busy) {
         return;
       }
+      if (item.host === OPEN_PR) {
+        return this.showPullRequest();
+      }
       if (item.own) {
         return this.pickSplit(this.actionLayout.lead, item.host);
       }
+
       return this.sendPrompt(id, actionPrompt(id, this.railVars, actionsDoc()));
     },
 
@@ -2904,14 +2896,17 @@ export default {
 
     /** A prompt or a script (actionPrompt's `{ title, text }`) into the workspace's conversation, as the button `key`. */
     async sendPrompt(key, sent) {
-      if (!sent || this.busy || !await requireSetup(['agent'], `${ sent.title } goes to your coding agent.`)) {
+      if (!sent || this.busy) {
         return;
       }
-      this.error = '';
-      this.notice = '';
-      this.done = null;
       this.busy = key;
       try {
+        if (!await requireSetup(['agent'], `${ sent.title } goes to your coding agent.`)) {
+          return;
+        }
+        this.error = '';
+        this.notice = '';
+        this.done = null;
         await this.say('', sent.text, true, '', sent.title);
         this.finished(key);
       } catch (e) {
@@ -3002,15 +2997,6 @@ export default {
       return (entry.actions || []).some((a) => (a.skill || a.run) === this.done.key) || (entry.options || []).some((o) => o.id === this.done.key);
     },
 
-    /** Whether something a split entry offers is running now, for its spinner. */
-    splitBusy(entry) {
-      if (!this.busy) {
-        return false;
-      }
-
-      return entry.actions ? entry.actions.some((a) => this.busy === (a.skill || a.run)) : entry.options.some((o) => o.id === this.busy);
-    },
-
     async runSkill(button) {
       if (this.busy) {
         return;
@@ -3029,7 +3015,7 @@ export default {
         await this.say(title, text, !button.fresh, title, button.label);
         this.finished(button.skill);
       } catch (e) {
-        this.error = e?.message || String(e);
+        this.noteError(e);
       } finally {
         this.busy = '';
       }
@@ -3118,7 +3104,8 @@ export default {
       const open = !this.openCommits[c.sha];
 
       this.openCommits = { ...this.openCommits, [c.sha]: open };
-      if (open && !(c.sha in this.commitFiles)) {
+      // Read once; one that could not be read, or came back with nothing, is asked for again when it is opened again.
+      if (open && (!(c.sha in this.commitFiles) || this.commitFiles[c.sha]?.length === 0)) {
         this.commitFiles = { ...this.commitFiles, [c.sha]: null };
         this.commitFiles = { ...this.commitFiles, [c.sha]: await commitFiles(this.workspace.name, item.pr || 0, c.sha).catch(() => []) };
       }
@@ -3226,7 +3213,7 @@ export default {
      * This workspace's pull request as two pushes, composed (reviews.ts, holdPr; step 14): its item
      * when anything moves on GitHub, its review document when a finding, a drafted reply or the run
      * changes. Each is drawn into the column from what the last read held (prPushed) - no read of the
-     * pull request, the branch or the report for it. Until step 14 an item's push threw the held
+     * pull request or the branch for it. Until step 14 an item's push threw the held
      * pull request away and read the whole column again, and a comment's change marker, polled, did
      * the same: once per finding a submit stamped.
      */
@@ -3252,8 +3239,14 @@ export default {
 
         return;
       }
+      // A push whose failing checks are still being read is dropped for a newer one, which has drawn already.
+      const seq = ++this.pushSeq;
       const stage = this.shown;
       const sections = await recomposeEvidence(this.workspace?.name || '', this.status, stage, d);
+
+      if (seq !== this.pushSeq) {
+        return;
+      }
 
       if (!sections) {
         // Nothing read yet for this stage to compose with: the read composes the pushed copy.
@@ -3323,11 +3316,6 @@ export default {
       this.landInDialog(`[data-ask="${ key }"]`, label || 'The conversation that asked');
     },
 
-    /** The live conversation a tab is for; its `name` is the conversation id (see the Tab loop). */
-    liveByTab(name) {
-      return this.liveConversations.find((c) => c.id === name) || null;
-    },
-
     /**
      * The conversations that are this workspace's own, which is what the strip shows and what a
      * prompt may be sent to.
@@ -3353,6 +3341,16 @@ export default {
     /** A tab's conversation across running and not - what the strip's headers and bodies read. */
     byTab(name) {
       return this.railConversations.find((c) => c.id === name) || null;
+    },
+
+    /** What the strip's "{n} more" menu says of a tab out of view. Someone else's conversation asks this person nothing. */
+    tabFacts(name) {
+      const c = this.byTab(name);
+      const mine = !!c && !this.isViewer && !c.readOnly;
+
+      return c ? {
+        title: c.title, mark: cliMark(c.cli || ''), asking: mine && this.unread[name] === 'question', unread: mine && this.unread[name] === 'results',
+      } : null;
     },
 
     /**
@@ -3504,10 +3502,11 @@ export default {
      * something else re-listed the workspace.
      */
     async renameLive(conversation, title) {
-      const renamed = await renameConversation(conversation.workspace || this.workspace.name, conversation.id, title).then(() => true).catch(() => false);
-
-      if (renamed) {
+      try {
+        await renameConversation(conversation.workspace || this.workspace.name, conversation.id, title);
         this.conversations = this.conversations.map((c) => (c.id === conversation.id ? { ...c, title } : c));
+      } catch (e) {
+        this.noteError(`Not renamed: ${ e?.message || e }`);
       }
       await this.refreshLive();
     },
@@ -3528,14 +3527,14 @@ export default {
       if (this.starting) {
         return;
       }
-      // ── onboarding: the coding agent, asked for here if it is not set up ──
-      if (!await requireSetup(['agent'], 'A new conversation starts with your coding agent.')) {
-        return;
-      }
-      // ── end onboarding ──
       this.starting = true;
-      this.error = '';
       try {
+        // ── onboarding: the coding agent, asked for here if it is not set up ──
+        if (!await requireSetup(['agent'], 'A new conversation starts with your coding agent.')) {
+          return;
+        }
+        // ── end onboarding ──
+        this.error = '';
         const holder = typeof cli === 'string' ? cli : '';
         // One that meets the hold on restarts waits for it, saying when beside Start (UP-4).
         const started = await whileHeld(() => createConversation({
@@ -3633,9 +3632,9 @@ export default {
       return !!c && (c.adapter === 'acp' || c.adapter === 'stream-json') && !this.isViewer && this.stopping !== c.id;
     },
 
-    /** Its chat is mounted: running, held across a reattach (recentLive), or kept at rest (keptChats). */
+    /** Its chat is mounted: running, held across a reattach (recentLive), kept at rest (keptChats), or in line. */
     chatMounted(c) {
-      return !!c && !!(c.alive || this.recentLive[c.id] || this.keptChats[c.id]);
+      return !!c && !!(c.alive || this.recentLive[c.id] || this.keptChats[c.id] || chatInLine(c.id));
     },
 
     /**
@@ -3761,8 +3760,10 @@ export default {
           next[id] = state;
         }
       }
-      for (const c of conversationsHeard.answer?.conversations || []) {
-        if (c?.alive && !c?.resting && !next[String(c.id)]) {
+      const heard = (conversationsHeard.answer?.conversations || []).filter((c) => c?.workspace === this.workspace.name);
+
+      for (const c of heard) {
+        if (c.alive && !c.resting && !next[String(c.id)]) {
           next[String(c.id)] = 'idle';
         }
       }
@@ -3770,7 +3771,7 @@ export default {
       const after = Object.keys(next).sort().join(',');
 
       this.live = next;
-      this.resting = Object.fromEntries((conversationsHeard.answer?.conversations || []).filter((c) => c?.resting).map((c) => [String(c.id), true]));
+      this.resting = Object.fromEntries(heard.filter((c) => c.resting).map((c) => [String(c.id), true]));
 
       if (before !== after) {
         // A pane that appeared may be a conversation this page has never listed.
@@ -3782,6 +3783,13 @@ export default {
       if (this.liveShown && !next[this.liveShown] && !this.conversations.some((c) => c.id === this.liveShown)) {
         this.liveShown = '';
       }
+    },
+
+    /** "Try again" after a first read of the conversations that failed. */
+    readConversationsAgain() {
+      this.conversationsRead = '';
+
+      return this.loadConversations();
     },
 
     async loadConversations() {
@@ -3803,10 +3811,14 @@ export default {
       const found = await listConversations(this.workspace.name).catch(() => null);
 
       if (!found) {
+        this.conversationsRead = this.conversationsRead || 'failed';
+
         return;
       }
 
       this.conversations = found;
+      this.conversationsRead = 'ok';
+      writeKept(`conversation-rows.${ this.workspace.name }`, String(this.railConversations.length));
       /*
        * A conversation that has gone is not one to keep pointing at - but what replaces it is
        * this workspace's own newest, not the raw list's.
@@ -3987,11 +3999,11 @@ export default {
         throw new Error('This workspace is not named for a PR.');
       }
       if (!await this.reviewWorthStarting(this.pr)) {
-        return;
+        return false;
       }
       // ── onboarding: the just-in-time setup gate ──
       if (!await requireSetup(['github', 'agent'], `Reviewing #${ this.pr } needs GitHub and your coding agent.`)) {
-        return;
+        return false;
       }
       // ── end onboarding ──
       // A docs repository's review is the docs review skill's, which startPrReview sends (docs-work.mjs).
@@ -4106,25 +4118,20 @@ export default {
       this.triaging = true;
     },
 
-    openBugInJira() {
-      window.open(`${ jiraBase() }/browse/${ this.bug }`, '_blank', 'noopener');
-    },
-
     /**
      * Something was written to the ticket, so everything drawn from it is now wrong.
      *
      * Both halves: the status is what the stepper and the headline are built from, and the column
-     * holds the proposal that has just been taken. `true` forces the read rather than taking what
-     * was last known, which is the copy that still says the old status.
+     * holds the proposal that has just been taken, which has to go from it (`shrinkable`).
      */
     async bugChanged() {
       await this.refreshStatus(true);
-      await this.refreshEvidence();
+      await this.refreshEvidence(true);
     },
 
     async reviewAgain() {
       if (!await this.reviewWorthStarting(this.status?.pr || this.pr)) {
-        return;
+        return false;
       }
       // The notice is `say`'s now, because it is the only one that knows where the prompt went.
       // This said "in the review conversation" whatever happened, which is how six discussions
@@ -4132,7 +4139,6 @@ export default {
       await this.say('', this.promptOf('reviewAgain'), true, '', 'Reviewing the new commits');
     },
 
-    /** The approval, written rather than fired: a message, and the evidence for it. */
     /**
      * The stage again after changing the PR on GitHub, and once more in a moment.
      *
@@ -4162,6 +4168,13 @@ export default {
       if (!this.status?.pr) {
         throw new Error('This workspace is not named for a PR.');
       }
+      // dev-api takes none of them while one is neither good nor set aside: they are gone through first, before
+      // anything is written in the box, as the pull request's own button and My Work's card say.
+      if (this.shownComments.some((c) => c.local && !['approved', 'skipped'].includes(c.status))) {
+        this.showPullRequest('tab:conversation');
+
+        return false;
+      }
       const n = this.findingCount;
       const what = event === 'REQUEST_CHANGES' ? 'as changes to make' : event === 'APPROVE' ? 'as an approval' : 'as review comments';
       /*
@@ -4177,9 +4190,9 @@ export default {
       const blocked = await uploadBlocker(this.evidenceToUpload());
 
       if (blocked) {
-        this.error = blocked;
+        this.noteError(blocked);
 
-        return;
+        return false;
       }
       /*
        * The box is for what the review says at the top - the sentence a person writes above
@@ -4201,7 +4214,7 @@ export default {
       });
 
       if (note === null) {
-        return;
+        return false;
       }
       this.notice = await postFindings(this.status.pr, this.repo, event, note);
       this.taskFinished('findings-posted');
@@ -4247,14 +4260,14 @@ export default {
         throw new Error('This workspace is not named for a PR.');
       }
       if (this.approveBusy) {
-        return;
+        return false;
       }
       const live = (await listComments(pr, this.repo)).filter((c) => !c.submitted_at && c.status !== 'skipped');
 
       const note = await this.askText(shipWithoutQuestion(pr, live.length));
 
       if (note === null) {
-        return;
+        return false;
       }
       this.approveBusy = 'approve';
       try {
@@ -4266,7 +4279,7 @@ export default {
 
             return true;
           }, (e) => {
-            this.error = `Not marked skipped: ${ e?.message || e }`;
+            this.noteError(`Not marked skipped: ${ e?.message || e }`);
 
             return false;
           }),
@@ -4276,13 +4289,12 @@ export default {
         this.notice = notice;
         await this.settle();
       } catch (e) {
-        this.error = `Not approved: ${ e?.message || e }`;
+        this.noteError(`Not approved: ${ e?.message || e }`);
       } finally {
         this.approveBusy = '';
       }
     },
 
-    /** Restart CI, for an approved fix whose checks went red: the failed jobs of each run behind a failing check. */
     /** The approvals' modal: open at once, and its approvals read fresh from GitHub behind it. */
     async openApproval() {
       const pr = this.status?.pr;
@@ -4308,6 +4320,7 @@ export default {
       }
     },
 
+    /** Restart CI, for an approved fix whose checks went red: the failed jobs of each run behind a failing check. */
     async rerunCi() {
       const pr = this.status?.pr;
 
@@ -4329,7 +4342,7 @@ export default {
       if (!pr || !await this.askQuestion({
         title: `Squash and merge #${ pr }?`, confirmLabel: 'Squash and merge',
       })) {
-        return;
+        return false;
       }
       await mergePr(pr, this.repo);
       this.taskFinished('merged');
@@ -4344,9 +4357,15 @@ export default {
         confirmLabel: 'Delete',
         danger:       true,
       })) {
-        return;
+        return false;
       }
       await deleteWorkspace(this.$store, this.workspace.name);
+      // Over another page, the person goes back to that page: the host closes.
+      if (this.embedded) {
+        this.$emit('deleted');
+
+        return;
+      }
       this.$router.push({ name: WORKSPACES_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } });
     },
 
@@ -4355,20 +4374,23 @@ export default {
 </script>
 
 <template>
+  <!-- On a phone the page scrolls, not this: it takes the screen's height, so the action bar is at its foot on a short page too. -->
   <Box
     inset
-    :fill="!narrow"
+    fill
+    :compact="narrow"
     :scroll="narrow ? 'none' : 'y'"
   >
     <!-- The page is the container's width (workspace-roomier.md §1): the person wanted a workspace to fill it. -->
     <Box
-      :fill="!narrow"
+      fill
+      :compact="narrow"
       data-ws-column
     >
     <!-- 10px between the page's rows: roomier than 0.3.863's 6, and the conversation still starts by y 200 at 1440. -->
     <Stack
       gap="4"
-      :fill="!narrow"
+      fill
     >
     <UiBanner
       v-if="error"
@@ -4414,7 +4436,7 @@ export default {
         wrap
       >
         <UiHeading :level="1">
-          {{ title }}
+          <TitleWords :text="title" />
         </UiHeading>
         <ConversationAskChips
           :asks="asks"
@@ -4581,8 +4603,6 @@ export default {
           :sections="forReviewLinks"
           :workspace="workspace"
           :idle-stage="idleStage"
-          :server="!leased"
-          :repo="repo"
           :role="shareRole"
           :owner-display-name="ownerDisplayName"
           :owner-removed="ownerRemoved"
@@ -4590,6 +4610,7 @@ export default {
           :ci="forReviewCi"
           :approval="approvalChip"
           :reading="reading"
+          :unread="!columnRead"
           :empty="isViewer ? '' : (steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.')"
           @open="openCameBack"
           @approval="openApproval"
@@ -4598,6 +4619,12 @@ export default {
           @prompt="onPrPrompt"
         />
         </Box>
+        <UiSkeleton
+          v-if="railReading && steps.length"
+          size="control"
+          width="160px"
+          data-testid="dev-stage-reading"
+        />
         <Box
           v-if="railShown && steps.length"
           compact
@@ -4606,29 +4633,17 @@ export default {
         >
           <ActionButton
             :button="railButton"
-            :vars="railVars"
-            :disabled="!!busy"
-            variant="primary"
-            :more-label="`More actions for ${ workspace.name }`"
+            v-bind="railGiven"
             data-testid="dev-stage-primary"
             @run="runRailAction"
           >
             <template #default="{ face }">
-              <UiSpinner
-                v-if="busy"
-                size="sm"
-              />
               <UiIcon
-                v-else-if="railDone"
-                name="icon-checkmark"
-                size="sm"
-              />
-              <UiIcon
-                v-else-if="face && face.kind !== 'builtin'"
+                v-if="face && face.kind !== 'builtin' && !busy"
                 name="icon-ai"
                 size="sm"
               />
-              {{ railDone ? doneLabel() : (face ? face.label : 'Edit actions…') }}
+              {{ face ? face.label : 'Edit actions…' }}
             </template>
           </ActionButton>
         </Box>
@@ -4655,6 +4670,11 @@ export default {
         aria-label="Conversations"
         data-ask="live"
       >
+        <UiSkeleton
+          v-for="n in (railConversations.length ? 0 : rowsHeld)"
+          :key="`held-${ n }`"
+          size="control"
+        />
         <Row
           v-for="c in railConversations"
           :key="c.id"
@@ -4682,7 +4702,7 @@ export default {
             v-else
             variant="secondary"
             block
-            :label="c.title || 'Conversation'"
+            :label="conversationSaid(c)"
             testid="dev-conversation-row-phone"
             :options="phoneActions(c)"
             :disabled="forking === c.id || stopping === c.id"
@@ -4694,13 +4714,16 @@ export default {
               align="center"
               fill
             >
-              <UiDot
-                :tone="c.state === 'working' ? 'working' : c.state === 'waiting' ? 'waiting' : c.state === 'error' ? 'error' : 'muted'"
-              />
               <UiText truncate>
                 {{ c.title || 'Conversation' }}
               </UiText>
               <Spacer />
+              <UiBadge
+                v-if="phoneMark(c)"
+                :tone="phoneMark(c).tone"
+              >
+                {{ phoneMark(c).label }}
+              </UiBadge>
               <UiIcon
                 :name="forking === c.id ? 'icon-spinner' : 'icon-chevron-right'"
                 :spin="forking === c.id"
@@ -4724,10 +4747,24 @@ export default {
           <UiText>{{ closedWords }} · Open</UiText>
         </SplitButton>
         <UiEmptyState
-          v-if="isViewer && !railConversations.length && !closedConversations.length"
+          v-if="isViewer && conversationsRead === 'ok' && !railConversations.length && !closedConversations.length"
           :description="emptyWords"
           data-testid="dev-conversation-empty-viewer-phone"
         />
+        <UiEmptyState
+          v-if="conversationsRead === 'failed'"
+          description="The conversations could not be read."
+        >
+          <template #actions>
+            <UiButton
+              variant="secondary"
+              data-testid="dev-conversations-again"
+              @click="readConversationsAgain"
+            >
+              Try again
+            </UiButton>
+          </template>
+        </UiEmptyState>
         <SplitButton
           v-if="!isViewer"
           variant="secondary"
@@ -4768,8 +4805,6 @@ export default {
         :sections="forReviewLinks"
         :workspace="workspace"
         :idle-stage="idleStage"
-        :server="!leased"
-        :repo="repo"
         :role="shareRole"
         :owner-display-name="ownerDisplayName"
         :owner-removed="ownerRemoved"
@@ -4777,6 +4812,7 @@ export default {
         :ci="forReviewCi"
         :approval="approvalChip"
         :reading="reading"
+        :unread="!columnRead"
         :empty="isViewer ? '' : (steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.')"
         @open="openCameBack"
         @approval="openApproval"
@@ -4784,41 +4820,35 @@ export default {
         @error="noteError"
         @prompt="onPrPrompt"
       />
+      <Spacer v-if="narrow" />
       <StickyBar
-        v-if="narrow && railShown && steps.length"
+        v-if="narrow && (railShown || railReading) && steps.length"
         edge="bottom"
         role="group"
         :aria-label="action ? action.headline : 'Actions'"
         data-testid="dev-stage-phone-bar"
       >
+        <UiSkeleton
+          v-if="railReading"
+          size="control"
+        />
         <ActionButton
+          v-else
           :button="railButton"
-          :vars="railVars"
-          :disabled="!!busy"
-          variant="primary"
+          v-bind="railGiven"
           block
           sheet
           :sheet-title="title"
-          :more-label="`More actions for ${ workspace.name }`"
           data-testid="dev-stage-primary"
           @run="runRailAction"
         >
           <template #default="{ face }">
-            <UiSpinner
-              v-if="busy"
-              size="sm"
-            />
             <UiIcon
-              v-else-if="railDone"
-              name="icon-checkmark"
-              size="sm"
-            />
-            <UiIcon
-              v-else-if="face && face.kind !== 'builtin'"
+              v-if="face && face.kind !== 'builtin' && !busy"
               name="icon-ai"
               size="sm"
             />
-            {{ railDone ? doneLabel() : (face ? face.label : 'Edit actions…') }}
+            {{ face ? face.label : 'Edit actions…' }}
           </template>
         </ActionButton>
       </StickyBar>
@@ -4853,6 +4883,7 @@ export default {
           ref="liveTabs"
           flat
           :default-tab="shownConversation ? shownConversation.id : ''"
+          :tab-facts="tabFacts"
           reorderable
           @changed="onLiveTab"
           @reorder="reorderTabs"
@@ -4942,7 +4973,7 @@ export default {
             v-for="(c, i) in railConversations"
             :key="c.id"
             :name="c.id"
-            :label="`${ c.title || 'Conversation' }${ unread[c.id] === 'question' ? ', asking you a question' : unread[c.id] ? ', unread reply' : '' }`"
+            :label="conversationSaid(c)"
             :weight="railConversations.length - i"
           >
             <AgentStateBody
@@ -4957,7 +4988,6 @@ export default {
               :session="c.id"
               :mode="c.cli || ''"
               :command="c.attach.command"
-              :read-only="isViewer || Boolean(c.readOnly)"
             />
             <!-- Setup starts this conversation itself: until it has, there is nothing to open (W4). -->
             <UiEmptyState
@@ -4999,7 +5029,33 @@ export default {
         </ConversationTabbed>
         <!-- Nothing in the strip: the conversations closed from it when there are any (W6), else that none was started. -->
         <UiEmptyState
-          v-if="!railConversations.length"
+          v-if="conversationsRead === 'failed'"
+          description="The conversations could not be read."
+          fill
+        >
+          <template #actions>
+            <UiButton
+              variant="secondary"
+              data-testid="dev-conversations-again"
+              @click="readConversationsAgain"
+            >
+              Try again
+            </UiButton>
+          </template>
+        </UiEmptyState>
+        <Box
+          v-else-if="!conversationsRead && !railConversations.length"
+          fill
+          pad="4"
+          data-testid="dev-conversations-reading"
+        >
+          <UiSkeleton
+            size="control"
+            width="240px"
+          />
+        </Box>
+        <UiEmptyState
+          v-else-if="!railConversations.length"
           :description="emptyWords"
           fill
         >
@@ -5532,32 +5588,20 @@ export default {
           <Row :justify="narrow ? undefined : 'end'">
             <ActionButton
               :button="railButton"
-              :vars="railVars"
-              :disabled="!!busy"
-              variant="primary"
+              v-bind="railGiven"
               :block="narrow"
               :sheet="narrow"
               :sheet-title="title"
-              :more-label="`More actions for ${ workspace.name }`"
               data-testid="dev-conversation-stage-primary-popped"
               @run="runRailAction"
             >
               <template #default="{ face }">
-                <UiSpinner
-                  v-if="busy"
-                  size="sm"
-                />
                 <UiIcon
-                  v-else-if="railDone"
-                  name="icon-checkmark"
-                  size="sm"
-                />
-                <UiIcon
-                  v-else-if="face && face.kind !== 'builtin'"
+                  v-if="face && face.kind !== 'builtin' && !busy"
                   name="icon-ai"
                   size="sm"
                 />
-                {{ railDone ? doneLabel() : (face ? face.label : 'Edit actions…') }}
+                {{ face ? face.label : 'Edit actions…' }}
               </template>
             </ActionButton>
           </Row>
@@ -5614,6 +5658,10 @@ export default {
           data-testid="rail-setup-tab-phone"
         />
         <UiEmptyState
+          v-else-if="phoneChatConversation && isViewer"
+          :description="`${ ownerFirstName }'s conversation is resting. It wakes when ${ ownerFirstName } opens it.`"
+        />
+        <UiEmptyState
           v-else-if="phoneChatConversation"
           description="This conversation is not running right now. Its history is kept — open it to read it and carry on."
         >
@@ -5648,32 +5696,20 @@ export default {
       >
         <ActionButton
           :button="railButton"
-          :vars="railVars"
-          :disabled="!!busy"
-          variant="primary"
+          v-bind="railGiven"
           block
           sheet
           :sheet-title="title"
-          :more-label="`More actions for ${ workspace.name }`"
           data-testid="dev-conversation-stage-primary-phone"
           @run="runRailAction"
         >
           <template #default="{ face }">
-            <UiSpinner
-              v-if="busy"
-              size="sm"
-            />
             <UiIcon
-              v-else-if="railDone"
-              name="icon-checkmark"
-              size="sm"
-            />
-            <UiIcon
-              v-else-if="face && face.kind !== 'builtin'"
+              v-if="face && face.kind !== 'builtin' && !busy"
               name="icon-ai"
               size="sm"
             />
-            {{ railDone ? doneLabel() : (face ? face.label : 'Edit actions…') }}
+            {{ face ? face.label : 'Edit actions…' }}
           </template>
         </ActionButton>
       </Box>

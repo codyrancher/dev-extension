@@ -41,6 +41,8 @@ const REPO = path.join(PKG, '..', '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 const server = read('dev-api/server.mjs');
 const AS_ROOT = process.getuid?.() === 0;
+// The umask of the pod prepare runs in: git gives a config it creates 0666 less this, and a shell of its own may have another.
+process.umask(0o022);
 const LABELLED = { [CREDENTIAL_HELPER_LABEL]: CREDENTIAL_HELPER_VALUE };
 /** Spelled so a search finds it: a token the process could see while it wrote, which must be nowhere in what it wrote. */
 const SEEN_TOKEN = 'ghp_PHASE0B_DO_NOT_WRITE_000001';
@@ -684,8 +686,10 @@ test('dev-api stays under its budget, grown by Phase 0b\'s pieces and little els
   // validator, rate limiter, private hooks workspace, and guide put dev-api near 710,000 as sent: its line moved to 760,000.
   // About 688,000 with the Workbench's 0.3.87615 merged in (2026-12-15): Claude Platform on AWS, the shared browser kept
   // up, GitHub's React uploader and merged backports leaving My Work, about 12,900 of it, within its line.
+  // The overload guard, the line that starts wait in and the governor that slows workspaces down (2026-12-27): about
+  // 732,000 before them and about 764,600 after: its line moved to 800,000.
   // The budget is 900,000.
-  assert.ok(devApiAsSent() < 760_000, 'about 320,000, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace\'s start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it');
+  assert.ok(devApiAsSent() < 800_000, 'about 320,000, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace\'s start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it');
   for (const name of ['async function credentialLayEarly(', 'function credentialEarlyWanted(', 'async function wsCredentialsEarly(', 'function credentialGitconfig(']) {
     assert.ok(devSource.includes(name), name);
   }

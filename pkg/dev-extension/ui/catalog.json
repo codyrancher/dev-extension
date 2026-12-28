@@ -20,8 +20,8 @@
     },
     "Box": {
       "source": "ui/layout/Box.vue",
-      "purpose": "Generic padded, bordered, surfaced, or scrollable container; `bordered=\"clear\"` a transparent 1px edge; `padInline` side padding apart from `pad`; `gutter=\"transcript\"` is a conversation's one inset, and with `scroll=\"y\"` it keeps its scrollbar's gutter and takes its width out of its right padding; `insetTop`/`insetBottom` pad by the gutter; `anchor=\"top-inset\"` floats at a conversation's top right on its inset; `scrollPadTop` (a length) is a scroller's `scroll-padding-top`, so scrollIntoView and focus stop clear of a sticky bar; `edgeTone` (attention, done, idle, info) draws a bordered box's edge in a --status-* color over a tint of it (a staged item: dashed with `borderStyle`); `rule=\"left\"` a 2px rule down its left edge (a reply under what it answers); `only` shows it only on a wide screen (`wide`) or only on a phone (`narrow`)",
-      "props": ["as", "pad", "padInline", "flushTop", "flushBottom", "safeBottom", "gutter", "insetTop", "insetBottom", "clearance", "tone", "bordered", "radius", "fill", "scroll", "inset", "minWidth", "maxWidth", "maxHeight", "minHeight", "scrollPadTop", "sheet", "center", "viewport", "backdrop", "elevated", "anchor", "edgeTone", "rule", "only"],
+      "purpose": "Generic padded, bordered, surfaced, or scrollable container; `bordered=\"clear\"` a transparent 1px edge; `padInline` side padding apart from `pad`; `gutter=\"transcript\"` is a conversation's one inset, and with `scroll=\"y\"` it keeps its scrollbar's gutter and takes its width out of its right padding; `insetTop`/`insetBottom` pad by the gutter; `scrollPadTop` (a length) is a scroller's `scroll-padding-top`, so scrollIntoView and focus stop clear of a sticky bar; `edgeTone` (attention, done, idle, info) draws a bordered box's edge in a --status-* color over a tint of it (a staged item: dashed with `borderStyle`); `rule=\"left\"` a 2px rule down its left edge (a reply under what it answers); `only` shows it only on a wide screen (`wide`) or only on a phone (`narrow`)",
+      "props": ["as", "pad", "padInline", "flushTop", "flushBottom", "safeBottom", "gutter", "insetTop", "insetBottom", "tone", "bordered", "radius", "fill", "scroll", "inset", "minWidth", "maxWidth", "maxHeight", "minHeight", "scrollPadTop", "center", "anchor", "edgeTone", "rule", "only"],
       "replaces": ["div", "section", "article", "aside", "main", "nav", "form"]
     },
     "Spacer": {
@@ -57,7 +57,7 @@
     "StatusBar": {
       "source": "ui/layout/StatusBar.vue",
       "purpose": "A status row and its controls, with a note on a row of its own under both: the status takes what the controls leave and truncates, the controls keep their width, and the note (#note) is full width and wraps, so a sentence is never squeezed beside the controls on a phone (a conversation's foot)",
-      "props": ["gap"],
+      "props": ["stackNarrow"],
       "slots": ["default", "controls", "note"],
       "replaces": ["div (status left, controls right, note below)"]
     },
@@ -70,8 +70,8 @@
     },
     "AppShell": {
       "source": "ui/layout/AppShell.vue",
-      "purpose": "Viewport-locked application shell with header, collapsible sidebar, and full-height main area; `compactNarrow` tightens header gap and padding at <= 420px",
-      "props": ["bare", "drawerOpen", "compactNarrow"],
+      "purpose": "Viewport-locked application shell with header, collapsible sidebar, and full-height main area",
+      "props": ["bare", "drawerOpen"],
       "slots": ["mobile-toggle", "header", "nav", "default", "overlays"],
       "replaces": ["div.dashboard-root", "header", "main.main-layout"]
     },
@@ -97,8 +97,8 @@
     },
     "Section": {
       "source": "ui/layout/Section.vue",
-      "purpose": "Heading paired with content (boxed, collapsible, inline, strip); `description` is the head's hover text and accessible description, never drawn",
-      "props": ["title", "variant", "boxed", "collapsible", "open", "inline", "tone", "icon", "meta", "description"],
+      "purpose": "Heading paired with content (boxed, collapsible); `description` is the head's hover text and accessible description, never drawn",
+      "props": ["title", "variant", "boxed", "collapsible", "open", "tone", "icon", "meta", "description"],
       "replaces": ["section"]
     },
     "Card": {
@@ -244,15 +244,15 @@
     },
     "UiNoticeRow": {
       "source": "ui/base/UiNoticeRow.vue",
-      "purpose": "One notice in a short list of things wrong or new: a 16px severity icon, one clamped sentence (whole with `wrap`), and at most one text action and a muted Dismiss word (never an icon), on three distinct type steps; the unseen dot on the icon; severity and time said, not drawn",
+      "purpose": "One notice in a short list of things wrong or new: a 16px severity icon, one clamped sentence (whole with `wrap`), and at most one text action and a muted Dismiss word (never an icon), on three distinct type steps; an unseen one's icon breathes; severity and time said, not drawn",
       "props": ["as", "icon", "tone", "message", "quietMessage", "wrap", "label", "description", "unread", "action", "quietAction", "actionExpanded", "busy", "done", "dismiss", "actionTestid", "dismissTestid"],
       "slots": ["default"],
       "replaces": ["li", "div"]
     },
     "UiBarPill": {
       "source": "ui/base/UiBarPill.vue",
-      "purpose": "A state the person turned on, said in the Dev bar as a pill that opens where it is turned off (interrupt duty); accent ink on an accent wash, 28px inside a 44px target, a short label on a phone and the icon alone under 360px",
-      "props": ["icon", "label", "shortLabel", "hint"],
+      "purpose": "A state the person turned on, said in the Dev bar as a pill that opens where it is turned off (interrupt duty); accent ink on an accent wash, 28px inside a 44px target, the icon alone on a phone",
+      "props": ["icon", "label", "hint"],
       "slots": [],
       "replaces": []
     },
@@ -271,7 +271,7 @@
     },
     "UiTabs": {
       "source": "ui/base/UiTabs.vue",
-      "purpose": "Tab strip wrapping @shell/components/Tabbed; on a phone (760 and under, ui/tab-mode.mjs) its strip is a sticky UiTabSwitcher instead, named by `label`, that selects Tabbed's own tabs",
+      "purpose": "@shell/components/Tabbed's panels and URL hash under a UiTabBar listing its tabs, named by `label`; on a phone (760 and under) the bar is its sticky switcher",
       "props": ["defaultTab", "responsiveTables", "label"],
       "replaces": ["Tabbed"]
     },
@@ -297,8 +297,8 @@
     },
     "UiChip": {
       "source": "ui/base/UiChip.vue",
-      "purpose": "Selectable chip, icon button, or color swatch; `hue` tints it from a categorical hue token (`--dev-hue-*`), as `color` does from a chosen color; `toggle` is a filter that is on or off, its `selected` said as `aria-pressed`",
-      "props": ["selected", "tone", "size", "disabled", "title", "color", "hue", "subtle", "swatch", "iconOnly", "toggle"],
+      "purpose": "Selectable chip, icon button, or color swatch; `color` tints it from a chosen color or a hue token (`--dev-hue-*`)",
+      "props": ["selected", "tone", "size", "disabled", "title", "color", "subtle", "swatch", "iconOnly", "href", "external"],
       "replaces": ["button.chip", "button.pill"]
     },
     "UiSegmented": {
@@ -345,8 +345,8 @@
     },
     "UiRichText": {
       "source": "ui/base/UiRichText.vue",
-      "purpose": "Trusted HTML / rendered markdown container; `transcript` is a conversation's text: no 720 prose cap, 18/20/22 leading, 6px paragraphs; `clamp` (a length) clips taller text with a 24px fade and a link under it (`clampLabel`, \"Show less\" once open, aria-expanded), opened too by focus moving into the hidden part; `copyable` puts a UiCopyButton on the corner of every code block (\"Copy code\") and outermost quote (\"Copy quote\"), copying the `data-copy` source the markup carries (no fences, no `>`) or the text as drawn",
-      "props": ["html", "mono", "size", "inline", "ghost", "maxHeight", "fade", "transcript", "clamp", "clampLabel", "copyable"],
+      "purpose": "Trusted HTML / rendered markdown container; `preview` (a length) is a still picture of a text another stylesheet draws, clipped there and fading when there is more; `transcript` is a conversation's text: no 720 prose cap, 18/20/22 leading, 6px paragraphs; `clamp` (a length) clips taller text with a 24px fade and a link under it (`clampLabel`, \"Show less\" once open, aria-expanded), opened too by focus moving into the hidden part; `copyable` puts a UiCopyButton on the corner of every code block (\"Copy code\") and outermost quote (\"Copy quote\"), copying the `data-copy` source the markup carries (no fences, no `>`) or the text as drawn",
+      "props": ["html", "mono", "size", "inline", "ghost", "preview", "transcript", "clamp", "clampLabel", "copyable"],
       "replaces": ["div[v-html]"]
     },
     "UiTable": {
@@ -357,20 +357,20 @@
     },
     "UiPager": {
       "source": "ui/base/UiPager.vue",
-      "purpose": "Pagination bar: a table's (First, Previous, a range label, Next, Last) or, with `items`, a run gone through one at a time: Previous, a numbered box per item at every count (`state` todo or good, the current one ringed, one tab stop with the arrows inside), Next; the boxes wrap on a desktop and scroll inside their row on a phone (44 each), the current one kept in view on open, on a page change and on resize, and an edge with more boxes past it fading out (a mask, so it fades to whatever ground the pager sits on); an item's `fresh` puts a 6px accent dot at its corner and `asking` a 6px asking dot that wins over it (\", the agent asks you something\" in its name); `noun` names them (\"Previous finding\", \"Finding 2 of 7, to go\")",
-      "props": ["page", "total", "label", "items", "showEnds", "disabled", "noun"],
+      "purpose": "Pagination bar: First, Previous, a range label, Next, Last; 32 tall on a desktop, 44 on a phone",
+      "props": ["page", "total", "label", "disabled"],
       "replaces": ["nav.pager"]
     },
     "UiFacts": {
       "source": "components/ui/Facts.vue",
       "purpose": "Labelled facts as one <dl>: `aside` (label beside value), `tiles`, or `strip` (one wrapping line, \"label value · label value\", 12/16, a `bare` row's label for a screen reader only)",
-      "props": ["rows", "layout", "boxed"],
+      "props": ["rows", "layout"],
       "replaces": ["dl"]
     },
     "UiMenu": {
       "source": "components/ui/SMenu.vue",
-      "purpose": "Context or dropdown menu",
-      "props": ["items"],
+      "purpose": "Context or dropdown menu; a row can pulse (not yet seen) and tone its note; on a phone the same rows are a UiActionSheet titled by `ariaLabel`, so a page never chooses",
+      "props": ["items", "value", "align", "ariaLabel", "minWidth", "maxWidth"],
       "replaces": ["ul.menu"]
     },
     "UiModal": {
@@ -387,7 +387,7 @@
     },
     "UiPopover": {
       "source": "components/DevPopover.vue",
-      "purpose": "Anchored floating popover; `width` fixes its width (never past the window), `gap` its distance from the anchor; `sheet` is a phone's bottom sheet with a scrim (a tap closes), a grabber (a swipe down closes) and rounded top corners; `hover` opens it from the control in its `trigger` slot (`{ attrs }` to bind on it) when the pointer rests on it or the focus is on it, pins it on a click, Enter or the arrow toward it, and moves through its rows with the arrows (`toggle` says each change); `hover=\"cascade\"` is a card off a row of a hover panel, beside it (`side` left or right), opened by the pointer or by Enter or the arrow toward it",
+      "purpose": "Anchored floating popover; `width` fixes its width (never past the window), `gap` its distance from the anchor; `sheet` is a phone's bottom sheet with a scrim (a tap closes), a grabber (a swipe down closes) and rounded top corners, and for a menu its name over it and Cancel under it; `hover` opens it from the control in its `trigger` slot (`{ attrs }` to bind on it) when the pointer rests on it or the focus is on it, pins it on a click, Enter or the arrow toward it, and moves through its rows with the arrows (`toggle` says each change); `hover=\"cascade\"` is a card off a row of a hover panel, beside it (`side` left or right), opened by the pointer or by Enter or the arrow toward it",
       "props": ["open", "anchor", "pointer", "width", "gap", "sheet", "side", "hover"],
       "replaces": ["div.popover"]
     },
@@ -400,7 +400,7 @@
     "UiNavItem": {
       "source": "ui/base/UiNavItem.vue",
       "purpose": "Borderless navigation or list row with glyph, name, optional detail line, and trailing slot; `nameMax` caps the name's width, cut short with an ellipsis",
-      "props": ["as", "to", "tall", "current", "hint", "compact", "pulse", "listRow", "nameMax"],
+      "props": ["as", "to", "tall", "current", "bar", "compact", "nameMax"],
       "slots": ["glyph", "name", "detail", "trail"],
       "replaces": ["a.nav-row", "button.nav-row", "div.nav-row"]
     },
@@ -427,8 +427,8 @@
     },
     "UiFeedRow": {
       "source": "ui/base/UiFeedRow.vue",
-      "purpose": "One row of a list read for decisions: a kind's icon in its `hue`, a title, a place (a path), state badges (slot), the latest words and an age on one line whose columns line up from row to row, opened in place to its body; `current` is the row a key or a link went to; `go` makes the press emit `go` (an arrow, no body); on a phone the line stacks to the title and age, the place and badges, then the words",
-      "props": ["open", "icon", "hue", "title", "place", "words", "age", "current", "go", "label"],
+      "purpose": "One row of a list read for decisions: a kind's icon in its `hue`, a title, a place (a path), state badges (slot), the latest words and an age on one line whose columns line up from row to row, opened in place to its body; `current` is the row a key or a link went to; on a phone the line stacks to the title and age, the place and badges, then the words",
+      "props": ["open", "icon", "hue", "title", "place", "words", "age", "current", "label"],
       "slots": ["badges", "default"],
       "replaces": ["button.feed-row"]
     },
@@ -447,37 +447,36 @@
     },
     "UiBrandButton": {
       "source": "ui/base/UiBrandButton.vue",
-      "purpose": "Top-bar product or brand switcher trigger with a 24px icon slot, semibold label, and optional chevron; `compactNarrow` hides the wordmark at <= 420px when multiple pills share the bar",
-      "props": ["label", "sub", "brand", "parts", "open", "showChevron", "pulse", "live", "liveNote", "compactNarrow"],
+      "purpose": "Top-bar product or brand switcher trigger with a 24px icon slot, semibold label, and optional chevron",
+      "props": ["label", "sub", "brand", "parts", "open", "showChevron", "pulse", "live", "liveNote"],
       "slots": ["icon", "default"],
       "replaces": ["button.brand", "button.wordmark"]
     },
     "UiList": {
       "source": "ui/base/UiList.vue",
-      "purpose": "Unstyled semantic list (ul, role=list) holding UiListRows, with `boxed`, `cards`, `bullets`, `grid`, or `reorderable` (with polite aria-live announcement region)",
-      "props": ["label", "grid", "minCard", "maxCols", "boxed", "cards", "bullets", "reorderable", "announcement"],
+      "purpose": "Unstyled semantic list (ul, role=list) holding UiListRows, with `boxed`, `bullets` or `grid`",
+      "props": ["label", "grid", "minCard", "maxCols", "boxed", "bullets"],
       "slots": ["default"],
       "replaces": ["ul", "ol"]
     },
     "UiListRow": {
       "source": "ui/base/UiListRow.vue",
-      "purpose": "Actionable list row: a title, a meta line of small facts, trailing actions that stay in view at every width, and an optional full-width detail; `state` draws a status glyph; `reorderable` adds keyboard-accessible move-up/move-down controls",
-      "props": ["as", "muted", "card", "pad", "marker", "state", "reorderable", "canMoveUp", "canMoveDown", "moveUpLabel", "moveDownLabel"],
-      "events": ["move-up", "move-down"],
+      "purpose": "Actionable list row: a title, a meta line of small facts, trailing actions that stay in view at every width, and an optional full-width detail; `state` draws a status glyph, which breathes while `marker` says it is unseen; `aria-current` tints the row being worked on",
+      "props": ["as", "muted", "pad", "marker", "state"],
       "slots": ["lead", "title", "meta", "actions", "detail"],
       "replaces": ["li", "table row with an actions column"]
     },
     "UiActionSheet": {
       "source": "ui/base/UiActionSheet.vue",
-      "purpose": "A bottom sheet of actions over a scrim (a card's caret on a phone): title, why, 48px rows (a row with children swaps them in place with Back; `{ id, divider: true }` draws a rule between groups, as a split button's menu does; a row's `count` is a badge in its `countTone`; a `danger` row is in the error color), Cancel; `current` marks one row (aria-current, a tick) and starts focus there; `list` makes the rows a list of places, each a list item, named by `rowsLabel`",
+      "purpose": "A bottom sheet of actions over a scrim (a card's caret on a phone): title, why, 48px rows (a row with children swaps them in place with Back; `{ id, divider: true }` draws a rule between groups, as a split button's menu does; a row's `count` is a badge in its `countTone`, its `note` small words; a `danger` row is in the error color), Cancel; `current` marks one row (aria-current, a tick) and starts focus there; `list` makes the rows a list of places, each a list item, named by `rowsLabel`",
       "props": ["title", "description", "items", "current", "list", "rowsLabel"],
       "replaces": ["div.action-sheet", "a menu opened as a sheet"]
     },
     "UiItemCard": {
       "source": "ui/base/UiItemCard.vue",
-      "purpose": "One work item as a card: title, one-line context, a status state line with the age, chips, an excerpt, and its action the card's full width at its foot; a hero variant; stack, row or decision layout (`decision`: an optional `lead` slot is a fixed column left of the title, a row above it on a phone, and `meta` a line of badges and people under the title; `edge` draws its left edge in the tone's status color (breathing while working) and, for an agent's tones (working, background - subagents working while the agent stopped, a darker blue - and asking), its border in that color too, `edgeTitle` its tooltip; `stacked` reads it top to bottom at every width, the lead a row above the title and the prep line under it; laid out by the card's own width as the `ui-item-card` container: three columns at 1280 and over, text beside a 256 action column from 600, one column under 600 or on a phone; the excerpt's `figure` is a 20px column with a hanging indent); `outcome` turns it into a 40px outcome row that keeps the card's height until `gone` collapses it over 200ms",
-      "props": ["as", "hero", "layout", "tone", "flat", "outcome", "gone", "edge", "edgeTitle", "stacked"],
-      "slots": ["eyebrow", "lead", "title", "meta", "context", "state", "age", "chips", "excerpt", "figure", "detail", "footer", "menu", "outcome"],
+      "purpose": "One work item as a card: title, one-line context, a status state line with the age, chips, an excerpt, and its action the card's full width at its foot; stack or decision layout (`decision`: an optional `lead` slot is a fixed column left of the title, a row above it on a phone, and `meta` a line of badges and people under the title; `edge` draws its left edge in the tone's status color (breathing while working) and, for an agent's tones (working, background - subagents working while the agent stopped, a darker blue - and asking), its border in that color too, `edgeTitle` its tooltip; `stacked` reads it top to bottom at every width, the lead a row above the title and the prep line under it; laid out by the card's own width as the `ui-item-card` container: three columns at 1280 and over, text beside a 256 action column from 600, one column under 600 or on a phone; the excerpt's `figure` is a 20px column with a hanging indent); `outcome` turns it into a 40px outcome row that keeps the card's height until `gone` collapses it over 200ms",
+      "props": ["as", "layout", "tone", "outcome", "gone", "edge", "edgeTitle", "stacked"],
+      "slots": ["eyebrow", "lead", "title", "meta", "context", "state", "age", "chips", "excerpt", "figure", "detail", "footer", "outcome"],
       "replaces": ["li.card", "div.card with an action row"]
     },
     "UiLinkAction": {

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import jsyaml from 'js-yaml';
 import {
   HOME_MAX_WIDGETS, MY_WORK_LAYOUT, WIDGET_TYPES, defaultLayout, layoutOf, checkConfig, clampConfig, titleOf,
-  widgetForHash, landingTarget, layoutReadme, LAYOUT_PROMPTS, LAYOUT_HINT, layoutPrompt,
+  widgetForHash, landingTarget, layoutReadme, LAYOUT_HINT, layoutPrompt,
 } from '../home-layout.mjs';
 
 const ready = { setupReady: true, jiraConnected: false };
@@ -213,10 +213,7 @@ test('every registered type has what the schema and its widget need, and its def
   }
 });
 
-test('the card\'s prompts are short, the place is said once, and a conversation started from one carries everything', () => {
-  assert.equal(LAYOUT_PROMPTS.length, 3);
-  assert.equal(LAYOUT_PROMPTS[0], 'On My Work, move Dependabot above Workbench');
-  assert.ok(LAYOUT_PROMPTS.every((prompt) => !prompt.includes('ConfigMap')), 'the place is said once, under them');
+test('a conversation started from the card says where the layout is once, and carries everything', () => {
   // Multi-user phase 2 (P2.13 part 2): the person's own, through dev-api's API, never a ConfigMap.
   assert.equal(LAYOUT_HINT, 'My Work\'s layout is YAML, each person\'s own: read it with GET $API/prefs/<owner>/layout, write it whole with PUT, and go back to the default with DELETE (<owner> is `curl -s $API/me/owner`).');
   const readme = layoutReadme();
@@ -232,9 +229,10 @@ test('the card\'s prompts are short, the place is said once, and a conversation 
   assert.match(readme, /Writing it needs the right to create and update ConfigMaps in dev-system\. Before writing, run `kubectl auth can-i update configmap\/dev-my-work -n dev-system`/);
   assert.match(readme, /kubectl -n dev-system create configmap dev-my-work --from-file=layout\.yaml=\/tmp\/layout\.yaml --from-file=README=\/tmp\/README/);
   assert.match(readme, /Keep this text as the ConfigMap's README key/);
-  const full = layoutPrompt(LAYOUT_PROMPTS[1], 'v: 1\nwidgets: []\n');
+  const prompt = 'On My Work, hide the Checks column in PRs assigned to me';
+  const full = layoutPrompt(prompt, 'v: 1\nwidgets: []\n');
 
-  assert.ok(full.startsWith(`${ LAYOUT_PROMPTS[1] } (${ LAYOUT_HINT })\n\n${ readme }`));
+  assert.ok(full.startsWith(`${ prompt } (${ LAYOUT_HINT })\n\n${ readme }`));
   assert.match(full, /The layout drawn now:\n```yaml\nv: 1\nwidgets: \[\]\n```$/);
 });
 

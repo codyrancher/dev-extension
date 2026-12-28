@@ -9,9 +9,6 @@ export const CHAT_BLOCK_MAX_BYTES = 128 * 1024;
 /** Maximum number of `workbench:<sigil>` hook blocks rendered in a single assistant turn. */
 export const CHAT_BLOCK_MAX_PER_TURN = 10;
 
-/** Allowed sigil grammar (`conversation-hooks/spec.md` §2.1). */
-export const CHAT_BLOCK_SIGIL_RE = /^[a-z][a-z0-9-]{0,31}$/;
-
 /** Opening fence for a conversation hook block (3+ backticks). */
 const WORKBENCH_FENCE_OPEN_RE = /^\s*(`{3,})workbench:([a-z][a-z0-9-]{0,31})\s*$/;
 

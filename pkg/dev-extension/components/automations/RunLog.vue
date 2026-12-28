@@ -7,7 +7,9 @@
  * conversation, the same chat the drawer shows, with the prompt it opened with; its result is the
  * last thing it said. Watched rather than fetched, so a run that is still going keeps moving.
  */
-import { computed, nextTick, onBeforeUnmount, ref, watch as vueWatch } from 'vue';
+import {
+  computed, nextTick, onBeforeUnmount, onMounted, ref, watch as vueWatch
+} from 'vue';
 import { watch } from '../../events';
 import { runPath, stopRun, duration, stamp } from '../../automations';
 import type { RunAnswer } from '../../automations';
@@ -25,7 +27,9 @@ import {
   UiText,
 } from '../../ui';
 import { exitNote } from '../../dev-api/automation-rules.mjs';
-import { RUN_LIVE_STATES, runStateWord, runStateTone } from '../../automation-run-state.mjs';
+import { RUN_LIVE_STATES } from '../../automation-run-state.mjs';
+import { runLine, runNote, runSaid } from '../../automation-words.mjs';
+import { room, takeOut, watchRoom } from '../../room';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE
 } from '../../config/constants';
@@ -35,6 +39,8 @@ const emit = defineEmits<{ (e: 'event', id: string): void }>();
 
 const answer = ref<RunAnswer | null>(null);
 const error = ref('');
+/** Why the last Stop was refused: the log stays, and it is said beside the button. */
+const stopError = ref('');
 const stopping = ref(false);
 const pre = ref<HTMLElement | null>(null);
 const show = ref<{ script: boolean; prompt: boolean; event: boolean }>({ script: false, prompt: false, event: false });
@@ -46,6 +52,7 @@ function subscribe(id: string) {
   stop?.();
   answer.value = null;
   error.value = '';
+  stopError.value = '';
   stop = watch(runPath(id), (value) => {
     if (value?.error) {
       error.value = value.error;
@@ -54,6 +61,7 @@ function subscribe(id: string) {
     }
     const el = (pre.value as any)?.$el || pre.value; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+    error.value = '';
     pinned = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 24;
     answer.value = value;
     nextTick(() => {
@@ -67,10 +75,21 @@ function subscribe(id: string) {
 }
 
 vueWatch(() => props.runId, (id) => subscribe(id), { immediate: true });
-onBeforeUnmount(() => stop?.());
+let stopRoom: (() => void) | null = null;
+
+onMounted(() => {
+  stopRoom = watchRoom();
+});
+onBeforeUnmount(() => {
+  stop?.();
+  stopRoom?.();
+});
 
 const run = computed(() => answer.value?.run || null);
 const live = computed(() => !!run.value && RUN_LIVE_STATES.includes(run.value.state));
+/** What it waits in line as, or null: it runs by itself, and until then there is nothing to stop. */
+const line = computed(() => runLine(run.value, room.state === 'read' ? room.capacity : null));
+const said = computed(() => runSaid(run.value, line.value));
 
 /** A review's workspace: where the review is read. */
 const workspaceTo = computed(() => (run.value?.workspace ? {
@@ -84,11 +103,14 @@ const verdict = computed(() => {
   if (!r) {
     return '';
   }
+  if (line.value) {
+    return runNote(r, line.value);
+  }
   if (r.kind === 'script' && typeof r.exitCode === 'number') {
     return r.exitCode === 0 ? 'exit 0' : `${ exitNote(r.exitCode) } (exit ${ r.exitCode })`;
   }
 
-  return r.note || '';
+  return runNote(r);
 });
 
 const eventJson = computed(() => {
@@ -99,12 +121,16 @@ const eventJson = computed(() => {
   }
 });
 
+/** Stop it, or take it out of line while it waits. */
 async function stopIt() {
+  const waits = line.value;
+
   stopping.value = true;
+  stopError.value = '';
   try {
-    await stopRun(props.runId);
+    await (waits ? takeOut([waits.id]) : stopRun(props.runId));
   } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
-    error.value = e?.message || String(e);
+    stopError.value = `${ waits ? 'Not taken out of line' : 'Not stopped' }: ${ e?.message || e }`;
   } finally {
     stopping.value = false;
   }
@@ -117,8 +143,8 @@ const factRows = computed(() => {
     return [];
   }
   const rows: Array<{ k: string; v: string }> = [
-    { k: 'State', v: runStateWord(r.state) },
-    { k: 'Started', v: `${ stamp(r.startedAt) } · ${ took.value }${ live.value ? ' so far' : '' }` },
+    { k: 'State', v: said.value.word },
+    { k: line.value ? 'In line since' : 'Started', v: line.value ? stamp(r.startedAt) : `${ stamp(r.startedAt) } · ${ took.value }${ live.value ? ' so far' : '' }` },
     { k: 'By', v: r.trigger || '' },
   ];
 
@@ -172,9 +198,9 @@ const factRows = computed(() => {
               <UiText
                 size="xs"
                 weight="semibold"
-                :tone="runStateTone(run.state)"
+                :tone="said.tone"
               >
-                {{ runStateWord(run.state) }}
+                {{ said.word }}
               </UiText>
               <UiText
                 v-if="verdict"
@@ -228,11 +254,36 @@ const factRows = computed(() => {
               size="sm"
               tone="muted"
             >
-              {{ run.state === 'requested' ? 'waiting to start' : '…' }}
+              {{ run.state === 'requested' || line ? 'waiting to start' : '…' }}
             </UiText>
           </template>
         </UiFacts>
 
+        <Row
+          v-if="line"
+          gap="2"
+          align="center"
+          justify="end"
+          wrap
+        >
+          <UiText
+            v-if="stopError"
+            size="xs"
+            tone="error"
+            role="alert"
+          >
+            {{ stopError }}
+          </UiText>
+          <UiButton
+            variant="secondary"
+            size="small"
+            :loading="stopping"
+            data-testid="automation-run-take-out"
+            @click="stopIt"
+          >
+            Take it out of line
+          </UiButton>
+        </Row>
         <Card
           v-if="run.result"
           tone="accent"
@@ -269,8 +320,16 @@ const factRows = computed(() => {
             </UiText>
           </template>
           <template #actions>
+            <UiText
+              v-if="stopError && !line"
+              size="xs"
+              tone="error"
+              role="alert"
+            >
+              {{ stopError }}
+            </UiText>
             <UiButton
-              v-if="live"
+              v-if="live && !line"
               variant="secondary"
               size="small"
               :disabled="stopping"
@@ -285,7 +344,7 @@ const factRows = computed(() => {
             block
             data-testid="automation-run-output"
           >
-            {{ answer.output || (live ? 'Waiting for output…' : 'It printed nothing.') }}
+            {{ answer.output || (line ? 'It has not run yet.' : (live ? 'Waiting for output…' : 'It printed nothing.')) }}
           </UiCode>
           <UiButton
             variant="link"
@@ -348,7 +407,7 @@ const factRows = computed(() => {
             size="sm"
             tone="muted"
           >
-            {{ run.state === 'failed' || run.state === 'skipped' ? 'No conversation was made.' : 'Opening the conversation…' }}
+            {{ line ? 'Its conversation starts when it runs.' : (run.state === 'failed' || run.state === 'skipped' ? 'No conversation was made.' : 'Opening the conversation…') }}
           </UiText>
         </template>
 

@@ -21,6 +21,7 @@ import {
 import { drawerLive } from './drawer';
 import { meNow } from './api';
 import { meRecordAgentOwn } from './me-record.mjs';
+import { subscribeNow } from './now';
 
 /** The Workbench as the agent is given it: the text, and the view it is narrowed to (its name, for the ask's sentence). */
 export interface WorkbenchSnapshot {
@@ -221,6 +222,10 @@ export function followAssistant(): void {
     assistantFeed.ready = true;
     assistantFeed.now = Date.now();
   }, { every: 15_000 });
+  // Pushed only when it changes: without a clock "3 min ago", and Today, stood still until the next message.
+  subscribeNow(60_000, (t) => {
+    assistantFeed.now = t;
+  });
   readPrefs().then((prefs: Json) => {
     assistantFeed.prefsMarks = Object.fromEntries(Object.entries(prefs?.inbox || {}).filter(([id]) => id.startsWith('ai:'))) as Record<string, Json>;
     assistantFeed.modes = feedModesOf(prefs);

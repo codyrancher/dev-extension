@@ -12,7 +12,7 @@ import { queueFacts } from './stage-facts.mjs';
 
 /**
  * Every action a row can offer. `starts` marks the ones that start work (a workspace, an agent), which
- * ask the setup gate first for what they `need`; `confirm` asks before anything is sent.
+ * ask the setup gate first for what they `need`.
  */
 export const ACTIONS = {
   review:            { label: 'Start the review', icon: 'icon-show', starts: true, needs: ['github', 'agent'] },
@@ -23,18 +23,14 @@ export const ACTIONS = {
   'start-workspace': { label: 'Start a workspace without an agent', icon: 'icon-folder', starts: true, needs: ['github'] },
   rerun:             { label: 'Re-run failed checks', icon: 'icon-refresh', needs: ['github'] },
   'fix-ci':          { label: 'Fix checks', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
-  merge:             { label: 'Merge', icon: 'icon-checkmark', confirm: true, needs: ['github'] },
-  'mark-ready':      { label: 'Mark ready for review', icon: 'icon-checkmark', confirm: true, needs: ['github'] },
-  // ── Next up's (2026-11-27): the starts and the decisions its rows add ──
+  merge:             { label: 'Merge', icon: 'icon-checkmark', needs: ['github'] },
+  'mark-ready':      { label: 'Mark ready for review', icon: 'icon-checkmark', needs: ['github'] },
+  // ── Next up's starts (2026-11-27); its decisions on a pull request are the workspace's own controls ──
   'address-feedback':  { label: 'Address feedback', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
   'review-again':      { label: 'See the new commits', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
   'create-pr':         { label: 'Create the PR', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
   'resolve-conflicts': { label: 'Resolve conflicts', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
   describe:            { label: 'Describe it', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
-  'update-branch':     { label: 'Update branch', icon: 'icon-refresh', confirm: true, needs: ['github'] },
-  rerequest:           { label: 'Re-request review', icon: 'icon-refresh', confirm: true, needs: ['github'] },
-  'send-replies':      { label: 'Send replies', icon: 'icon-comment', confirm: true, needs: ['github'] },
-  'request-reviewers': { label: 'Request reviewers', icon: 'icon-user', confirm: true, needs: ['github'] },
   // ── end of Next up's ──
   'open-github':     { label: 'Open on GitHub', icon: 'icon-external-link' },
   'copy-link':       { label: 'Copy link', icon: 'icon-copy' },
@@ -43,15 +39,12 @@ export const ACTIONS = {
   unfollow:          { label: 'Unfollow', icon: 'icon-close' },
   'alert-fix':       { label: 'Start fix', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
   'open-advisory':   { label: 'Open advisory', icon: 'icon-external-link' },
-  'bot-merge':       { label: 'Approve & merge', icon: 'icon-checkmark', confirm: true, needs: ['github'] },
+  'bot-merge':       { label: 'Approve & merge', icon: 'icon-checkmark', needs: ['github'] },
   'bot-review':      { label: 'Review', icon: 'icon-show', starts: true, needs: ['github', 'agent'] },
   'bot-forget':      { label: 'Forget review', icon: 'icon-close' },
   'jira-triage':     { label: 'Triage', icon: 'icon-ai', starts: true, needs: ['jira', 'agent'] },
   'open-jira':       { label: 'Open in Jira', icon: 'icon-external-link' },
   'alert-workspace': { label: 'Open workspace', icon: 'icon-folder' },
-  url:               { label: 'Open', icon: 'icon-external-link' },
-  snooze:            { label: 'Snooze 1 day', icon: 'icon-pause' },
-  done:              { label: 'Done', icon: 'icon-checkmark' },
 };
 
 /** What the gate is asked for before an action runs, or [] when the action starts nothing. */
@@ -64,6 +57,18 @@ const act = (id, extra = {}) => ({ id, label: ACTIONS[id]?.label || id, icon: AC
 /** Whether CI has nothing red and nothing still running. */
 export function ciGreen(checks) {
   return !!checks && !checks.failing && !checks.pending;
+}
+
+/** A pull request's checks as badges: what fails and what runs, or that they pass; none when it has no checks. */
+export function checkBadges(checks) {
+  if (!checks?.total) {
+    return [];
+  }
+
+  return ciGreen(checks) ? [{ label: 'Checks passing', tone: 'done' }] : [
+    checks.failing && { label: `${ checks.failing } failing`, tone: 'error' },
+    checks.pending && { label: `${ checks.pending } running`, tone: 'attention' },
+  ].filter(Boolean);
 }
 
 /**
@@ -314,21 +319,6 @@ export function alertRows(groups, minSeverity = 'low') {
 }
 
 /**
- * What an item is about, from its link and its `what`: `{ repo, pr, issue, alert }`. A link names the
- * repository; `PR #n` and `Issue #n` name the number when there is no link.
- */
-export function subjectOf(item) {
-  const url = String(item?.url || '');
-  const link = /github\.com\/([^/\s]+\/[^/\s#?]+)\/(pull|issues)\/(\d+)/.exec(url);
-  const what = String(item?.what || '');
-  const pr = link?.[2] === 'pull' ? Number(link[3]) : (/^PR #(\d+)/.exec(what) ? Number(/^PR #(\d+)/.exec(what)[1]) : 0);
-  const issue = link?.[2] === 'issues' ? Number(link[3]) : (/^Issue #(\d+)/.exec(what) ? Number(/^Issue #(\d+)/.exec(what)[1]) : 0);
-  const alert = String(item?.key || '').startsWith('alert:') ? String(item.key).slice('alert:'.length) : '';
-
-  return { repo: link?.[1] || '', pr, issue, alert };
-}
-
-/**
  * Where a row's action goes on the workspace page: the route's query for its view (workspace-link.mjs),
  * or {} for the page itself.
  */
@@ -357,13 +347,6 @@ export function parseIssueKey(text, defaultRepo) {
   const bare = /^#?(\d+)$/.exec(raw);
 
   return bare && defaultRepo ? `${ defaultRepo }#${ Number(bare[1]) }` : null;
-}
-
-/** A pasted pull request or issue link: `{ kind: 'pr' | 'issue', repo, number }`, or null. */
-export function parseWorkLink(text) {
-  const found = /github\.com\/([^/\s]+\/[^/\s#?]+)\/(pull|issues)\/(\d+)/.exec(String(text || ''));
-
-  return found ? { kind: found[2] === 'pull' ? 'pr' : 'issue', repo: found[1], number: Number(found[3]) } : null;
 }
 
 /**

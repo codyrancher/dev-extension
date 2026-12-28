@@ -521,7 +521,7 @@ async function startAgents() {
   write(path.join(seed, 'sessions.sh'), sessions);
   write(path.join(seed, 'shell.sh'), `#!/bin/sh\necho "$*" >> ${ logs }/shell.log\n`);
   write(path.join(seed, 'pty-relay.py'), 'import sys\nsys.exit(0)\n');
-  write(path.join(tools, 'tmux'), '#!/bin/sh\nexit 1\n');
+  write(path.join(tools, 'tmux'), '#!/bin/sh\necho "no server running on /tmp/tmux-1000/default" >&2\nexit 1\n');
   write(path.join(tools, 'kubectl'), "#!/bin/sh\necho 'Error from server (NotFound): not found' >&2\nexit 1\n");
   write(path.join(home, '.local/bin/claude'), FAKE_CLAUDE);
   write(path.join(root, 'proc/stat'), `cpu 1 2 3\nbtime ${ Math.floor(Date.now() / 1000) - 3600 }\n`);

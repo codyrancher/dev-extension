@@ -21,6 +21,7 @@
 //
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name here is in the server's scope:
 // they all start with `extServices`/`EXT_SERVICES`.
+import { eventStreamFollow } from './event-stream.mjs';
 
 /** The Service: ext-api-install.mjs. */
 export const EXT_SERVICES_URL = 'http://external-services-api.dev-system.svc:8080';
@@ -61,8 +62,6 @@ export const EXT_SERVICES_SILENT_MS = 60_000;
 /** How long a minted token is asked for, and how long before its end another is minted. */
 export const EXT_SERVICES_TOKEN_SECONDS = 3600;
 const EXT_SERVICES_TOKEN_MARGIN_MS = 10 * 60_000;
-/** More than any frame the service sends (the whole list, once): past it the stream is not its. */
-const EXT_SERVICES_FRAME_MAX = 8 * 1024 * 1024;
 
 /** The first wait before the stream is opened again, and the most it doubles to while it keeps failing. */
 export const EXT_SERVICES_RETRY_MS = 2_000;
@@ -101,31 +100,6 @@ export function extServicesUnavailable(reason, what = 'github') {
   return Object.assign(new Error(`external-services-api is not answering (${ reason }), so ${ EXT_SERVICES_NAMES[what] || what } cannot be reached from dev-api; trying again.`), {
     status: 503, unavailable: true,
   });
-}
-
-/**
- * Server-sent events: `data: <json>` and a blank line per frame; `: open` and `: beat` comments say
- * only that it is still there.
- *
- * @returns {{ frames: object[], rest: string }}
- */
-export function extServicesFrames(buffer) {
-  const chunks = String(buffer || '').split(/\r?\n\r?\n/);
-  const rest = chunks.pop();
-  const frames = [];
-
-  for (const chunk of chunks) {
-    const data = chunk.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).replace(/^ /, '')).join('\n');
-
-    if (!data) {
-      continue;
-    }
-    try {
-      frames.push(JSON.parse(data));
-    } catch { /* not a frame of its: skipped, and the stream goes on */ }
-  }
-
-  return { frames, rest };
 }
 
 /**
@@ -332,25 +306,14 @@ export function extServicesClient({
    * `owner`, that person's store's stream (P2.5); without, the service's own, as before.
    */
   async function follow(path, onFrame, { signal, silentMs = EXT_SERVICES_SILENT_MS, owner = '' } = {}) {
-    const stop = new AbortController();
-    const halt = () => stop.abort();
     const stream = held.stream;
     let opened = false;
-    let silent = false;
-    let timer = null;
-    const quiet = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        silent = true;
-        stop.abort();
-      }, silentMs);
-    };
-
-    const run = async() => {
-      try {
-        quiet();
+    const ended = await eventStreamFollow({
+      signal,
+      silentMs,
+      open: async(stop) => {
         const resp = await request(path, {
-          accept: 'text/event-stream', signal: stop.signal, ...(owner ? { owner, what: 'person' } : { service: true }),
+          accept: 'text/event-stream', signal: stop, ...(owner ? { owner, what: 'person' } : { service: true }),
         });
 
         if (!resp.ok || !resp.body) {
@@ -361,56 +324,21 @@ export function extServicesClient({
         opened = true;
         held.streams++;
         Object.assign(stream, { open: true, since: now(), frames: 0 });
-        const decoder = new TextDecoder();
-        let buffer = '';
 
-        for await (const chunk of resp.body) {
-          quiet();
-          buffer += decoder.decode(chunk, { stream: true });
-          if (buffer.length > EXT_SERVICES_FRAME_MAX) {
-            return `a frame ran past ${ EXT_SERVICES_FRAME_MAX } bytes`;
-          }
-          const { frames, rest } = extServicesFrames(buffer);
+        return resp.body;
+      },
+      onFrame: (frame) => {
+        stream.frames++;
+        stream.frameAt = now();
+        onFrame(frame);
+      },
+      log: (why) => log(`a frame from ${ path } could not be taken: ${ why }`),
+    });
 
-          buffer = rest;
-          for (const frame of frames) {
-            stream.frames++;
-            stream.frameAt = now();
-            try {
-              onFrame(frame);
-            } catch (e) {
-              log(`a frame from ${ path } could not be taken: ${ e?.message || e }`);
-            }
-          }
-        }
+    held.streams -= opened ? 1 : 0;
+    Object.assign(stream, { open: held.streams > 0, endedAt: now(), ended });
 
-        return 'the service closed it';
-      } catch (e) {
-        if (silent) {
-          return `nothing arrived for ${ Math.round(silentMs / 1000) }s`;
-        }
-        if (signal?.aborted) {
-          return 'it was stopped';
-        }
-
-        return `it failed (${ e?.unavailable ? e.message : (e?.cause?.code || e?.message || e) })`;
-      }
-    };
-
-    signal?.addEventListener('abort', halt);
-    try {
-      const why = await run();
-
-      stream.ended = why;
-
-      return why;
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', halt);
-      stop.abort();
-      held.streams -= opened ? 1 : 0;
-      Object.assign(stream, { open: held.streams > 0, endedAt: now() });
-    }
+    return ended;
   }
 
   /** Whether the service last heard from serves `what` (EXT_SERVICES_SINCE); false until it has answered once. */

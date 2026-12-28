@@ -68,7 +68,7 @@ test('one scroller, the bands in order, the tab bar in a StickyBar, Files as tal
   assert.match(template, /<Box\n\s+ref="scrollEl"\n\s+scroll="y"\n\s+fill\n\s+scroll-pad-top="42"/);
   // The sentence is the page's one line of summary, over the tabs (2026-12-04); the reviewers are Overview's.
   assert.ok(at('data-testid="pr-status"') < at('<StickyBar'), 'the summary\'s sentence, then the tabs');
-  assert.ok(at('<StickyBar') < at('layout="strip"'), 'the tabs, then the reviewers in Overview');
+  assert.ok(at('<StickyBar') < at('<Reviewers'), 'the tabs, then the reviewers in Overview');
   assert.ok(at('<StickyBar') < at('id="pr-view-conversation"'), 'the tabs, then the conversation');
   // Drawn while the pull request is read too (PrViewLoading under it), so the tabs are where they will be from the first frame.
   assert.match(template, /<StickyBar\n\s+v-if="detail \|\| !error"\n\s+controls\n\s+>[\s\S]{0,200}<Row[\s\S]{0,200}<UiTabBar[\s\S]{0,100}size="sm"/);
@@ -82,7 +82,7 @@ test('the sentence over the tabs as a status row; Overview: the reviewers strip 
   assert.doesNotMatch(template, /e\.kind === 'summary'/, 'no Summary row in the conversation');
   assert.match(template, /<Row\n\s+v-if="detail"\n\s+role="status"[\s\S]{0,200}data-testid="pr-status"\n\s+data-pr-focus="status"/);
   assert.match(template, /v-else-if="detail && tab === 'overview'"\n\s+id="pr-view-overview"\n\s+role="tabpanel"\n\s+aria-labelledby="pr-view-tab-overview"\n\s+gap="4"\n\s+data-testid="pr-status-block"\n\s+>\n\s+<Reviewers/);
-  assert.match(template, /<Reviewers\n\s+:ref="setReviewersRef"\n\s+layout="strip"[\s\S]{0,500}:viewer="viewerLogin\(\)"/);
+  assert.match(template, /<Reviewers\n\s+:ref="setReviewersRef"\n[\s\S]{0,500}:viewer="viewerLogin\(\)"/);
   assert.equal((template.match(/<Reviewers\b/g) || []).length, 1, 'one reviewers strip, in Overview');
   assert.match(template, /aria-label="Activity"\n\s+data-testid="pr-activity"[\s\S]{0,800}v-for="e in activity"[\s\S]{0,600}:data-anchor="e\.key"/);
   assert.match(pr, /const activity = computed<Json\[\]>\(\(\) => feed\.value\.filter\(\(e\) => entryTab\(e\) === 'overview'\)/);
@@ -165,7 +165,7 @@ test('the props and emits the rail binds: `verdict`, and `action` for the skills
 
 test('every write asks first: approve, the summary, re-run, ready, merge', () => {
   // "Ship it without comments" asks through the findings section's shipWithout(), or with no findings, here.
-  assert.match(pr, /if \(walkRef\.value && findingsCount\.value\) \{\n\s+await walkRef\.value\.shipWithout\(\);\n\n\s+return;\n\s+\}\n\s+if \(!await ask\(shipWithoutQuestion\(number\.value, 0\)\)\) \{/);
+  assert.match(pr, /if \(walkRef\.value && findingsCount\.value\) \{\n\s+await walkRef\.value\.shipWithout\(\);\n\n\s+return;\n\s+\}\n\s+const note = await askText\(shipWithoutQuestion\(number\.value, 0\)\);\n\n\s+if \(note === null\) \{\n\s+return;/);
   assert.doesNotMatch(template, /v-if="approveOpen"/, 'no second approve dialog, and none that deletes the findings');
   assert.match(template, /<UiModal\n\s+v-if="summaryOpen"[\s\S]{0,600}:rows="6"/);
   assert.match(pr, /title: `Re-run the failed checks on #\$\{ number\.value \}\?`/);

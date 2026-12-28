@@ -11,8 +11,8 @@ const leased = (name, over = {}) => ({
   name, state: 'running', replicas: 1, createdAt: '2026-12-01T00:00:00Z', identity: { kind: 'fix', issue: 1, leased: true }, ...over,
 });
 
-test('what needs you first, then agents at work, then what waits on others, then the rest', () => {
-  assert.deepEqual(INVENTORY_GROUPS.map((g) => g.id), ['needs', 'working', 'theirs', 'rest']);
+test('what needs you first, then agents at work, what waits in line, what waits on others, then the rest', () => {
+  assert.deepEqual(INVENTORY_GROUPS.map((g) => g.id), ['needs', 'working', 'in-line', 'theirs', 'rest']);
   assert.equal(inventoryGroup({ stage: 'feedback', tone: 'attention' }, 'idle'), 'needs', 'feedback to answer');
   assert.equal(inventoryGroup({ stage: 'assess', tone: 'muted' }, 'idle'), 'needs', 'a stage nothing is moving is yours');
   assert.equal(inventoryGroup({ stage: 'review', tone: 'waiting' }, 'input'), 'needs', 'an agent asking, whatever the stage');
@@ -82,9 +82,9 @@ test('inside a group: an agent asking first, then what is new to you, then the m
 test('a row offers what the old table, the workspace page and a conversation tab already do, delete last and red', () => {
   const ids = (run) => inventoryActions(run).map((a) => a.id);
 
-  assert.deepEqual(ids({ state: 'running', live: ['a'] }), ['rest', 'stop', 'delete-divider', 'delete']);
-  assert.deepEqual(ids({ state: 'running', live: [] }), ['stop', 'delete-divider', 'delete'], 'a dev server of its own: nothing to rest');
-  assert.deepEqual(ids({ state: 'resting', live: [] }), ['stop', 'delete-divider', 'delete']);
+  assert.deepEqual(ids({ state: 'running', live: ['a'] }), ['rest', 'pause', 'delete-divider', 'delete']);
+  assert.deepEqual(ids({ state: 'running', live: [] }), ['pause', 'delete-divider', 'delete'], 'a dev server of its own: nothing to rest');
+  assert.deepEqual(ids({ state: 'resting', live: [] }), ['pause', 'delete-divider', 'delete']);
   assert.deepEqual(ids({ state: 'stopped', live: [] }), ['start', 'delete-divider', 'delete']);
   assert.deepEqual(ids({ state: 'removing', live: [] }), []);
   const rest = inventoryActions({ state: 'running', live: ['a'] })[0];
@@ -97,9 +97,19 @@ test('a row offers what the old table, the workspace page and a conversation tab
 });
 
 test('the line about the node counts each state there is', () => {
-  assert.equal(runSummary(['running', 'resting', 'resting', 'stopped', '']), '1 running · 2 resting · 1 stopped');
+  assert.equal(runSummary(['running', 'resting', 'resting', 'stopped', '']), '1 running · 2 resting · 1 paused');
   assert.equal(runSummary(['resting']), '1 resting');
   assert.equal(runSummary([]), '');
+});
+
+test('one in line has nothing running and no actions of its own, whatever its pod said last; one being deleted is that', () => {
+  const line = { id: 'q-1', place: 3 };
+
+  assert.deepEqual(runStateOf(leased('lte-issue-1', { state: 'stopped', line }), []), { state: 'in-line', live: [] });
+  assert.deepEqual(runStateOf(leased('lte-issue-1', { state: 'creating', line }), null), { state: 'in-line', live: [] });
+  assert.equal(runStateOf(leased('lte-issue-1', { state: 'removing', line }), []).state, 'removing');
+  assert.deepEqual(inventoryActions({ state: 'in-line', live: [] }), []);
+  assert.equal(runSummary(['running', 'in-line', 'in-line', 'stopped']), '1 running · 2 in line · 1 paused');
 });
 
 test('the search and the workspace filter are the nav\'s, shared', () => {

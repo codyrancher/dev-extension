@@ -30,6 +30,9 @@ function board() {
   });
 }
 
+/** The preferences changed by what got out. */
+const playedOps = () => sent.filter((s) => s.method === 'PATCH').flatMap((s) => JSON.parse(s.body).ops);
+
 async function played(raw) {
   player.playTour(raw);
   assert.ok(await until(() => player.tourState.ready), 'the first step came up');
@@ -180,7 +183,8 @@ test('the end closes what the tour opened, then passes through end.go when the t
   assert.equal(copyOnReturn, '{"filter":"review"}', 'put back before the person is taken back, so the page reads the person\'s copy');
   assert.deepEqual(router.pushes, ['closed', SETTINGS, START], 'closed where it stood, then through Settings and back');
   assert.equal(localStorage.getItem(KEY), '{"filter":"review"}', 'this browser\'s copy back as it was');
-  assert.equal(sent.length, 0, 'and nothing sent');
+  assert.deepEqual(playedOps().map((o) => o.path), ['playedTours'], 'and nothing sent but that it was played');
+  assert.equal(sent.length, 1);
 });
 
 test('the end stays on the page when the tour changed nothing, and when the person is not on the start page', async() => {
@@ -264,4 +268,35 @@ test('a step whose page the dashboard cannot open yet says so, not that what it 
     globalThis.tourRig.router = kept;
     player.stopTour();
   }
+});
+
+// -- the tours played -----------------------------------------------------------------------------------------------
+
+test('a tour played is saved as it starts, past the tour\'s own hold on writes, and is not a choice of the person\'s', async() => {
+  page('<div id="a">a</div>');
+  await played(tour([{ target: '#a' }]));
+  assert.deepEqual(playedOps(), [{ op: 'add', path: 'playedTours', value: 'rig' }], 'added, never the whole list');
+  assert.deepEqual(player.playedTours.ids, ['rig'], 'What\'s new hears at once');
+  assert.equal(guard.tourChoicesHeld(), false, 'so the end does not pass through another page for it');
+  await patch([{ op: 'add', path: 'playedTours', value: 'x' }, { op: 'set', path: 'focus.nextUpFilter', value: 'all' }]);
+  assert.equal(sent.length, 1, 'nothing else goes out with it');
+  await ended();
+});
+
+test('the tours played before are read with the ones played since, and only an adopted person\'s come from this browser', async() => {
+  const { tourRig } = globalThis;
+
+  page();
+  localStorage.setItem('dev.whatsNew.played', '["release-0-1"]');
+  player.playedTours.ids = ['rig'];
+  await player.syncPlayedTours();
+  assert.deepEqual([player.playedTours.ids, playedOps()], [['rig'], []], 'someone else\'s in this browser');
+  tourRig.me = { owner: 'local---u-alex', agentPod: 'dev-agents/agent', adopted: true };
+  await player.syncPlayedTours();
+  assert.deepEqual(playedOps(), [{ op: 'add', path: 'playedTours', value: 'release-0-1' }]);
+  tourRig.prefs = { playedTours: ['release-0-2', 7] };
+  await player.syncPlayedTours();
+  assert.deepEqual(player.playedTours.ids, ['rig', 'release-0-1', 'release-0-2']);
+  assert.equal(playedOps().length, 1, 'read once from this browser, then never');
+  localStorage.removeItem('dev.whatsNew.played');
 });

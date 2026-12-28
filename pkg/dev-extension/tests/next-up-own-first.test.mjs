@@ -19,7 +19,7 @@ import { nextUpRepoOf } from '../next-up-filter.mjs';
 import { nextUpBoards, issueLabels } from '../next-up-labels.mjs';
 import { nextUpTone } from '../next-up-tone.mjs';
 import { issueTracks, isDocsRepo } from '../link-rules.mjs';
-import { attentionRank } from '../stage-derive.mjs';
+import { attentionRank, CHECKS_LABEL } from '../stage-derive.mjs';
 import {
   workbenchRank, workbenchOrder, workbenchSections, workbenchWithin, workbenchEpic, WORKBENCH_KIND, WORKBENCH_THEIRS_KIND, WORKBENCH_AS_RANKED,
 } from '../workbench-order.mjs';
@@ -126,11 +126,11 @@ function fromStatus(name) {
   const at = source.indexOf(`export function ${ name }(`);
 
   // eslint-disable-next-line no-new-func
-  return new Function('attentionTone', `${ stripTypeScriptTypes(source.slice(at, source.indexOf('\n}\n', at) + 3)).replace('export function', 'function') }\nreturn ${ name };`);
+  return new Function('attentionTone', 'CHECKS_LABEL', `${ stripTypeScriptTypes(source.slice(at, source.indexOf('\n}\n', at) + 3)).replace('export function', 'function') }\nreturn ${ name };`);
 }
 
-const attentionTone = fromStatus('attentionTone')();
-const attentionReason = fromStatus('attentionReason')(attentionTone);
+const attentionTone = fromStatus('attentionTone')(undefined, CHECKS_LABEL);
+const attentionReason = fromStatus('attentionReason')(attentionTone, CHECKS_LABEL);
 
 /**
  * The board over `groups` (nextUp's), through the widget's own infoOf, rankOf, withinOf, ordered, flat and sections: what

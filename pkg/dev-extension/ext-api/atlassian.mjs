@@ -1,5 +1,5 @@
-// What Jira's and Confluence's clients share (jira-service.mjs, confluence-service.mjs): how their
-// tokens are read, and which paths they may be sent to.
+// What Jira's and Confluence's clients share (jira-service.mjs, confluence-service.mjs): which paths
+// their tokens may be sent to, and how an answer's body is read.
 //
 // Both are Atlassian *Server* products - the cluster's `jiraBase` and `confluenceBase` - whose personal
 // access token is a bearer token rather than Jira Cloud's `email:token`, and whose whole API is
@@ -8,54 +8,10 @@
 //
 // Inlined into server.mjs by scripts/gen-ext-api.mjs, so its top-level names are the server's:
 // they start with `atlassian`/`ATLASSIAN`.
-import { failure, ghSecretValue } from './github-service.mjs';
+import { failure } from './github-service.mjs';
 
-/** How long a token read from a store is used before the store is asked again: a Settings save is seen within it. */
-const ATLASSIAN_TOKEN_HOLD_MS = 60_000;
 /** The longest path and query passed on: a JQL search for five saved filters is a few hundred characters. */
 const ATLASSIAN_PATH_MAX = 4_000;
-
-/**
- * One store key (JIRA_TOKEN, CONFLUENCE_TOKEN) of the person a call names (`x-dev-owner`), read from that person's
- * store by name (multi-user phase 2, S18), as GitHub's token is (github-service.mjs, githubToken). A call naming
- * nobody gets '' and no store is read. Held per person, because one holding for everybody would hand the first
- * caller's token to the second, which would act as the wrong person and look like it worked.
- *
- * @param {object} deps
- * @param {string} deps.key the store's data key
- * @param {(owner: string) => Promise<object|null>} deps.store the person's secret store, read by name
- * @param {() => {owner?: string}} deps.asking whose request is being served
- */
-export function atlassianToken({
-  key, store, asking = () => ({}), now = () => Date.now(),
-}) {
-  const held = new Map();
-
-  async function token() {
-    const caller = String(asking().owner || '');
-
-    if (!caller) {
-      return '';
-    }
-    const kept = held.get(caller);
-
-    if (kept && now() - kept.at < ATLASSIAN_TOKEN_HOLD_MS && kept.token) {
-      return kept.token;
-    }
-    const value = ghSecretValue(await store(caller), key);
-
-    held.set(caller, { at: now(), token: value });
-
-    return value;
-  }
-
-  /** Every token held now: what the HTTP layer makes sure no answer carries. */
-  function values() {
-    return [...held.values()].map((kept) => kept.token).filter((value) => value && value.length >= 8);
-  }
-
-  return { key, token, values };
-}
 
 /**
  * A path on the product's own REST API, or a 400 saying `refusal`.

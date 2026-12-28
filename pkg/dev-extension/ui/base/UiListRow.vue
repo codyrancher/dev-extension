@@ -20,24 +20,13 @@ export default {
       default: false,
     },
 
-    /**
-     * A card: bordered and padded, its title clamped at word boundaries, and its detail (where the host
-     * puts a full-width action) below everything. Next up's rows on a phone (2026-11-27).
-     */
-    card: {
-      type:    Boolean,
-      default: false,
-    },
     /** The row's top and bottom padding, a step on the space scale: '2' (default) or '4' for a roomier list. */
     pad: {
       type:      String,
       default:   '2',
       validator: (v) => ['2', '4'].includes(v),
     },
-    /**
-     * Unseen: a 6px accent dot in the gutter left of the title, outside the text column so nothing moves. It is
-     * the cue that is not only color; say it in words too (`<UiText srOnly>New</UiText>`).
-     */
+    /** Unseen: the row's `state` glyph breathes until it is seen. Say it in words too (`<UiText sr-only>New</UiText>`). */
     marker: {
       type:    Boolean,
       default: false,
@@ -52,51 +41,21 @@ export default {
       default:   '',
       validator: (v) => ['', 'ok', 'warn', 'error', 'running', 'idle', 'info'].includes(v),
     },
-    /** Show keyboard-accessible move-up / move-down controls for reorderable lists (nav List editor). */
-    reorderable: {
-      type:    Boolean,
-      default: false,
-    },
-    canMoveUp: {
-      type:    Boolean,
-      default: true,
-    },
-    canMoveDown: {
-      type:    Boolean,
-      default: true,
-    },
-    moveUpLabel: {
+    /**
+     * A CSS width for the `lead` column ('40px'), its text at the start of it and level with the row's middle: leads of
+     * different lengths ("Next", "13th") then start their titles in one column. '' is as wide as the lead, at its end.
+     */
+    leadWidth: {
       type:    String,
-      default: 'Move up',
-    },
-    moveDownLabel: {
-      type:    String,
-      default: 'Move down',
+      default: '',
     },
   },
-
-  emits: ['move-up', 'move-down'],
 
   computed: {
     stateGlyph() {
       return {
         ok: 'icon-checkmark', warn: 'icon-warning', error: 'icon-error', info: 'icon-info-circle', running: 'icon-spinner icon-spin',
       }[this.$props.state] || '';
-    },
-  },
-
-  methods: {
-    onRowKeydown(event) {
-      if (!this.reorderable || !event.altKey) {
-        return;
-      }
-      if (event.key === 'ArrowUp' && this.canMoveUp) {
-        event.preventDefault();
-        this.$emit('move-up');
-      } else if (event.key === 'ArrowDown' && this.canMoveDown) {
-        event.preventDefault();
-        this.$emit('move-down');
-      }
     },
   },
 };
@@ -106,39 +65,9 @@ export default {
   <component
     :is="as"
     class="ui-list-row"
-    :class="{ 'ui-list-row--muted': muted, 'ui-list-row--lead': !!$slots.lead || !!state || reorderable, 'ui-list-row--card': card, 'ui-list-row--pad-4': pad === '4', 'ui-list-row--marker': marker, 'ui-list-row--state': !!state, 'ui-list-row--reorderable': reorderable, [`ui-list-row--state-${ state }`]: !!state }"
+    :class="{ 'ui-list-row--muted': muted, 'ui-list-row--lead': !!$slots.lead || !!state, 'ui-list-row--lead-width': !!leadWidth, 'ui-list-row--pad-4': pad === '4', 'ui-list-row--marker': marker, 'ui-list-row--state': !!state, [`ui-list-row--state-${ state }`]: !!state }"
     :data-state="state || undefined"
-    @keydown="onRowKeydown"
   >
-    <span
-      v-if="reorderable"
-      class="ui-list-row__reorder"
-    >
-      <button
-        type="button"
-        class="ui-list-row__move"
-        :disabled="!canMoveUp"
-        :aria-label="moveUpLabel"
-        @click="$emit('move-up')"
-      >
-        <i
-          class="icon icon-chevron-up"
-          aria-hidden="true"
-        />
-      </button>
-      <button
-        type="button"
-        class="ui-list-row__move"
-        :disabled="!canMoveDown"
-        :aria-label="moveDownLabel"
-        @click="$emit('move-down')"
-      >
-        <i
-          class="icon icon-chevron-down"
-          aria-hidden="true"
-        />
-      </button>
-    </span>
     <span
       v-if="state"
       class="ui-list-row__state"
@@ -156,6 +85,7 @@ export default {
     <span
       v-if="$slots.lead"
       class="ui-list-row__lead"
+      :style="leadWidth ? { width: leadWidth } : undefined"
     >
       <slot name="lead" />
     </span>
@@ -210,24 +140,8 @@ export default {
 
   &--pad-4 { --ui-list-row-pad: var(--dev-space-4); }
 
-  // Level with the middle of the title's first line, 6px left of the gutter's edge plus the dot.
-  &--marker { position: relative; }
-
-  &--marker::before {
-    content:       '';
-    position:      absolute;
-    top:           calc(var(--ui-list-row-pad, var(--dev-space-2)) + 7px);
-    left:          -12px;
-    width:         6px;
-    height:        6px;
-    border-radius: 50%;
-    background:    var(--dev-accent);
-  }
-}
-
-// A phone's boxed list keeps 10px either side (UiList): the dot inside it, not on its border.
-@media (max-width: 760px) {
-  .ui-list-row--marker::before { left: -9px; }
+  // The one being worked on, of a list that opens beside it.
+  &[aria-current='true'] { background: var(--dev-tint-selected); }
 }
 
 .ui-list-row__lead {
@@ -237,6 +151,11 @@ export default {
   font-size:   13px;
   line-height: 22px;
   text-align:  right;
+
+  .ui-list-row--lead-width & {
+    align-self: center;
+    text-align: start;
+  }
 }
 
 .ui-list-row__body {
@@ -289,6 +208,13 @@ export default {
   font-size:       14px;
   color:           var(--muted);
 
+  // Steady under reduced motion.
+  .ui-list-row--marker & {
+    border-radius:    var(--dev-r-xs);
+    background-color: color-mix(in srgb, var(--dev-accent) 12%, transparent);
+    animation:        dev-unseen 2.4s ease-in-out var(--dev-unseen-cycles);
+  }
+
   .ui-list-row--state-ok &      { color: var(--status-done); }
   .ui-list-row--state-warn &    { color: var(--status-attention); }
   .ui-list-row--state-error &   { color: var(--status-error); }
@@ -301,46 +227,6 @@ export default {
   height:        12px;
   border:        1.5px solid var(--status-idle, var(--muted));
   border-radius: 50%;
-}
-
-.ui-list-row__reorder {
-  display:        inline-flex;
-  flex-direction: column;
-  align-items:    center;
-  justify-content: center;
-  gap:            2px;
-  touch-action:   none;
-}
-
-.ui-list-row__move {
-  display:         inline-flex;
-  align-items:     center;
-  justify-content: center;
-  width:           24px;
-  height:          20px;
-  padding:         0;
-  border:          1px solid var(--dev-control-border);
-  border-radius:   var(--dev-r-xs);
-  background:      transparent;
-  color:           var(--muted);
-  font-size:       11px;
-  line-height:     1;
-  cursor:          pointer;
-
-  &:hover:not(:disabled) {
-    background: var(--nav-hover, var(--accent-btn));
-    color:      var(--body-text);
-  }
-
-  &:focus-visible {
-    outline:        var(--dev-focus-ring);
-    outline-offset: var(--dev-focus-offset);
-  }
-
-  &:disabled {
-    opacity: 0.35;
-    cursor:  default;
-  }
 }
 
 .ui-list-row--state {
@@ -378,44 +264,6 @@ export default {
   white-space:     normal;
   overflow-wrap:   anywhere;
   line-height:     1.4;
-}
-
-.ui-list-row--card {
-  grid-template-columns: minmax(0, 1fr);
-  padding:               var(--dev-space-3);
-  border:                1px solid var(--dev-card-border, var(--border));
-  border-radius:         var(--dev-radius-card, 8px);
-
-  & + & {
-    margin-top: var(--dev-space-2);
-    border-top: 1px solid var(--dev-card-border, var(--border));
-  }
-
-  .ui-list-row__title :deep(.ui-button) {
-    display:            -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    overflow:           hidden;
-    min-height:         44px;
-  }
-
-  .ui-list-row__meta {
-    min-width: 0;
-  }
-
-  .ui-list-row__meta > :deep(*) {
-    min-width:     0;
-    max-width:     100%;
-    overflow-wrap: anywhere;
-  }
-
-  .ui-list-row__detail :deep(.split-btn--block) {
-    margin-top: var(--dev-space-1);
-  }
-
-  .ui-list-row__detail :deep(.split-btn--block button) {
-    min-height: 44px;
-  }
 }
 
 @media (max-width: 760px) {

@@ -24,6 +24,7 @@ import { AgyAcpAdapter } from '../seed/agent/agy-acp-adapter.mjs';
 import { IDLE_MS, PASS_MS, decideStructured, readStructured } from '../seed/agent/structured-idle.mjs';
 import { projectKey } from '../seed/agent/adapter-history.mjs';
 import { DIE_WITH_PARENT } from './die-with-parent.mjs';
+import { pageTurns } from './page-turns-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = 'b51e'.repeat(16);
@@ -99,11 +100,12 @@ test('readStructured: what the adapter and agents-api know, and nothing read tha
   const adapter = {
     adapter:    'stream-json',
     updatedAt:  NOW - 900,
+    eventAt:    NOW - 700,
     proc:       { pid: 30 },
     opts:       { home: '/nowhere-home', cwd: '/nowhere/conversations' },
     _activeTurn: null,
     state:      {
-      phase: 'idle', activeRequests: [{ id: 1 }], queuedFollowUps: [{}, {}], sessionId: 'FAKE-s', events: [{ ts: NOW - 800 }, { ts: NOW - 700 }],
+      phase: 'idle', activeRequests: [{ id: 1 }], queuedFollowUps: [{}, {}], sessionId: 'FAKE-s',
     },
   };
   const all = [{ pid: 31, parent: 30, args: 'node mcp' }, { pid: 32, parent: 31, args: 'sleep 9' }, { pid: 40, parent: 1, args: 'other' }];
@@ -492,7 +494,7 @@ async function startAgents({ name = 'agents', idle = IDLE } = {}) {
   // `<log>/slow`: a refresh that takes 400 ms, so a second caller lands while the first start is still preparing.
   write(path.join(seed, 'rancher-credential.sh'), `#!/bin/sh\n[ -f ${ logs }/slow ] && sleep 0.4\necho "$1" >> ${ logs }/credential.log\n`);
   write(path.join(seed, 'pty-relay.py'), 'import sys\nsys.exit(0)\n');
-  write(path.join(bin, 'tmux'), '#!/bin/sh\nexit 1\n');
+  write(path.join(bin, 'tmux'), '#!/bin/sh\necho "no server running on /tmp/tmux-1000/default" >&2\nexit 1\n');
   write(path.join(bin, 'kubectl'), "#!/bin/sh\necho 'Error from server (NotFound): not found' >&2\nexit 1\n");
   write(path.join(home, '.local/bin/claude'), FAKE_CLAUDE);
   write(path.join(home, '.local/bin/agy'), FAKE_AGY);
@@ -577,7 +579,9 @@ async function startAgents({ name = 'agents', idle = IDLE } = {}) {
     const ws = new WebSocket(url, { headers: { 'x-state-token': TOKEN } });
     const seen = { ws, frames: [] };
 
-    ws.onmessage = (event) => seen.frames.push({ ...JSON.parse(event.data), at: Date.now() });
+    const had = pageTurns();
+
+    ws.onmessage = (event) => seen.frames.push(had({ ...JSON.parse(event.data), at: Date.now() }));
     ws.onerror = () => {};
     seen.send = (value) => ws.send(JSON.stringify(value));
     seen.find = (check, what, ms) => until(() => seen.frames.find(check), what, ms);

@@ -22,7 +22,7 @@ const ICON_MAP: Record<IconName, string> = {
   plus:            'icon-plus',
   minus:           'icon-minus',
   grid:            'icon-apps',
-  image:           'icon-picture',
+  image:           'icon-file',
   document:        'icon-file',
 };
 

@@ -30,7 +30,7 @@ const item = (task, extra = {}) => ({
 
 test('Order v2: one work item of every task and one other item of each kind come back in group order 1 to 6', () => {
   const work = allTasks().map((task, n) => item(task, { n, age: 1000 - n }));
-  const other = ['agent-question', 'agent-stopped', 'review-asked', 'pr-red', 'merge'].map((task, n) => item(task, { n: 100 + n, cls: 'other', age: 5000 }));
+  const other = ['agent-question', 'agent-report', 'review-asked', 'pr-red', 'merge'].map((task, n) => item(task, { n: 100 + n, cls: 'other', age: 5000 }));
   const ranked = rank([...other, ...work].sort(() => Math.random() - 0.5), orderFor({ interruptDuty: true }));
   const at = ranked.map((i) => NEXT_UP_ORDER.indexOf(groupOf(i)));
 
@@ -56,11 +56,11 @@ test('Order v2, property: whatever the ages or scores, no item of group n+1 is a
 
 test('Order v2, inside group 1: one-decision prompts before stopped and errored, then longest waiting', () => {
   const got = rank([
-    item('agent-stuck', { n: 1, age: 500 }), item('agent-stopped', { n: 2, age: 400 }), item('agent-question', { n: 3, age: 1 }),
+    item('agent-stuck', { n: 1, age: 500 }), item('agent-report', { n: 2, age: 400 }), item('agent-question', { n: 3, age: 1 }),
     item('agent-plan', { n: 4, age: 30 }), item('agent-permission', { n: 5, age: 10 }),
   ]);
 
-  assert.deepEqual(ids(got), ['agent-plan', 'agent-permission', 'agent-question', 'agent-stopped', 'agent-stuck']);
+  assert.deepEqual(ids(got), ['agent-plan', 'agent-permission', 'agent-question', 'agent-report', 'agent-stuck']);
 });
 
 test('Order v2, inside group 2: post your review, findings, new commits, requested, not started', () => {
@@ -104,20 +104,18 @@ test('Order v2, inside group 5: conflicts first, merge last of the person\'s own
   // Merge the last of the person's own work, Dependabot after it (next-up-own-first.test.mjs); the idle reviewed PR is
   // out of Next up (resolve-in-card.md §3).
   assert.deepEqual(ids(got).slice(-2), ['merge', 'dependabot']);
-  assert.ok(!tasks.includes('reviewing-open'));
 });
 
 test('Order v2, inside group 6: agents first, with group 1\'s order', () => {
-  const got = rank([item('merge', { n: 1, cls: 'other', age: 9000 }), item('agent-stopped', { n: 2, cls: 'other' }), item('agent-question', { n: 3, cls: 'other', age: 1 })]);
+  const got = rank([item('merge', { n: 1, cls: 'other', age: 9000 }), item('agent-report', { n: 2, cls: 'other' }), item('agent-question', { n: 3, cls: 'other', age: 1 })]);
 
-  assert.deepEqual(ids(got), ['agent-question', 'agent-stopped', 'merge']);
+  assert.deepEqual(ids(got), ['agent-question', 'agent-report', 'merge']);
   assert.ok(got.every((i) => groupOf(i).id === 'other'));
 });
 
-test('every task has a primary and a why line, reviewing-open is the last of group 5 and pick-up the last of group 4', () => {
+test('every task has a needs line, Dependabot is the last of group 5 and pick-up the last of group 4', () => {
   for (const task of allTasks()) {
-    assert.ok(TASKS[task]?.primary?.label, `${ task } has no primary`);
-    assert.ok(TASKS[task].label, `${ task } has no needs line`);
+    assert.ok(TASKS[task]?.label, `${ task } has no needs line`);
   }
   const smaller = NEXT_UP_ORDER.find((g) => g.id === 'smaller').tasks;
   const issues = NEXT_UP_ORDER.find((g) => g.id === 'issues').tasks;
@@ -460,7 +458,7 @@ test('the link table (nextup-workspace-modal.md §3.2): where each face lands in
   assert.deepEqual(at('thin'), { open: 'pr', focus: 'description' });
   assert.deepEqual(at('draft-to-read'), { open: 'review' });
   assert.deepEqual(at('no-pr'), { open: 'review' });
-  for (const task of ['agent-plan', 'agent-question', 'agent-permission', 'agent-stopped', 'agent-stuck']) {
+  for (const task of ['agent-plan', 'agent-question', 'agent-permission', 'agent-report', 'agent-stuck']) {
     assert.deepEqual(at(task, { conversation: 'c-1' }), { open: 'conversation', focus: 'c-1' }, task);
   }
   assert.deepEqual(at('stalled'), { open: 'conversation', focus: 'stopped' }, 'a stalled fix: the last conversation that stopped');
@@ -505,7 +503,6 @@ test('the faces read §2.2\'s words, and a label naming a write the press does n
   assert.equal(face('agent-plan'), 'Read the plan');
   assert.equal(face('agent-question'), 'Answer');
   assert.equal(face('agent-permission'), 'Answer');
-  assert.equal(face('agent-stopped'), 'Reply');
   assert.equal(face('stalled'), 'Reply');
   assert.equal(face('agent-stuck'), 'See what happened');
   assert.equal(face('pick-up', { workspace: '' }), 'Pick one');
@@ -593,10 +590,10 @@ test('every Next up runner refuses without a press, and every start asks the set
   assert.doesNotMatch(data, /method: '(POST|PUT|PATCH|DELETE)'|patchPrefs|sendReplyDrafts|mergePr|startDiscussion/);
 });
 
-// ── Since your last review (criterion 63): the range preset and the comments filter ──
+// ── Since your last review (criterion 63): the range preset ──
 
-test('since your last review: the commits after its commit, else after its time; others\' words after it', async() => {
-  const { sinceReviewOf, saidSinceReview, filterEntries } = await import('../components/pr/pr-view.mjs');
+test('since your last review: the commits after its commit, else after its time', async() => {
+  const { sinceReviewOf } = await import('../components/pr/pr-view.mjs');
   const commits = ['W', 'X', 'A', 'B', 'C', 'D', 'E', 'F'].map((sha, i) => ({ sha, date: `2026-11-2${ i < 2 ? 0 : 2 }T0${ i }:00:00Z` }));
   const reviews = [{ author: 'Me', submittedAt: '2026-11-21T00:00:00Z', commitId: 'X' }, { author: 'other', submittedAt: '2026-11-26T00:00:00Z' }];
   const since = sinceReviewOf({ reviews, commits, viewer: 'me' });
@@ -604,15 +601,6 @@ test('since your last review: the commits after its commit, else after its time;
   assert.deepEqual(since.shas, ['A', 'B', 'C', 'D', 'E', 'F'], 'exactly A to F: after the reviewed commit');
   // With no commit, the time is used.
   assert.deepEqual(sinceReviewOf({ reviews: [{ author: 'me', submittedAt: '2026-11-21T00:00:00Z' }], commits, viewer: 'me' }).shas, ['A', 'B', 'C', 'D', 'E', 'F']);
-  const entries = [
-    { key: 't:1', kind: 'thread', at: '2026-11-20T00:00:00Z', lastAt: '2026-11-22T00:00:00Z', lastWho: 'reviewer' },
-    { key: 't:2', kind: 'thread', at: '2026-11-20T00:00:00Z', lastAt: '2026-11-20T05:00:00Z', lastWho: 'reviewer' },
-    { key: 't:3', kind: 'discussion', at: '2026-11-22T00:00:00Z', lastAt: '2026-11-23T00:00:00Z', lastWho: 'me' },
-    { key: 'l:4', kind: 'local', at: '2026-11-25T00:00:00Z' },
-  ];
-
-  assert.deepEqual(saidSinceReview(entries, since).map((e) => e.key), ['t:1'], 'only others\' comments after the review');
-  assert.deepEqual(filterEntries(entries, 'since-review', since).map((e) => e.key), ['t:1']);
   assert.equal(sinceReviewOf({ reviews: [], commits, viewer: 'me' }), null);
 });
 
@@ -620,31 +608,4 @@ test('a card\'s excerpt is plain text on one line: links become their words, emp
   const { plainLine } = await import('../next-up.mjs');
 
   assert.equal(plainLine('I opened draft PR [rancher/dashboard#19929](https://github.com/x) and **Test:** posted\n- item `x`'), 'I opened draft PR rancher/dashboard#19929 and Test: posted item x');
-});
-
-test('one ordered list: the first two rows of the grid, extended until every waiting agent shows', async() => {
-  const { visibleCount } = await import('../next-up.mjs');
-  const make = (tasks) => tasks.map((task, n) => ({ task, key: `k${ n }` }));
-  const work = make(['review-asked', 'pr-red', 'merge', 'thin', 'behind', 'dependabot', 'review-post', 'conflicts']);
-
-  assert.equal(visibleCount(work, 3), 6, 'two rows at three across');
-  assert.equal(visibleCount(work, 4), 8, 'two rows at four across, capped at what there is');
-  assert.equal(visibleCount(work, 1), 2, 'a phone: two cards');
-  assert.equal(visibleCount([], 3), 0);
-  // A drawer agent asking, ranked last (group 6), still shows: the visible set grows to reach it.
-  const withAgent = [...work, ...make(['merge', 'agent-question'])];
-
-  assert.equal(visibleCount(withAgent, 3), withAgent.length);
-  // An errored agent is not one answer away, so it does not extend the set.
-  assert.equal(visibleCount([...work, ...make(['agent-stuck'])], 3), 6);
-});
-
-test('idle drawer agents do not stretch Next up; a drawer agent asking and every work agent do', async() => {
-  const { visibleCount } = await import('../next-up.mjs');
-  const idle = Array.from({ length: 20 }, (_, n) => ({ task: 'agent-stopped', cls: 'other', key: `d${ n }` }));
-  const work = Array.from({ length: 10 }, (_, n) => ({ task: 'merge', cls: 'work', key: `w${ n }` }));
-
-  assert.equal(visibleCount([...work, ...idle], 3), 6);
-  assert.equal(visibleCount([...work, { task: 'agent-question', cls: 'other', key: 'ask' }], 3), 11);
-  assert.equal(visibleCount([{ task: 'agent-stopped', cls: 'work' }, ...work.slice(0, 7), { task: 'agent-stopped', cls: 'work' }], 3), 9);
 });

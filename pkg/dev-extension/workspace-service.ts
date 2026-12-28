@@ -11,15 +11,18 @@
  * here as it moves. See dev-api/workspace-setup.mjs.
  */
 import { reactive } from 'vue';
-import { devFetch } from './api';
+import { devFetch, workspaceNamespace } from './api';
 import { devApi } from './http';
 import type { DevApiInit } from './http';
 import { watch } from './events';
+import { forgetPod } from './pod-memo.mjs';
 import type { ConversationOrigin } from './agent';
 import { versionedStore } from './versioned-store.mjs';
 import { whileHeld } from './conversations';
 import { readKept, writeKept } from './page-memory.mjs';
 import type { HeldStart } from './conversations';
+import { ROOM_PREVIEW, startAnswered } from './room';
+import type { RoomAsk, RoomLine } from './room';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -61,6 +64,8 @@ export interface WorkspaceRequest {
   /** false: refuse rather than make a workspace that is not there. */
   create?: boolean;
   message?: FirstMessage | null;
+  /** What to do when there is no room for it (room.ts): askWorkspace says `wait`; '' leaves it to dev-api, as a hook's. */
+  room?: RoomAsk | '';
 }
 
 export interface SetupConversation {
@@ -101,6 +106,10 @@ export interface WorkspaceSetup {
   pending?: { title: string; id?: string; cli?: string; at: string }[];
   /** The held restart a step waits on (CC-5), only for a hold. */
   held?: HeldStart;
+  /** It waits in line and nothing of it has begun (room.ts). */
+  line?: RoomLine | null;
+  /** Taken out of line before it was ever set up. */
+  takenOut?: boolean;
 }
 
 export interface WorkspaceAnswer {
@@ -111,6 +120,8 @@ export interface WorkspaceAnswer {
   conversation: { id: string; title: string; cli?: string; reused: boolean; delivery: SetupConversation['delivery'] } | null;
   /** W5: agents-api could not take the first message yet, so the setup keeps it (`setup.pending`) and sends it itself. */
   deferred?: boolean;
+  /** It waits in line, for room or for its turn, and starts by itself: made, with its first message kept, and not running. */
+  line?: RoomLine;
   setup: WorkspaceSetup;
 }
 
@@ -149,16 +160,16 @@ export async function requestWorkspace(request: WorkspaceRequest): Promise<Works
  * - Deferred (W5): agents-api could not take the message yet, so the workspace is made and the setup sends it by itself.
  *   There is no conversation to open yet: `conversation` is null, and the workspace's page says what waits (UP-3, UP-3n).
  * - A held restart from a dev-api from before W5 (a 503): asked again until it goes, `onHeld` saying when (UP-4).
+ * - In line (`line`): there is no room for it now. The one sheet about that opens by itself, except for what nobody
+ *   pressed here (`press: false`, a hook's).
  */
-export async function askWorkspace(request: WorkspaceRequest, onHeld: (held: HeldStart | null) => void = () => {}): Promise<WorkspaceAnswer & { deferred: boolean }> {
-  const answer = await whileHeld(() => requestWorkspace(request), onHeld);
+export async function askWorkspace(request: WorkspaceRequest, onHeld: (held: HeldStart | null) => void = () => {}, { press = true }: { press?: boolean } = {}): Promise<WorkspaceAnswer & { deferred: boolean }> {
+  const { room = 'wait', ...asked } = request;
+  const answer = await whileHeld(() => requestWorkspace(room ? { ...asked, room } : asked), onHeld);
+
+  startAnswered(answer, { press });
 
   return { ...answer, conversation: answer?.conversation || null, deferred: !answer?.conversation && !!answer?.deferred };
-}
-
-/** A workspace's setup, as dev-api holds it now; null when there is none. */
-export async function readSetup(name: string): Promise<WorkspaceSetup | null> {
-  return (await call(`/workspaces/${ encodeURIComponent(name) }/setup`))?.setup || null;
 }
 
 /**
@@ -201,8 +212,12 @@ export function setupActive(setup: WorkspaceSetup | null | undefined): boolean {
 }
 
 /** Try a stopped or waiting setup again, now, from the step it is on. */
-export async function retrySetup(name: string): Promise<WorkspaceSetup | null> {
-  const setup = (await call(`/workspaces/${ encodeURIComponent(name) }/setup/retry`, { method: 'POST', body: '{}' }))?.setup || null;
+export async function retrySetup(name: string, room: RoomAsk = 'wait'): Promise<WorkspaceSetup | null> {
+  const answer = await call(`/workspaces/${ encodeURIComponent(name) }/setup/retry`, { method: 'POST', body: JSON.stringify({ room }) });
+  const setup = answer?.setup || null;
+
+  // The workspace's own page is where this is pressed, and it says the place itself.
+  startAnswered(answer, { press: false });
 
   if (setup) {
     setups.take(setup);
@@ -229,10 +244,13 @@ export async function deepenReviewVia(name: string): Promise<string> {
 
 /**
  * Start or stop a workspace's pod. `manual` marks a start as a person's Restart, which dev-api then never restarts on
- * its own (workspace-start.mjs startVerdict's record); a dev-api from before that ignores the field.
+ * its own (workspace-start.mjs startVerdict's record); a dev-api from before that ignores the field, as one from before
+ * the line ignores `room`. A start may be answered with `line` (it waits) or, for one only opened, `held` (room.ts).
+ * `front` puts it first in line, for a message to a conversation in it.
+ * `pause` stops its agents and its tools too, and answers once that is done; with `me` and a `tool`, that one tool.
  */
-export async function setWorkspaceRunningVia(name: string, running: boolean, { manual = false, reason = '' }: { manual?: boolean; reason?: string } = {}): Promise<void> {
-  const payload: Record<string, Json> = { running };
+export async function setWorkspaceRunningVia(name: string, running: boolean, { manual = false, reason = '', room = '', pause = false, tool = '', front = false }: { manual?: boolean; reason?: string; room?: RoomAsk | ''; pause?: boolean; tool?: string; front?: boolean } = {}): Promise<Json> {
+  const payload: Record<string, Json> = { running, ...(running && room ? { room } : {}), ...(pause ? { pause } : {}), ...(tool ? { tool } : {}), ...(front ? { front } : {}) };
 
   if (manual) {
     payload.manual = true;
@@ -240,11 +258,29 @@ export async function setWorkspaceRunningVia(name: string, running: boolean, { m
   if (reason) {
     payload.reason = reason;
   }
-  await call(`/workspaces/${ encodeURIComponent(name) }/running`, {
+
+  return call(`/workspaces/${ encodeURIComponent(name) }/running`, {
     method:  'POST',
     headers: reason ? { 'x-dev-admin-reason': reason } : undefined,
     body:    JSON.stringify(payload),
+    ...(pause ? { timeoutMs: 120_000 } : {}),
   });
+}
+
+/**
+ * Start a workspace, or only open a paused one (`room: 'open'`), and forget the pod this page knew: a new one is coming.
+ * `reason` is an administrator's, for somebody else's.
+ */
+export async function startWorkspaceVia(name: string, room: RoomAsk, reason = ''): Promise<Json> {
+  // Under `?room-preview=` the page is looked at, not used.
+  if (ROOM_PREVIEW) {
+    return {};
+  }
+  const answer = await setWorkspaceRunningVia(name, true, { room, reason });
+
+  forgetPod(workspaceNamespace(name));
+
+  return answer;
 }
 
 /** dev-api's reading of a start (GET /workspaces/<name>/start; workspace-start.mjs startVerdict, with its record). */
@@ -363,9 +399,15 @@ export async function handRancherToken(name: string): Promise<boolean> {
 
     return false;
   }
-  tokenAskAt.set(name, Date.now() + HANDED_KEEP_MS);
 
-  return mintRancherToken(name, claim);
+  const handed = await mintRancherToken(name, claim);
+
+  // Only once it is handed over: a mint that failed is tried again on the next push past CLAIM_AGAIN_MS.
+  if (handed) {
+    tokenAskAt.set(name, Date.now() + HANDED_KEEP_MS);
+  }
+
+  return handed;
 }
 
 /** How long before it ends the token a person's workspaces share is replaced: one visit in these two weeks is enough. */

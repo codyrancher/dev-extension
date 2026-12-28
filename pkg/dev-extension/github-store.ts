@@ -20,40 +20,6 @@ import { versionedStore } from './versioned-store.mjs';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
 
-/** One line of GET /github/items. Every field after `rev` is absent until the item has been read. */
-export interface GithubLine {
-  key: string;
-  repo: string;
-  number: number;
-  kind: 'pr' | 'issue' | '';
-  rev: number;
-  checkedAt: string | null;
-  changedAt: string | null;
-  error: string;
-  /** The workspaces this is the work of. */
-  workspaces: string[];
-  /** The person's part in it, as the events poll found it. */
-  watch: { assigned?: boolean; requested?: boolean; reviewed?: boolean; authored?: boolean };
-  viewed: boolean;
-  title?: string;
-  url?: string;
-  author?: string;
-  state?: 'open' | 'closed' | 'merged';
-  draft?: boolean;
-  approved?: boolean;
-  approvedBy?: string[];
-  reviewers?: string[];
-  labels?: string[];
-  assignees?: string[];
-  ci?: { pending: number; failing: number; total: number; failingUrl: string | null } | null;
-  headSha?: string;
-  headRef?: string;
-  comments?: number;
-  lastCommitAt?: string | null;
-  lastCommentAt?: string | null;
-  updatedAt?: string | null;
-}
-
 /** GET /github/items/{owner}/{name}/{num}. */
 export interface GithubItem {
   key: string;
@@ -70,8 +36,6 @@ export interface GithubItem {
 }
 
 export const githubStore = reactive({
-  /** key -> its line, while something on the page watches the list. */
-  lines: {} as Record<string, GithubLine>,
   /** key -> the whole item, for each item something on the page watches. */
   items: {} as Record<string, GithubItem>,
 });
@@ -89,32 +53,6 @@ export function itemKey(repo: string, number: number): string {
 
 function itemPath(repo: string, number: number): string {
   return `/github/items/${ repo }/${ Number(number) }`;
-}
-
-/**
- * Watch every held item's line. Lines are replaced only where they changed, so a component
- * reading one item's line redraws when that item moves and not when another does.
- */
-export function watchGithubLines(onChange?: (lines: GithubLine[]) => void): () => void {
-  return watch('/github/items', (value: Json) => {
-    const lines: GithubLine[] = Array.isArray(value?.items) ? value.items : [];
-    const keep = new Set<string>();
-
-    for (const line of lines) {
-      keep.add(line.key);
-      const held = githubStore.lines[line.key];
-
-      if (!held || JSON.stringify(held) !== JSON.stringify(line)) {
-        githubStore.lines[line.key] = line;
-      }
-    }
-    for (const key of Object.keys(githubStore.lines)) {
-      if (!keep.has(key)) {
-        delete githubStore.lines[key];
-      }
-    }
-    onChange?.(lines);
-  }, { every: 60_000 });
 }
 
 /**
@@ -154,24 +92,6 @@ export function githubItem(repo: string, number: number): GithubItem | undefined
 /** The item from dev-api, whether or not anything watches it: held there, or read from GitHub now. */
 export function readGithubItem(repo: string, number: number): Promise<GithubItem> {
   return devApi(itemPath(repo, number));
-}
-
-/**
- * Tell dev-api these items have just been changed on GitHub, and wait for it to have read them.
- * Every page watching one hears the change from the push that follows. Never throws: the change
- * itself has been made, and an older dev-api without the route only means the push comes later.
- */
-export async function refreshGithub(refs: { repo: string; number: number }[]): Promise<void> {
-  const items = refs.filter((r) => /^[\w.-]+\/[\w.-]+$/.test(r?.repo || '') && Number(r?.number) > 0);
-
-  if (!items.length) {
-    return;
-  }
-  try {
-    await devApi('/github/refresh', { method: 'POST', body: JSON.stringify({ items }), timeoutMs: 30_000 });
-  } catch {
-    // See above.
-  }
 }
 
 /** The item a GitHub REST path is about - `/repos/{owner}/{name}/(pulls|issues)/{n}...` - if any. */

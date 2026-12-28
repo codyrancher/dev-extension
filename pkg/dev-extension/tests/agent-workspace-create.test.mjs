@@ -103,7 +103,7 @@ test('home/next-up-run.ts creates workspaces for review-again and for issue/Jira
   assert.match(src, /case 'review-again':\n\s+return await startSkill\(item, 'Review the new commits'/);
   // workspaceFor handles issue, Jira bug, and advisory cards in addition to PRs: each is a plan (workspacePlanOf, which
   // Open workspace makes the same one from), made by makeWorkspace.
-  assert.match(src, /async function workspaceFor\(item: Json\): Promise<string> \{[\s\S]{0,120}return makeWorkspace\(item, await workspacePlanOf\(item\)\);/);
+  assert.match(src, /async function workspaceFor\(item: Json\): Promise<string> \{[\s\S]{0,120}return \(await makeWorkspace\(item, await workspacePlanOf\(item\)\)\)\.name;/);
   assert.match(src, /name: `issue-\$\{ item\.number \}`/);
   assert.match(src, /name: jiraWorkspaceName\(key\)/);
   assert.match(src, /name: alertWorkspaceName\(group\)/);
@@ -121,7 +121,7 @@ test('DevShell pulses the mobile nav menu toggle instead of the title when Live 
 
   assert.match(shell, /:pulse="brandPulse && !drawer"[\s\S]{0,160}data-testid="dev-drawer-toggle"/);
   assert.match(shell, /:pulse="!narrow && brandPulse"[\s\S]{0,120}data-testid="dev-menu-toggle"/);
-  assert.match(shell, /drawer\(open\) \{[\s\S]{0,360}if \(this\.drawer && fp && fp !== this\.switcherSeen\)/);
+  assert.match(shell, /drawer\(open\) \{\n\s+this\.drawerMoved\(open\);\n\s+this\.menuShown\(open\);/);
 });
 
 test('Live tour renders inline on the same line as the Live switch with clear Make/Play affordance and status note', () => {

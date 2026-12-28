@@ -26,7 +26,7 @@ import { initPageMarks } from './builder/page-marks';
 import { ADD_TO_APP_ACTION, PRODUCT_NAME as APPS_PLUS_PRODUCT } from './config/types';
 import { ensureAgent, ensureAgentSource } from './agent';
 import {
-  setInstallStep, verifyInstallNow, whenClusterChecked, whenServicesInstalled, setupRunning,
+  setInstallStep, verifyInstallNow, whenClusterChecked, whenServicesInstalled, resolveInstallersRan, setupRunning,
 } from './install-state';
 import { whenInstallAllowed } from './install-gate';
 import { startInstallNotice } from './install-notice';
@@ -90,25 +90,28 @@ export default function(plugin: IPlugin, internal?: any): void {
   // ── onboarding: only an administrator's page creates it, and on a cluster that never had Dev only
   // once they said "Set up now" (install-gate.ts). Its row is ready when its pod runs (install-readiness.ts). ──
   whenInstallAllowed(async() => {
-    // Not before the Cluster check says the cluster admits the agent pod (P2's R11).
-    if (!(await whenClusterChecked())) {
-      return;
+    try {
+      // Not before the Cluster check says the cluster admits the agent pod (P2's R11).
+      if (!(await whenClusterChecked())) {
+        return;
+      }
+      // Its seed first, before the services' sources, so a tab that lived long enough to write dev-api's wrote it too.
+      await ensureAgentSource().catch(() => undefined);
+      // An update rolls the agent pod last, after the services (install-state.ts, whenServicesInstalled); a setup makes it
+      // at once, since its pod is the slowest row and there is nothing yet for it to take down.
+      if (!setupRunning()) {
+        await whenServicesInstalled(AGENT_AFTER_SERVICES_MS);
+      }
+      setInstallStep('agent', 'running');
+      await ensureAgent();
+      setInstallStep('agent', 'running', 'Created; waiting for the pod to run…');
+      verifyInstallNow();
+    } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
+      setInstallStep('agent', 'failed', String(e?.message || e).slice(0, 160));
+    } finally {
+      // However it went: a bad release is taken back only once this is said (release-install.ts, sayLoaded).
+      resolveInstallersRan();
     }
-    // Its seed first, before the services' sources, so a tab that lived long enough to write dev-api's wrote it too.
-    await ensureAgentSource().catch(() => undefined);
-    // An update rolls the agent pod last, after the services (install-state.ts, whenServicesInstalled); a setup makes it
-    // at once, since its pod is the slowest row and there is nothing yet for it to take down.
-    if (!setupRunning()) {
-      await whenServicesInstalled(AGENT_AFTER_SERVICES_MS);
-    }
-    setInstallStep('agent', 'running');
-    ensureAgent().then(
-      () => {
-        setInstallStep('agent', 'running', 'Created; waiting for the pod to run…');
-        verifyInstallNow();
-      },
-      (e) => setInstallStep('agent', 'failed', String(e?.message || e).slice(0, 160)),
-    );
   });
   // ── end onboarding ──
 

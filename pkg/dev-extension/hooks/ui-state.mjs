@@ -3,39 +3,7 @@
 // Keeps all verbatim copy, H0-H9 Workbench menu states, bar UiBarPill precedence,
 // and page failure StatusBar states in one node-testable module with zero Vue/DOM deps.
 
-import { toolStarterYaml } from './tool-yaml.mjs';
-import { getChatHookTemplate } from './chat-templates.mjs';
-
-export const CHAT_HOOK_SIGIL_RE = /^[a-z][a-z0-9-]{0,31}$/;
-export const CHAT_HOOK_CONTEXT_MAX_BYTES = 4096;
-export const CHAT_HOOK_CONTEXT_BUDGET_BYTES = 16 * 1024;
-export const HOOK_SKILL_MAX_BYTES = 16 * 1024;
-
-/** Measure exact UTF-8 byte length of a string in both browser and Node runtimes. */
-export function utf8ByteLength(text) {
-  const s = String(text ?? '');
-
-  if (typeof TextEncoder === 'function') {
-    return new TextEncoder().encode(s).length;
-  }
-  if (typeof Buffer === 'function') {
-    return Buffer.byteLength(s, 'utf8');
-  }
-
-  return unescape(encodeURIComponent(s)).length;
-}
-
-/** Format a byte count in KiB with one decimal place (e.g. `1.2`, `0`). */
-export function formatContextKiB(bytes) {
-  const n = Math.max(0, Number(bytes) || 0);
-
-  if (n === 0) {
-    return '0';
-  }
-  const kib = n / 1024;
-
-  return kib.toFixed(1).replace(/\.0$/, '');
-}
+const CHAT_HOOK_CONTEXT_BUDGET_BYTES = 16 * 1024;
 
 /** Human-readable kind label for `/hooks`, `HookEditPage`, and `PersonSheet`. */
 export function hookKindLabel(kind) {
@@ -69,45 +37,6 @@ export function chatHookInjectLabel(injectContext) {
   return injectContext === 'manual' ? 'Manual only' : 'Shared with agents';
 }
 
-/** Short `Agents` fact label for `HookEditPage` (`design.md` §3.1). */
-export function chatHookAgentsFact(injectContext) {
-  return injectContext === 'manual' ? 'Manual' : 'Shared';
-}
-
-/** Group a user's hooks into UI sections (`nav`, `pages`, `widgets`, `chat`, `tools`, `modules`). */
-export function groupHooksBySection(hooks) {
-  const list = Array.isArray(hooks) ? hooks : [];
-  const grouped = {
-    nav:     null,
-    pages:   [],
-    widgets: [],
-    chat:    [],
-    tools:   [],
-    modules: [],
-  };
-
-  for (const h of list) {
-    if (!h || typeof h !== 'object') {
-      continue;
-    }
-    if (h.kind === 'nav') {
-      grouped.nav = h;
-    } else if (h.kind === 'widget') {
-      grouped.widgets.push(h);
-    } else if (h.kind === 'chat') {
-      grouped.chat.push(h);
-    } else if (h.kind === 'tool') {
-      grouped.tools.push(h);
-    } else if (h.kind === 'module') {
-      grouped.modules.push(h);
-    } else if (h.kind === 'page') {
-      grouped.pages.push(h);
-    }
-  }
-
-  return grouped;
-}
-
 /** Return concise agent-sharing metadata tags for any hook kind (`HooksPage.vue`). */
 export function hookAgentMetaParts(hook) {
   if (!hook || typeof hook !== 'object') {
@@ -126,58 +55,6 @@ export function hookAgentMetaParts(hook) {
   }
 
   return parts;
-}
-
-/**
- * Compute per-hook (4 KiB), optional skill (16 KiB), and combined (16 KiB) agent-instruction
- * budget readouts for `HookEditPage.vue` / `HookAgentInstructions.vue`.
- */
-export function chatContextBudgetStatus({
-  context = '',
-  skill = '',
-  totalBytes = 0,
-  budgetBytes = CHAT_HOOK_CONTEXT_BUDGET_BYTES,
-  maxHookBytes = CHAT_HOOK_CONTEXT_MAX_BYTES,
-  maxSkillBytes = HOOK_SKILL_MAX_BYTES,
-} = {}) {
-  const hookBytes = utf8ByteLength(context);
-  const skillBytes = utf8ByteLength(skill);
-  const total = Math.max(0, Number(totalBytes) || 0);
-  const budget = Math.max(1, Number(budgetBytes) || CHAT_HOOK_CONTEXT_BUDGET_BYTES);
-  const maxHook = Math.max(1, Number(maxHookBytes) || CHAT_HOOK_CONTEXT_MAX_BYTES);
-  const maxSkill = Math.max(1, Number(maxSkillBytes) || HOOK_SKILL_MAX_BYTES);
-  const overHookLimit = hookBytes > maxHook;
-  const overSkillLimit = skillBytes > maxSkill;
-  const overTotalBudget = total > budget;
-  const maxHookKiB = formatContextKiB(maxHook);
-  const maxSkillKiB = formatContextKiB(maxSkill);
-  const budgetKiB = formatContextKiB(budget);
-  const hookKiB = formatContextKiB(hookBytes);
-  const skillKiB = formatContextKiB(skillBytes);
-  const totalKiB = formatContextKiB(total);
-
-  return {
-    hookBytes,
-    maxHookBytes:     maxHook,
-    overHookLimit,
-    skillBytes,
-    maxSkillBytes:    maxSkill,
-    overSkillLimit,
-    totalBytes:       total,
-    budgetBytes:      budget,
-    overTotalBudget,
-    summaryText:      `${ hookKiB } KiB / ${ maxHookKiB } KiB · All hooks: ${ totalKiB } / ${ budgetKiB } KiB`,
-    hookErrorText:    overHookLimit
-      ? `Over the ${ maxHookKiB } KiB limit for one hook. Trim these instructions to save.`
-      : '',
-    totalWarnText:    overTotalBudget
-      ? `All active hooks together use ${ totalKiB } KiB of the ${ budgetKiB } KiB limit. Agents will see a short list until you trim them.`
-      : '',
-    skillSummaryText: `${ skillKiB } KiB / ${ maxSkillKiB } KiB`,
-    skillErrorText:   overSkillLimit
-      ? `Over the ${ maxSkillKiB } KiB limit for one skill. Trim these instructions to save.`
-      : '',
-  };
 }
 
 /**
@@ -201,22 +78,6 @@ export function chatContextBudgetNotice(ctx) {
   };
 }
 
-/** Return the full starter metadata bundle for a `kind: 'chat'` template. */
-export function chatHookStarter(templateId = 'basic-card') {
-  const tpl = getChatHookTemplate(templateId);
-
-  return {
-    id:          tpl.id,
-    source:      tpl.source,
-    sigil:       tpl.defaultSigil,
-    title:       tpl.defaultTitle,
-    description: tpl.defaultDescription,
-    context:     tpl.defaultContext,
-    skill:       tpl.defaultSkill || '',
-    sampleArgs:  tpl.sampleArgs,
-  };
-}
-
 /** Human-readable display title for a hook (`design.md` §2.2, §4.2). */
 export function hookDisplayTitle(hook) {
   if (!hook) {
@@ -236,11 +97,11 @@ export function failingHookRowLabel(hook, status) {
   if (!status) {
     return '';
   }
-  if (status.state === 'runtime-error') {
-    return `${ title }: an error after it opened`;
-  }
   if (hook.kind === 'nav') {
     return 'Bar and menu: the original is showing';
+  }
+  if (status.state === 'runtime-error') {
+    return `${ title }: an error after it opened`;
   }
   if (Number(status.showingVersion) > 0) {
     return `${ title }: version ${ status.showingVersion } is showing`;
@@ -636,8 +497,8 @@ export function personalToolStopCopy(hook) {
 
   return {
     title:        `Stop ${ title }?`,
-    message:      `Stopping signs ${ title } out and clears its disk. When you start it again, it starts empty and you sign in again.`,
-    confirmLabel: 'Stop',
+    message:      'Everything in it is deleted, its sign-in too. It starts empty next time.',
+    confirmLabel: 'Stop it',
   };
 }
 
@@ -771,135 +632,6 @@ export function hookVersionDiffText(currentSource, selectedSource) {
 }
 
 /**
- * Generate a `W-10` starter template for a new hook.
- * - Page replacing a stock page defaults to `"parts"` (imports only `vue` and `@workbench/hooks`, NOT unstable).
- * - Page copying a stock page (`"stock-copy"`) includes `@workbench/hooks/unstable/<path>` (marked Unstable).
- * - New page imports only `vue` and `@workbench/hooks`.
- * - Shared code (`module`) exports a helper function.
- */
-export function hookStarterTemplate(arg1 = {}, templateIdArg = '') {
-  if (typeof arg1 === 'string') {
-    if (arg1 === 'chat') {
-      return chatHookStarter(templateIdArg || 'basic-card');
-    }
-    arg1 = { kind: arg1 };
-  }
-  const {
-    kind = 'page',
-    id = 'custom-page',
-    title = 'Custom Page',
-    path = 'custom-page',
-    replaces = false,
-    startFrom = 'parts',
-    stockSource = '',
-    templateId = '',
-  } = arg1 || {};
-
-  if (kind === 'chat') {
-    return getChatHookTemplate(templateId || startFrom || 'basic-card').source;
-  }
-  if (kind === 'tool') {
-    return toolStarterYaml({ name: id, label: title });
-  }
-  if (kind === 'nav') {
-    return [
-      'kind: nav',
-      'apiVersion: 1',
-      'bar:',
-      '  - id: my-work',
-      '  - id: workspaces',
-      '  - id: tools',
-      '  - id: automations',
-      '  - id: notes',
-      '  - id: settings',
-      'menu:',
-      '  - id: home',
-      '  - id: hooks',
-      '  - id: live',
-      '  - id: back-to-rancher',
-      '',
-    ].join('\n');
-  }
-  if (kind === 'widget') {
-    return [
-      '<template>',
-      '  <Stack gap="2">',
-      `    <UiText weight="semibold">${ title }</UiText>`,
-      '    <UiText size="sm" tone="muted">Custom My Work widget.</UiText>',
-      '  </Stack>',
-      '</template>',
-      '',
-      '<script>',
-      'export default {',
-      `  name: '${ id }',`,
-      '  props: { api: Object, config: Object, widgetId: String },',
-      '  emits: [\'count\'],',
-      '  mounted() {',
-      '    this.$emit(\'count\', 0);',
-      '  },',
-      '};',
-      '</script>',
-      '',
-    ].join('\n');
-  }
-  if (kind === 'module') {
-    return [
-      `// Shared code imported by your other hooks as ./${ id }.`,
-      'export function formatLabel(text) {',
-      '  return String(text || \'\').trim();',
-      '}',
-      '',
-    ].join('\n');
-  }
-  if (replaces && startFrom === 'stock-copy') {
-    if (stockSource && stockSource.trim()) {
-      return stockSource;
-    }
-    const cleanPath = String(path || id).replace(/^\/+|\/+$/g, '');
-
-    return [
-      '<template>',
-      '  <section>',
-      `    <h1>${ title }</h1>`,
-      '    <component :is="StockPage" />',
-      '  </section>',
-      '</template>',
-      '',
-      '<script>',
-      `import StockPage from '@workbench/hooks/unstable/pages/${ cleanPath }';`,
-      '',
-      'export default {',
-      `  name: '${ id }',`,
-      '  components: { StockPage },',
-      '};',
-      '</script>',
-      '',
-    ].join('\n');
-  }
-
-  return [
-    '<template>',
-    '  <section>',
-    `    <h1>${ title }</h1>`,
-    '    <p>Built from Workbench\'s parts.</p>',
-    '  </section>',
-    '</template>',
-    '',
-    '<script>',
-    'import api from \'@workbench/hooks\';',
-    '',
-    'export default {',
-    `  name: '${ id }',`,
-    '  data() {',
-    '    return { apiVersion: api.version };',
-    '  },',
-    '};',
-    '</script>',
-    '',
-  ].join('\n');
-}
-
-/**
  * Synthesize `U-5` upgrade-broken `"Needs you"` Inbox notices (`reviews/phase3-plan-design.md` §3, `design.md` §7.6).
  * - 1–2 hooks: one item per hook naming the hook and version, face "Fix with your agent", caret "Open the hook" / "Dismiss".
  * - >= 3 hooks: one grouped item `"<n> of your hooks stopped working with Workbench <ver>. The originals are showing."`,
@@ -1018,7 +750,8 @@ export function hookAdminInboxItems(notices = [], dismissedIds = new Set()) {
       title = `${ by } turned your hooks off: “${ reason }” Only an administrator can turn them back on.`;
       action = { id: 'open-hooks', label: 'Open Hooks' };
     } else if (n.action === 'enable-one') {
-      title = `${ by } turned your hook ${ hookTitle } back on: “${ reason }”.`;
+      // Their hold is lifted, but the person's own switch, or another hook on the same sigil, keeps it off (staysOff).
+      title = n.staysOff ? `${ by } lifted the hold on your hook ${ hookTitle }: “${ reason }” ${ hookTitle } stays off. Turn it on in Hooks when you want it.` : `${ by } turned your hook ${ hookTitle } back on: “${ reason }”.`;
       action = n.hookId ? { id: 'open-hook', label: 'Open the hook' } : { id: 'open-hooks', label: 'Open Hooks' };
     } else if (n.action === 'enable-all') {
       title = `${ by } turned your hooks back on: “${ reason }”.`;

@@ -25,7 +25,7 @@ import { EXT_HTTP_VERSION } from '../ext-api/ext-http.mjs';
 import { EXT_SERVICES_VERSION, EXT_SERVICES_SINCE } from '../dev-api/external-services.mjs';
 import {
   EVENT_PARTS, PULL_ACTION_PARTS, PULL_PARTS, PUSH_PARTS, PART_FROM, PART_SHAPE, CLOCK_ACCEPT, CLOCK_MERGE_FIELDS, REVALIDATE_MS,
-  eventParts, feedMoves, clockOf, clockParts, clockMoved, clockQuery, clockFieldsRefused, metaParts, metaCounts, writeParts, writeEffect,
+  eventParts, feedMoves, clockOf, clockParts, clockQuery, clockFieldsRefused, metaParts, metaCounts, writeParts, writeEffect,
   partsUnion, isFullRead, partCurrent, itemOpen, ciFromParts, newItem,
 } from '../ext-api/github-store.mjs';
 import { latestRuns } from '../ci-runs.mjs';
@@ -165,8 +165,6 @@ test('a moved clock reads what moved', () => {
   assert.deepEqual(clockParts(null, CLOCK), PULL_PARTS, 'no last clock: nothing says what happened in between');
   assert.deepEqual(clockParts({ ...CLOCK, kind: 'issue' }, CLOCK), PULL_PARTS);
   assert.deepEqual(clockParts(CLOCK, null), []);
-  assert.equal(clockMoved(CLOCK, { ...CLOCK, checks: 'FAILURE' }), true);
-  assert.equal(clockMoved(CLOCK, { ...CLOCK, mergeable: 'UNKNOWN' }), false);
   const plain = {
     ...CLOCK, mergeable: '', mergeState: '', decision: '',
   };

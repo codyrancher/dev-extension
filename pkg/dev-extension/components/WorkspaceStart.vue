@@ -1,6 +1,6 @@
 <script>
 // The workspace page while a workspace starts (designs/workspace-start, 2026-12-09): the card that stands in for the
-// rail until its pod runs (states A to D, F and G), and the one line above the rail while the last part comes up (E).
+// rail until its pod runs (states A to D and F to H), and the one line above the rail while the last part comes up (E).
 // What it says is workspace-start-view.mjs's; this draws it and ticks its clock, once a second while a time shows.
 //
 // The rows are a polite live region and each row's time is its status line's aria-hidden `trail`, so a screen reader
@@ -139,7 +139,7 @@ export default {
     </UiStatusLine>
   </template>
 
-  <!-- A to D, F and G: in place of the rail, a card in a readable column (full width on a phone). -->
+  <!-- A to D and F to H: in place of the rail, a card in a readable column (full width on a phone). -->
   <Box
     v-else-if="view"
     inset

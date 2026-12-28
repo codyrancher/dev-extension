@@ -5,34 +5,15 @@
 //   node e2e/run.mjs [--url https://...] [--token ...] [--password ...] [--channel live]
 //                    [--spec 01-shell-nav] [--mobile] [--record] [--out e2e/artifacts/run]
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openCdpBrowser } from './lib/cdp-driver.mjs';
-import { authenticateRancher } from './lib/rancher-auth.mjs';
+import { authenticateRancher, loadRancherEnv } from './lib/rancher-auth.mjs';
 import { holdPreferenceWrites } from './lib/hold-prefs.mjs';
 import { writeReport } from './lib/report.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SPECS_DIR = path.join(here, 'specs');
-
-function loadRancherEnv() {
-  const out = {};
-  const file = path.join(os.homedir(), '.rancher', 'env');
-
-  if (!fs.existsSync(file)) {
-    return out;
-  }
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    const m = /^\s*(?:export\s+)?([A-Z0-9_]+)=(.*)$/.exec(line);
-
-    if (m) {
-      out[m[1]] = m[2].replace(/^['"]|['"]$/g, '').trim();
-    }
-  }
-
-  return out;
-}
 
 function parseArgs(argv) {
   const env = loadRancherEnv();

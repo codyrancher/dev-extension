@@ -174,7 +174,7 @@ test('I5.1 nothing reads DEV_SECRET_OWNER: named only to be deleted, and the hea
   assert.deepEqual(codeLines(bundle).filter((l) => l.includes('DEV_SECRET_OWNER')).map((l) => l.trim()), ['const SYSTEM_HEALTH_RETIRED_ENV = \'DEV_SECRET_OWNER\';'], 'dev-api as it ships');
   // The dev-api Deployment the installer makes sets no such env.
   const api = read('api-bootstrap.ts');
-  const at = api.indexOf('await ensure(\'apps.deployments\', namespace, API_NAME, {');
+  const at = api.indexOf('await ensureApi(\'apps.deployments\', namespace, API_NAME, {');
   const deployment = api.slice(at, api.indexOf('\n  });\n', at));
 
   assert.ok(at > 0 && /name: 'PORT'/.test(deployment), 'the dev-api Deployment is found');

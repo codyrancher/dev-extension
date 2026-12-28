@@ -329,16 +329,18 @@ export function fixWork(d, agent, coded = false) {
   if (agent === 'working') {
     return { label: '', tone: 'working', stage: m.draft ? 'draft' : 'review' };
   }
+  const ciCounts = m.ci || {};
+  // In My Work's words, so one pull request is not two pieces of advice.
+  const failing = ciCounts.failing ? { label: `${ ciCounts.failing } check${ ciCounts.failing === 1 ? '' : 's' } failing`, tone: 'asking' } : null;
+
   if (m.draft) {
-    return { label: 'read it and mark it ready', tone: 'attention', stage: 'draft' };
+    return { ...(failing || { label: 'read it and mark it ready', tone: 'attention' }), stage: 'draft' };
   }
   // Checks while the PR waits for its reviewer (2026-11-20): running reads as work under way, the agent's blue;
   // red as something for the person to act on, an agent's question's orange - a failed check does not wait
   // for the reviewer, and the row said "waiting for a reviewer" over it in the same colour as a quiet one.
-  const ciCounts = m.ci || {};
-
-  if (ciCounts.failing) {
-    return { label: `Checks ${ ciCounts.failing } failing`, tone: 'asking', stage: 'review' };
+  if (failing) {
+    return { ...failing, stage: 'review' };
   }
   if (ciCounts.pending) {
     return { label: `Checks ${ ciCounts.pending } running`, tone: 'working', stage: 'review' };
@@ -364,6 +366,9 @@ export function toDerived(kind, w, pr, repo) {
     kind, stage: w.stage || (kind === 'review' ? 'agent' : 'assess'), stageLabel: w.stageLabel, soft: !!w.soft, round: w.round || 1, reviewed: !!w.reviewed, pr, repo,
   };
 }
+
+/** A status label that says how the checks stand: this one's words, and those of the release before (`Checks 2 failing`). */
+export const CHECKS_LABEL = /^(?:(?:CI|Checks) \d+ (?:failing|running)|\d+ checks? failing)$/;
 
 /** What each stage is called: the rail's stepper, the page's headline and the sidebar's line. */
 export const STAGE_LABELS = {
@@ -408,14 +413,15 @@ export const ATTENTION_RANK = {
  *               yet, nothing left to review, or not read yet.
  *   5. done   - approved, merged, closed, or a bug past triage.
  *
+ * One that waits in line for room (`line`) is moving whatever its stage says: it starts by itself.
  * A question is first whatever the stage says, because it blocks everything behind it; done is
  * last even with an agent at work in it. The order inside a rank is the caller's.
  *
- * @param {{agent?: string, tone?: string, stage?: string} | null | undefined} status
+ * @param {{agent?: string, tone?: string, stage?: string, line?: object | null} | null | undefined} status
  * @returns {number}
  */
 export function attentionRank(status) {
-  if (!status) {
+  if (!status || status.line) {
     return ATTENTION_RANK.moving;
   }
   // An agent waiting on an answer, or CI that failed under a PR waiting for review: both are the person's next.

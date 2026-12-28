@@ -74,11 +74,11 @@ export default {
       validator: (v) => ['md', 'sm'].includes(v),
     },
 
-    /** Visual style: `default` bordered form input, `title` heading-scale input, or `flush` edge-to-edge filter bar. */
+    /** Visual style: `default` bordered form input, or `title` heading-scale input. */
     variant: {
       type:      String,
       default:   'default',
-      validator: (v) => ['default', 'title', 'flush'].includes(v),
+      validator: (v) => ['default', 'title'].includes(v),
     },
   },
 
@@ -105,7 +105,7 @@ export default {
     ]"
   >
     <i
-      v-if="icon && variant !== 'flush'"
+      v-if="icon"
       :class="`icon ${ icon } ui-input__icon`"
       aria-hidden="true"
     />
@@ -132,11 +132,6 @@ export default {
     >
       <i class="icon icon-close" />
     </button>
-    <i
-      v-else-if="icon && variant === 'flush'"
-      :class="`icon ${ icon } ui-input__trailing-icon`"
-      aria-hidden="true"
-    />
   </div>
 </template>
 
@@ -200,56 +195,6 @@ export default {
   &--clearable &__control::-webkit-search-cancel-button { appearance: none; }
   &--hidden { display: none; }
 
-  &--variant-flush {
-    flex:          0 0 auto;
-    gap:           var(--dev-nav-gap, var(--dev-space-3));
-    min-height:    var(--dev-row, 33px);
-    padding:       0 var(--dev-nav-pad-r, 10px) 0 var(--dev-nav-pad-l, 20px);
-    // The field's one edge, so it reads as a field: a control's boundary, not a divider.
-    border-bottom: 1px solid var(--dev-control-border);
-    box-sizing:    border-box;
-
-    &:focus-within {
-      background: var(--default-hover-bg, transparent);
-      // The field's own ring: its edge turns the accent, 3:1 or more on every ground (WCAG 2.4.7).
-      box-shadow: inset 0 -2px 0 var(--dev-accent);
-
-      .ui-input__trailing-icon { color: var(--dev-accent); }
-    }
-
-    .ui-input__control {
-      height:        var(--dev-row, 33px);
-      min-height:    0;
-      margin:        0;
-      padding:       0;
-      border:        none;
-      border-radius: 0;
-      background:    transparent;
-      box-shadow:    none;
-
-      &::-webkit-search-cancel-button { appearance: none; }
-    }
-
-    .ui-input__clear {
-      position: static;
-      flex:     0 0 var(--dev-nav-action, 20px);
-      width:    var(--dev-nav-action, 20px);
-      height:   var(--dev-nav-action, 20px);
-    }
-  }
-
-  &__trailing-icon {
-    display:         inline-flex;
-    align-items:     center;
-    justify-content: center;
-    flex:            0 0 var(--dev-nav-action, 20px);
-    width:           var(--dev-nav-action, 20px);
-    height:          var(--dev-nav-action, 20px);
-    color:           var(--muted);
-    font-size:       12px;
-    pointer-events:  none;
-  }
-
   &--variant-title &__control {
     height:        auto;
     padding:       2px 0;
@@ -289,6 +234,13 @@ export default {
 
     .icon { margin: 0; font-size: 11px; }
     &:hover { color: var(--body-text); }
+
+    // A bigger target on a phone, its × where it was. Important, over the 44px floor in design/mobile.css.
+    @media (max-width: 760px) {
+      right:      1px;
+      min-width:  32px !important;
+      min-height: 32px !important;
+    }
   }
 }
 

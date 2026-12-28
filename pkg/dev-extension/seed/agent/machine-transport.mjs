@@ -149,7 +149,10 @@ export function machineChat(at, { folder, argv, offsetFile, retryMs = 2_000, tim
   const stderr = new EventEmitter();
   const queue = [];
   const sleep = () => new Promise((resolve) => timers.setTimeout(resolve, retryMs));
-  let offset = parseInt(fs.existsSync(offsetFile) && fs.readFileSync(offsetFile, 'utf8')) || 0;
+  const [had, , left] = fs.existsSync(offsetFile) ? fs.readFileSync(offsetFile, 'utf8').split('\n') : [];
+  let offset = parseInt(had) || 0;
+  // The lines the last agents-api had not delivered, `[<how many the machine had>, ...lines]` (detach).
+  let owed = null;
   let parts = [];
   let typed = '';
   let delivered = -1;
@@ -169,6 +172,11 @@ export function machineChat(at, { folder, argv, offsetFile, retryMs = 2_000, tim
   ends.set(at.conv, new Promise((resolve) => {
     ended = resolve;
   }));
+  try {
+    owed = JSON.parse(left);
+  } catch {
+    // None, or a file cut short: the offset and the CLI are there all the same.
+  }
 
   // Whole lines only, each kept as had before the next is given out.
   const take = (chunk) => {
@@ -198,6 +206,10 @@ export function machineChat(at, { folder, argv, offsetFile, retryMs = 2_000, tim
       proc.emit('close', code, null);
       ended();
     }
+  };
+  const leave = () => {
+    proc.emit('left');
+    exit(null);
   };
   const signal = (name, file) => sh(at, SIGNAL, [name, file]).catch(() => null);
   // The person's messages still here, oldest first, as their words (`held`): the chat draws them as waiting for the
@@ -267,16 +279,16 @@ export function machineChat(at, { folder, argv, offsetFile, retryMs = 2_000, tim
   async function run() {
     await before;
     while (!done) {
-      const held = await sh(at, HOLD, started ? [''] : [folder, ...argv]);
-      const [, n, fresh] = (held && /@wb-held@(\d+)( new)?/.exec(String(held.out))) || [];
+      const hold = await sh(at, HOLD, started ? [''] : [folder, ...argv]);
+      const [, n, fresh] = (hold && /@wb-held@(\d+)( new)?/.exec(String(hold.out))) || [];
 
-      if (!held) {
+      if (!hold) {
         say();
         await sleep();
         continue;
       }
       if (n === undefined) {
-        return exit(held.code || null, held.out.toString().replace('@wb-gone@', 'The chat\'s holder on the machine is gone.'));
+        return exit(hold.code || null, hold.out.toString().replace('@wb-gone@', 'The chat\'s holder on the machine is gone.'));
       }
       started = true;
       liveOf(!fresh);
@@ -285,6 +297,12 @@ export function machineChat(at, { folder, argv, offsetFile, retryMs = 2_000, tim
       }
       fresh && (offset = 0);
       shift(Number(n));
+      // Owed to the CLI that was running, before anything of this agents-api's; the last one's write can have got there since.
+      if (owed && !fresh) {
+        queue.unshift(...owed.slice(1 + Math.max(0, n - owed[0])).map((line) => Buffer.from(line)));
+        held();
+      }
+      owed = null;
       doomed && signal(doomed, 'pid');
       pump();
       parts = [];
@@ -326,16 +344,18 @@ export function machineChat(at, { folder, argv, offsetFile, retryMs = 2_000, tim
 
       // An end is asked again after a drop; an interrupt is not, being for the turn it was sent in.
       /^(TERM|KILL)$/.test(sig) && (doomed = sig);
-      started ? signal(sig, 'pid') : exit(null);
+      // One not reached yet may be running there, with all it was sent.
+      started ? signal(sig, 'pid') : leave();
 
       return true;
     },
     /** Let go of here, the CLI left running on the machine for the next agents-api to attach to. */
     detach() {
       reader?.kill('SIGKILL');
-      // With what the chat has drawn as of the byte it has had: the next goes on from both (C9).
-      proc.emit('keep', (state) => fs.writeFileSync(offsetFile, `${ offset }\n${ JSON.stringify(state) }`));
-      exit(null);
+      // With what the chat has drawn as of the byte it has had, and what the machine has not had: the next goes on from
+      // all three (C9).
+      proc.emit('keep', (state) => fs.writeFileSync(offsetFile, [offset, JSON.stringify(state), JSON.stringify(delivered < 0 ? owed : [delivered, ...queue.map(String)])].join('\n')));
+      leave();
     },
   });
   chats.add(proc);

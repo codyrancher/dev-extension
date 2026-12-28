@@ -125,7 +125,7 @@ const FAKE_TMUX = [
   'cmd=$1; shift',
   "t=''",
   'while [ $# -gt 0 ]; do case "$1" in -t) t=$2; shift 2 ;; *) shift ;; esac; done',
-  'id=${t#mc-}',
+  't=${t#=}; t=${t%:}; id=${t#mc-}',
   'case "$cmd" in',
   '  has-session) [ -f "$PANES_UP/$id" ] ;;',
   '  display-message) [ -f "$PANES_UP/$id" ] && cat "$PANES_UP/$id" ;;',
@@ -256,6 +256,32 @@ test('queue appends after what is waiting, with a line between, and says all tha
   assert.match(missing.stderr, /there is no conversation called p-ws-9/);
   assert.equal(pod.run('queue', 'p-ws-1', { input: '' }).status, 2, 'nothing to queue');
   assert.equal(pod.run('queue', '../x', { input: 'x' }).status, 2, 'not an id');
+});
+
+test('a message queued with an id is taken once, while it waits and after the pane took it, until its conversation ends', (t) => {
+  const pod = podRig(t);
+  const queue = (input, ...id) => pod.run('queue', 'p-ws-1', ...id, { input }).stdout;
+  const said = (id) => pod.run('said', 'p-ws-1', id).stdout.trim();
+
+  pod.mkdir('sessions/p-ws-1');
+  assert.equal(said('m.1'), 'no');
+  assert.equal(queue('one', 'm.1'), 'one');
+  assert.equal(queue('one', 'm.1'), 'one', 'its answer was lost: asked again');
+  assert.equal(queue('two', 'm-1'), `one${ SEPARATOR }two`, 'a dot is a dot');
+  fs.rmSync(pod.at('.queue/p-ws-1'));
+  assert.equal(queue('one', 'm.1'), '', 'the pane took it');
+  assert.deepEqual([said('m.1'), said('m-1'), said('m')], ['yes', 'yes', 'no']);
+  assert.equal(pod.run('said', 'p-ws-1').status, 2);
+  pod.run('end', 'p-ws-1');
+  assert.deepEqual(fs.readdirSync(pod.at('.queue')), []);
+  // An id is given out again past 999, and what its last holder left is not the new one's.
+  const left = ['.queue/p-ws-1', '.queue/.p-ws-1.said', 'sessions/p-ws-1.context.md', 'sessions/p-ws-1.by', 'sessions/p-ws-1.cost.json'];
+
+  left.forEach((file) => pod.put(file, 'm.1\n'));
+  pod.put('.numbers/p-ws', '999\n');
+  assert.equal(pod.run('new', 'ws').stdout, 'p-ws-1\n');
+  assert.deepEqual(left.filter(pod.has), []);
+  assert.equal(said('m.1'), 'no');
 });
 
 test('unqueue takes out only what was typed in, and leaves what was queued after it waiting', (t) => {
@@ -513,6 +539,13 @@ test('rename, context, origin, queue, unqueue and end: each its sessions.sh verb
     version: AGENTS_API_VERSION, ok: true, error: '', id, left: true,
   });
   assert.equal(fs.readFileSync(inW(`.queue/${ id }`), 'utf8'), 'With a test.');
+  const said = async() => (await post('/conversations/said', { id, messageId: 'm-1' })).answer.said;
+
+  assert.equal(await said(), false);
+  for (const _ of [1, 2]) {
+    assert.equal((await post('/conversations/queue', { id, text: 'Once.', messageId: 'm-1' })).answer.queued, `With a test.${ SEPARATOR }Once.`);
+  }
+  assert.equal(await said(), true);
 
   assert.equal((await post('/conversations/end', { id })).status, 200);
   assert.ok(!fs.existsSync(inW('sessions', id)) && !fs.existsSync(inW('.queue', id)));
@@ -533,6 +566,8 @@ test('what a write cannot do is its status and what the script said; nothing is 
   assert.deepEqual(await got('/conversations/queue', { id: '../etc', text: 'x' }), answer(400, 'Bad id.'));
   assert.deepEqual(await got('/conversations/queue', { id: 'agent-1', text: '' }), answer(400, 'There is no text.'));
   assert.deepEqual(await got('/conversations/queue', { id: 'agent-1', text: 7 }), answer(400, 'text is not a string.'));
+  assert.deepEqual(await got('/conversations/queue', { id: 'agent-1', text: 'x', messageId: '../x' }), answer(400, 'Bad messageId.'));
+  assert.deepEqual(await got('/conversations/said', { id: 'agent-1' }), answer(400, 'There is no messageId.'));
   assert.deepEqual(await got('/conversations/origin', { id: 'agent-1', by: 'root' }), answer(400, 'Bad by.'));
   assert.deepEqual(await got('/conversations/new', { workspace: 'Not One' }), answer(400, 'Bad workspace.'));
   assert.deepEqual(await got('/conversations/new', { location: 'x'.repeat(49) }), answer(400, 'location is longer than 48 characters.'));
@@ -901,10 +936,9 @@ test('a write\'s own refusal comes back with its status and words, and the servi
 // ── dev-api: the lifecycle through agents-api, and no exec for it ───────────────────────────
 
 /**
- * The lifecycle helpers as they ship: agents-api's routes and nothing else. `inAgent` is here so
- * that an exec one of them made would be recorded rather than missing.
+ * The lifecycle helpers as they ship: agents-api's routes and nothing else.
  */
-const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'newConversation', 'conversationsIn', 'paneOf', 'paneAlive', 'stageContext',
+const HELPERS = ['agentsApi', 'agentsApiWrite', 'newConversation', 'conversationsIn', 'paneOf', 'paneAlive', 'stageContext',
   'queueFirstMessage', 'unqueueMessage', 'markOrigin', 'firstMessageState', 'heldConversations', 'endHeldConversation',
   // Chats P1 (B1): a new conversation's runtime, its owner's setting; nobody acts here, so it is the default's.
   'conversationAdapterFor', 'preferredAdapterFor'];
@@ -944,7 +978,7 @@ function lifecycleRig() {
 
       return 'SENT';
     },
-    conversationDoc:  async() => ({ items: {} }),
+    conversationRowFor: async() => null,
     failure:          (status, message) => Object.assign(new Error(message), { status }),
     isDiscussion,
     pickConversation,
@@ -1071,7 +1105,8 @@ test('dev-api execs none of a conversation\'s lifecycle, and since A5a neither i
     // Multi-user N=17: the run's person's Rancher credential, written before either kind of run (F29.2).
     autoCredential:          ['rancher-credential.sh'],
     stopAutoRun:             ['sh -c'],
-    inAgent:                 ['argv'],
+    // GET /system/fs and /system/fs/file: an administrator's read-only look at the pod's files (P4.8).
+    systemFsRun:             ['sh -c'],
     // removeTree's own capture-and-remove script went in step 21: housekeeping.mjs keeps the artifacts
     // and takes the tree from dev-api's own mount, as the sweep always has.
     askAgentSessions:        ['sessions.sh'],
@@ -1185,7 +1220,7 @@ function listingRig({ api, items = {}, gap = () => null }) {
   };
   const code = [
     line('let agentsHeld ='), line('let listingReadAt ='), block('const listingWants ='), line('let agentPodSeen ='),
-    line('let watch ='), line('let ticking ='), line('let tickingAgain ='), line('let noAgentPod ='), line('let listingDocHeld ='),
+    line('let watch ='), line('let ticking ='), line('let tickingAgain ='), line('let listingDocHeld ='),
     line('const GONE_TTL_MS ='), line('const ITEM_CAP ='), line('const SETTLED ='),
     ...['listingTick', 'agentsOne', 'listingWork', 'listingFailed', 'agentPodNamed', 'agentsFrame', 'foldOne', 'absorb', 'once', 'note'].map(slice),
     pods.code, perPerson.code,

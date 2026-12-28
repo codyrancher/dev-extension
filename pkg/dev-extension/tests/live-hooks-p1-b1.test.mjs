@@ -10,9 +10,6 @@ import {
   HOOK_API_MAJOR,
   HOOK_API_VERSION,
   HOOK_API_SURFACE_V1,
-  STOCK_BAR_IDS,
-  STOCK_MENU_IDS,
-  KEPT_MENU_IDS,
   STOCK_ROUTES,
   deepFreeze,
   createHookStorage,
@@ -24,7 +21,6 @@ import {
   isProtectedHookPath,
   registerHookPage,
   resolveHookPage,
-  listHookPages,
   clearHookPages,
   resolvePageOverride,
 } from '../hooks/page-lookup.mjs';
@@ -114,31 +110,6 @@ function fakeTabWindow({
 }
 
 // ── N-5 & U-2: @workbench/hooks v1 surface contract ─────────────────────────────────────────
-
-test('N-5: stock bar, menu, and kept ids match spec.md §5.2 in exact order', () => {
-  assert.deepEqual([...STOCK_BAR_IDS], [
-    'my-work',
-    'workspaces',
-    'notes',
-    'automations',
-    'tools',
-    'releases',
-    'settings',
-  ]);
-  assert.deepEqual([...STOCK_MENU_IDS], [
-    'home',
-    'whats-new',
-    'tour',
-    'interrupt-duty',
-    'live',
-    'login',
-    'back-to-rancher',
-  ]);
-  assert.deepEqual([...KEPT_MENU_IDS], ['live', 'back-to-rancher']);
-  assert.equal(Object.isFrozen(STOCK_BAR_IDS), true);
-  assert.equal(Object.isFrozen(STOCK_MENU_IDS), true);
-  assert.equal(Object.isFrozen(KEPT_MENU_IDS), true);
-});
 
 test('U-2: STOCK_ROUTES locks all 14 stock child routes in config/constants.ts and routing/index.ts', () => {
   const routeKeys = Object.keys(STOCK_ROUTES);
@@ -384,7 +355,6 @@ test('page-lookup.mjs normalizes paths, protects hooks/setup, and returns null w
   assert.equal(resolveHookPage('does-not-exist'), null);
   assert.equal(resolvePageOverride('/dashboard/dev/c/_/my-work'), null);
   assert.equal(resolvePageOverride('does-not-exist', null), null);
-  assert.deepEqual([...listHookPages()], []);
 });
 
 test('page-lookup.mjs registers, resolves exact/param paths, and refuses protected paths', () => {
@@ -405,7 +375,6 @@ test('page-lookup.mjs registers, resolves exact/param paths, and refuses protect
     assert.equal(resolveHookPage('/dashboard/dev/c/_/reports?x=1')?.id, 'h1');
     assert.equal(resolveHookPage('workspaces/lte-abc')?.id, 'h2');
     assert.equal(resolveHookPage('unknown'), null);
-    assert.equal(listHookPages().length, 2);
 
     // External registry override still blocks protected paths.
     const ext = new Map([
@@ -420,7 +389,6 @@ test('page-lookup.mjs registers, resolves exact/param paths, and refuses protect
     clearHookPages();
   }
 
-  assert.equal(listHookPages().length, 0);
   assert.equal(resolveHookPage('reports'), null);
 });
 

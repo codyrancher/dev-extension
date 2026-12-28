@@ -2,19 +2,24 @@
  * Per-user browser storage scoping (Phase 5, P5.8, F46.1).
  *
  * Keeps browser-local keys (`localStorage` and `sessionStorage`) partitioned by the signed-in
- * person's owner id so switching accounts in the same browser never shows another user's recent
+ * person's id so switching accounts in the same browser never shows another user's recent
  * workspace, drafts, or remembered UI state on first paint.
  *
- * When no owner has been set yet (for example in unit tests that exercise storage helpers without
- * signing in), `scopedKey` returns the bare key unchanged.
+ * The shell's store says who that is, asked at each use (localOwnerFrom): signing in as somebody else loads no page
+ * anew. With nobody to ask, as in unit tests that exercise storage helpers, `scopedKey` returns the bare key unchanged.
+ *
+ * Releases up to 0.3.1067 told nobody apart, so what they kept has a bare key. It is the first person's to sign in
+ * here after them (BARE_OWNER_KEY), whose reads still find it until the same thing is written again.
  */
 
 export const LAST_OWNER_KEY = 'dev.last-owner';
+export const BARE_OWNER_KEY = 'dev.bare-owner';
 export const SCOPE_PREFIX = 'dev.u.';
 
 const SESSION_PREFIXES = ['dev.', 'dev-extension.', 'mc-chat.'];
 
 let currentOwner = '';
+let askOwner = null;
 
 function browserStore(kind) {
   try {
@@ -24,21 +29,44 @@ function browserStore(kind) {
   }
 }
 
-/** The currently active browser viewer's owner id, or '' when unset. */
+function noted(key) {
+  try {
+    return browserStore('local')?.getItem(key) || '';
+  } catch {
+    return '';
+  }
+}
+
+/** Where to ask who is signed in: a function that answers their id, or '' while nobody is known. */
+export function localOwnerFrom(ask) {
+  askOwner = ask;
+}
+
+/**
+ * The currently active browser viewer's id, or '' when unset. Before the shell has said who that is, which some modules
+ * are read before, the last person signed in here.
+ */
 export function getLocalOwner() {
-  return currentOwner;
+  const now = String(askOwner?.() || '').trim();
+
+  if (now && now !== currentOwner) {
+    setLocalOwner(now);
+  }
+
+  return currentOwner || noted(LAST_OWNER_KEY);
 }
 
 /** Reset the active owner in memory (e.g. on sign-out or between tests). */
 export function clearLocalOwner() {
   currentOwner = '';
+  askOwner = null;
 }
 
 /**
  * Scope a storage key to `owner` (defaults to the active owner). Returns `key` unchanged when no
  * owner is active.
  */
-export function scopedKey(key, owner = currentOwner) {
+export function scopedKey(key, owner = getLocalOwner()) {
   const who = String(owner || '').trim();
 
   return who ? `${ SCOPE_PREFIX }${ who }.${ key }` : key;
@@ -95,6 +123,9 @@ export function setLocalOwner(owner, { local = browserStore('local'), session = 
   if (next) {
     try {
       local?.setItem(LAST_OWNER_KEY, next);
+      if (!local?.getItem(BARE_OWNER_KEY)) {
+        local?.setItem(BARE_OWNER_KEY, next);
+      }
     } catch {
       // Storage blocked.
     }
@@ -104,49 +135,37 @@ export function setLocalOwner(owner, { local = browserStore('local'), session = 
   return { changed, previous, current: next };
 }
 
-/**
- * Read a scoped key from `store`. Never falls back to another user's unscoped key; an optional
- * `legacyOwner` match allows one-time reading of pre-Phase-5 unscoped keys only for that owner.
- */
-export function readScoped(store, key, { owner = currentOwner, legacyOwner = '' } = {}) {
-  if (!store) {
-    return null;
-  }
+/** What an earlier release kept under the bare `key`, for the person it is taken to be (BARE_OWNER_KEY); null for anyone else. */
+export function readBare(store, key, { owner = getLocalOwner(), legacyOwner = noted(BARE_OWNER_KEY) } = {}) {
+  const who = String(owner || '').trim();
+
   try {
-    const value = store.getItem(scopedKey(key, owner));
-
-    if (value !== null && value !== undefined) {
-      return value;
-    }
-    const who = String(owner || '').trim();
-
-    if (who && legacyOwner && who === String(legacyOwner).trim()) {
-      return store.getItem(key);
-    }
-
-    return null;
+    return who && who === String(legacyOwner || '').trim() ? store?.getItem(key) ?? null : null;
   } catch {
     return null;
   }
 }
 
-export function writeScoped(store, key, value, { owner = currentOwner } = {}) {
-  if (!store) {
-    return;
-  }
+/** Read `key` as `owner` kept it, else as an earlier release did (readBare). Never what another person kept. */
+export function readScoped(store, key, { owner = getLocalOwner(), legacyOwner } = {}) {
   try {
-    store.setItem(scopedKey(key, owner), String(value));
+    return store?.getItem(scopedKey(key, owner)) ?? readBare(store, key, { owner, legacyOwner });
   } catch {
-    // Storage blocked.
+    return null;
   }
 }
 
-export function removeScoped(store, key, { owner = currentOwner } = {}) {
-  if (!store) {
-    return;
-  }
+/** Keep `value` for `owner`; '' forgets it. What an earlier release kept of it is over with, or it would come back. */
+export function writeScoped(store, key, value, { owner = getLocalOwner() } = {}) {
   try {
-    store.removeItem(scopedKey(key, owner));
+    if (value === '' || value === null || value === undefined) {
+      store?.removeItem(scopedKey(key, owner));
+    } else {
+      store?.setItem(scopedKey(key, owner), String(value));
+    }
+    if (readBare(store, key, { owner }) !== null) {
+      store.removeItem(key);
+    }
   } catch {
     // Storage blocked.
   }

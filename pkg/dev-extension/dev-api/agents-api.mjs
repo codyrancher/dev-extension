@@ -20,6 +20,7 @@
 // scope: they all start with `agentsApi`/`AGENTS_API`. A Node module cannot be imported here for the
 // same reason (server.mjs has its own `net` and `crypto`), so a socket is opened with the `dial`
 // the server hands in, and the handshake's key is made with the global Web Crypto.
+import { eventStreamFollow } from './event-stream.mjs';
 import { WS_GUID } from './ws-frame.mjs';
 
 /** The Service: agent.ts, agentsApiServiceBody. */
@@ -98,8 +99,6 @@ const AGENTS_API_READ_MS = 12_000;
 export const AGENTS_API_WRITE_MS = 30_000;
 /** A stream that has sent nothing for this long has stopped: the service beats every 25 s when idle. */
 export const AGENTS_API_SILENT_MS = 60_000;
-/** More than any frame the service sends (the whole list, once): past it the stream is not its. */
-const AGENTS_API_FRAME_MAX = 8 * 1024 * 1024;
 
 /** How long a terminal's or a chat's upgrade waits for agents-api's answer, which comes before anything is started. */
 const AGENTS_API_UPGRADE_MS = 10_000;
@@ -361,33 +360,6 @@ export function agentsApiRefusal(answer, want = AGENTS_API_VERSION) {
   const status = Number(answer?.status) || 0;
 
   return status >= 400 && ![401, 404, 405].includes(status) && Number(answer?.version) === want && typeof answer?.body?.error === 'string' && !!answer.body.error;
-}
-
-/**
- * The frames in what a stream has sent so far, and the part after the last whole one.
- *
- * Server-sent events as the service writes them: `data: <json>` and a blank line per frame, and
- * `: open` and `: beat` comments, which say only that it is still there.
- *
- * @returns {{ frames: object[], rest: string }}
- */
-export function agentsApiFrames(buffer) {
-  const chunks = String(buffer || '').split(/\r?\n\r?\n/);
-  const rest = chunks.pop();
-  const frames = [];
-
-  for (const chunk of chunks) {
-    const data = chunk.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).replace(/^ /, '')).join('\n');
-
-    if (!data) {
-      continue;
-    }
-    try {
-      frames.push(JSON.parse(data));
-    } catch { /* not a frame of its: skipped, and the stream goes on */ }
-  }
-
-  return { frames, rest };
 }
 
 /** Bytes as base64, with what a browser has: the handshake's key and the answer it must come back with. */
@@ -1280,25 +1252,14 @@ export function agentsApiSupervisor({
     if (stopped()) {
       return STOPPED;
     }
-    const stop = new AbortController();
-    const halt = () => stop.abort();
     const stream = held.stream;
-    let silent = false;
-    let timer = null;
-    const quiet = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        silent = true;
-        stop.abort();
-      }, silentMs);
-    };
-
-    const run = async() => {
-      try {
-        quiet();
+    const ended = await eventStreamFollow({
+      signal,
+      silentMs,
+      open: async(stop) => {
         const resp = await fetchFn(`${ url }${ path }`, {
           headers: { accept: 'text/event-stream', ...(held.token ? { 'x-state-token': held.token } : {}) },
-          signal:  stop.signal,
+          signal:  stop,
         });
         const answer = { status: resp.status, version: Number(resp.headers.get('x-state-api')) || 0 };
 
@@ -1308,59 +1269,21 @@ export function agentsApiSupervisor({
 
           return `it was refused: ${ agentsApiReason(answer, want) }`;
         }
-
         Object.assign(stream, { open: true, since: now(), frames: 0 });
-        const decoder = new TextDecoder();
-        let buffer = '';
 
-        for await (const chunk of resp.body) {
-          quiet();
-          buffer += decoder.decode(chunk, { stream: true });
-          if (buffer.length > AGENTS_API_FRAME_MAX) {
-            return `a frame ran past ${ AGENTS_API_FRAME_MAX } bytes`;
-          }
-          const { frames, rest } = agentsApiFrames(buffer);
+        return resp.body;
+      },
+      onFrame: (frame) => {
+        stream.frames++;
+        stream.frameAt = now();
+        onFrame(frame);
+      },
+      log: (why) => log(`a frame from ${ path } could not be taken: ${ why }`),
+    });
 
-          buffer = rest;
-          for (const frame of frames) {
-            stream.frames++;
-            stream.frameAt = now();
-            try {
-              onFrame(frame);
-            } catch (e) {
-              log(`a frame from ${ path } could not be taken: ${ e?.message || e }`);
-            }
-          }
-        }
+    Object.assign(stream, { open: false, endedAt: now(), ended });
 
-        return 'the service closed it';
-      } catch (e) {
-        if (silent) {
-          return `nothing arrived for ${ Math.round(silentMs / 1000) }s`;
-        }
-        if (signal?.aborted) {
-          return 'it was stopped';
-        }
-        const cause = e?.cause || e;
-
-        return `it failed (${ cause?.code || cause?.message || e?.message || e })`;
-      }
-    };
-
-    signal?.addEventListener('abort', halt);
-    try {
-      const why = await run();
-
-      stream.ended = why;
-
-      return why;
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', halt);
-      // Whatever ended it, the connection goes with it: a return from inside the loop leaves it open.
-      stop.abort();
-      Object.assign(stream, { open: false, endedAt: now() });
-    }
+    return ended;
   }
 
   /** What /system/agents-api says. */

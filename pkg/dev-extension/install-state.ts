@@ -456,6 +456,26 @@ export function resolveServicesInstalled(): void {
   servicesInstalledResolve = null;
 }
 
+let installersRanResolve: (() => void) | null = null;
+const installersRan: Promise<void> = new Promise((resolve) => {
+  installersRanResolve = resolve;
+});
+
+/** This page's installers have finished, the agent pod's last (main.ts), whether or not each did what it was for. */
+export function resolveInstallersRan(): void {
+  installersRanResolve?.();
+}
+
+export function whenInstallersRan(): Promise<void> {
+  return installersRan;
+}
+
+/** What the installers did not do, by row, for the release's record: '' for nothing. `ended` is whether they finished. */
+export function installersLeft(ended: boolean): string {
+  return installState.steps.filter((s) => s.status === 'failed' || (!ended && s.status !== 'ready'))
+    .map((s) => (s.status === 'failed' ? `${ s.label } failed: ${ s.detail }` : `${ s.label } did not finish`)).join('; ');
+}
+
 /** That, or `ms` gone by, whichever is first: a services install that hangs never keeps the agent from being made. */
 export function whenServicesInstalled(ms: number): Promise<void> {
   return Promise.race([servicesInstalled, new Promise<void>((resolve) => setTimeout(resolve, ms))]);

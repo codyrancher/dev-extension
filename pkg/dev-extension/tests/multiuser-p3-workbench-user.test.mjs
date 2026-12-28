@@ -80,8 +80,8 @@ test('N=42: a holder of Workbench\'s user ClusterRoles is `user`, someone with n
   const pod = await r.c.of({ ip: '10.0.7.7' });
 
   assert.deepEqual([pod.class, pod.person, pod.admin, pod.user], ['agent', 'local---u-b', false, true]);
-  // With the aggregator's group unknown nobody is a user but an administrator; a review that fails is unknown.
-  assert.equal((await classifier({ workbench: async() => null }).as('u-b')).user, false);
+  // While the aggregator's group is not known, and when a review fails, who is a user is not known either.
+  assert.equal((await classifier({ workbench: async() => null }).as('u-b')).user, null);
   assert.equal((await classifier({ review: async() => Promise.reject(new Error('down')) }).as('u-b')).user, null);
 });
 
@@ -126,7 +126,6 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
     'DELETE \\/me\\/machine-workspaces\\/([a-z0-9][a-z0-9-]{0,62})',
     'DELETE \\/me\\/machine-workspaces\\/([a-z0-9][a-z0-9-]{0,62})\\/terminals\\/([a-z0-9]{1,16})',
     'DELETE \\/me\\/machines\\/([a-z0-9][a-z0-9-]{0,62})',
-    'DELETE \\/tools\\/me\\/([a-z0-9-]+)',
     'GET \\/assistant',
     'GET \\/browser\\/contexts',
     'GET \\/conversations',
@@ -152,6 +151,7 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
     'GET \\/tools\\/me',
     'GET \\/tools\\/me\\/([a-z0-9-]+)',
     'GET \\/tools\\/me\\/([a-z0-9-]+)\\/logs',
+    'GET \\/workspaces\\/me\\/pause',
     'PATCH \\/me\\/machine-workspaces\\/([a-z0-9][a-z0-9-]{0,62})\\/terminals\\/([a-z0-9]{1,16})',
     'POST \\/conversations',
     'POST \\/github\\/signin\\/cancel',
@@ -174,7 +174,6 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
     'POST \\/me\\/machines\\/([a-z0-9][a-z0-9-]{0,62})\\/scan',
     'POST \\/me\\/machines\\/([a-z0-9][a-z0-9-]{0,62})\\/use-key',
     'POST \\/me\\/machines\\/([a-z0-9][a-z0-9-]{0,62})\\/workspaces',
-    'POST \\/tools\\/me\\/([a-z0-9-]+)',
     'PUT \\/me\\/agent-credential',
     'PUT \\/me\\/hooks\\/repo',
     'PUT \\/me\\/ranchers\\/ec2',
@@ -191,6 +190,9 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
     'GET \\/events\\/?',
   ]);
   assert.ok(usage, 'GET /me/usage');
+  // Several lines each since a start of one may wait in line: it asks for room, and Stop takes it out of line.
+  assert.match(server, /\['POST', \/\^\\\/tools\\\/me\\\/\(\[a-z0-9-\]\+\)\$\/, [\s\S]{0,500}?\n {2}\}, 'p:me'\],/);
+  assert.match(server, /\['DELETE', \/\^\\\/tools\\\/me\\\/\(\[a-z0-9-\]\+\)\$\/, [\s\S]{0,500}?\n {2}\}, 'p:me'\],/);
   assert.match(server, /\['GET', \/\^\\\/system\\\/agent-tools\$\/, [\s\S]{0,200}?\n {2}\}, 'p:me'\],/);
   assert.match(server, /\['POST', \/\^\\\/conversations\\\/refresh\$\/, [\s\S]{0,300}?\n {2}\}, 'p:me'\],/);
   // Phase 6 (P6.3, P6.4) added 6 multi-line `p:me` routes: /members, /members/search, /members/notify, /members/notifications, /members/notifications/read, /share.
@@ -205,8 +207,10 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
   // `/me/session-asks*`, and `/tools/me*` routes (+10 = 70), and hooks private repo sync added 4 `/me/hooks/repo*` routes (+4 = 74).
   // Machines (step B1) added 11 `/me/machines*` and `/me/machine-workspaces/:name` routes (+11 = 85), and step B2 a
   // machine workspace's four terminal-tab routes (+4 = 89). Open a folder reads a machine's folders (+1 = 90).
-  // When a person's saved tokens end (2026-12-27): their own list alone (+1 = 91).
-  assert.equal((server.match(/'p:me'/g) || []).length, 91, 'and no other');
+  // The guard on room added two: what pausing one of the caller's own tools loses, and the pause itself (+2 = 92).
+  assert.match(server, /\['POST', \/\^\\\/workspaces\\\/me\\\/running\$\/, [\s\S]{0,700}?\n {2}\}, 'p:me'\],/);
+  // When a person's saved tokens end (2026-12-27): their own list alone (+1 = 93).
+  assert.equal((server.match(/'p:me'/g) || []).length, 93, 'and no other');
 });
 
 /** personHere as server.mjs has it: `person` with no record yet, `caller` as the guard classified them. */

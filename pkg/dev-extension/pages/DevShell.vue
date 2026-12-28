@@ -36,8 +36,10 @@ import ConnectSheet from '../components/connect/ConnectSheet.vue';
 import AgentSignin from '../components/AgentSignin.vue';
 import { signinAsk } from '../agent-signin';
 import VersionSheets from '../components/version/VersionSheets.vue';
+import RoomSheet from '../components/room/RoomSheet.vue';
+import RoomSign from '../components/room/RoomSign.vue';
 import InboxBell from '../components/InboxBell.vue';
-import { toggleAgentPanel, openAgentPanel } from '../overlay';
+import { toggleAgentPanel } from '../overlay';
 import { followAssistant, assistantView } from '../assistant';
 import { drawerLive } from '../drawer';
 import ClusterSetup from '../components/setup/ClusterSetup.vue';
@@ -58,7 +60,7 @@ import { hideLivePillWhileMounted } from '../live-pill';
 import {
   duty, watchInterruptDuty, setInterruptDuty, DUTY_LOCAL_NOTE,
 } from '../home/interrupt-duty';
-import { isNarrow, onNarrowChange } from '../design/narrow';
+import { NarrowMixin } from '../design/narrow';
 import { CHANNEL, LIVE_NOTE_EVENT, liveNoteNow } from '../channel'; // ── theme ── the live note on "Dev Live"
 import LiveMenu from '../components/LiveMenu.vue';
 import HookFailureBar from '../components/HookFailureBar.vue';
@@ -72,23 +74,25 @@ import LiveTourRow from '../components/LiveTourRow.vue';
 import WorkbenchCards from '../components/assistant/WorkbenchCards.vue';
 import { switcherPulses, SWITCHER_SEEN_MS } from '../live-differs.mjs';
 import {
-  AppShell, Box, ChatMark, ClaudeLogo, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast,
+  AppShell, Box, ChatMark, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiButton, UiCode, UiIcon, UiIconButton, UiImage, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText, UiToast,
   closeDialogs, dismissLayers,
 } from '../ui';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { promptForSecret } from '../secret-prompt';
-import { probeDevApiHealth, currentOwner, OUR_VERSION } from '../api';
+import { probeDevApiHealth, currentOwner, readMe, OUR_VERSION } from '../api';
+import { serviceAway } from '../service-away.mjs';
+import { subscribeNow } from '../now';
+import { notesKept } from '../strata/note-saving.mjs';
 import { installState } from '../install-state';
 import { setupHeld, whenSetupReleased } from '../setup-hold.mjs';
 import { whenAdminKnown } from '../install-gate';
 import { removalState } from '../install-remove';
 import { gateView } from '../gate-view.mjs';
-import { ME_RECORD_NO_ACCESS } from '../me-record.mjs';
 import { watch as watchApi } from '../events';
 import { VPN_PATH } from '../vpn';
 import { socketsWork, rancherOwnAddress } from '../sockets';
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, HOME_ROUTE, HOOKS_ROUTE,
+  DEV_PRODUCT, BLANK_CLUSTER, HOME_ROUTE,
 } from '../config/constants';
 import { resolveWorkbenchMenu } from '../hooks/nav-surface.mjs';
 import { resolvePageOverride } from '../hooks/page-lookup.mjs';
@@ -101,15 +105,18 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, MachineNotice, ClaudeLogo, VpnLogin, GithubSignin, SessionSigninModal, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, AccessGate, LiveMenu, HookFailureBar, HooksSwitchRow, WhatsNewSheet, LiveTourRow, WorkbenchCards, AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, MachineNotice, VpnLogin, GithubSignin, SessionSigninModal, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, RoomSheet, RoomSign, InboxBell, ChatMark, ClusterSetup, AccessGate, LiveMenu, HookFailureBar, HooksSwitchRow, WhatsNewSheet, LiveTourRow, WorkbenchCards, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiButton, UiCode, UiIcon, UiIconButton, UiImage, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText, UiToast
   },
+
+  mixins: [NarrowMixin],
 
   data() {
     return {
       drawer: false, menu: false, socketsBlocked: false, ownAddress: '', drawerLive,
       /** The no-access state's words, the panel's own (me-record.mjs), so the two cannot drift apart. */
-      noAccessWords:  ME_RECORD_NO_ACCESS,
-      drawerSheet:    false,
+      /** Workbench's service not answering ('restarting', then 'silent'), and a read of it asked for by hand. */
+      away:           '',
+      asking:         false,
       /** What's new (components/tour/WhatsNewSheet.vue): the tours of this version and, for an admin, of Live. */
       toursOpen: false,
       /** Status/error note emitted by the inlined LiveTourRow, shown beneath the Live switch. */
@@ -155,8 +162,6 @@ export default {
       labShown:       false,
       settings:       settingsSource,
       stopDuty:       null,
-      narrow:         isNarrow(),
-      stopNarrow:     null,
       /** The VPN and shared-browser sign-in prompts this tab claimed for the newest ask (one tab, once). */
       vpnOpen:        false,
       signinOpen:     false,
@@ -409,43 +414,14 @@ export default {
   },
 
   watch: {
-    /** Open 800ms (the inbox's delay, so a stray press is not "seen"), the Dev menu has shown what the switcher pulsed for. */
     menu(open) {
-      if (open) {
-        this.readLab();
-        markHookFailuresSeen();
-      }
-      clearTimeout(this.switcherSeenTimer);
-      if (open && !this.liveTab) {
-        this.switcherSeenTimer = setTimeout(() => {
-          const fp = this.liveDiff.differs ? this.liveDiff.fp : '';
-
-          if (this.menu && fp && fp !== this.switcherSeen) {
-            this.switcherSeen = fp;
-            writeKept(this.switcherSeenKey, fp);
-          }
-        }, SWITCHER_SEEN_MS);
-      }
+      this.menuShown(open);
     },
 
-    /** On mobile, Live lives in the nav drawer: open 800ms clears the nav-menu pulse just as the desktop menu does. */
+    /** A phone's Workbench menu is in its drawer. */
     drawer(open) {
       this.drawerMoved(open);
-      if (open) {
-        this.readLab();
-        markHookFailuresSeen();
-      }
-      clearTimeout(this.switcherSeenTimer);
-      if (open && !this.liveTab) {
-        this.switcherSeenTimer = setTimeout(() => {
-          const fp = this.liveDiff.differs ? this.liveDiff.fp : '';
-
-          if (this.drawer && fp && fp !== this.switcherSeen) {
-            this.switcherSeen = fp;
-            writeKept(this.switcherSeenKey, fp);
-          }
-        }, SWITCHER_SEEN_MS);
-      }
+      this.menuShown(open);
     },
 
     /** The cluster's settings read again with a change, which may be the SUSE lab switch. */
@@ -519,23 +495,14 @@ export default {
       await probeDevApiHealth();
     }
     if (this.install.noAccess || this.unmounted) {
-      if (!this.unmounted) {
-        this.stopNarrow = onNarrowChange((narrow) => {
-          this.narrow = narrow;
-        });
-      }
-
       return;
     }
+    this.startForEveryone();
     if (!admin) {
-      this.stopNarrow = onNarrowChange((narrow) => {
-        this.narrow = narrow;
-      });
       this.startHooksForSession();
 
       return;
     }
-    this.stopSetupHost = registerAskHost();
     if (this.liveTab) {
       this.stopPill = hideLivePillWhileMounted();
       // ── theme ── the live note follows the badge's
@@ -544,9 +511,6 @@ export default {
       };
       window.addEventListener(LIVE_NOTE_EVENT, this.onLiveNote);
     }
-    this.stopNarrow = onNarrowChange((narrow) => {
-      this.narrow = narrow;
-    });
     // Seen in another tab of this browser is seen here too.
     this.onSwitcherSeen = (event) => {
       if (event.key === `dev-extension.${ this.switcherSeenKey }`) {
@@ -554,8 +518,6 @@ export default {
       }
     };
     window.addEventListener('storage', this.onSwitcherSeen);
-    document.addEventListener('visibilitychange', this.onVisibility);
-    document.addEventListener('keydown', this.onKey);
     // Hold dev-api pollers, hub watches, and hooks loader until Cluster Setup is ready so pre-setup and setup screens
     // do not fire 404/401/WS storms.
     this.stopSetupHold = whenSetupReleased(async() => {
@@ -573,18 +535,7 @@ export default {
       void syncPlayedTours();
       this.stopDuty = watchInterruptDuty(() => undefined);
       this.readLab();
-      currentOwner().then((owner) => {
-        this.owner = owner;
-        if (!this.unmounted && !this.stopHooks) {
-          this.stopHooks = startHooksLoader({ owner, admin: this.install.admin === true });
-        }
-      }).catch(() => {
-        if (!this.unmounted && !this.stopHooks) {
-          this.stopHooks = startHooksLoader({ owner: '', admin: this.install.admin === true });
-        }
-      }).finally(() => {
-        this.switcherSeen = readKept(this.switcherSeenKey);
-      });
+      this.startHooksForSession();
       this.stopSetup = watchSetupStatus((s) => {
         this.setup = s;
       });
@@ -637,13 +588,6 @@ export default {
       }
     }, 5000);
     this.checkQuickSetup();
-    this.syncHookDocumentTitle(this.activePageHookTitle);
-    if (typeof this.$router?.afterEach === 'function') {
-      this.stopHookTitleGuard = this.$router.afterEach(() => {
-        this.syncHookDocumentTitle(this.activePageHookTitle);
-      });
-      this.stopListOnMove = this.closeListOnNavigation();
-    }
   },
 
   beforeUnmount() {
@@ -657,7 +601,6 @@ export default {
     this.stopPill?.();
     window.removeEventListener(LIVE_NOTE_EVENT, this.onLiveNote); // ── theme ──
     this.stopDuty?.();
-    this.stopNarrow?.();
     document.removeEventListener('visibilitychange', this.onVisibility);
     clearInterval(this.healthTimer);
     this.stopVpn?.();
@@ -668,6 +611,7 @@ export default {
     this.stopHookTitleGuard?.();
     this.stopHookTitleGuard = null;
     this.stopListOnMove?.();
+    this.stopAway?.();
     if (typeof document !== 'undefined' && this.hookPreviousTitle && this.hookAppliedTitle && document.title === this.hookAppliedTitle) {
       document.title = this.hookPreviousTitle;
     }
@@ -678,6 +622,32 @@ export default {
   },
 
   methods: {
+    /**
+     * What the pages need whoever is on them: somewhere for a sign-in or a credential asked for to be drawn (without it
+     * every ask answers no, with nothing said), Escape, and the conversations list going as the page under it does.
+     */
+    startForEveryone() {
+      this.stopSetupHost = registerAskHost();
+      document.addEventListener('visibilitychange', this.onVisibility);
+      document.addEventListener('keydown', this.onKey);
+      this.stopListOnMove = this.closeListOnNavigation();
+      this.stopAway = subscribeNow(5000, (now) => {
+        this.away = serviceAway(now);
+      });
+      // A note's last words from a tab that closed before they were saved go from the next page, whichever it is.
+      if (notesKept()) {
+        import('../strata/stores').then(({ sendKept }) => sendKept()).catch(() => undefined);
+      }
+    },
+
+    /** One read now; the line goes when it is answered. */
+    async askAgain() {
+      this.asking = true;
+      await readMe(true).catch(() => null);
+      this.away = serviceAway();
+      this.asking = false;
+    },
+
     /**
      * A move to another page closes the conversations list over this one (W1: an app link pressed in an answer), or the
      * person sees nothing change. Rancher's blank template keys its router-view on the path, so the page is drawn by a
@@ -694,17 +664,13 @@ export default {
       });
     },
 
+    /** The person's hooks, and what else is kept under their name; nobody's name (''), when it cannot be read. */
     startHooksForSession() {
-      currentOwner().then((owner) => {
+      currentOwner().catch(() => '').then((owner) => {
         this.owner = owner;
         if (!this.unmounted && !this.stopHooks) {
           this.stopHooks = startHooksLoader({ owner, admin: this.install.admin === true });
         }
-      }).catch(() => {
-        if (!this.unmounted && !this.stopHooks) {
-          this.stopHooks = startHooksLoader({ owner: '', admin: this.install.admin === true });
-        }
-      }).finally(() => {
         this.switcherSeen = readKept(this.switcherSeenKey);
       });
       this.syncHookDocumentTitle(this.activePageHookTitle);
@@ -714,6 +680,7 @@ export default {
         });
       }
     },
+
     /** Ask Dev: on desktop toggles the agent panel; on mobile toggles conversations (resuming the last chat). */
     askDev() {
       if (this.narrow) {
@@ -791,6 +758,27 @@ export default {
       suseLabShown().then((on) => {
         this.labShown = on;
       }).catch(() => undefined);
+    },
+
+    /**
+     * The Workbench menu opened or shut, on either screen: open 800ms (the inbox's delay, so a stray press is not
+     * "seen"), it has shown what its button pulsed for.
+     */
+    menuShown(open) {
+      clearTimeout(this.switcherSeenTimer);
+      if (!open) {
+        return;
+      }
+      this.readLab();
+      markHookFailuresSeen();
+      this.switcherSeenTimer = this.liveTab ? null : setTimeout(() => {
+        const fp = this.liveDiff.differs ? this.liveDiff.fp : '';
+
+        if (fp && fp !== this.switcherSeen) {
+          this.switcherSeen = fp;
+          writeKept(this.switcherSeenKey, fp);
+        }
+      }, SWITCHER_SEEN_MS);
     },
 
     /** The Hooks row's failing hooks: Tools, at Hooks, where each one's failure is. */
@@ -944,10 +932,14 @@ export default {
       this.drawer = false;
     },
 
-    /** The drawer closed, any way: its history entry comes out with it. Its entry went in as it opened (openDrawer). */
+    /**
+     * The drawer closed, any way: its history entry comes out with it, and so does a menu or sheet a row of it opened,
+     * which would stay over the page with that row out of sight. Its entry went in as it opened (openDrawer).
+     */
     drawerMoved(open) {
       if (!open) {
         this.drawerEntry?.closed();
+        dismissLayers();
       }
     },
 
@@ -959,28 +951,20 @@ export default {
       }
     },
 
-    /** Access gate poll succeeded: lift the gate and re-probe dev-api. */
+    /** Access gate poll succeeded: lift the gate, re-probe dev-api, and start what the mount left when it was refused. */
     onAccessGranted() {
       this.install.noAccess = false;
       this.install.accessRemoved = false;
       probeDevApiHealth();
+      if (!this.stopSetupHost) {
+        this.startForEveryone();
+        this.startHooksForSession();
+      }
     },
 
     /** Back to Rancher: its home page, which is where its own nav starts. */
     toRancher() {
       window.location.href = '/dashboard/home';
-    },
-
-    /** The drawer state's split button (decision 17): its face opens the drawer, on a phone Conversations; the caret goes back. */
-    drawerPick(id) {
-      this.drawerSheet = false;
-      if (id === 'back') {
-        this.toRancher();
-      } else if (this.narrow) {
-        this.conversations = true;
-      } else {
-        openAgentPanel();
-      }
     },
   },
 };
@@ -1312,6 +1296,31 @@ export default {
       </DevSidebar>
     </template>
 
+    <!-- Workbench's service not answering any page (service-away.mjs): said once, here, for all of them. -->
+    <UiBanner
+      v-if="away && !blockingSetup"
+      color="warning"
+      role="status"
+      data-testid="dev-service-away"
+    >
+      <Row
+        gap="3"
+        align="center"
+        wrap
+      >
+        <UiText>{{ away === 'silent' ? 'Workbench is not answering.' : 'Workbench is restarting. This page comes back by itself.' }}</UiText>
+        <UiButton
+          v-if="away === 'silent'"
+          variant="secondary"
+          size="small"
+          :disabled="asking"
+          @click="askAgain"
+        >
+          {{ asking ? 'Asking…' : 'Try again' }}
+        </UiButton>
+      </Row>
+    </UiBanner>
+
     <UiBanner
       v-if="socketsBlocked"
       color="warning"
@@ -1392,6 +1401,7 @@ export default {
       #footer
     >
       <UsageMeters layout="footer" />
+      <RoomSign bar />
       <Spacer />
       <!--
         One item for the shared browser and the Ranchers (the person, 2026-12-20), and the chores the sidebar did on
@@ -1447,6 +1457,8 @@ export default {
       />
       <!-- The update road's sheets (onboarding P5): What changed, Go back, and the one confirmation. -->
       <VersionSheets />
+      <!-- A busy or full Rancher (room.ts): it keeps the reading, and opens itself for a press that has to wait. -->
+      <RoomSheet />
       <WhatsNewSheet
         v-if="toursOpen"
         @close="toursOpen = false"

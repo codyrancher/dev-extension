@@ -16,6 +16,7 @@ import { foldConversations } from '../agent-conversations.mjs';
 import { agentsListingRow, agentsListingState } from '../dev-api/agents-listing.mjs';
 import { askingMessages, assistantAnswer } from '../dev-api/assistant-messages.mjs';
 import { agyListingDetail } from '../agy-listing.mjs';
+import { artifactInside } from '../dev-api/artifacts.mjs';
 import { ClaudeStreamAdapter } from '../seed/agent/claude-stream-adapter.mjs';
 import { AgyAcpAdapter } from '../seed/agent/agy-acp-adapter.mjs';
 
@@ -66,7 +67,7 @@ function overlay(id, requests) {
   const start = src.indexOf('function adapterFactOverlay(');
   const text = src.slice(start, src.indexOf('\n}\n', start) + 2);
   const phase = requests[0]?.kind || 'idle';
-  const adapter = { getState: () => ({ phase, activeRequests: requests, turns: [{}], updatedAt: AT }) };
+  const adapter = { turnedAt: Date.parse(AT), getState: () => ({ phase, activeRequests: requests, turns: [{}] }) };
   const manager = { sessions: new Map([[id, adapter]]), restoring: new Set() };
 
   // eslint-disable-next-line no-new-func
@@ -93,9 +94,9 @@ function devApi(t) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   // eslint-disable-next-line no-new-func
   const detailOf = new Function(
-    'fs', 'AGENT_PREFIX', 'AGENT_ROOT', 'AGENT_SESSIONS', 'QUESTION_TOOLS', 'SAID_MAX', 'TAIL_BYTES', 'agyListingDetail',
+    'fs', 'AGENT_PREFIX', 'AGENT_ROOT', 'AGENT_SESSIONS', 'QUESTION_TOOLS', 'SAID_MAX', 'TAIL_BYTES', 'agyListingDetail', 'path', 'artifactInside',
     `${ [slice('detailOf'), slice('hookAsk'), slice('askedOf'), slice('tailLines')].join('\n') }\nreturn detailOf;`,
-  )(fs, '/workspace/', root, sessions, new Set(['AskUserQuestion', 'ExitPlanMode']), 500, 128 * 1024, agyListingDetail);
+  )(fs, '/workspace/', root, sessions, new Set(['AskUserQuestion', 'ExitPlanMode']), 500, 128 * 1024, agyListingDetail, path, artifactInside);
 
   return {
     root,
@@ -110,6 +111,21 @@ function assistantOf(record, detail) {
     id: record.id, title: record.title, workspace: record.workspace, state: agentsListingState(record), changedAt: AT, ...detail,
   }]);
 }
+
+test('what a chat last said is read from its own pod\'s directory alone, whatever path its hook wrote', (t) => {
+  const api = devApi(t);
+  const theirs = fs.mkdtempSync(path.join(os.tmpdir(), 'structured-ask-theirs-'));
+  const line = (text) => `${ JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text }] } }) }\n`;
+
+  t.after(() => fs.rmSync(theirs, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(api.root, 'mine.jsonl'), line('FAKE mine'));
+  fs.writeFileSync(path.join(theirs, 'theirs.jsonl'), line('FAKE theirs'));
+  fs.symlinkSync(path.join(theirs, 'theirs.jsonl'), path.join(api.root, 'link.jsonl'));
+  assert.equal(api.detail({ id: 'agent-1', transcript: '/workspace/mine.jsonl' }).said, 'FAKE mine');
+  for (const at of [`../${ path.basename(theirs) }/theirs.jsonl`, 'link.jsonl', 'gone.jsonl']) {
+    assert.equal(api.detail({ id: 'agent-1', transcript: `/workspace/${ at }` }).said, '', at);
+  }
+});
 
 test('a structured claude chat with no transcript in the pod and no hook, as a machine chat is, asking: the Assistant\'s row', (t) => {
   const api = devApi(t);

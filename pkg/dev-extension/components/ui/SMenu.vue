@@ -10,17 +10,22 @@
 // drawn three ways and placed by two different sums. The placing, the closing (Escape, a press
 // elsewhere, choosing something) and the z-index are DevPopover's; what is here is the rows. A
 // host that wants its own control rather than the icon button draws it in the `toggle` slot
-// and calls `toggle`, which is what the split button's caret and a tab's caret are.
+// and calls `toggle`, which is what the split button's caret and a tab's caret are. On a phone
+// the same rows are UiActionSheet's, so no host has to choose between the two.
+import { NarrowMixin } from '../../design/narrow';
 import CliMark from '../../ui/base/CliMark.vue';
+import UiActionSheet from '../../ui/base/UiActionSheet.vue';
+import UiIcon from '../../ui/base/UiIcon.vue';
 import DevPopover from '../DevPopover.vue';
-import SIcon from './SIcon.vue';
 
 export default {
   name: 'SMenu',
 
   components: {
-    CliMark, DevPopover, SIcon
+    CliMark, DevPopover, UiActionSheet, UiIcon
   },
+
+  mixins: [NarrowMixin],
 
   props: {
     /**
@@ -30,17 +35,10 @@ export default {
      * `description` is a second line under the label, smaller and muted (what a post records on GitHub).
      * `noFirstFocus` keeps a row out of where focus starts as the menu opens (one that makes something, so a quick
      * Enter does not): the next row takes it, and this one stays where it is.
-     * `icon` is an SIcon name or a font class (`icon-edit`); `mark` is a CLI's mark instead of an
-     * icon; `what` is the row's tooltip; `testid` its `data-testid`, for a test that drives the
-     * menu. A row with no id and no `divider` is dropped, so a list that failed to build draws as a
-     * shorter list rather than throwing.
-     *
-     * An item may also be a row of choices instead of a line of text:
-     * `{ id, label?, choices: [{ id, icon, label }], value }` renders them as icon buttons
-     * side by side, with `value` marked as the one in force. That shape is here rather than in
-     * the one caller because it is how a browser presents a small, mutually exclusive pick -
-     * where a panel is docked, which is the first use - and a menu that could not express it
-     * would have had that row rendered beside it in a second, differently styled popup.
+     * `icon` is a class of Rancher's icon font (`icon-edit`, or `edit` alone); `mark` is a CLI's mark instead of an
+     * icon; `what` is the row's tooltip; `noteTone: 'asking'` puts the `note` in that status color, and `pulse`
+     * breathes the row, for something not yet seen; `testid` its `data-testid`, for a test that drives the menu. A row
+     * with no id and no `divider` is dropped, so a list that failed to build draws as a shorter list rather than throwing.
      */
     items: {
       type:    Array,
@@ -53,35 +51,13 @@ export default {
       default: '',
     },
 
-    /** The trigger's icon when neither slot is used. */
-    icon: {
-      type:    String,
-      default: 'more',
-    },
-
-    /**
-     * How big that icon is drawn.
-     *
-     * A prop because a menu is not always on a toolbar: the agent panel puts one at the end of a
-     * tab row beside 12px controls, and a 16px glyph there is the one thing on the bar that is a
-     * different size from everything else.
-     */
-    iconSize: {
-      type:    [Number, String],
-      default: 16,
-    },
-
-    label: {
-      type:    String,
-      default: '',
-    },
-
     /** left | right - which edge of the trigger the list lines up with. */
     align: {
       type:    String,
       default: 'right',
     },
 
+    /** What the menu is for: the name of the control drawn here, and the title over the rows on a phone. */
     ariaLabel: {
       type:    String,
       default: 'More actions',
@@ -137,9 +113,33 @@ export default {
     glyphs() {
       return this.rows.some((item) => item.icon || item.mark);
     },
+
+    /** The rows as UiActionSheet takes them: a caption on the row it is over, and an id for every divider. */
+    sheetRows() {
+      let caption = '';
+
+      return this.rows.flatMap((item, i) => {
+        if (item.caption) {
+          caption = item.caption;
+
+          return [];
+        }
+        const row = {
+          ...item, id: item.id || `divider-${ i }`, icon: item.icon ? this.glyph(item.icon) : '', caption,
+        };
+
+        caption = '';
+
+        return [row];
+      });
+    },
   },
 
   methods: {
+    glyph(icon) {
+      return icon.startsWith('icon-') ? icon : `icon-${ icon }`;
+    },
+
     /** Open it. A host calls this too: a tab's right-click opens the same list as its caret. */
     show() {
       if (this.rows.length) {
@@ -162,7 +162,7 @@ export default {
     menuRows() {
       const panel = this.$refs.popover?.$refs?.panel;
 
-      return panel ? [...panel.querySelectorAll('[role="menuitem"]:not([disabled]), [role="menuitemradio"]:not([disabled])')] : [];
+      return panel ? [...panel.querySelectorAll('[role="menuitem"]:not([disabled])')] : [];
     },
 
     /**
@@ -190,7 +190,7 @@ export default {
     },
 
     choose(item) {
-      if (item.disabled || item.divider || item.choices) {
+      if (item.disabled || item.divider) {
         return;
       }
 
@@ -200,27 +200,11 @@ export default {
 
     /** A middle click on a row: said to the host as `aux` (what a row's middle click shows is the host's), menu closed. */
     aux(item, event) {
-      if (item.disabled || item.divider || item.choices) {
+      if (item.disabled || item.divider) {
         return;
       }
       this.close();
       this.$emit('aux', item.id, event);
-    },
-
-    /**
-     * One of a row of choices.
-     *
-     * Emits the choice's own id rather than a pair, so a caller handles every selection from
-     * this menu in one place and the ids stay the vocabulary - `dock-left` says what it is
-     * without needing to know which item it came from.
-     */
-    chooseOption(item, choice) {
-      if (choice.disabled) {
-        return;
-      }
-
-      this.close();
-      this.$emit('select', choice.id);
     },
   },
 };
@@ -243,19 +227,21 @@ export default {
         @click.stop="toggle"
       >
         <slot name="trigger">
-          <SIcon
-            :name="icon"
-            :size="iconSize"
-          />
-          <span
-            v-if="label"
-            class="s-menu__label"
-          >{{ label }}</span>
+          <UiIcon name="icon-actions" />
         </slot>
       </button>
     </slot>
 
+    <UiActionSheet
+      v-if="narrow && open"
+      :title="ariaLabel"
+      :items="sheetRows"
+      :current="value"
+      @pick="(id) => choose({ id })"
+      @close="close"
+    />
     <DevPopover
+      v-else
       ref="popover"
       :open="open"
       :anchor="$el"
@@ -283,36 +269,6 @@ export default {
           >
             {{ item.caption }}
           </div>
-          <div
-            v-else-if="item.choices"
-            class="s-menu__choices"
-            role="group"
-            :aria-label="item.label || ''"
-          >
-            <span
-              v-if="item.label"
-              class="s-menu__choices-label"
-            >{{ item.label }}</span>
-            <div class="s-menu__choices-row">
-              <button
-                v-for="choice in item.choices"
-                :key="choice.id"
-                type="button"
-                role="menuitemradio"
-                class="s-menu__choice"
-                :class="{ 's-menu__choice--on': choice.id === item.value }"
-                :aria-checked="choice.id === item.value"
-                v-clean-tooltip="choice.label"
-                :aria-label="choice.label"
-                @click="chooseOption(item, choice)"
-              >
-                <SIcon
-                  :name="choice.icon"
-                  :size="16"
-                />
-              </button>
-            </div>
-          </div>
           <button
             v-else
             type="button"
@@ -322,6 +278,7 @@ export default {
               's-menu__item--danger': item.danger,
               's-menu__item--disabled': item.disabled,
               's-menu__item--on': value && item.id === value,
+              's-menu__item--pulse': item.pulse,
             }"
             v-clean-tooltip="item.what || undefined"
             :disabled="item.disabled"
@@ -341,10 +298,10 @@ export default {
                 :mark="item.mark"
                 :size="13"
               />
-              <SIcon
+              <UiIcon
                 v-else-if="item.icon"
-                :name="item.icon"
-                :size="13"
+                :name="glyph(item.icon)"
+                size="sm"
               />
             </span>
             <span
@@ -357,6 +314,7 @@ export default {
             <span
               v-if="item.note"
               class="s-menu__item-note"
+              :class="{ 's-menu__item-note--asking': item.noteTone === 'asking' }"
             >{{ item.note }}</span>
           </button>
         </template>
@@ -377,18 +335,16 @@ export default {
     min-height:    0;
     background:    none;
     border:        none;
-    border-radius: var(--studio-radius);
-    color:         var(--studio-text-secondary);
+    border-radius: var(--dev-r-ctl);
+    color:         var(--muted);
     cursor:        pointer;
 
     &:hover,
     &--open {
-      background: var(--studio-surface-subtle);
-      color:      var(--studio-text);
+      background: var(--accent-btn);
+      color:      var(--body-text);
     }
   }
-
-  &__label { font: var(--studio-caption-12); }
 }
 
 /*
@@ -443,10 +399,7 @@ export default {
   margin:          0 !important;
   color:           var(--muted);
 
-  :deep(.icon),
-  :deep(.s-icon) {
-    margin: 0 !important;
-  }
+  :deep(.icon) { margin: 0 !important; }
 }
 
 .s-menu__item:hover .s-menu__glyph { color: var(--body-text); }
@@ -476,49 +429,21 @@ export default {
 .s-menu__item-note {
   font-size: 12px;
   color:     var(--muted);
+
+  &--asking { color: var(--status-asking); }
 }
 
-// A row of icons rather than a line of words, for a small mutually exclusive pick. Same padding
-// as an item so it lines up with the words below it.
-.s-menu__choices {
-  display:     flex;
-  align-items: center;
-  gap:         var(--dev-space-3);
-  padding:     var(--dev-space-2) var(--dev-space-4);
+// Not yet seen: UiMenuItem's tint, breathing (`dev-unseen`, design/tokens.css), and its words in the accent.
+.s-menu__item--pulse {
+  background-color: color-mix(in srgb, var(--dev-accent) 8%, transparent);
+  animation:        dev-unseen 2.4s ease-in-out var(--dev-unseen-cycles);
 
-  &-label {
-    flex:      1 1 auto;
-    font-size: 13px;
-    color:     var(--body-text);
+  .s-menu__item-label {
+    color:       var(--dev-accent);
+    font-weight: 600;
   }
 
-  &-row {
-    display: flex;
-    gap:     2px;
-  }
-}
-
-.s-menu__choice {
-  display:         flex;
-  align-items:     center;
-  justify-content: center;
-  width:           28px;
-  height:          24px;
-  padding:         0;
-  min-height:      0;
-  background:      none;
-  border:          none;
-  border-radius:   var(--dev-r-ctl);
-  color:           var(--muted);
-  cursor:          pointer;
-
-  &:hover { background: var(--accent-btn); }
-
-  &--on {
-    background: var(--accent-btn);
-    color:      var(--body-text);
-    box-shadow: inset 0 0 0 1px var(--border);
-  }
+  @media (prefers-reduced-motion: reduce) { animation: none; }
 }
 
 .s-menu__divider {

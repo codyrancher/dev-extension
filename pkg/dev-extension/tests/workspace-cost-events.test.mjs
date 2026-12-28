@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  WORKSPACE_COST_EVENT, WORKSPACE_COST_EVERY_MS, workspaceCosts, workspaceCostsByCli, workspaceCostOf, workspaceCostEvents,
+  WORKSPACE_COST_EVENT, WORKSPACE_COST_EVERY_MS, workspaceCostsByCli, workspaceCostOf, workspaceCostEvents,
 } from '../dev-api/workspace-cost-events.mjs';
 import { strataTableRow } from '../dev-api/strata-table-row.mjs';
 import { strataHtmlToMarkdown } from '../dev-api/strata-markdown.mjs';
@@ -25,14 +25,14 @@ const fix = workspaceCostOf({ name: 'lte-issue-1' }, {
 const review = workspaceCostOf({ name: 'lte-pr-9' }, { links: [{ label: 'PR #9', url: 'https://github.com/o/r/pull/9' }] }, 4.5);
 
 test('a workspace\'s cost is its conversations\' that have not gone, with a figure, summed', () => {
-  assert.deepEqual([...workspaceCosts([
+  assert.deepEqual([...workspaceCostsByCli([
     { workspace: 'w', state: 'idle', cost: 10.25 },
     { workspace: 'w', state: 'working', cost: 1 },
     { workspace: 'w', state: 'gone', cost: 100 },
     { workspace: 'w', state: 'idle', cost: null },
     { workspace: '', kind: 'drawer', state: 'idle', cost: 5 },
     { workspace: 'v', state: 'none', cost: 0 },
-  ])], [['w', 11.25], ['v', 0]]);
+  ])], [['w', { total: 11.25, claude: 11.25, agy: 0 }], ['v', { total: 0, claude: 0, agy: 0 }]]);
   assert.deepEqual([...workspaceCostsByCli([
     { workspace: 'w', cli: 'claude', state: 'idle', cost: 10.25 },
     { workspace: 'w', cli: 'agy', state: 'working', cost: 2.5 },

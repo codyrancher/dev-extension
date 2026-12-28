@@ -522,17 +522,3 @@ export function nextUpMilestoneGroups(items = [], context = {}, {
     },
   };
 }
-
-/** What the milestone button says: "Any milestone", the one chosen (`harvester v1.10.0`, "No milestone"), or how many. */
-export function nextUpMilestoneLabel(milestones = []) {
-  const chosen = (milestones || []).map(nextUpMilestoneChoice).filter(Boolean);
-
-  if (!chosen.length) {
-    return 'Any milestone';
-  }
-  if (chosen.length > 1) {
-    return `${ chosen.length } milestones`;
-  }
-
-  return chosen[0] === NEXT_UP_NO_MILESTONE ? 'No milestone' : chosen[0].replace('/', ' ');
-}

@@ -49,7 +49,6 @@ export class TmuxLegacyAdapter extends ProviderAdapter {
 
     return {
       sessionId: this.state.sessionId || this.id,
-      state:     this.snapshot(),
     };
   }
 
@@ -76,7 +75,6 @@ export class TmuxLegacyAdapter extends ProviderAdapter {
       queued: false,
       turnId,
       result,
-      state:  this.snapshot(),
     };
   }
 

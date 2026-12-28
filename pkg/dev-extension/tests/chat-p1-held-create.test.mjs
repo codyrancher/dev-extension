@@ -27,6 +27,7 @@ import {
 } from '../dev-api/workspace-setup.mjs';
 import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
 import { conversationProject } from '../conversation-id.mjs';
+import { openCapacity } from './capacity-open.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const server = fs.readFileSync(path.join(PKG, 'dev-api', 'server.mjs'), 'utf8');
@@ -229,6 +230,8 @@ function workspaceRig(r, { made = [] } = {}) {
     firstMessageState:       async() => 'taken',
     typeIntoPane:            async() => 'SENT',
     unqueueMessage:          async() => {},
+    capacity:                openCapacity,
+    registrarAnswer:         async() => ({ workspaces: [{ name: WS, replicas: 1 }] }),
   };
   const line = (head) => server.split('\n').find((l) => l.startsWith(head));
   const steps = server.slice(server.indexOf('const WS_STEPS = {'), server.indexOf('\n};\n', server.indexOf('const WS_STEPS = {')) + 4);
@@ -552,6 +555,7 @@ function createRig(r) {
     conversationPrepare:    async() => true,
     conversationOwnersSet:  async() => {},
     agentPodNamespaceOf:    () => '',
+    capacity:               openCapacity,
   };
   const line = (head) => server.split('\n').find((l) => l.startsWith(head));
   const code = [

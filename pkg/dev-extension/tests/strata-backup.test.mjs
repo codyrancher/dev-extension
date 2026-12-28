@@ -7,8 +7,9 @@ import {
   strataInit, strataCreateNote, strataCreateLabel, strataAddNoteLabel, strataAddLineLabel, strataAddImage, strataDeleteNote,
 } from '../dev-api/strata-store.mjs';
 import {
-  strataBackupFiles, strataBackupPlan, strataBackupRun, strataNoteFile, STRATA_BACKUP_MARK,
+  strataBackupFiles, strataBackupRun, strataOwnsPath, strataNoteFile, STRATA_BACKUP_MARK,
 } from '../dev-api/strata-backup.mjs';
+import { githubFilesPlan } from '../dev-api/github-files.mjs';
 
 const gitSha = (bytes) => createHash('sha1').update(`blob ${ bytes.length }\0`).update(bytes).digest('hex');
 
@@ -78,7 +79,7 @@ test('plan: only what changed is uploaded, only what the backup owns is removed'
     ['other/keep.txt', 'y'],
     ['README.md', 'someone-elses'],
   ]);
-  const plan = strataBackupPlan(files, existing, gitSha, { keepReadme: true });
+  const plan = githubFilesPlan(files, existing, gitSha, { owns: strataOwnsPath, keepReadme: true });
 
   assert.deepEqual(plan.upload.map((f) => f.path), ['notes/a.md']);
   assert.deepEqual(plan.remove, ['notes/old.md']);

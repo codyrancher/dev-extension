@@ -10,11 +10,12 @@
  * (AgentPanel) does what a button says.
  */
 import {
-  Divider, Row, Spacer, Stack, UiBadge, UiButton, UiChip, UiHeading, UiIconButton, UiItemCard, UiLink, UiList, UiListRow, UiMenu, UiText,
+  Divider, Row, Spacer, Stack, UiBadge, UiButton, UiChip, UiHeading, UiItemCard, UiLink, UiList, UiListRow, UiSplitButton, UiText,
 } from '../../ui';
 import {
   actionsOf, agoOf, faceOf, rowStateOf, shortRef, pressedSay, resolvedSay, alongsideSay, feedModeMenu,
 } from '../../assistant-feed.mjs';
+import AssistantAlongside from './AssistantAlongside.vue';
 import AssistantCardActions from './AssistantCardActions.vue';
 
 const TONES = {
@@ -28,7 +29,7 @@ export default {
   name: 'AssistantFeed',
 
   components: {
-    AssistantCardActions, Divider, Row, Spacer, Stack, UiBadge, UiButton, UiChip, UiHeading, UiIconButton, UiItemCard, UiLink, UiList, UiListRow, UiMenu, UiText,
+    AssistantAlongside, AssistantCardActions, Divider, Row, Spacer, Stack, UiBadge, UiButton, UiChip, UiHeading, UiItemCard, UiLink, UiList, UiListRow, UiSplitButton, UiText,
   },
 
   props: {
@@ -152,12 +153,27 @@ export default {
     shortRef,
     pressedSay,
     resolvedSay,
-    alongsideSay,
-    feedModeMenu,
-    /** A mode chosen on a row's menu (quiet-runs spec v2, 3): for the row's source, which the dock saves. */
-    chooseMode(m, id) {
-      if (String(id).startsWith('mode:') && m.feed?.key) {
+    /** What a row's control says: the message's own button, unless its card draws one, else Dismiss; null for neither. */
+    faceOfRow(m) {
+      const button = this.cardFor(m) ? null : this.buttonOf(m);
+
+      return button || (m.live ? null : { id: 'dismiss', label: 'Dismiss', say: `Dismiss “${ faceOf(m).title }”` });
+    },
+    /** Behind its caret: Dismiss, and how its source shows in the feed (quiet-runs spec v2, 3). */
+    menuOf(m) {
+      return [
+        ...(m.live || this.faceOfRow(m).id === 'dismiss' ? [] : [{ id: 'dismiss', label: 'Dismiss', testid: 'assistant-message-dismiss' }]),
+        ...feedModeMenu(m.feed).map((row) => (row.caption ? { ...row, caption: 'Show in your feed' } : { ...row, icon: row.id === `mode:${ m.feed.mode }` ? 'icon-checkmark' : '' })),
+      ];
+    },
+    /** The row's face, or a choice behind its caret: a mode is for the row's source, which the dock saves. */
+    pickOnRow(m, id) {
+      if (id === 'dismiss') {
+        this.$emit('dismiss', m);
+      } else if (String(id).startsWith('mode:')) {
         this.$emit('mode', { key: m.feed.key, mode: String(id).slice(5), row: m.key });
+      } else {
+        this.act(m);
       }
     },
     /** "Couldn't save this: ...", on the row whose menu the refused mode was chosen from. */
@@ -409,51 +425,36 @@ export default {
             </UiText>
           </template>
           <template
-            v-if="(buttonOf(m) && !cardFor(m)) || !m.live || m.feed"
+            v-if="faceOfRow(m)"
             #actions
           >
-            <UiButton
-              v-if="buttonOf(m) && !cardFor(m)"
+            <!-- One control: what the row offers, with Dismiss and how its source shows in the feed behind its caret. -->
+            <UiSplitButton
+              v-if="menuOf(m).length"
               variant="secondary"
-              size="small"
-              :right-icon="buttonOf(m).external ? 'external-link' : ''"
-              :data-testid="`assistant-message-${ buttonOf(m).id }`"
-              @click="act(m)"
+              small
+              :options="[faceOfRow(m)]"
+              :label="faceOfRow(m).say"
+              :menu="menuOf(m)"
+              :more-label="`More for “${ faceOf(m).title }”`"
+              :right-icon="faceOfRow(m).external ? 'icon-external-link' : ''"
+              :testid="`assistant-message-${ faceOfRow(m).id }`"
+              @pick="(id) => pickOnRow(m, id)"
             >
-              {{ buttonOf(m).label }}
-            </UiButton>
+              {{ faceOfRow(m).label }}
+            </UiSplitButton>
             <UiButton
-              v-if="!m.live"
-              variant="link"
+              v-else
+              :variant="faceOfRow(m).id === 'dismiss' ? 'link' : 'secondary'"
               size="small"
-              muted
-              :aria-label="`Dismiss “${ faceOf(m).title }”`"
-              data-testid="assistant-message-dismiss"
-              @click="$emit('dismiss', m)"
+              :muted="faceOfRow(m).id === 'dismiss'"
+              :right-icon="faceOfRow(m).external ? 'external-link' : ''"
+              :aria-label="faceOfRow(m).say || undefined"
+              :data-testid="`assistant-message-${ faceOfRow(m).id }`"
+              @click="pickOnRow(m, faceOfRow(m).id)"
             >
-              Dismiss
+              {{ faceOfRow(m).label }}
             </UiButton>
-            <!-- How its source shows in the feed: every row, one a day, or only what needs the person. -->
-            <UiMenu
-              v-if="m.feed"
-              :items="feedModeMenu(m.feed)"
-              :value="`mode:${ m.feed.mode }`"
-              data-testid="assistant-message-mode"
-              @select="(id) => chooseMode(m, id)"
-            >
-              <template #toggle="{ open, toggle }">
-                <UiIconButton
-                  icon="icon-actions"
-                  size="sm"
-                  tone="default"
-                  :aria-label="`How ${ m.feed.name } shows in your feed`"
-                  :aria-expanded="open ? 'true' : 'false'"
-                  aria-haspopup="menu"
-                  data-testid="assistant-message-mode-toggle"
-                  @click="toggle"
-                />
-              </template>
-            </UiMenu>
           </template>
           <template
             v-if="cardFor(m) || (m.alongside || []).length || modeErrorOf(m)"
@@ -470,42 +471,10 @@ export default {
                 {{ modeErrorOf(m) }}
               </UiText>
               <!-- An automation already on it: said here, as on a Needs-you card. -->
-              <Row
-                v-for="a in m.alongside || []"
-                :key="a.key"
-                gap="2"
-                align="center"
-                wrap
-                data-testid="assistant-message-alongside"
-              >
-                <UiText
-                  size="sm"
-                  tone="secondary"
-                >
-                  {{ alongsideSay(a).words }}<template v-if="a.conversation || a.count">
-                    ·
-                  </template>
-                </UiText>
-                <UiButton
-                  v-if="a.conversation"
-                  variant="link"
-                  size="small"
-                  flush
-                  @click="$emit('act', { message: { conversation: a.conversation, workspace: a.workspace }, action: { id: 'open-conversation' } })"
-                >
-                  {{ alongsideSay(a).action }}
-                </UiButton>
-                <UiButton
-                  v-if="a.count"
-                  variant="link"
-                  size="small"
-                  flush
-                  data-testid="assistant-message-alongside-runs"
-                  @click="$emit('act', { message: {}, action: { id: 'open-runs', automation: a.automation } })"
-                >
-                  {{ alongsideSay(a).action }}
-                </UiButton>
-              </Row>
+              <AssistantAlongside
+                :items="m.alongside"
+                @act="(e) => $emit('act', e)"
+              />
               <AssistantCardActions
                 v-if="cardFor(m)"
                 :card="cardFor(m)"
@@ -610,42 +579,10 @@ export default {
                 {{ faceOf(m).note }}
               </UiText>
               <!-- An automation already on it: said here, not as a row of its own under the same title. -->
-              <Row
-                v-for="a in m.alongside || []"
-                :key="a.key"
-                gap="2"
-                align="center"
-                wrap
-                data-testid="assistant-message-alongside"
-              >
-                <UiText
-                  size="sm"
-                  tone="secondary"
-                >
-                  {{ alongsideSay(a).words }}<template v-if="a.conversation || a.count">
-                    ·
-                  </template>
-                </UiText>
-                <UiButton
-                  v-if="a.conversation"
-                  variant="link"
-                  size="small"
-                  flush
-                  @click="$emit('act', { message: { conversation: a.conversation, workspace: a.workspace }, action: { id: 'open-conversation' } })"
-                >
-                  {{ alongsideSay(a).action }}
-                </UiButton>
-                <UiButton
-                  v-if="a.count"
-                  variant="link"
-                  size="small"
-                  flush
-                  data-testid="assistant-message-alongside-runs"
-                  @click="$emit('act', { message: {}, action: { id: 'open-runs', automation: a.automation } })"
-                >
-                  {{ alongsideSay(a).action }}
-                </UiButton>
-              </Row>
+              <AssistantAlongside
+                :items="m.alongside"
+                @act="(e) => $emit('act', e)"
+              />
             </Stack>
           </template>
 

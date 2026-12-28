@@ -94,12 +94,15 @@ export function readStructured(adapter, { queued, commandAt, all, now = Date.now
     followUps: st.queuedFollowUps?.length || 0,
     queued,
     children:  all ? (pid ? underneath(all, pid).map((p) => p.args) : []) : null,
-    activity:  [adapter.updatedAt, st.events?.at(-1)?.ts, commandAt].filter((at) => at !== undefined),
+    activity:  [adapter.updatedAt, adapter.eventAt, commandAt].filter((at) => at !== undefined),
     sessionId: st.sessionId || '',
     // Never spoken to: no turn in its state, and no transcript. A claude whose transcript is gone but has turns stays.
     spoken:    Boolean(st.turns?.length) || !file || written(file),
     tail:      file ? tailOf(file) : null,
-    crons:     file ? cronsIn(file) : 0,
+    // The whole transcript, so read only when decideStructured gets that far.
+    get crons() {
+      return file ? cronsIn(file) : 0;
+    },
     started,
     // None of a CLI that has gone, nor with ps unread, which keeps it anyway: an exited claude's subagents went with it.
     subagents: file && pid && all ? subagentsOf(file, started, now) : [],

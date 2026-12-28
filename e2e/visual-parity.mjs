@@ -16,11 +16,10 @@
 // `--theme` draws every page in Rancher's light or dark theme by committing it to this tab's memory
 // (`prefs/load`): nothing is written to a cookie or to the account, so the person's own theme is untouched.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openCdpBrowser } from './lib/cdp-driver.mjs';
-import { authenticateRancher } from './lib/rancher-auth.mjs';
+import { authenticateRancher, loadRancherEnv } from './lib/rancher-auth.mjs';
 import { holdPreferenceWrites } from './lib/hold-prefs.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -39,24 +38,6 @@ const VIEWPORTS = {
   desktop: { width: 1440, height: 900, isMobile: false },
   mobile:  { width: 390, height: 844, isMobile: true },
 };
-
-function loadRancherEnv() {
-  const out = {};
-  const file = path.join(os.homedir(), '.rancher', 'env');
-
-  if (!fs.existsSync(file)) {
-    return out;
-  }
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    const m = /^\s*(?:export\s+)?([A-Z0-9_]+)=(.*)$/.exec(line);
-
-    if (m) {
-      out[m[1]] = m[2].replace(/^['"]|['"]$/g, '').trim();
-    }
-  }
-
-  return out;
-}
 
 function resolveRoutes(raw) {
   if (!raw) {

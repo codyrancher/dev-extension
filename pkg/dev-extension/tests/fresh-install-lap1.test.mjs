@@ -187,7 +187,7 @@ test('P3: Rancher (master) says which Ranchers it can go in front of and where o
   // An EC2 Rancher has no cluster here, which is why the agent's "Create a Rancher" is not offered for it.
   assert.match(tools, /\.filter\(\(r\) => r\.kind === 'instance' && r\.phase === 'ready' && r\.clusterId && r\.nodeIp\);/);
   assert.equal((read('rancher-master.ts').match(/is not a Rancher that Apps Plus made, up with a public node\./g) || []).length, 2);
-  assert.match(read('components/CreateWorkspaceModal.vue'), /\{\{ made \}\} is starting\. It is on the Workspaces page; this stayed open so you can make another\./);
+  assert.match(read('components/CreateWorkspaceModal.vue'), /\{\{ madeWords \}\} It is on the Workspaces page; this stayed open so you can make another\./);
 });
 
 // ── P4: interrupt duty only where it does something ─────────────────────────────────────────
@@ -196,7 +196,6 @@ test('P4: the switch and its pill are drawn only while the SUSE lab connections 
   const shell = read('pages/DevShell.vue');
   const navSurface = read('hooks/nav-surface.mjs');
 
-  assert.match(read('home/interrupt-duty.ts'), /export const DUTY_WHAT = 'Adds your team\\'s Jira bugs to Next up\.';/);
   assert.match(shell, /resolveWorkbenchMenu\(\{[\s\S]*?labShown:\s+this\.labShown,/);
   assert.match(navSurface, /id:\s+'interrupt-duty',\n\s+label:\s+'Interrupt duty',\n\s+kind:\s+'interrupt-duty',[\s\S]*?visible:\s+labShown,/);
   assert.match(shell, /<template v-else-if="entry\.kind === 'interrupt-duty'">\n\s+<UiSwitch\n\s+ref="dutySwitch"\n\s+:label="entry\.label"\n\s+:model-value="duty\.on"\n\s+:busy="duty\.saving"/);
@@ -205,7 +204,7 @@ test('P4: the switch and its pill are drawn only while the SUSE lab connections 
   // Read, never written: on load, each time the menu opens, and when the cluster's settings change.
   assert.match(shell, /readLab\(\) \{\n\s+suseLabShown\(\)\.then\(\(on\) => \{\n\s+this\.labShown = on;/);
   assert.match(shell, /this\.stopDuty = watchInterruptDuty\(\(\) => undefined\);\n\s+this\.readLab\(\);/);
-  assert.match(shell, /menu\(open\) \{\n\s+if \(open\) \{\n\s+this\.readLab\(\);/);
+  assert.match(shell, /menuShown\(open\) \{[\s\S]{0,120}if \(!open\) \{\n\s+return;\n\s+\}\n\s+this\.readLab\(\);/);
   assert.match(shell, /'settings\.version'\(\) \{\n\s+this\.readLab\(\);/);
 });
 

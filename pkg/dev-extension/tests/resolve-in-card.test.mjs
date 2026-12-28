@@ -24,7 +24,7 @@ test('Undo only where it is true: Snooze and Done have it; a start has none', ()
   // Nothing is answered or marked inside a card any more (the person, 2026-11-27).
   assert.doesNotMatch(widget, /Answer sent|markDrafts/);
   assert.match(widget, /v-if="resolved\[item\.key\]\.undo"[\s\S]*data-testid="next-up-undo"/);
-  assert.match(widget, /v-if="resolved\[item\.key\]\.open"[\s\S]*data-testid="next-up-open-started"/);
+  assert.match(widget, /v-if="outcomeOf\(item\)\.open"[\s\S]*data-testid="next-up-open-started"/);
 });
 
 test('the outcome row: 40 tall at once, focus on the next card\'s primary, its place kept 6 s, then collapsed over 200 ms', () => {

@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  prState, mergeability, reviewerStates, checkRows, threadStates, timeline, feedEntries, chipCounts, filterEntries, openingFilter, stepEntry, reviewWords,
+  prState, mergeability, reviewerStates, checkRows, threadStates, timeline, feedEntries, reviewWords,
   prStatusLine, prFace, prMenu, rerequestEligible, agoWords, collapsedDiscussions,
 } from '../components/pr/pr-view.mjs';
 
@@ -173,24 +173,12 @@ test('the feed: whole when it waits on the person, a folded row with one badge o
   ], 'a run of the same who\'s-up kind within ten minutes is one line; the rest is one updates row');
   assert.equal(by['t:2'].age, '7 d');
 
-  const counts = chipCounts(entries, { own: true });
-
-  // Each chip is the rows its filter draws: All has the two bots, the updates row and the two who's-up lines too.
-  assert.deepEqual(counts, {
-    needsYou: 4, waiting: 2, all: 12, since: null, outside: null,
-  });
-  assert.equal(counts.all, filterEntries(entries, 'all').length);
-  assert.equal(counts.needsYou, filterEntries(entries, 'needs-you').length, 'no bot needs the person');
-  assert.equal(counts.waiting, filterEntries(entries, 'waiting').length);
-  assert.equal(openingFilter(counts), 'needs-you');
-  assert.deepEqual(filterEntries(entries, 'needs-you').map((e) => e.key), ['t:2', 't:4', 't:8', 't:9']);
-  assert.deepEqual(filterEntries(entries, 'pending').map((e) => e.key), filterEntries(entries, 'needs-you').map((e) => e.key), 'pending is an alias');
-  assert.deepEqual(filterEntries(entries, 'unresolved').map((e) => e.key), filterEntries(entries, 'needs-you').map((e) => e.key), 'unresolved is an alias');
-  assert.deepEqual(filterEntries(entries, 'waiting').map((e) => e.key), ['t:1', 't:5']);
-  assert.equal(filterEntries(entries, 'all').length, entries.length);
+  assert.equal(entries.length, 12, 'the two bots, the updates row and the two who\'s-up lines too');
+  assert.deepEqual(entries.filter((e) => e.needsYou).map((e) => e.key), ['t:2', 't:4', 't:8', 't:9'], 'no bot needs the person');
+  assert.deepEqual(entries.filter((e) => e.waiting).map((e) => e.key), ['t:1', 't:5']);
 });
 
-test('the feed as a reviewer: a review\'s threads under it, Since your review counts the commits, others\' threads are not the person\'s', () => {
+test('the feed as a reviewer: a review\'s threads under it, what came since their review is marked, others\' threads are not the person\'s', () => {
   const comments = [
     { id: 1, author: 'me', createdAt: '2026-11-10T10:00:00Z', reviewId: 10 },
     { id: 2, author: 'other', createdAt: '2026-11-10T11:00:00Z', reviewId: 20 },
@@ -221,19 +209,12 @@ test('the feed as a reviewer: a review\'s threads under it, Since your review co
   const push = entries.find((e) => e.kind === 'push' && e.since);
 
   assert.equal(push.text, '@dev pushed 2 commits');
-  const counts = chipCounts(entries, { own: false, since });
 
-  assert.equal(counts.since, 2 + 2, 'two threads others spoke in, and the two commits since in the push row it shows');
-  assert.equal(openingFilter(counts), 'needs-you');
-  // Under a filter a review's header stays for its matching thread, and is not counted: the thread is the match.
-  assert.deepEqual(filterEntries(entries, 'needs-you').map((e) => e.key), ['r:10', 't:1']);
-  assert.equal(counts.needsYou, 1);
-  // All matches every entry: the two pushes, the two reviews and their two threads.
+  assert.deepEqual(entries.filter((e) => e.needsYou).map((e) => e.key), ['t:1'], 'the thread, never its review\'s header');
   assert.deepEqual(entries.map((e) => e.kind), ['push', 'review', 'thread', 'review', 'thread', 'push']);
-  assert.equal(counts.all, 6);
 });
 
-test('chips count what pressing them shows: C (#19961), all events, a bot and pushes, reads All 7, not 0', () => {
+test('C (#19961): all events, a bot and pushes are seven rows, none of which needs the person', () => {
   const items = timeline({
     author:  'reviewer-three',
     threads: [card(1, [['github-actions[bot]', '2026-11-24T10:00:00Z']], { where: 'discussion' })],
@@ -251,18 +232,13 @@ test('chips count what pressing them shows: C (#19961), all events, a bot and pu
   });
 
   assert.deepEqual(entries.map((e) => e.kind), ['updates', 'who', 'updates', 'bot', 'push', 'updates', 'who']);
-  const counts = chipCounts(entries, { own: false });
-
-  assert.deepEqual(counts, {
-    needsYou: 0, waiting: 0, all: 7, since: null, outside: null,
-  });
-  assert.equal(openingFilter(counts), 'all');
-  // A review standing alone (its words, no thread) is a row of its own under All.
+  assert.ok(!entries.some((e) => e.needsYou || e.waiting));
+  // A review standing alone (its words, no thread) is a row of its own.
   const reviewed = feedEntries({
     items: timeline({ reviews: [{ id: 9, author: 'x', state: 'APPROVED', body: 'LGTM', submittedAt: '2026-11-26T10:00:00Z' }] }), viewer: 'me', now: NOW,
   });
 
-  assert.equal(chipCounts(reviewed).all, 1);
+  assert.equal(reviewed.length, 1);
 });
 
 test('a tracker discussion put back with the view starts as its row, unless it asks, has news, or was pressed or linked open', () => {
@@ -432,24 +408,15 @@ test('the face: the first matching row wins (§3.2), and the caret groups the re
   assert.deepEqual(prFace({ ...d, findingAfterNewCommits: false }), { id: 'review-new-commits', label: 'See the new commits', variant: 'secondary', external: false });
   assert.deepEqual(prFace({ ...d, findingAfterNewCommits: false, findings: { all: 1, good: 1 } }), { id: 'review-new-commits', label: 'See the new commits', variant: 'primary', external: false });
   assert.deepEqual(prFace({ ...d, findingAfterNewCommits: false, hosted: false }), { id: 'see-new-commits', label: 'See the new commits', variant: 'secondary', external: false });
-  assert.equal(prFace({ ...c, runActive: true }).label, 'Show the agent');
+  // The agent at work is the press only when nothing waits on the person: the findings it has filed do.
+  assert.equal(prFace({ ...c, runActive: true }).label, prFace(c).label);
+  assert.equal(prFace({ ...cGood, runActive: true }).label, 'Show the agent', 'and nothing is posted while it is still adding to it');
   assert.equal(prFace({
     own: false, viewer: 'me', meta: cMeta, reviewers: [],
   }).label, 'Start the review');
   assert.equal(prFace({ ...c, meta: { ...cMeta, merged: true } }).label, 'Open on GitHub');
   // No workspace: nothing that starts the agent.
   assert.ok(!labels(prMenu({ ...a, hosted: false })).some((l) => /with the agent/.test(l)));
-});
-
-test('next and previous wrap round, and start at an end when nothing is current', () => {
-  const entries = [{ key: 'a' }, { key: 'b' }, { key: 'c' }];
-
-  assert.equal(stepEntry(entries, null, 1).key, 'a');
-  assert.equal(stepEntry(entries, null, -1).key, 'c');
-  assert.equal(stepEntry(entries, 'c', 1).key, 'a');
-  assert.equal(stepEntry(entries, 'a', -1).key, 'c');
-  assert.equal(stepEntry(entries, 'b', 1).key, 'c');
-  assert.equal(stepEntry([], 'a', 1), null);
 });
 
 test('discussions are found again by their conversations\' titles, keyed as they are kept open', async() => {

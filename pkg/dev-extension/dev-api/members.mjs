@@ -279,12 +279,22 @@ export function membersMarkBellRead({
   return { items: next, unreadCount: next.filter((i) => i && !i.readAt).length };
 }
 
-/** Read `<homeDir>/ended-by-share.json` (`{ [convId]: { kind, owner, ownerName, workspace, at } }`). */
-export function membersReadEnded({ fs, path, homeDir }) {
+/**
+ * Read `<homeDir>/ended-by-share.json` (`{ [convId]: { kind, owner, ownerName, workspace, at } }`), without the
+ * conversations in the workspaces of somebody `userId` is a collaborator of again: those are theirs to go on with.
+ */
+export function membersReadEnded({
+  fs, path, homeDir, userId = '', memberships = null,
+}) {
   if (!fs || !path || !homeDir) {
     return {};
   }
   const held = membersReadJson(fs, path.join(homeDir, PROJECT_MEMBERS_ENDED_FILE), {});
+  const sharedAgain = (meta) => {
+    const entry = memberships?.byOwner?.get(meta?.owner);
 
-  return held && typeof held === 'object' && !Array.isArray(held) ? held : {};
+    return !!entry && entry.ownerState !== 'removed' && entry.collaborators.includes(userId);
+  };
+
+  return held && typeof held === 'object' && !Array.isArray(held) ? Object.fromEntries(Object.entries(held).filter(([, meta]) => !sharedAgain(meta))) : {};
 }

@@ -371,7 +371,7 @@ for (const [name, why] of [
 
     assert.deepEqual(outside(result), [], `${ name }: calls a person's page must not make`);
     assert.deepEqual(result.errors, [], `${ name }: the page ran clean`);
-    assert.deepEqual(result.missingImports, ['issue-table.js: CREATE_ROUTE from ./config/constants'], 'only the import webpack warns of today');
+    assert.deepEqual(result.missingImports, [], 'no import webpack would warn of');
     // The person's own reads went, so the rig was looking: GET /me (and on My Work, their layout) through the aggregator.
     assert.ok(result.calls.some((c) => c.kind === 'dev-api' && c.route === '/me' && c.status === 200), `${ name }: GET /me`);
     if (name === 'desktopDrawer') {
@@ -406,7 +406,7 @@ test('N=45: an answer that never comes holds the administrators\' calls for the 
   }
   assert.ok(result.calls.some((c) => c.kind === 'dev-api' && c.route === '/me' && c.status === 200 && c.at < ADMIN_ANSWER_WAIT_MS), 'GET /me at once');
   assert.ok(result.calls.some((c) => c.kind === 'dev-api' && c.route === '/prefs/local---u-rigb/layout' && c.status === 200 && c.at < ADMIN_ANSWER_WAIT_MS), 'GET /prefs/{owner}/layout at once');
-  assert.deepEqual(result.missingImports, ['issue-table.js: CREATE_ROUTE from ./config/constants']);
+  assert.deepEqual(result.missingImports, []);
   assert.deepEqual(result.errors, [], 'dev-api\'s 403s after it are taken as any refusal is');
 });
 

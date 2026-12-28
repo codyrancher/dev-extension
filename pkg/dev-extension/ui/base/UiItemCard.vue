@@ -3,17 +3,12 @@
  * One item of a work list, as a card (Next up's phone view, the designer's guidance of 2026-11-27, §3):
  * a title, a one-line context, a state line (a dot in the status color, its label, the age at the right),
  * optional chips and an excerpt, and the item's action at its foot, the card's whole width, so every
- * card's button lines up in one column. A `hero` is the list's first item, drawn larger.
+ * card's button lines up in one column.
  *
  * Every child may shrink (`min-width: 0`): the overflow this replaces was a flex child's `min-width:
  * auto` holding a long branch name wider than the card. Titles break at spaces, a token longer than the
  * card breaks inside itself, and the title is clamped at three lines; the full text stays in the DOM, so
  * it is in the accessible name.
- *
- * One component at every width (the person chose cards on desktop too, 2026-11-27; the designer's §13):
- * above 760px it is a row card, the action in a 240px column at the right and one meta line (state · age ·
- * context) under the title, chips left to the hover and the source; at 760px and below it stacks, the
- * action under everything. `layout` forces one or the other; `auto` follows the width.
  *
  * `decision` is Next up's card (nextup-cards-v3.md §2): laid out by its own width, not the viewport's (the sidebar
  * may be open or shut), as the `ui-item-card` container. Wide (1280 and over) it is three aligned columns, the
@@ -32,24 +27,11 @@ export default {
       default:   'li',
       validator: (v) => ['li', 'div'].includes(v),
     },
-    /** The list's first item, "Do this next": a larger title and an accent surface. */
-    hero: {
-      type:    Boolean,
-      default: false,
-    },
-    /** `auto` (row above 760px, stack at and below), `stack` (the action under everything) or `row`. */
+    /** `stack`: the action under everything, at every width. */
     layout: {
       type:      String,
       default:   'stack',
-      validator: (v) => ['auto', 'stack', 'row', 'decision'].includes(v),
-    },
-    /**
-     * Above 760px, a flat row rather than a card (the person's call on the designer's desktop audit,
-     * 2026-11-27): no border or surface of its own, a divider between rows, ~58px. A phone keeps the card.
-     */
-    flat: {
-      type:    Boolean,
-      default: false,
+      validator: (v) => ['stack', 'decision'].includes(v),
     },
     /** The state line's color: one of the product's status tones. */
     tone: {
@@ -190,7 +172,7 @@ export default {
     :is="as"
     v-else
     class="ui-item-card"
-    :class="[`ui-item-card--${ layout }`, `ui-item-card--${ tone }`, { 'ui-item-card--hero': hero, 'ui-item-card--flat': flat && !hero, 'ui-item-card--no-detail': !$slots.detail }]"
+    :class="[`ui-item-card--${ tone }`, { 'ui-item-card--no-detail': !$slots.detail }]"
   >
     <span class="ui-item-card__body">
       <span
@@ -251,12 +233,6 @@ export default {
     >
       <slot name="footer" />
     </span>
-    <span
-      v-if="$slots.menu"
-      class="ui-item-card__menu"
-    >
-      <slot name="menu" />
-    </span>
   </component>
 </template>
 
@@ -301,8 +277,6 @@ export default {
   &--muted     { --ui-item-card-tone: var(--muted); }
   // For the person, not waiting on them: the Assistant's answer to their own ask (2026-12-02), in the accent.
   &--accent    { --ui-item-card-tone: var(--dev-accent); }
-
-  /* The first item is not set apart (the person, 2026-11-27: "do this next" stuck out); its host fills its button. */
 
   /* No detail: no empty row between the text and the button, so one 16px gap rather than two. */
   &--no-detail {
@@ -411,8 +385,6 @@ export default {
   -webkit-box-pack: start;
 }
 
-
-
 .ui-item-card__context {
   grid-area:     context;
   margin-top:    var(--dev-space-1);
@@ -510,99 +482,6 @@ export default {
     :deep(.split-btn--block .split-btn__more) { flex: 0 0 44px; min-width: 44px; }
   }
 }
-
-
-
-/*
- * The row card (the designer's §13): the action in a 240px column, one meta line (state · age · context)
- * under a two-line title, and at most one short line under that. Chips are left to the hover and the source.
- */
-@mixin row-card {
-  grid-template-columns: minmax(0, 1fr) var(--dev-item-card-action, 240px);
-  grid-template-areas:   "body footer" "detail detail";
-  align-items:           center;
-  column-gap:            var(--dev-space-5);
-  row-gap:               var(--dev-space-3);
-  padding:               12px 16px;
-
-  & + & { margin-top: var(--dev-space-3); }
-
-  .ui-item-card__body {
-    grid-template-columns: auto auto minmax(0, 1fr);
-    grid-template-areas:   "eyebrow eyebrow eyebrow" "title title title" "state age context" "excerpt excerpt excerpt";
-  }
-
-  .ui-item-card__title { -webkit-line-clamp: 2; font-size: 15px; line-height: 20px; }
-  &.ui-item-card--hero .ui-item-card__title { font-size: 17px; line-height: 24px; }
-
-  .ui-item-card__state { margin-top: var(--dev-space-1); }
-  .ui-item-card__state-label { flex: 0 1 auto; font-size: 12px; line-height: 16px; }
-  .ui-item-card__age,
-  .ui-item-card__context { margin-top: var(--dev-space-1); font-size: 12px; line-height: 16px; }
-  .ui-item-card__age::before,
-  .ui-item-card__context::before { content: '·'; margin-right: var(--dev-space-3); color: var(--muted); }
-  .ui-item-card__chips { display: none; }
-  .ui-item-card__excerpt { -webkit-line-clamp: 1; margin-top: var(--dev-space-1); font-size: 12px; line-height: 16px; }
-
-  .ui-item-card__footer {
-    :deep(.split-btn--block button) { min-height: 32px; }
-    :deep(.split-btn--block .split-btn__more) { flex: 0 0 32px; min-width: 32px; }
-    :deep(.split-btn--block .split-btn__main) { font-size: 14px; line-height: 20px; }
-  }
-
-  &.ui-item-card--hero .ui-item-card__footer :deep(.split-btn--block button) { min-height: 36px; }
-}
-
-/*
- * The flat row (desktop.md §2.2): the row card without a card. No border or surface, padding 10px 0, a 1px
- * divider between rows; the title one line at 14/600, the facts line 12, the excerpt one line at 13 (agent
- * rows only, which the host decides by filling it), up to two badges after the facts. The hero stays a card
- * and bleeds into its section's padding, so its text and action line up with the flat rows around it.
- */
-@mixin flat-row {
-  &.ui-item-card--flat {
-    padding:       var(--dev-space-4) 0;
-    border:        0;
-    border-radius: 0;
-    background:    none;
-    box-shadow:    none;
-
-    & + .ui-item-card { margin-top: 0; border-top: 1px solid var(--border); }
-
-    &:hover { background: var(--dev-row-hover, transparent); }
-
-    .ui-item-card__title {
-      -webkit-line-clamp: 1;
-      font-size:          var(--dev-font-base, 14px);
-      line-height:        var(--dev-font-base-lh, 20px);
-    }
-    .ui-item-card__state-label,
-    .ui-item-card__age,
-    .ui-item-card__context { font-size: var(--dev-font-sm, 12px); line-height: var(--dev-font-sm-lh, 16px); }
-    .ui-item-card__excerpt { font-size: var(--dev-font-md, 13px); line-height: var(--dev-font-md-lh, 18px); }
-  }
-
-  /* Chips ride the facts line in a row: at most the host's two, after the context. */
-  .ui-item-card__body { grid-template-areas: "eyebrow eyebrow eyebrow eyebrow" "title title title title" "state age context chips" "excerpt excerpt excerpt excerpt"; grid-template-columns: auto auto minmax(0, 1fr) auto; }
-  .ui-item-card__chips { display: flex; flex-wrap: nowrap; margin-top: var(--dev-space-1); }
-
-  &.ui-item-card--hero {
-    margin-inline: -16px;
-    padding:       12px 16px;
-
-    .ui-item-card__eyebrow { font-size: var(--dev-font-xs, 11px); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
-    .ui-item-card__title { font-size: var(--dev-font-xl, 16px); line-height: var(--dev-font-xl-lh, 22px); }
-    .ui-item-card__footer :deep(.split-btn--block button) { min-height: 32px; }
-
-    & + .ui-item-card--flat { margin-top: 0; border-top: 0; }
-  }
-}
-
-.ui-item-card--row { @include row-card; }
-.ui-item-card--row.ui-item-card--flat,
-.ui-item-card--row.ui-item-card--hero { @include flat-row; }
-
-/* One card at every width (the person, 2026-11-27): `auto` is the stacked card too; only `row` asks for the row. */
 
 /*
  * The decision card (nextup-cards-v3.md §2): Next up's one card per row. The card is the `ui-item-card` container and

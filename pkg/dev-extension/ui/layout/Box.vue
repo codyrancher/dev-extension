@@ -22,7 +22,7 @@ export default {
     tone: {
       type:      String,
       default:   'transparent',
-      validator: (v) => ['transparent', 'surface', 'raised', 'sunk', 'accent', 'subtle', 'warning', 'terminal', 'band'].includes(v),
+      validator: (v) => ['transparent', 'surface', 'raised', 'sunk', 'accent', 'subtle', 'warning', 'terminal'].includes(v),
     },
 
     /** A 1px edge; `'clear'` is a transparent one, so a borderless box's contents line up with a bordered sibling's. */
@@ -115,15 +115,6 @@ export default {
       default: false,
     },
 
-    /**
-     * Pulled out sideways by its own padding and border, so what is inside it starts where the text
-     * around it does.
-     */
-    bleed: {
-      type:    Boolean,
-      default: false,
-    },
-
     /** Top padding of the gutter's own width: the first thing in it as far below the edge above as from the sides. */
     insetTop: {
       type:    Boolean,
@@ -146,33 +137,18 @@ export default {
       validator: (v) => v === null || Number(v) === 0 || SPACE.includes(Number(v)),
     },
 
-    /** Reserve top padding (32px desktop / 30px mobile) to clear a floating corner toolbar. */
-    clearance: {
-      type:    Boolean,
-      default: false,
-    },
-
     /** Positioning mode for local overlay anchoring. */
     position: {
       type:      String,
       default:   'static',
-      validator: (v) => ['static', 'relative', 'absolute'].includes(v),
+      validator: (v) => ['static', 'relative'].includes(v),
     },
 
-    /**
-     * Floating overlay anchor inside a `position="relative"` parent. `top-inset` is the top right of a
-     * conversation, its right edge on the conversation's one inset (`--dev-transcript-inset`).
-     */
+    /** Floating overlay anchor inside a `position="relative"` parent. */
     anchor: {
       type:      String,
       default:   '',
-      validator: (v) => ['', 'top-right', 'top-inset', 'bottom-right', 'above'].includes(v),
-    },
-
-    /** Fade in on parent hover/focus-within (always visible on coarse touch pointers). */
-    hoverReveal: {
-      type:    Boolean,
-      default: false,
+      validator: (v) => ['', 'bottom-right', 'above'].includes(v),
     },
 
     /** Absolute pointer-transparent overlay matching its relative parent's box (e.g. ghost text layer). */
@@ -245,32 +221,8 @@ export default {
       default: true,
     },
 
-    /** Full-viewport fixed sheet overlay (e.g. mobile discussion sheet). */
-    sheet: {
-      type:    Boolean,
-      default: false,
-    },
-
     /** Center horizontally with margin-inline: auto and width: 100%. */
     center: {
-      type:    Boolean,
-      default: false,
-    },
-
-    /** Lock to viewport height with overflow: hidden. */
-    viewport: {
-      type:    Boolean,
-      default: false,
-    },
-
-    /** Fixed dimmed backdrop scrim behind an expanded panel. */
-    backdrop: {
-      type:    Boolean,
-      default: false,
-    },
-
-    /** Elevate above a backdrop scrim with relative z-index. */
-    elevated: {
       type:    Boolean,
       default: false,
     },
@@ -331,14 +283,6 @@ export default {
       }
       if (this.transcriptScroller) {
         style.paddingRight = `max(0px, calc(var(--dev-transcript-inset, 16px) - ${ this.scrollbarWidth }px))`;
-      }
-      if (this.bleed && !this.inset) {
-        const px = this.gutter ? this.gutterWidth : Number(this.pad) > 0 ? spaceVar(this.pad) : '0px';
-
-        style.marginInline = `calc(-1 * (${ px } + ${ this.bordered ? '1px' : '0px' }))`;
-      }
-      if (this.clearance) {
-        style.paddingTop = '32px';
       }
       if (this.flushTop) {
         style.paddingTop = '0px';
@@ -422,15 +366,10 @@ export default {
         'ui-box--clip':         clip,
         'ui-box--no-shrink':    !shrink,
         'ui-box--compact':      compact,
-        'ui-box--hover-reveal': hoverReveal,
         'ui-box--overlay':      overlay,
         'ui-box--layer':        layer,
         'ui-box--focus-ring':   focusRing,
-        'ui-box--sheet':        sheet,
         'ui-box--center':       center,
-        'ui-box--viewport':     viewport,
-        'ui-box--backdrop':     backdrop,
-        'ui-box--elevated':     elevated,
         'ui-box--only-wide':    only === 'wide',
         'ui-box--only-narrow':  only === 'narrow',
       },
@@ -451,12 +390,6 @@ export default {
   &--tone-surface     { background: var(--body-bg); }
   &--tone-raised      { background: var(--dev-card-bg); }
   &--tone-sunk        { background: var(--sortable-table-header-bg); }
-  /*
-   * `band`: kept as a name so a host that asks for it still draws, but it draws nothing of its own (the
-   * person, 2026-11-27: Next up looks like every other widget). `pad` is an inline style, so only
-   * `!important` takes it away.
-   */
-  &--tone-band        { background: transparent; padding: 0 !important; }
   // The ground for what is drawn opaque inside it over a translucent card (StickyBar's accent tone).
   &--tone-terminal    { background: var(--terminal-bg, var(--body-bg)); --dev-ground: var(--terminal-bg, var(--body-bg)); }
   &--tone-accent      { background: color-mix(in srgb, var(--dev-accent) 12%, transparent); }
@@ -506,6 +439,8 @@ export default {
   &--fill             { display: flex; flex-direction: column; flex: 1 1 0%; min-height: 0; }
   &--no-shrink        { flex-shrink: 0; }
   &--compact          { flex: 0 0 auto; }
+  // Both: the room there is, never shorter than what it holds.
+  &--fill.ui-box--compact { flex: 1 0 auto; }
 
   &--scroll-none      { overflow: visible; }
   &--scroll-y         { overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
@@ -514,7 +449,6 @@ export default {
   &--clip             { overflow: hidden; }
 
   &--pos-relative     { position: relative; }
-  &--pos-absolute     { position: absolute; }
   &--layer            { position: relative; z-index: 0; }
 
   &--overlay {
@@ -547,20 +481,6 @@ export default {
     }
   }
 
-  &--anchor-top-right {
-    position: absolute;
-    top:      var(--dev-space-1);
-    right:    var(--dev-space-3);
-    z-index:  6;
-  }
-
-  &--anchor-top-inset {
-    position: absolute;
-    top:      var(--dev-space-1);
-    right:    var(--dev-transcript-inset, 16px);
-    z-index:  6;
-  }
-
   &--anchor-bottom-right {
     position: absolute;
     right:    var(--dev-space-3);
@@ -576,29 +496,6 @@ export default {
     z-index:       10;
     margin-bottom: var(--dev-space-1);
     box-shadow:    0 -4px 16px var(--shadow, var(--border));
-  }
-
-  &--hover-reveal {
-    padding:         2px;
-    border-radius:   var(--dev-r-ctl);
-    background:      color-mix(in srgb, var(--terminal-bg, var(--body-bg)) 88%, transparent);
-    backdrop-filter: blur(3px);
-    opacity:         0;
-    pointer-events:  none;
-    transition:      opacity 0.15s ease;
-  }
-
-  &--pos-relative:hover > &--hover-reveal,
-  &--hover-reveal:focus-within {
-    opacity:        1;
-    pointer-events: auto;
-  }
-
-  @media (pointer: coarse) {
-    &--hover-reveal {
-      opacity:        1;
-      pointer-events: auto;
-    }
   }
 
   &--indent-start {
@@ -618,44 +515,9 @@ export default {
     box-shadow: 0 0 0 2px var(--dev-accent);
   }
 
-  // Over the page and its shell header (z-index 100, which held the sheet's back button under it),
-  // and under the drawer panel and modals (--dev-z-panel, --dev-z-modal), so a dialog opened from a
-  // sheet still comes up over it. 200 is what the rail's phone conversation sheet had before the
-  // 0.3.861 migration.
-  &--sheet {
-    position:       fixed;
-    inset:          0;
-    z-index:        200;
-    display:        flex;
-    flex-direction: column;
-    height:         auto;
-    max-width:      none;
-    margin:         0;
-    border:         0;
-    border-radius:  0;
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-
   &--center {
     width:         100%;
     margin-inline: auto;
-  }
-
-  &--viewport {
-    height:   100%;
-    overflow: hidden;
-  }
-
-  &--backdrop {
-    position:   fixed;
-    inset:      0;
-    z-index:    40;
-    background: color-mix(in srgb, var(--body-bg) 72%, transparent);
-  }
-
-  &--elevated {
-    position: relative;
-    z-index:  45;
   }
 }
 

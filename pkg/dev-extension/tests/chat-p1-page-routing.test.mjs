@@ -163,7 +163,8 @@ function adapterErrors() {
     const words = (lit) => lit.slice(1, -1).replace(/\$\{[^}]*\}/g, '1').replace(/\\(.)/g, '$1');
 
     for (const line of src.split('\n').filter((l) => /new Error\(/.test(l))) {
-      for (const m of line.matchAll(/`(?:[^`\\]|\\.)*`|'(?:[^'\\]|\\.)*'/g)) {
+      // The words of a comparison are no part of the message.
+      for (const m of line.replace(/[!=]== '[^']*'/g, '').matchAll(/`(?:[^`\\]|\\.)*`|'(?:[^'\\]|\\.)*'/g)) {
         found.push({ file, text: words(m[0]) });
       }
     }
@@ -191,7 +192,7 @@ test('M6: no error the adapters write reaches the page as it is; an exit is the 
   for (const known of [
     'Claude stream process exited (code=1, signal=1)', 'Claude stream process error: 1', 'ACP process exited (code=1, signal=1)',
     'ACP process error: 1', 'Claude stream turn failed', 'ACP RPC "1" timed out after 1ms', 'ACP RPC error (1)',
-    'No active adapter session for conversation "1"', 'Claude stream session paused', 'ACP session closed',
+    'No active adapter session for conversation "1"', 'Claude stream session closed', 'ACP session closed',
   ]) {
     assert.ok(texts.includes(known), `read from the adapters: ${ known }`);
   }
@@ -280,7 +281,7 @@ test('M6, every surface: no adapter or CLI plumbing reaches the red line, the wa
     await connected(mod);
     mod.cli.value = cliName;
     const drawn = () => {
-      const self = { state: mod.state.value, agentName: agent, warmFailed: mod.warmFailed?.value || null, viewer: false };
+      const self = { state: mod.state.value, agentName: agent, warmFailed: mod.warmFailed?.value || null, typedBy: '' };
 
       return [
         mod.error.value, chatPaneLine('statusLine', self), chatPaneLine('goneWords', self), chatPaneLine('restingWords', self),
@@ -307,6 +308,7 @@ test('M6, every surface: no adapter or CLI plumbing reaches the red line, the wa
     await flush();
     assert.deepEqual([mod.error.value, mod.state.value.error], ['FAKE quota exceeded, try again later.', 'FAKE quota exceeded, try again later.']);
     assert.equal(chatPaneLine('statusLine', { state: mod.state.value, agentName: agent }), 'FAKE quota exceeded, try again later.');
+    assert.equal(chatPaneLine('statusLine', { state: mod.state.value, agentName: agent, error: mod.error.value }), '', 'the red line has said it: not in a box over it too');
 
     // Beside a status row that says why (ST-7: a failed reopen; ST-9: a failed warm), no words of anyone's, plain or not.
     for (const said of [{ phase: 'gone', closedReason: 'resume-failed' }, { phase: 'absent', resting: true }]) {
@@ -838,8 +840,7 @@ test('after a reload a structured message is held again, its "seen" kept so the 
 
   fs.writeFileSync(file, [
     `import { storedPending } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-state.mjs')).href) };`,
-    `const localStorage = { getItem: () => ${ JSON.stringify(JSON.stringify(kept)) } };`,
-    "const PENDING_KEY = 'mc-chat.pending';",
+    `const readSending = (id) => (${ JSON.stringify(kept) })[id] || [];`,
     fnOf(chatSource, 'function readPending('),
     'export { readPending };',
   ].join('\n'));

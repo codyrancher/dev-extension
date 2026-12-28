@@ -7,7 +7,7 @@
 import {
   Box, Row, Spacer, Stack, UiBadge, UiButton, UiDot, UiHeading, UiLink, UiList, UiListRow, UiSplitButton, UiText,
 } from '../../ui';
-import { agoOf } from '../../assistant-feed.mjs';
+import { agoWords } from '../../time-format.mjs';
 import { reasonSnoozable } from '../../snooze-reasons.mjs';
 import { NarrowMixin } from '../../design/narrow';
 
@@ -113,7 +113,7 @@ export default {
         }) }`;
       }
 
-      return entry.at ? `snoozed ${ agoOf(entry.at, this.now) }` : '';
+      return entry.at ? `snoozed ${ agoWords(entry.at, this.now) }` : '';
     },
   },
 };
@@ -249,16 +249,13 @@ export default {
             a timed one one) and Done. Beside the row on a desktop, so every Unsnooze is in one column; under it on a phone.
           -->
           <template #[actionsSlot]>
-            <!-- As wide as its words, beside the row or under it (the design review: full-width on a phone, it filled the section). -->
-            <Row>
             <UiSplitButton
-              v-if="rowMenu(entry.item, group).length"
               variant="secondary"
               small
-              fit
+              :block="narrow"
               :options="[{ id: 'unsnooze', label: 'Unsnooze' }]"
               value="unsnooze"
-              label="Unsnooze"
+              :label="`Unsnooze ${ titleOf(entry.item) }`"
               :menu="rowMenu(entry.item, group)"
               :more-label="`More for ${ titleOf(entry.item) }`"
               testid="workbench-snoozed-unsnooze"
@@ -266,17 +263,6 @@ export default {
             >
               Unsnooze
             </UiSplitButton>
-            <UiButton
-              v-else
-              variant="secondary"
-              size="small"
-              :aria-label="`Unsnooze ${ titleOf(entry.item) }`"
-              data-testid="workbench-snoozed-unsnooze"
-              @click="$emit('unsnooze', entry.item)"
-            >
-              Unsnooze
-            </UiButton>
-            </Row>
           </template>
         </UiListRow>
       </UiList>

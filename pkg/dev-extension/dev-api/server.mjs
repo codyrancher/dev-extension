@@ -16,13 +16,12 @@
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
-import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import vm from 'node:vm';
 import { spawn } from 'node:child_process';
-import { Readable } from 'node:stream';
+import { Readable, pipeline } from 'node:stream';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { encodeFrame, closeFrame, decodeFrames, joinFrames, handshakeResponse, channelFrame, OP_TEXT, OP_PING, OP_PONG, OP_CLOSE } from './ws-frame.mjs';
 import { OPENAPI } from './openapi.mjs';
@@ -34,7 +33,7 @@ import { socketAskParams } from '../socket-ask.mjs';
 import { toolPasswordValues, toolPasswordOf, TOOL_PASSWORD_SECRET } from '../tool-password.mjs';
 import {
   devSettings, devSettingsFrom, devSettingsUse, devSettingsReader, devSettingsMissing, DEV_SETTINGS_HOLD_MS,
-  devSettingsSkills, devSettingsSkillsDefault, DEV_SETTINGS_PLUGIN, DEV_SETTINGS_KEYS, DEV_SETTINGS_NAMESPACE, DEV_SETTINGS_MAP,
+  devSettingsSkills, DEV_SETTINGS_KEYS, DEV_SETTINGS_NAMESPACE, DEV_SETTINGS_MAP,
 } from '../dev-settings.mjs';
 import {
   CLAUDE_CONNECTION_SECRET, CLAUDE_CONNECTION_SECRET_KEY, CLAUDE_CONNECTION_REGION, CLAUDE_CONNECTION_RECORD, claudeConnectionProblems, claudeConnectionFieldError,
@@ -56,6 +55,9 @@ import {
 import { branchState } from './branch-state.mjs';
 import { seedRollouts } from './seed-rollout.mjs';
 import { byteRange } from './ranges.mjs';
+import {
+  artifactExt, artifactFs, artifactHeaders, artifactInside, artifactKind, artifactOpen, artifactRead, artifactTreesFor, ARTIFACT_WALK_MAX,
+} from './artifacts.mjs';
 import {
   GITHUB_POLL_MS, FULL_EVERY, EVENT_NAMES, makeEvent, GITHUB_LIGHT_FIELDS, GITHUB_LIGHT_QUERY, GITHUB_LIGHT_PAGE_QUERY, GITHUB_NODES_QUERY, DETAIL_BATCH, watchQueries, itemsToRead, githubRound, stageEvents, workspaceForItem,
 } from './automation-events.mjs';
@@ -88,7 +90,7 @@ import {
   proofMint, proofVerify, proofKeyParse, proofKeyMake, proofKeyRotate, PROOF_KEY_SECRET, PROOF_HEADER, proofReleaseMint,
 } from '../workspace-proof.mjs';
 import {
-  personIdOf, personIdNamespace, personIdCanonical, personIdValid, PERSON_ID_TOKEN_SHAPE, PERSON_ID_STORE_SECRET, PERSON_ID_RECORD,
+  personIdOf, personIdNamespace, personIdValid, PERSON_ID_TOKEN_SHAPE, PERSON_ID_STORE_SECRET,
 } from '../person-id.mjs';
 import { personNamespaceTokenRead, personNamespaceTokenWrite } from './person-namespace.mjs';
 import {
@@ -99,12 +101,12 @@ import {
 } from '../docs-work.mjs';
 import { pickConversation, isDiscussion } from '../conversation-pick.mjs';
 import { agyListingDetail } from '../agy-listing.mjs';
-import { locationSlug, conversationProject } from '../conversation-id.mjs';
+import { locationSlug, conversationProject, isDrawerConversationId } from '../conversation-id.mjs';
 // How long after the agent container starts a missing pane is not news: the rules' own figure,
 // from the one copy of them, which agents-api runs to compute every conversation's state.
 import { POD_SETTLE_MS, hookAsks } from '../agent-activity.mjs';
 import {
-  agentsApiSupervisor, agentsApiPassRoute, agentsApiReason, agentsApiLacking, AGENTS_API_URL, AGENTS_API_PASS_READS, AGENTS_API_PASS_STREAMS,
+  agentsApiSupervisor, agentsApiPassRoute, agentsApiReason, agentsApiLacking, AGENTS_API_URL,
   agentsApiPods, agentsApiStructuredBusy, AGENTS_API_HOLD_PATIENCE_MS,
 } from './agents-api.mjs';
 import {
@@ -112,17 +114,14 @@ import {
   agentsListingOne, agentsListingReborn, agentsListingKey, agentsListingMerge, agentsListingTurns,
 } from './agents-listing.mjs';
 import {
-  SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, setupPlace, newSetup, addConversation, addPending, setupToStart, setupToConfirm,
+  SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, setupRequest, resolveName, setupPlace, newSetup, addConversation, addPending, setupToStart, setupToConfirm,
   setupAdvance, setupNoted, setupOnHold, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, terminalsToRepair, terminalRepairOutcome, conversationRequest, conversationText,
   CONVERSATION_TITLE_MAX, SETUP_CLAIMANT, setupTokenClaim, setupGiving, SETUP_PENDING_MS, SETUP_SAID, setupWoken,
 } from './workspace-setup.mjs';
 import { forkTitle } from '../pane-fork.mjs';
 import { withoutReviewAction } from '../automation-scripts.mjs';
 import {
-  VPN_NAME, VPN_CONTROL_PORT, vpnObjects, vpnRemotes, vpnProbe,
-} from '../vpn-pod.mjs';
-import {
-  TOOL_LIMITS, TOOL_LIMITS_PER_PERSON, toolLimit, toolLimitsFrom, toolSlotCheck, toolSlotRefusal, toolStripPassword,
+  toolLimit, toolLimitsFrom, toolSlotCheck, toolStripPassword,
 } from '../tool-limits.mjs';
 import { FIND_FORMAT, parseListing } from '../fs-listing.mjs';
 import {
@@ -144,7 +143,7 @@ import {
 import { strataHtmlToMarkdown, strataMarkdownToHtml, strataNoteLines } from './strata-markdown.mjs';
 import { strataTableRow } from './strata-table-row.mjs';
 import {
-  WORKSPACE_COST_EVENT, workspaceCosts, workspaceCostsByCli, workspaceCostOf, workspaceCostEvents,
+  WORKSPACE_COST_EVENT, workspaceCostsByCli, workspaceCostOf, workspaceCostEvents,
 } from './workspace-cost-events.mjs';
 import { automationEventNames } from './automation-event-names.mjs';
 import {
@@ -158,7 +157,7 @@ import { callerClassFor, callerClassDownstreamVerify, CALLER_CLASS_DOWNSTREAM_SE
 import { admissionConfigNamespaceProvenance, admissionConfigReconcile } from './admission-config.mjs';
 import { personProjectIsExcludedNamespace } from './person-project.mjs';
 import {
-  ACCESS_PEOPLE_REVOKE_EVERY_MS, accessPeopleBindings, accessPeopleList, accessPeopleGrantUser, accessPeopleRevokeUser,
+  ACCESS_PEOPLE_REVOKE_EVERY_MS, accessPeopleBindings, accessPeopleGroupsIn, accessPeopleList, accessPeopleGrantUser, accessPeopleRevokeUser,
   accessPeopleGrantGroup, accessPeopleRevokeGroup, accessPeopleSetGroup, accessPeopleClearGroup,
   accessPeopleStopAgent, accessPeopleRemoveData, accessPeopleRemoveOldCopy, accessPeopleRevocationSweep,
   accessPeopleSearchRancherUsers, accessPeopleSearchRancherGroups, accessPeopleCheck,
@@ -167,14 +166,14 @@ import {
 } from './access-people.mjs';
 import { treeVolumesBaselineFixes, treeVolumesEnsure, treeVolumesDelete, treeVolumesNamespacePatch } from './tree-volumes.mjs';
 import {
-  personScopeFor, personScopeRecords, personScopeActive, personScopeAdopted, PERSON_SCOPE_AGENT_POD,
+  personScopeFor, personScopeRecords, personScopeActive, personScopeAdopted,
 } from './person-scope.mjs';
 import {
   personDefaultsFor, personDefaultsOwn, PERSON_DEFAULTS_MAP, PERSON_DEFAULTS_KEYS, PERSON_DEFAULTS_SKILLS,
 } from './person-defaults.mjs';
 import { layoutStoreFor, layoutStoreCheck, LAYOUT_STORE_CLUSTER, LAYOUT_STORE_KEY } from './layout-store.mjs';
 import {
-  PERSON_RECORD_SELECTOR, PERSON_RECORD_KINDS, PERSON_RECORD_MOUNTS, PERSON_RECORD_AGENT_POD, personRecordParse, personRecordBody, personRecordActive, personRecordNamespaceTrusted,
+  PERSON_RECORD_SELECTOR, PERSON_RECORD_KINDS, PERSON_RECORD_MOUNTS, PERSON_RECORD_AGENT_POD,
   personRecordMounts, personRecordLegacyPlaces, personEnsure,
 } from './person-record.mjs';
 import { agentPlaces, agentPlacesAdopted } from './agent-places.mjs';
@@ -188,10 +187,10 @@ import {
 } from './person-pod.mjs';
 import {
   personBrowserAdopted, personBrowserNamespace, personBrowserPlace, personBrowserPlaces, personBrowserObjects, personBrowserState, personBrowserActions,
-  PERSON_BROWSER_NAME, PERSON_BROWSER_SERVICES_SRC,
+  PERSON_BROWSER_SERVICES_SRC,
 } from './person-browser.mjs';
 import {
-  BROWSER_RELAY_PREFIX, BROWSER_RELAY_METHODS, browserRelayUrl, browserRelayCheckCaller, browserRelayActorOf, browserRelayTarget,
+  BROWSER_RELAY_METHODS, browserRelayUrl, browserRelayCheckCaller, browserRelayActorOf, browserRelayTarget,
   browserRelayPath, browserRelayHttp, browserRelayUpgrade,
 } from './browser-relay.mjs';
 import {
@@ -204,6 +203,8 @@ import {
   collabExecEnsure, collabExecPodFor, collabExecReconcileStaleEditBindings,
 } from './collab-exec.mjs';
 import { vpnAllowLoopFor, VPN_ALLOW_EVERY_MS } from './vpn-allow.mjs';
+import { CAPACITY_READ_MS, CAPACITY_TICK_MS } from './capacity.mjs';
+import { CAPACITY_ALONE_MS, CAPACITY_SETUP_STEPS, capacityServiceFor } from './capacity-service.mjs';
 import { objectOwnerFor } from './object-owner.mjs';
 import {
   privateWorkspaceBody, privateWorkspaceList, privateWorkspaceListPath, privateWorkspaceOwnsId, privateWorkspaceTree, PRIVATE_WORKSPACE_HOOKS, PRIVATE_WORKSPACE_PREFIX,
@@ -244,8 +245,9 @@ import { aggHereFor } from './agg-here.mjs';
 import {
   networkPolicyLoopFor, networkPolicyLoopReach, networkPolicyLoopSources, NETWORK_POLICY_LOOP_EVERY_MS, NETWORK_POLICY_LOOP_PROBE_MS,
 } from './network-policy-loop.mjs';
+import { workspaceClassHere } from './workspace-class.mjs';
 import { treeLinksFor, treeLinksGateFor, treeLinksShared } from './tree-links.mjs';
-import { prefsWritesFor, prefsWriteStored } from './prefs-writes.mjs';
+import { prefsWritesFor } from './prefs-writes.mjs';
 import {
   reviewDocsFor, reviewDocKeyed, reviewDocAlias, reviewDocTopic,
 } from './review-docs.mjs';
@@ -266,7 +268,7 @@ import { stageWriterFor, stageWriteNewer, stageWriteRouteFor } from './stage-wri
 import { informerFor, informerSoon } from './informer.mjs';
 import { automationWritesFor } from './automation-writes.mjs';
 import {
-  automationRepoParse, automationRepoMirror, automationRepoCommit,
+  automationRepoMirror, automationRepoCommit,
 } from './automation-repo.mjs';
 import {
   holderLeaseKeeper, holderLeaseOwnIp, HOLDER_LEASE_CALL_MS,
@@ -287,7 +289,7 @@ import {
   releaseRunnerTake, releaseRunnerDecide, releaseRunnerLockStale, releaseRunnerJob, releaseRunnerSteps, releaseRunnerOutcome, releaseRunnerLog,
   releaseRunnerView, releaseRunnerNote, releaseRunnerRepoUrlOf,
   releaseRunnerImageRepo, releaseRunnerImageJob, releaseRunnerImageOf, RELEASE_RUNNER_IMAGE_SECRET, RELEASE_RUNNER_IMAGE_FILES, RELEASE_RUNNER_IMAGE_NAMESPACE,
-  RELEASE_RUNNER_DEADLINE_SECONDS,
+  RELEASE_RUNNER_DEADLINE_SECONDS, RELEASE_RUNNER_YARN_CACHE,
 } from './release-runner.mjs';
 import {
   RELEASE_VERIFY_SETTLING, RELEASE_VERIFY_CHECK_MS, RELEASE_VERIFY_AGGREGATOR, RELEASE_VERIFY_RESTORE_MS, releaseVerifyRechecks,
@@ -302,7 +304,7 @@ import {
   extServicesClient, extServicesRetry, EXT_SERVICES_AUDIENCE, EXT_SERVICES_TOKEN_SECONDS, EXT_SERVICES_URL,
 } from './external-services.mjs';
 import {
-  MY_WORK_SETS, myWorkShow, myWorkShowStale, myWorkQueue, myWorkReads, myWorkReadsBy, myWorkQueueTokenless, myWorkReadPath, myWorkNodesRead, myWorkRelatedMilestones, myWorkMembers, myWorkIssueBoards,
+  myWorkShow, myWorkShowStale, myWorkQueue, myWorkReads, myWorkReadsBy, myWorkQueueTokenless, myWorkReadPath, myWorkNodesRead, myWorkRelatedMilestones, myWorkMembers, myWorkIssueBoards,
 } from './my-work-queue.mjs';
 import { jiraQueueRead } from '../jira-queue.mjs';
 import {
@@ -327,19 +329,21 @@ import {
   releasesTestsWanted, releasesTestsAnswer, releasesLookup, releasesPrimeKeep, releasesGithubErrors, releasesWithin, RELEASES_IMAGES_BUDGET_MS, releasesHeldBy,
 } from './releases-read.mjs';
 import {
-  TOURS_DOC, TOUR_MAX, CI_FLAKES_DOC, CI_FLAKES_KEY, toursStoreFor, ciFlakesStoreFor,
+  toursStoreFor, ciFlakesStoreFor,
 } from './tours-flakes.mjs';
 import {
   cdpSession, evaluate, cleanAttachments, browserUploadFor,
 } from './browser-upload.mjs';
 import {
-  VPN_DOC, VPN_DOC_KEY, VPN_ASK_MS, VPN_SECRETS, VPN_DOC_HOLD_MS, vpnMissing, sharedVpnFor,
+  sharedVpnFor,
 } from './shared-vpn.mjs';
 import {
-  SKILLS_MAP, AI_SKILLS_REF, AI_SKILLS_ROOT, AI_SKILLS_SNAPSHOT, AI_SKILLS_CHECK_MS, SKILL_NAME, SKILL_FILE, SHIPPED_KEY,
-  repoOwnsKey, seedKeyFor, untar, fnv, overrideKey, skillDescription, skillFileNames, aiSkillsUnreadable, aiSkillsStoreFor,
+  SKILLS_MAP, AI_SKILLS_REF, AI_SKILLS_ROOT, SKILL_NAME, SKILL_FILE,
+  overrideKey, aiSkillsStoreFor,
 } from './ai-skills-store.mjs';
 
+/** node:fs, for everything here and in the modules this is handed to: in a person's home it follows no link. */
+const fs = artifactFs(PERSON_RECORD_MOUNTS.users);
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = 'https://kubernetes.default.svc';
 
@@ -413,7 +417,7 @@ const DEFAULT_REPO = process.env.DEV_REPO || 'rancher/dashboard';
  * were two copies of this and now three callers, which is one copy too many for a rule that
  * decides what a workspace is for.
  */
-const REPO_NAME = /^[\w.-]+\/[\w.-]+$/;
+const REPO_NAME = /^(?!\.\.?\/)[\w.-]+\/(?!\.\.?$)[\w.-]+$/;
 
 const APPS = '/apis/appsplus.io/v1alpha1/apps';
 const INSTANCES = '/apis/appsplus.io/v1alpha1/appinstances';
@@ -430,8 +434,12 @@ const SECRET_KIND_LABEL = 'dev.rancher.io/kind';
 
 // -- Kubernetes ------------------------------------------------------------------------------
 
+/** How long one call to the apiserver may take. Node's own limit is five minutes, which held every loop and page waiting on it. */
+const K8S_WAIT_MS = 60_000;
+
 async function k8s(path, init = {}) {
   const response = await fetch(`${ ROOT }${ path }`, {
+    signal: AbortSignal.timeout(K8S_WAIT_MS),
     ...init,
     headers: {
       authorization:  `Bearer ${ saToken() }`,
@@ -503,8 +511,9 @@ function kubeList(kind) {
  * on a downstream cluster the type is not installed at all - Apps Plus lives on `local` - so the
  * answer will never arrive, and all three logged a failure on every tick of their loops.
  *
- * A 404 is not doubt, it is an answer: there are no installations here and there never will be.
- * It is said once per reconciler and then not asked again.
+ * A 404 is not doubt, it is an answer: there are no installations here. It is said once per
+ * reconciler. The informer goes on looking for the type (INFORMER_ABSENT_MS), since a setup's CRDs
+ * may land after this starts, and the reconcilers have the list as soon as it finds one.
  *
  * Since step 10 the answer is the informer's copy whenever it can vouch for it (kubeList), so the
  * loops that ask on a clock no longer reach the apiserver; the LIST below is for a copy that cannot,
@@ -513,38 +522,33 @@ function kubeList(kind) {
 const noInstallations = new Set();
 
 async function installations(who) {
-  if (noInstallations.has(who)) {
-    return null;
-  }
   const held = kubeList('instances');
 
   if (held) {
+    noInstallations.delete(who);
+
     return held;
   }
-  if (kube.absent('instances')) {
-    noInstallations.add(who);
-    console.log(`[dev-api] ${ who }: this cluster has no Apps Plus installations type, so there is nothing to reconcile; not asking again.`);
+  if (!kube.absent('instances')) {
+    try {
+      return await k8s(INSTANCES);
+    } catch (e) {
+      if (e.status !== 404) {
+        // Doubt rather than an answer: say so and wait for the next tick.
+        console.error(`[dev-api] ${ who }: could not list installations, skipping tick:`, e.message || e);
 
-    return null;
-  }
-
-  try {
-    return await k8s(INSTANCES);
-  } catch (e) {
-    if (e.status === 404) {
-      noInstallations.add(who);
-      console.log(`[dev-api] ${ who }: this cluster has no Apps Plus installations type, so there is nothing to reconcile; not asking again.`);
-
-      return null;
+        return null;
+      }
     }
-    // Doubt rather than an answer: say so and wait for the next tick.
-    console.error(`[dev-api] ${ who }: could not list installations, skipping tick:`, e.message || e);
-
-    return null;
   }
+  if (!noInstallations.has(who)) {
+    noInstallations.add(who);
+    console.log(`[dev-api] ${ who }: this cluster has no Apps Plus installations type, so there is nothing to reconcile until it does.`);
+  }
+
+  return null;
 }
 
-/** The same call, for a response that is not JSON: a pod's log. */
 /**
  * How long one exec may stay quiet before its caller gets whatever arrived.
  *
@@ -641,8 +645,9 @@ const devSettingsRefresh = devSettingsReader({ get: (p) => k8s(p), env: process.
 
 devSettingsUse(devSettingsFrom({}, process.env));
 
+/** k8s(), for a response that is not JSON: a pod's log. */
 async function k8sText(path) {
-  const response = await fetch(`${ ROOT }${ path }`, { headers: { authorization: `Bearer ${ saToken() }` } });
+  const response = await fetch(`${ ROOT }${ path }`, { headers: { authorization: `Bearer ${ saToken() }` }, signal: AbortSignal.timeout(K8S_WAIT_MS) });
   const text = await response.text();
 
   if (!response.ok) {
@@ -926,14 +931,16 @@ async function meNameOf(userId) {
 
 /**
  * Whether there is nothing to adopt (design review R3-B1's setup form): no secret store, no conversation row and no
- * note. Held for a minute, and forgotten on any write: GET /me runs on every page load, and an unreadable kind counts
- * as something.
+ * note. Held for a minute, and forgotten on any write: GET /me runs on every page load. Rejects when a kind cannot be
+ * read: said to be something, it told a fresh install for good that it holds data, and nobody could be let in.
  */
 const meNothingHeld = heldFor(60_000, async() => {
-  const stores = (await secretStores.get().catch(() => null))?.items;
-  const rows = await conversationDoc().then((doc) => Object.keys(doc?.items || {}).length, () => 1);
+  const stores = (await secretStores.get())?.items;
 
-  if (!Array.isArray(stores) || stores.length || rows) {
+  if (!Array.isArray(stores)) {
+    throw failure(503, 'dev-api could not read what this cluster holds; ask again.');
+  }
+  if (stores.length || Object.keys((await conversationDoc())?.items || {}).length) {
     return false;
   }
   if (!fs.existsSync(path.join(STRATA_DIR, STRATA_STORES['']))) {
@@ -1042,7 +1049,7 @@ async function systemAdoptFresh(req) {
   if (all.length > 0) {
     throw failure(409, 'Person records already exist on this cluster; fresh-install adoption only runs when there are none.');
   }
-  if (!(await meNothingHeld.get().catch(() => false))) {
+  if (!(await meNothingHeld.get())) {
     throw failure(409, 'Existing Workbench data was found on this cluster; fresh-install adoption only runs on a fresh install.');
   }
   const caller = await routeGuard.caller(req);
@@ -1195,11 +1202,8 @@ async function personPodTreesFor(person) {
     throw failure(503, 'dev-api could not read the workspaces, so it cannot say which your agent mounts.');
   }
   const names = new Set([person.owner, ...(person.names || [])].map(String).filter(Boolean));
-  const own = (instances.items || []).filter((i) => i.spec?.app !== PREVIEW_APP && i.spec?.namespace === `dev-${ i.metadata?.name }` &&
-    (i.metadata?.labels?.[LABEL_CLUSTER] || 'local') === 'local' && names.has(String(i.metadata?.labels?.['dev.rancher.io/owner'] || ''))).map((i) => i.metadata.name);
-  const shared = projectMembersSharedTreesFor({
-    userId: person.userId, memberships: projectMembersState.current, instances: instances.items || [], previewApp: PREVIEW_APP,
-  });
+  const own = (instances.items || []).filter((i) => workspaceClassHere(i) && names.has(String(i.metadata?.labels?.['dev.rancher.io/owner'] || ''))).map((i) => i.metadata.name);
+  const shared = projectMembersSharedTreesFor({ userId: person.userId, memberships: projectMembersState.current, instances: instances.items || [] });
 
   return [...new Set([...own, ...shared])].sort();
 }
@@ -1363,9 +1367,6 @@ async function personAgentStart(req, { restart = false } = {}) {
 
     return personAgentAnswer(req);
   }
-  if (noAgentPod) {
-    throw failure(409, 'Agents run on the cluster Workbench is installed on, not this one.');
-  }
   await personPodApply(person, { start: !restart, restart });
   if (!restart) {
     await personBrowserApply(person, { start: true }).catch((e) => console.error(`[dev-api] browser pod of ${ person.owner }: ${ e?.message || e }`));
@@ -1440,9 +1441,6 @@ async function personBrowserStart(req) {
   if (personBrowserAdopted(person)) {
     return personBrowserAnswer(req);
   }
-  if (noAgentPod) {
-    throw failure(409, 'Browsers run on the cluster Workbench is installed on, not this one.');
-  }
   await personBrowserApply(person, { start: true });
 
   return personBrowserAnswer(req);
@@ -1515,18 +1513,27 @@ function systemFsQuote(s) {
   return `'${ String(s).replace(/'/g, "'\\''") }'`;
 }
 
+/** The adopted agent pod, which a person may have stopped: a 503 that says so, then. */
+async function systemFsPod() {
+  const pod = await agentPod();
+
+  if (!pod) {
+    throw failure(503, 'The agent pod is not running, so its files cannot be read.');
+  }
+
+  return pod;
+}
+
+function systemFsRun(pod, script, waitMs) {
+  return podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '-c', script], waitMs);
+}
+
 /** GET /system/fs (P4.8, F38, `a`): read-only directory listing from the adopted agent pod. */
 async function systemFsList(url) {
   const dir = systemFsPath(url);
-  const pod = await agentPod();
   const q = systemFsQuote(dir);
-  const out = await podExec(
-    pod.metadata.namespace,
-    pod.metadata.name,
-    AGENT_CONTAINER,
-    ['/bin/sh', '-c', `find ${ q } -maxdepth 1 -mindepth 1 -printf '${ FIND_FORMAT }' 2>/tmp/.fs-err; echo "FS-RC $?"; head -c 400 /tmp/.fs-err 2>/dev/null; rm -f /tmp/.fs-err`],
-    30_000,
-  );
+  const pod = await systemFsPod();
+  const out = await systemFsRun(pod, `find ${ q } -maxdepth 1 -mindepth 1 -printf '${ FIND_FORMAT }' 2>/tmp/.fs-err; echo "FS-RC $?"; head -c 400 /tmp/.fs-err 2>/dev/null; rm -f /tmp/.fs-err`, 30_000);
   const rc = /FS-RC (\d+)/.exec(out);
 
   if (!rc) {
@@ -1540,21 +1547,18 @@ async function systemFsList(url) {
     throw failure(404, why || `${ dir } could not be read.`);
   }
 
-  return { path: dir, ...listing };
+  // The pod too: the page opens a file from the one its listing came from.
+  return {
+    path: dir, pod: pod.metadata.name, namespace: pod.metadata.namespace, ...listing,
+  };
 }
 
 /** GET /system/fs/file (P4.8, F38, `a`): read-only file bytes (base64) from the adopted agent pod. */
 async function systemFsFile(url) {
   const file = systemFsPath(url);
-  const pod = await agentPod();
   const q = systemFsQuote(file);
-  const statOut = await podExec(
-    pod.metadata.namespace,
-    pod.metadata.name,
-    AGENT_CONTAINER,
-    ['/bin/sh', '-c', `if [ -d ${ q } ]; then echo "dir 0"; elif [ -f ${ q } ]; then printf "file "; stat -c %s ${ q } 2>/dev/null || wc -c < ${ q }; else echo "none 0"; fi`],
-    15_000,
-  );
+  const pod = await systemFsPod();
+  const statOut = await systemFsRun(pod, `if [ -d ${ q } ]; then echo "dir 0"; elif [ -f ${ q } ]; then printf "file "; stat -c %s ${ q } 2>/dev/null || wc -c < ${ q }; else echo "none 0"; fi`, 15_000);
   const [kind = 'none', sizeRaw = '0'] = statOut.trim().split(/\s+/);
   const size = Number(sizeRaw) || 0;
 
@@ -1567,13 +1571,7 @@ async function systemFsFile(url) {
   if (size > SYSTEM_FS_MAX_BYTES) {
     throw failure(413, `File is too large to read here (${ Math.round(size / 1024 / 1024) } MB).`);
   }
-  const base64 = (await podExec(
-    pod.metadata.namespace,
-    pod.metadata.name,
-    AGENT_CONTAINER,
-    ['/bin/sh', '-c', `{ base64 -w0 ${ q } 2>/dev/null || base64 ${ q } | tr -d '\\n'; }; echo`],
-    30_000,
-  )).trim();
+  const base64 = (await systemFsRun(pod, `{ base64 -w0 ${ q } 2>/dev/null || base64 ${ q } | tr -d '\\n'; }; echo`, 30_000)).trim();
 
   return {
     path: file, kind: 'file', size, base64,
@@ -1698,7 +1696,7 @@ const PERSON_POD_EVERY_MS = 60_000;
  * whose busy state cannot be read is busy, so nothing is stopped or restarted on a guess.
  */
 const personPodTick = singleFlight(async() => {
-  if (!auto.holder || noAgentPod) {
+  if (!auto.holder) {
     return;
   }
   for (const person of (await people.people().catch(() => null)) || []) {
@@ -2627,7 +2625,7 @@ function jiraRecommendationOut(rec, key) {
  * path from the checkout (`artifacts/jira/x.webm`), or as the path from the artifacts directory
  * itself. All three mean one file, so all three arrive as the third.
  *
- * Containment is not checked here on purpose: `workspaceMediaPath` resolves and checks, and a
+ * Containment is not checked here on purpose: `artifactTrees.file` resolves and checks, and a
  * second check somewhere else is the place the two disagree.
  */
 function jiraArtifactRel(p) {
@@ -2653,7 +2651,7 @@ function jiraArtifactRel(p) {
  */
 async function attachJiraFile(key, workspace, p) {
   const ws = String(workspace || workspaceForJira(key));
-  const file = ws ? workspaceMediaPath(ws, jiraArtifactRel(p)) : '';
+  const file = workspacesReadable().includes(ws) ? artifactTrees.file(ws, jiraArtifactRel(p)) : '';
 
   if (!file) {
     throw failure(404, `No such file in ${ ws || 'the workspace' }: ${ p || '(none)' }`);
@@ -2665,7 +2663,7 @@ async function attachJiraFile(key, workspace, p) {
     throw failure(413, `${ name } is ${ size } bytes; at most ${ JIRA_ATTACHMENT_MAX } go onto a ticket from here.`);
   }
   const upstream = await atlassianCall('jira', `/jira/issues/${ jiraKey(key) }/attachments?name=${ encodeURIComponent(name) }`, {
-    method: 'POST', bytes: fs.readFileSync(file), timeoutMs: 125_000,
+    method: 'POST', bytes: artifactRead(file), timeoutMs: 125_000,
   });
 
   if (!(upstream?.status >= 200 && upstream.status < 300)) {
@@ -3196,9 +3194,9 @@ async function assistantCapToday() {
   const day = new Date().toISOString().slice(0, 10);
   const ledger = readStoreDoc(assistantAsksFile());
   const asks = ledger?.day === day && Array.isArray(ledger.asks) ? ledger.asks : [];
-  const items = (await conversationDoc().catch(() => null))?.items || {};
+  const rows = await Promise.all(asks.map((a) => conversationRowFor(partsPerson(), a.id).catch(() => null)));
 
-  return assistantCapVerdict(asks.map((a) => ({ cost: items[a.id]?.cost ?? null })));
+  return assistantCapVerdict(rows.map((row) => ({ cost: row?.cost ?? null })));
 }
 
 /** An ask made: counted for today. */
@@ -3874,9 +3872,9 @@ const aiSkillsStore = aiSkillsStoreFor({
   peopleAgent:       (userId) => people.agent(userId),
 });
 const {
-  aiSkillsDefaultRefresh, aiSkillsRepo, aiSkillsRepoOrRefuse, aiSkillsSnapshot, saveAiSkillsSnapshot,
-  aiSkillsCommit, aiSkillsFiles, aiSkillsRead, shippedSeed, skillOverrides, agentSeedSkills, agentSeed,
-  seedVersion, listSkills, readSkill, writeConfigValue, writeSkillOverride, commitSkill, saveSkill, dropSkillOverride,
+  aiSkillsDefaultRefresh, aiSkillsRepo, aiSkillsRepoOrRefuse,
+  aiSkillsFiles, skillOverrides, agentSeedSkills, agentSeed,
+  seedVersion, listSkills, readSkill, writeConfigValue, saveSkill, dropSkillOverride,
 } = aiSkillsStore;
 
 /*
@@ -4018,80 +4016,44 @@ function rememberReviewWorkspace(num, run) {
   }
 }
 
-const ARTIFACT_TYPES = {
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
-  '.svg': 'image/svg+xml', '.webm': 'video/webm', '.mp4': 'video/mp4', '.mov': 'video/quicktime',
-  '.log': 'text/plain', '.txt': 'text/plain', '.json': 'application/json', '.md': 'text/markdown',
-  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.flac': 'audio/flac',
-  '.pdf': 'application/pdf', '.bmp': 'image/bmp', '.ico': 'image/x-icon', '.mkv': 'video/x-matroska',
-};
+const artifactTrees = artifactTreesFor({ root: WORKSPACES_ROOT });
 
-// Source and prose an agent leaves beside its recordings: the script that drove the browser, a
-// PR body, a patch. Served as plain text whatever they are - an `.html` or `.svg` from this tree
-// opened in a tab is on the dashboard's own origin, and must be read there, not run.
-for (const ext of ['.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx', '.vue', '.css', '.scss', '.html', '.htm', '.xml',
-  '.yaml', '.yml', '.toml', '.ini', '.cfg', '.conf', '.env', '.sh', '.bash', '.zsh', '.py', '.go', '.rb', '.rs', '.java', '.sql',
-  '.diff', '.patch', '.csv', '.tsv', '.out', '.err', '.map', '.lock', '.markdown', '.mdx', '.har', '.ndjson', '.jsonl']) {
-  ARTIFACT_TYPES[ext] = 'text/plain';
-}
+/**
+ * The workspaces whose files `person` may be shown: their own, those shared with them, and for the adopted person a tree
+ * nobody owns. A 503 while who owns what is not known, as just after dev-api starts: "no such file" would say that
+ * evidence is gone, and somebody who believes it removes it.
+ */
+function workspacesReadable(person = partsPerson()) {
+  if (!person || person.refused) {
+    return [];
+  }
+  const instances = kubeList('instances');
 
-function extOf(name) {
-  const dot = name.lastIndexOf('.');
+  if (!instances) {
+    throw failure(503, 'The workspaces are not listed yet, so whose files these are is not known. Try again in a moment.');
+  }
+  const byName = new Map((instances.items || []).map((i) => [String(i.metadata?.labels?.[LABEL_WORKSPACE] || i.metadata?.name || ''), i]));
 
-  return dot === -1 ? '' : name.slice(dot).toLowerCase();
-}
+  return (workspaceDirs() || []).filter((name) => {
+    const workspace = byName.get(name);
+    const owner = String(workspace?.metadata?.labels?.['dev.rancher.io/owner'] || '');
 
-function attachmentKind(name) {
-  const type = ARTIFACT_TYPES[extOf(name)] || '';
-
-  return type.startsWith('image/') ? 'image' : type.startsWith('video/') ? 'video' : 'file';
+    return owner ? personOwns(person, owner) || projectMembersCallerRole({ caller: person, workspace, memberships: projectMembersState.current }) !== 'none' : agentPlacesAdopted(person);
+  });
 }
 
 /**
- * A path an agent wrote (`/workspaces/<name>/artifacts/x.webm`, or relative to it) as a file
- * here, or null. Looked for in the PR's own workspace first, then in any workspace, then in the
- * agent pod's directory, which is where a review ran before workspaces were the harness's
- * containers.
- *
- * Both spellings of the root are stripped: a workspace's tree is at `/workspaces/<name>` now,
- * and evidence recorded when it was `/workspace` is still worth finding.
+ * The file a path in a review's evidence names, or '': in the pull request's own workspace first, then in any other
+ * `person` may read, then in their agent's own directory, where a review ran before workspaces had conversations.
  */
-function artifactFile(given, num = null) {
-  const rel = String(given || '')
-    .replace(/^\/?workspaces\/[^/]+\//, '')
-    .replace(/^\/?workspace\//, '')
-    .replace(/^\/+/, '');
+function artifactFile(given, num = null, person = partsPerson()) {
+  const own = num ? reviewWorkspace(num) : '';
+  const pod = listingPodOf(person);
 
-  if (!rel || rel.split('/').includes('..')) {
-    return null;
-  }
-
-  const roots = [];
-  const own = num ? reviewWorkspace(num) : null;
-
-  if (own) {
-    roots.push(`${ WORKSPACES_ROOT }/${ own }`);
-  }
-  try {
-    for (const name of fs.readdirSync(WORKSPACES_ROOT)) {
-      if (name !== own) {
-        roots.push(`${ WORKSPACES_ROOT }/${ name }`);
-      }
-    }
-  } catch { /* no workspaces mounted */ }
-  roots.push(AGENT_ROOT);
-
-  for (const root of roots) {
-    const full = `${ root }/${ rel }`;
-
-    try {
-      if (fs.statSync(full).isFile()) {
-        return full;
-      }
-    } catch { /* not there */ }
-  }
-
-  return null;
+  return artifactTrees.evidence(given, {
+    names: workspacesReadable(person).sort((a, b) => Number(b === own) - Number(a === own)),
+    home:  pod || agentPlacesAdopted(person) ? agentRootOf(pod) : '',
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -4373,25 +4335,26 @@ function githubLoginFor(person) {
 // ---------------------------------------------------------------------------
 // Per-person workspace browser contexts (P4.2 / R2 P4.11): filed in `dev-u-<id>/browser-contexts`.
 
-/** One ask per person+workspace at a time: two agents of one review asking at once must not make two contexts. */
-const browserContextAsks = new Map();
 /** When each of the default context's tabs was first seen, for the sweep (browserContextsSweepPlan). */
 let browserTabsFirstSeen = {};
 
+/** Throws when it cannot be read: taken for "none", a context still open would be made again and its tabs lost. */
 async function browserContextRecords(person = null) {
-  const places = personBrowserPlaces(person);
-  const doc = (places ? await browserDocRead(places.contexts).catch(() => null) : null) || {};
+  const doc = await browserDocRead(personBrowserPlaces(person)?.contexts);
 
-  return doc.contexts && typeof doc.contexts === 'object' ? doc.contexts : {};
+  return doc?.contexts && typeof doc.contexts === 'object' ? doc.contexts : {};
 }
 
-async function browserContextsWrite(contexts, person = null) {
-  const places = personBrowserPlaces(person);
+/** One change of `person`'s records at a time: they are one document, and two workspaces asking at once each wrote the other's away. */
+function browserContextsChange(person, change) {
+  const place = personBrowserPlaces(person)?.contexts;
 
-  if (places) {
-    await browserDocWrite(places.contexts, { contexts }, String(person.owner || ''));
-  }
-  hubPublish((p) => p === '/browser/contexts');
+  return inToolTurn(`browser-contexts:${ place?.namespace || '' }`, async() => {
+    if (place) {
+      await browserDocWrite(place, { contexts: change(await browserContextRecords(person)) }, String(person.owner || ''));
+    }
+    hubPublish((p) => p === '/browser/contexts');
+  });
 }
 
 /** A CDP session on `person`'s browser pod itself (not a tab), or a 503 saying it is not answering. */
@@ -4443,19 +4406,10 @@ async function browserContextFor(req, workspace, agent = '') {
     throw Object.assign(new Error(`A workspace uses its own browser context: ${ caller.workspace } asked for ${ workspace }'s.`), { status: 403 });
   }
   const key = agent ? `${ workspace }/${ agent }` : workspace;
-  const lockKey = `${ person.owner }:${ workspace }`;
-  // One ask at a time for the actor's workspace and all its agents.
-  const before = browserContextAsks.get(lockKey) || Promise.resolve();
-  const ask = before.catch(() => {}).then(() => browserContextEnsure(key, agent ? workspace : '', person));
+  // One ask at a time for the actor's workspace and all its agents: two at once must not make two contexts.
+  const context = await inToolTurn(`browser-context:${ person.owner }:${ workspace }`, () => browserContextEnsure(key, agent ? workspace : '', person));
 
-  browserContextAsks.set(lockKey, ask);
-  try {
-    return { ...(await ask), workspace, agent };
-  } finally {
-    if (browserContextAsks.get(lockKey) === ask) {
-      browserContextAsks.delete(lockKey);
-    }
-  }
+  return { ...context, workspace, agent };
 }
 
 async function browserContextEnsure(workspace, startFrom = '', person = null) {
@@ -4487,7 +4441,15 @@ async function browserContextEnsure(workspace, startFrom = '', person = null) {
 
     if (made || Date.now() - (Date.parse(record.used) || 0) >= BROWSER_CONTEXT_TOUCH_MS) {
       record = { ...record, used: now };
-      await browserContextsWrite({ ...(await browserContextRecords(person)), [workspace]: record }, person);
+      try {
+        await browserContextsChange(person, (records) => ({ ...records, [workspace]: record }));
+      } catch (e) {
+        // A new context nobody wrote down is one no sweep would ever close.
+        if (made) {
+          await session.send('Target.disposeBrowserContext', { browserContextId: record.id }).catch(() => {});
+        }
+        throw e;
+      }
     }
 
     return {
@@ -4515,7 +4477,7 @@ async function browserKeepWindow(session, closing = []) {
 
 /** GET /browser/contexts: each workspace's context and its tabs in the caller's own browser pod. */
 async function browserContextsList(person = null) {
-  const records = await browserContextRecords(person);
+  const records = await browserContextRecords(person).catch(() => ({}));
   let session = null;
 
   try {
@@ -4553,9 +4515,7 @@ async function browserContextClose(workspace, person = null) {
   } finally {
     session.close();
   }
-  const { [workspace]: gone, ...rest } = await browserContextRecords(person);
-
-  await browserContextsWrite(rest, person);
+  await browserContextsChange(person, ({ [workspace]: gone, ...rest }) => rest);
 
   return { closed: true };
 }
@@ -4712,7 +4672,7 @@ async function browserContextsSweep() {
     if (plan.dispose.length || plan.forget.length) {
       const gone = new Set([...plan.dispose, ...plan.forget]);
 
-      await browserContextsWrite(Object.fromEntries(Object.entries(await browserContextRecords(adopted)).filter(([workspace]) => !gone.has(workspace))), adopted);
+      await browserContextsChange(adopted, (kept) => Object.fromEntries(Object.entries(kept).filter(([workspace]) => !gone.has(workspace))));
     }
     if (plan.dispose.length || plan.closeTabs.length) {
       console.log(`[dev-api] browser sweep: closed ${ plan.dispose.length } idle workspace context(s) (${ plan.dispose.join(', ') || 'none' }) and ${ plan.closeTabs.length } stray tab(s)`);
@@ -4724,7 +4684,7 @@ async function browserContextsSweep() {
 }
 
 const { fetchGithubAsset, uploadToGithub } = browserUploadFor({
-  cdpBase, githubSigninAsk, githubSigninWho, uploadTypes: UPLOAD_TYPES, extOf, failure,
+  cdpBase, githubSigninAsk, githubSigninWho, uploadTypes: UPLOAD_TYPES, extOf: artifactExt, read: artifactRead, failure,
 });
 
 function decorate(c) {
@@ -4734,10 +4694,23 @@ function decorate(c) {
     attachments: (c.attachments || []).map((a) => ({
       ...a,
       name:  a.path.split('/').pop(),
-      kind:  attachmentKind(a.path),
-      found: !!artifactFile(a.path, c.pr),
+      kind:  artifactKind(a.path),
+      found: artifactFound(a.path, c.pr),
     })),
   };
+}
+
+/** Whether a finding's evidence is there; null while whose files are whose is not known, which is no reason to call it gone. */
+function artifactFound(given, num) {
+  try {
+    return !!artifactFile(given, num);
+  } catch (e) {
+    if (e.status !== 503) {
+      throw e;
+    }
+
+    return null;
+  }
 }
 
 // ── The GitHub store, followed ──────────────────────────────────────────────────────────────
@@ -5173,22 +5146,8 @@ const reviewSubmit = reviewSubmitFor({
   post:     async(repo, num, body) => (await ghWrite({
     method: 'POST', path: `/repos/${ repo }/pulls/${ num }/reviews`, body, item: { repo, number: Number(num) },
   }))?.answer,
-  evidence: (a, num) => ({ name: String(a.path).split('/').pop(), kind: attachmentKind(a.path), file: artifactFile(a.path, num) }),
-  readText: (file, max) => {
-    const size = fs.statSync(file).size;
-    const fd = fs.openSync(file, 'r');
-
-    try {
-      const take = Math.min(size, max);
-      const buf = Buffer.alloc(take);
-
-      fs.readSync(fd, buf, 0, take, size - take);
-
-      return buf.toString('utf8');
-    } finally {
-      fs.closeSync(fd);
-    }
-  },
+  evidence: (a, num) => ({ name: String(a.path).split('/').pop(), kind: artifactKind(a.path), file: artifactFile(a.path, num) }),
+  readText: (file, max) => artifactRead(file, max).toString('utf8'),
   upload:   async(file, repo, num) => (await uploadToGithub(file, `https://github.com/${ repo }/pull/${ num }`)).href,
 });
 
@@ -5532,7 +5491,7 @@ async function podTool(workspace, kind, fresh = false, nsOverride = '') {
   });
 
   if (!ns) {
-    return { kind, workspace, running: false };
+    return await capacity.toolWaits(workspace, kind) || { kind, workspace, running: false };
   }
 
   // The Service is not read: since P1.10 it is ClusterIP, and its address is the predictable `url` below.
@@ -5546,28 +5505,16 @@ async function podTool(workspace, kind, fresh = false, nsOverride = '') {
   const pod = (pods.items || [])[0] || null;
   const isUserTool = userToolIsKind(kind) || ns.metadata?.labels?.[USER_TOOL_LABEL] === 'true';
   const isPersonal = userToolIsPersonalNamespace(ns);
+
+  // Held by an administrator (userToolHeld), or since: not running, and a Start brings it back with its data.
+  if (isPersonal && deployment?.spec?.replicas === 0) {
+    return { kind, workspace, running: false };
+  }
   const port = TOOL_PORTS[kind] || Number(ns.metadata?.annotations?.[USER_TOOL_PORT_ANNOTATION] || 0);
   const scheme = TOOL_SCHEMES[kind] || ns.metadata?.annotations?.[USER_TOOL_SCHEME_ANNOTATION] || 'http';
   const ready = (deployment?.status?.readyReplicas || 0) > 0;
 
-  if (TOOL_EXEC_CONTAINERS[kind]) {
-    return {
-      kind,
-      workspace,
-      running:  true,
-      ready,
-      expires:  ns.metadata?.annotations?.[LEASE_ANNOTATION] || '',
-      minutes:  Number(ns.metadata?.annotations?.[LEASE_MINUTES_ANNOTATION] || 0),
-      since:    ns.metadata?.creationTimestamp || '',
-      removing: !!ns.metadata?.deletionTimestamp,
-      namespace,
-      url:      '',
-      exec:     { namespace, deployment: namespace, container: TOOL_EXEC_CONTAINERS[kind] },
-      detail:   podTrouble(pod, deployment, ready),
-    };
-  }
-
-  return {
+  const tool = {
     kind,
     workspace,
     running:  true,
@@ -5577,6 +5524,15 @@ async function podTool(workspace, kind, fresh = false, nsOverride = '') {
     since:    ns.metadata?.creationTimestamp || '',
     removing: !!ns.metadata?.deletionTimestamp,
     namespace,
+    detail:   podTrouble(pod, deployment, ready),
+  };
+
+  if (TOOL_EXEC_CONTAINERS[kind]) {
+    return { ...tool, url: '', exec: { namespace, deployment: namespace, container: TOOL_EXEC_CONTAINERS[kind] } };
+  }
+
+  return {
+    ...tool,
     port,
     scheme,
     // How something inside the cluster reaches it - an agent's curl, the shared browser. The
@@ -5606,7 +5562,6 @@ async function podTool(workspace, kind, fresh = false, nsOverride = '') {
       owner:    ns.metadata?.labels?.[USER_TOOL_OWNER_LABEL] || '',
       ownerUid: ns.metadata?.labels?.[USER_TOOL_OWNER_UID_LABEL] || '',
     } : {}),
-    detail:   podTrouble(pod, deployment, ready),
   };
 }
 
@@ -5650,20 +5605,24 @@ async function toolLogs(workspace, kind, tail = 60, req = null) {
   if (kind === 'browser') {
     return { kind, workspace, log: 'The browser tool is a context on the shared browser; it has no pod and no log of its own.' };
   }
-  const namespace = toolNs(workspace, kind);
-  const pods = await k8s(`/api/v1/namespaces/${ namespace }/pods`).catch(() => ({ items: [] }));
-  const pod = (pods.items || [])[0];
-
-  if (!pod) {
-    return { kind, workspace, log: `The ${ kind } tool is not attached to ${ workspace }.` };
-  }
-
-  const lines = Math.min(Math.max(Number(tail) || 60, 1), 2000);
   // The live build's pod has two containers, and a pod log of more than one must name which: the build's is the one worth reading.
   const container = kind === LIVE_SLOT_KIND ? '&container=build' : '';
-  const log = await k8sText(`/api/v1/namespaces/${ namespace }/pods/${ pod.metadata.name }/log?tailLines=${ lines }${ container }`).catch((e) => `could not read the log: ${ e.message }`);
 
-  return { kind, workspace, pod: pod.metadata.name, log };
+  return { kind, workspace, ...(await toolLogTail(toolNs(workspace, kind), tail, `The ${ kind } tool is not attached to ${ workspace }.`, container)) };
+}
+
+/** The tail of the log of a tool's pod, `{ pod, log }`; with no pod the log is `none`, and one that cannot be read says why. */
+async function toolLogTail(namespace, tail, none, container = '') {
+  const unread = (e) => ({ log: `could not read the log: ${ e.message }` });
+  const pods = await k8s(`/api/v1/namespaces/${ namespace }/pods`).catch(unread);
+  const pod = pods.items?.[0]?.metadata.name;
+
+  if (!pod) {
+    return { log: pods.log || none };
+  }
+  const lines = Math.min(Math.max(Number(tail) || 60, 1), 2000);
+
+  return { pod, log: await k8sText(`/api/v1/namespaces/${ namespace }/pods/${ pod }/log?tailLines=${ lines }${ container }`).catch((e) => unread(e).log) };
 }
 
 async function toolState(workspace, kind, req = null) {
@@ -5751,16 +5710,25 @@ async function userToolRequireOwner(workspace, req) {
   };
 }
 
+/** A tool as a viewer of its workspace is shown it: what runs, and no way in, since its service proxy answers them 403. */
+function viewerTool({ proxy: _proxy, ...seen }) {
+  return seen;
+}
+
+/** Every tool's namespace: the informer's copies, else one LIST. Rejects when neither can be had: no tools is another answer. */
+async function toolNamespacesNow() {
+  return (kubeList('toolNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`)).items || [];
+}
+
 async function userToolRunningListForUser(userId) {
   const uid = String(userId || '').trim();
 
   if (!uid) {
     return [];
   }
-  const namespaces = kubeList('toolNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => ({ items: [] }));
   const out = [];
 
-  for (const ns of namespaces?.items || []) {
+  for (const ns of await toolNamespacesNow()) {
     if (ns?.metadata?.deletionTimestamp) {
       continue;
     }
@@ -5779,12 +5747,48 @@ async function userToolRunningListForUser(userId) {
   return out;
 }
 
+/**
+ * An administrator's hold on a person's tool stops it wherever it runs. A personal one is scaled to zero, its namespace
+ * kept: without the namespace the next Start is a first one, which empties the tool's data folder.
+ */
+async function userToolHeld(person, toolKind) {
+  const running = await userToolRunningListForUser(person.userId).catch((e) => {
+    console.error(`[dev-api] ${ toolKind } is held, and what runs of it could not be listed:`, e.message || e);
+
+    return [];
+  });
+
+  for (const item of running.filter((i) => i.toolKind === toolKind)) {
+    await (item.personal
+      ? k8s(`/apis/apps/v1/namespaces/${ item.namespace }/deployments/${ item.namespace }`, { method: 'PATCH', body: JSON.stringify({ spec: { replicas: 0 } }) }).then(() => toolsMoved('me'))
+      : stopTool(item.workspace, toolKind)
+    ).catch((e) => console.error(`[dev-api] ${ toolKind } is held and could not be stopped:`, e.message || e));
+  }
+}
+
+/** A tool as its owner's list shows it: what its hook says of it, over what runs. */
+function userToolRow(def, kind, workspace, state) {
+  return {
+    ...state,
+    kind,
+    workspace,
+    userTool:      true,
+    hookId:        def.id,
+    label:         String(def.meta?.title || state.label || kind),
+    what:          String(def.meta?.what || ''),
+    image:         String(def.meta?.image || ''),
+    port:          state.port || Number(def.meta?.port || 0),
+    scheme:        state.scheme || String(def.meta?.scheme || 'http'),
+    enabled:       !def.off,
+    adminDisabled: Boolean(def.meta?.adminDisabled),
+  };
+}
+
 async function userToolsForWorkspace(workspace, inst, role, caller) {
   const wsOwner = String(inst?.metadata?.labels?.['dev.rancher.io/owner'] || '');
   const isWorkspaceAgent = caller?.class === 'workspace' && caller?.workspace === workspace;
   const isOwner = role === 'owner' || isWorkspaceAgent;
-  const namespaces = kubeList('toolNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => ({ items: [] }));
-  const runningNs = (namespaces?.items || []).filter((ns) => !ns?.metadata?.deletionTimestamp && ns?.metadata?.labels?.[LABEL_TOOL_OF] === workspace && (ns?.metadata?.labels?.[USER_TOOL_LABEL] === 'true' || userToolIsKind(ns?.metadata?.labels?.[LABEL_TOOL])));
+  const runningNs = (await toolNamespacesNow().catch(() => [])).filter((ns) => !ns?.metadata?.deletionTimestamp && ns?.metadata?.labels?.[LABEL_TOOL_OF] === workspace && (ns?.metadata?.labels?.[USER_TOOL_LABEL] === 'true' || userToolIsKind(ns?.metadata?.labels?.[LABEL_TOOL])));
 
   if (!isOwner) {
     const out = [];
@@ -5830,20 +5834,7 @@ async function userToolsForWorkspace(workspace, inst, role, caller) {
     seen.add(kind);
     const state = await podTool(workspace, kind).catch(() => ({ kind, workspace, running: false }));
 
-    out.push({
-      ...state,
-      kind,
-      workspace,
-      userTool:      true,
-      hookId:        def.id,
-      label:         String(def.meta?.title || state.label || kind),
-      what:          String(def.meta?.what || ''),
-      image:         String(def.meta?.image || ''),
-      port:          state.port || Number(def.meta?.port || 0),
-      scheme:        state.scheme || String(def.meta?.scheme || 'http'),
-      enabled:       def.meta?.enabled !== false && !def.meta?.adminDisabled,
-      adminDisabled: Boolean(def.meta?.adminDisabled),
-    });
+    out.push(userToolRow(def, kind, workspace, state));
   }
   for (const ns of runningNs) {
     const kind = String(ns.metadata?.labels?.[LABEL_TOOL] || '');
@@ -5861,25 +5852,24 @@ async function userToolsForWorkspace(workspace, inst, role, caller) {
   return out;
 }
 
-async function startUserTool(workspace, kind, body = {}, req = null) {
-  const { inst, caller } = await userToolRequireOwner(workspace, req);
+/** The caller's tool hook for `kind`, checked against the cluster's settings: `{ settings, checked }`, or why it may not start. */
+async function userToolToStart(caller, kind, personal) {
   const settings = await devSettingsRefresh();
   const access = userToolAllowedForCaller(caller, settings);
 
   if (!access.allowed) {
     throw failure(403, access.reason);
   }
-  const defs = await hooksStore.listToolHooks(caller.userId);
-  const hook = defs.find((d) => String(d.meta?.toolKind || `u-${ d.id }`) === kind);
+  const hook = (await hooksStore.listToolHooks(caller.userId)).find((d) => String(d.meta?.toolKind || `u-${ d.id }`) === kind);
 
   if (!hook) {
     throw failure(404, `No tool hook defining ${ kind } was found.`);
   }
-  if (hook.meta?.scope === 'personal') {
-    throw failure(400, `Tool hook "${ hook.meta?.title || kind }" is a personal tool; start it via /tools/me/${ kind }.`);
+  if ((hook.meta?.scope === 'personal') !== personal) {
+    throw failure(400, `Tool hook "${ hook.meta?.title || kind }" is a ${ personal ? 'workspace tool; start it on a workspace' : `personal tool; start it via /tools/me/${ kind }` }.`);
   }
-  if (hook.meta?.adminDisabled || hook.meta?.enabled === false) {
-    throw failure(403, `Tool hook "${ hook.meta?.title || kind }" is turned off.`);
+  if (hook.off) {
+    throw failure(403, hook.off);
   }
   const checked = hooksValidateToolYaml(hook.source, {
     allowedImages: settings.hooksToolsImages,
@@ -5889,17 +5879,30 @@ async function startUserTool(workspace, kind, body = {}, req = null) {
   if (!checked.ok) {
     throw Object.assign(failure(422, checked.errors[0]), { errors: checked.errors, fields: checked.fields });
   }
+
+  return { settings, checked };
+}
+
+/** Refuses a start past the person's own number of running tools, and one that cannot count them. */
+async function userToolWithinLimit(caller, workspace, kind, settings) {
+  const check = userToolLimitCheck(caller.userId, workspace, kind, await toolNamespacesNow(), settings.hooksToolsLimits?.maxRunning);
+
+  if (check.refused) {
+    throw Object.assign(failure(409, check.message), { reason: 'per-person' });
+  }
+}
+
+async function startUserTool(workspace, kind, body = {}, req = null, as = null) {
+  const { inst, caller } = as ? { inst: await k8s(`${ INSTANCES }/${ workspace }`), caller: as } : await userToolRequireOwner(workspace, req);
+  const { settings, checked } = await userToolToStart(caller, kind, false);
+
   if (!inst.metadata?.uid) {
     throw failure(409, `The workspace ${ workspace } has no uid yet, so a tool made now could not be owned by it. Try again in a moment.`);
   }
 
   return inToolTurn('user-tools', async() => {
-    const namespaces = kubeList('toolNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => ({ items: [] }));
-    const limitCheck = userToolLimitCheck(caller.userId, workspace, kind, namespaces?.items || [], settings.hooksToolsLimits?.maxRunning);
-
-    if (limitCheck.refused) {
-      throw Object.assign(failure(409, limitCheck.message), { reason: 'per-person' });
-    }
+    await toolNamespaceHere(toolNs(workspace, kind), checked.spec.label || kind);
+    await userToolWithinLimit(caller, workspace, kind, settings);
     const ownerRec = await people.byOwner(caller.owner).catch(() => null);
     let projectId = String(inst?.spec?.values?.projectId || ownerRec?.projectId || '');
 
@@ -5943,7 +5946,7 @@ async function userToolsForPerson(req) {
   hooksStoreRequireCaller(caller);
   const [defs, namespaces] = await Promise.all([
     hooksStore.listToolHooks(caller.userId).catch(() => []),
-    Promise.resolve(kubeList('toolNamespaces')).then((l) => l || k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => ({ items: [] }))),
+    toolNamespacesNow().catch(() => []),
   ]);
   const personalDefs = defs.filter((d) => d.meta?.scope === 'personal');
   const seen = new Set();
@@ -5958,24 +5961,9 @@ async function userToolsForPerson(req) {
       kind, workspace: '', running: false,
     }));
 
-    out.push({
-      ...state,
-      kind,
-      workspace:     '',
-      scope:         'personal',
-      personal:      true,
-      userTool:      true,
-      hookId:        def.id,
-      label:         String(def.meta?.title || state.label || kind),
-      what:          String(def.meta?.what || ''),
-      image:         String(def.meta?.image || ''),
-      port:          state.port || Number(def.meta?.port || 0),
-      scheme:        state.scheme || String(def.meta?.scheme || 'http'),
-      enabled:       def.meta?.enabled !== false && !def.meta?.adminDisabled,
-      adminDisabled: Boolean(def.meta?.adminDisabled),
-    });
+    out.push({ ...userToolRow(def, kind, '', state), scope: 'personal', personal: true });
   }
-  for (const ns of namespaces?.items || []) {
+  for (const ns of namespaces) {
     if (ns?.metadata?.deletionTimestamp || !userToolIsPersonalNamespace(ns)) {
       continue;
     }
@@ -6021,56 +6009,27 @@ function userToolDataReleaseFor(ownerUid, kind) {
   });
 }
 
-/** Start one of the caller's standing personal tools (`POST /tools/me/:kind`). */
-async function startPersonalTool(kind, req) {
+/** Whose the personal tool a route names is, and its namespace. */
+async function personalToolOf(kind, req, as = null) {
   if (!userToolIsKind(kind)) {
     throw failure(400, `Personal tools must be user tools (u-<name>); got "${ kind }".`);
   }
-  const caller = await hooksCallerOf(req);
+  const caller = as || await hooksCallerOf(req);
 
   hooksStoreRequireCaller(caller);
-  const settings = await devSettingsRefresh();
-  const access = userToolAllowedForCaller(caller, settings);
 
-  if (!access.allowed) {
-    throw failure(403, access.reason);
-  }
-  const defs = await hooksStore.listToolHooks(caller.userId);
-  const hook = defs.find((d) => String(d.meta?.toolKind || `u-${ d.id }`) === kind);
+  return { caller, nsName: userToolPersonalNamespace(caller.userId, kind) };
+}
 
-  if (!hook) {
-    throw failure(404, `No tool hook defining ${ kind } was found.`);
-  }
-  if ((hook.meta?.scope || 'workspace') !== 'personal') {
-    throw failure(400, `Tool hook "${ hook.meta?.title || kind }" is a workspace tool; start it on a workspace.`);
-  }
-  if (hook.meta?.adminDisabled || hook.meta?.enabled === false) {
-    throw failure(403, `Tool hook "${ hook.meta?.title || kind }" is turned off.`);
-  }
-  const checked = hooksValidateToolYaml(hook.source, {
-    allowedImages: settings.hooksToolsImages,
-    limits:        settings.hooksToolsLimits,
-  });
-
-  if (!checked.ok) {
-    throw Object.assign(failure(422, checked.errors[0]), { errors: checked.errors, fields: checked.fields });
-  }
-  const nsName = userToolPersonalNamespace(caller.userId, kind);
+/** Start one of the caller's standing personal tools (`POST /tools/me/:kind`). */
+async function startPersonalTool(kind, req, as = null) {
+  const { caller, nsName } = await personalToolOf(kind, req, as);
+  const { settings, checked } = await userToolToStart(caller, kind, true);
 
   return inToolTurn('user-tools', async() => {
-    // No namespace is a Start, one is an Update; one on its way out is a Stop that has not finished, and its pod may
-    // still be writing to the data folder a Start would empty.
-    const current = await k8s(`/api/v1/namespaces/${ nsName }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
-
-    if (current?.metadata?.deletionTimestamp) {
-      throw failure(409, `${ checked.spec.label || kind } is still stopping. Start it again in a moment.`);
-    }
-    const namespaces = kubeList('toolNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => ({ items: [] }));
-    const limitCheck = userToolLimitCheck(caller.userId, 'me', kind, namespaces?.items || [], settings.hooksToolsLimits?.maxRunning);
-
-    if (limitCheck.refused) {
-      throw Object.assign(failure(409, limitCheck.message), { reason: 'per-person' });
-    }
+    // No namespace is a Start, one is an Update.
+    const current = await toolNamespaceHere(nsName, checked.spec.label || kind);
+    await userToolWithinLimit(caller, 'me', kind, settings);
     const ownerRec = await people.byOwner(caller.owner).catch(() => null);
     const projectId = String(ownerRec?.projectId || '');
 
@@ -6101,13 +6060,7 @@ async function startPersonalTool(kind, req) {
 }
 
 async function personalToolState(kind, req) {
-  if (!userToolIsKind(kind)) {
-    throw failure(400, `Personal tools must be user tools (u-<name>); got "${ kind }".`);
-  }
-  const caller = await hooksCallerOf(req);
-
-  hooksStoreRequireCaller(caller);
-  const nsName = userToolPersonalNamespace(caller.userId, kind);
+  const { nsName } = await personalToolOf(kind, req);
 
   return {
     ...(await podTool('', kind, false, nsName)),
@@ -6118,13 +6071,7 @@ async function personalToolState(kind, req) {
 }
 
 async function stopPersonalTool(kind, req) {
-  if (!userToolIsKind(kind)) {
-    throw failure(400, `Personal tools must be user tools (u-<name>); got "${ kind }".`);
-  }
-  const caller = await hooksCallerOf(req);
-
-  hooksStoreRequireCaller(caller);
-  const nsName = userToolPersonalNamespace(caller.userId, kind);
+  const { caller, nsName } = await personalToolOf(kind, req);
 
   await inToolTurn('user-tools', async() => {
     await k8s(`/api/v1/namespaces/${ nsName }`, { method: 'DELETE' }).catch((e) => {
@@ -6143,25 +6090,9 @@ async function stopPersonalTool(kind, req) {
 }
 
 async function personalToolLogs(kind, tail = 60, req = null) {
-  if (!userToolIsKind(kind)) {
-    throw failure(400, `Personal tools must be user tools (u-<name>); got "${ kind }".`);
-  }
-  const caller = await hooksCallerOf(req);
+  const { nsName } = await personalToolOf(kind, req);
 
-  hooksStoreRequireCaller(caller);
-  const namespace = userToolPersonalNamespace(caller.userId, kind);
-  const pods = await k8s(`/api/v1/namespaces/${ namespace }/pods`).catch(() => ({ items: [] }));
-  const pod = (pods.items || [])[0];
-
-  if (!pod) {
-    return { kind, workspace: 'me', log: `The personal tool ${ kind } is not running.` };
-  }
-  const lines = Math.min(Math.max(Number(tail) || 60, 1), 2000);
-  const log = await k8sText(`/api/v1/namespaces/${ namespace }/pods/${ pod.metadata.name }/log?tailLines=${ lines }`).catch((e) => `could not read the log: ${ e.message }`);
-
-  return {
-    kind, workspace: 'me', pod: pod.metadata.name, log,
-  };
+  return { kind, workspace: 'me', ...(await toolLogTail(nsName, tail, `The personal tool ${ kind } is not running.`)) };
 }
 
 async function adminStopUserTool(workspace, kind, req, body = {}) {
@@ -6228,16 +6159,17 @@ async function adminStopUserTool(workspace, kind, req, body = {}) {
 }
 
 /**
- * Starts of a kind with a ceiling run one after another, so two asks that arrive together cannot
- * both count two holders and both take the third place. dev-api is one process, so a chain of
- * promises per kind is the whole of the lock.
+ * What is asked under one key runs one after another, so two starts of a kind with a ceiling cannot both
+ * count two holders and both take the third place. dev-api is one process, so a chain of promises per key
+ * is the whole of the lock, let go when its last one is done.
  */
 const toolStartTurns = new Map();
 
-function inToolTurn(kind, fn) {
-  const run = (toolStartTurns.get(kind) || Promise.resolve()).then(fn, fn);
+function inToolTurn(key, fn) {
+  const run = (toolStartTurns.get(key) || Promise.resolve()).then(fn, fn);
+  const held = run.catch(() => null).then(() => toolStartTurns.get(key) === held && toolStartTurns.delete(key));
 
-  toolStartTurns.set(kind, run.catch(() => null));
+  toolStartTurns.set(key, held);
 
   return run;
 }
@@ -6279,15 +6211,29 @@ function toolsMoved(workspace = '') {
  * Idempotent on purpose: an agent that asks twice, or a page whose button was pressed twice,
  * should get the tool and a fresh lease rather than an error about a namespace that exists.
  */
-async function startTool(workspace, kind, body = {}, req = null) {
+/**
+ * A tool's namespace, or null when it has none. One on its way out is a Stop that has not finished: nothing can be made
+ * in it, and its pod may still be writing to the folder a Start would empty.
+ */
+async function toolNamespaceHere(name, label) {
+  const namespace = await k8s(`/api/v1/namespaces/${ name }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+
+  if (namespace?.metadata?.deletionTimestamp) {
+    throw failure(409, `${ label } is still stopping. Start it again in a moment.`);
+  }
+
+  return namespace;
+}
+
+async function startTool(workspace, kind, body = {}, req = null, as = null) {
   if (userToolIsKind(kind)) {
-    return startUserTool(workspace, kind, body, req);
+    return startUserTool(workspace, kind, body, req, as);
   }
   if (!TOOL_KINDS.includes(kind)) {
     throw failure(400, `There is no ${ kind } tool. There is ${ TOOL_KINDS.join(', ') }.`);
   }
 
-  const instance = await k8s(`${ INSTANCES }/${ workspace }`).catch(() => null);
+  const instance = await k8s(`${ INSTANCES }/${ workspace }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
 
   if (!instance) {
     throw failure(404, `There is no workspace called ${ workspace } to attach a tool to.`);
@@ -6304,11 +6250,12 @@ async function startTool(workspace, kind, body = {}, req = null) {
   }
 
   const appId = TOOL_APPS[kind];
-  const app = await k8s(`${ APPS }/${ appId }`).catch(() => null);
+  const app = await k8s(`${ APPS }/${ appId }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
 
   if (!app) {
     throw failure(503, `The ${ appId } App is not in Apps Plus yet. Open Workbench once and it will be created.`);
   }
+  await toolNamespaceHere(toolNs(workspace, kind), `The ${ kind } tool`);
 
   // What makes a tool impossible to orphan, and it is not a sweep.
   //
@@ -6339,21 +6286,14 @@ async function startTool(workspace, kind, body = {}, req = null) {
     blockOwnerDeletion: false,
   };
 
-  const configuredLimits = typeof toolLimitsFrom === 'function' ? toolLimitsFrom(typeof devSettings === 'function' ? devSettings()?.toolLimits : null) : null;
+  const limits = toolLimitsFrom(devSettings()?.toolLimits);
 
-  if (toolLimit(kind, configuredLimits?.cluster) || configuredLimits?.perPerson?.[kind]) {
+  if (toolLimit(kind, limits.cluster) || limits.perPerson[kind]) {
     return inToolTurn(kind, async() => {
-      const wsOwner = String(instance.metadata?.labels?.['dev.rancher.io/owner'] || (req && typeof personOf === 'function' ? (await personOf(req).catch(() => null))?.owner : '') || '');
-      const holders = await toolHolders(kind);
-      const check = typeof toolSlotCheck === 'function'
-        ? toolSlotCheck(kind, workspace, holders, Date.now(), {
-          owner: wsOwner, perPersonLimits: configuredLimits?.perPerson, clusterLimits: configuredLimits?.cluster,
-        })
-        : (() => {
-          const message = toolSlotRefusal(kind, workspace, holders);
-
-          return { refused: !!message, reason: message ? 'cluster' : '', message };
-        })();
+      const wsOwner = String(instance.metadata?.labels?.['dev.rancher.io/owner'] || (req && (await personOf(req).catch(() => null))?.owner) || '');
+      const check = toolSlotCheck(kind, workspace, await toolHolders(kind), Date.now(), {
+        owner: wsOwner, perPersonLimits: limits.perPerson, clusterLimits: limits.cluster,
+      });
 
       if (check.refused) {
         throw Object.assign(failure(409, check.message), { reason: check.reason });
@@ -6434,6 +6374,13 @@ async function renewTool(workspace, kind, minutes, req = null) {
     if (req) {
       await userToolRequireOwner(workspace, req);
     }
+    // A tool whose hook may not run is not kept alive either; the hook is its owner's, whoever asks.
+    const ns = await k8s(`/api/v1/namespaces/${ toolNs(workspace, kind) }`);
+    const hook = (await hooksStore.listToolHooks(ns?.metadata?.labels?.[USER_TOOL_OWNER_UID_LABEL])).find((d) => String(d.meta?.toolKind || `u-${ d.id }`) === kind);
+
+    if (hook?.off) {
+      throw failure(403, hook.off);
+    }
     const settings = await devSettingsRefresh();
     const maxLeaseMin = Math.max(5, Math.round((settings.hooksToolsLimits?.maxLeaseHours || 8) * 60));
 
@@ -6503,11 +6450,11 @@ async function reapTools() {
 
   const live = new Set((instances.items || []).map((i) => i.metadata?.name).filter(Boolean));
 
-  const namespaces = kubeList('toolNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => null);
+  const namespaces = await toolNamespacesNow().catch(() => []);
   const now = Date.now();
   let liveGone = '';
 
-  for (const ns of namespaces?.items || []) {
+  for (const ns of namespaces) {
     if (ns.metadata?.deletionTimestamp || userToolIsPersonalNamespace(ns)) {
       continue;
     }
@@ -6572,8 +6519,7 @@ async function networkPolicyPersonNamespaces() {
 }
 
 /**
- * What the policies are made from. A workspace is an Installation in its own `dev-<name>` namespace, previews aside
- * (caller-class.mjs's rule). Installations that cannot be read stop the tick: with no owners, every tool would be cut
+ * What the policies are made from. Installations that cannot be read stop the tick: with no owners, every tool would be cut
  * off from its own workspace, which no probe through the apiserver would see.
  */
 async function networkPolicyInputs() {
@@ -6582,13 +6528,13 @@ async function networkPolicyInputs() {
   if (!instances) {
     throw new Error('the installations could not be read');
   }
-  const namespaces = kubeList('toolNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`);
+  const namespaces = await toolNamespacesNow();
 
   return {
-    workspaces: (instances.items || []).filter((i) => i.spec?.app !== PREVIEW_APP && i.spec?.namespace === `dev-${ i.metadata?.name }`).map((i) => ({
+    workspaces: (instances.items || []).filter(workspaceClassHere).map((i) => ({
       name: i.metadata.name, namespace: i.spec.namespace, owner: String(i.metadata?.labels?.['dev.rancher.io/owner'] || ''),
     })),
-    tools: (namespaces?.items || []).filter((ns) => !ns.metadata?.deletionTimestamp).map((ns) => {
+    tools: namespaces.filter((ns) => !ns.metadata?.deletionTimestamp).map((ns) => {
       const kind = ns.metadata?.labels?.[LABEL_TOOL] || '';
 
       return {
@@ -7121,11 +7067,11 @@ async function releaseVerifyRestoreLook() {
   if (decision.act !== 'restore' || releaseVerifyHeld.restored === key) {
     return;
   }
-  releaseVerifyHeld.restored = key;
   const dir = path.join(RELEASE_ROOT, mine, 'dev-api');
   const data = Object.fromEntries(copy.files.map((f) => [f.name, fs.readFileSync(path.join(dir, f.name), 'utf8')]));
 
   await k8s(url, { method: 'PUT', body: JSON.stringify({ ...source, metadata: { ...source.metadata, labels: { ...(source.metadata.labels || {}), [RELEASE_COPY_LABEL]: mine } }, data }) });
+  releaseVerifyHeld.restored = key;
   console.log(`[dev-api] release: ${ decision.why }: put ${ mine }'s own source back from ${ dir }`);
 }
 
@@ -7640,7 +7586,7 @@ async function releaseRunnerShipped(body, req) {
     const slotInstance = await installationNamed(workspace).catch(() => null);
     const slotOwner = String(slotInstance?.metadata?.labels?.['dev.rancher.io/owner'] || '');
     const slotUserId = slotOwner ? personIdOf(slotOwner) : '';
-    const slotOwnerOk = !!slotUserId && await callerClass.adminOf({ user: slotUserId, groups: ['system:authenticated', 'system:cattle:authenticated'] }).catch(() => false) === true;
+    const slotOwnerOk = !!slotUserId && await userIsAdmin(slotUserId) === true;
 
     taken.entry.owner = slotOwnerOk ? slotOwner : String((await personOf(req))?.owner || '');
   }
@@ -7834,6 +7780,16 @@ function sendBytes(req, res, headers, size, read) {
   return size > 0 ? read(0, size - 1) : res.end();
 }
 
+/**
+ * An artifact, as sendBytes sends. A file that goes or cannot be read while it is sent ends that answer and nothing else,
+ * and a caller that leaves, as a player does each time it seeks, closes the file.
+ */
+function sendFile(req, res, headers, file) {
+  sendBytes(req, res, headers, fs.statSync(file).size, (start, end) => {
+    pipeline(fs.createReadStream(file, { fd: artifactOpen(file), start, end }), res, () => {});
+  });
+}
+
 function send(res, status, body) {
   // No Content is no body: a length the answer does not have would leave a proxy waiting for it.
   if (status === 204) {
@@ -8005,7 +7961,6 @@ let watch = { at: 0, ms: 0, ok: true, detail: '', first: true };
 let ticking = null;
 /** The one listing owed after the one in flight, when something asked during it. See `once`. */
 let tickingAgain = null;
-let noAgentPod = false;
 /** A short memo, so a dozen browser tabs polling do not each cost an apiserver read. */
 let memo = { at: 0, doc: null };
 /**
@@ -8044,7 +7999,21 @@ async function conversationDoc(force = false) {
   if (!force && memo.doc && ((listingDocHeld && auto.holder) || Date.now() - memo.at < AGENTS_LISTING_FLOOR_MS)) {
     return memo.doc;
   }
-  const held = await readDoc(CONVERSATIONS_DOC, CONVERSATIONS_KEY).catch(() => null);
+  let held = null;
+
+  try {
+    held = await readDoc(CONVERSATIONS_DOC, CONVERSATIONS_KEY);
+  } catch (e) {
+    // A read that failed is not an empty document: the holder wrote one over every row's owner, counters and history.
+    // Only one that does not parse starts again, since no later read of it would do better.
+    if (!(e instanceof SyntaxError)) {
+      if (force || !memo.doc) {
+        throw e;
+      }
+
+      return memo.doc;
+    }
+  }
   const doc = held?.items ? held : freshDoc();
 
   memo = { at: Date.now(), doc };
@@ -8137,44 +8106,15 @@ async function conversationOwnersOf() {
   return (row) => String(row?.owner || (row?.workspace ? byName.get(row.workspace) || '' : agentOwner));
 }
 
-/**
- * The running agent pod, or null. `Running` rather than `Ready`: this pod has no probes.
- *
- * Only in its own namespace. It was looked for in Extension Studio's as well while the pod moved out
- * of it; Studio and its namespace were removed on 2026-11-12, so that was a 404 on every lookup, and
- * step 21 of the data-model refactor took it out.
- */
+/** The running agent pod, or null. `Running` rather than `Ready`: this pod has no probes. */
 async function agentPod() {
-  let missing = false;
   const pods = await k8s(`/api/v1/namespaces/${ AGENT_NAMESPACE }/pods?labelSelector=app%3D${ AGENT_APP }`).catch((e) => {
-    if (e.status === 404) {
-      missing = true;
-    } else {
-      watch = { ...watch, ok: false, detail: `the agent pod could not be looked up: ${ e.message || e }` };
-    }
+    watch = { ...watch, ok: false, detail: `the agent pod could not be looked up: ${ e.message || e }` };
 
     return null;
   });
-  const running = (pods?.items || []).find((pod) => pod.status?.phase === 'Running' && !pod.metadata?.deletionTimestamp);
 
-  if (running) {
-    return running;
-  }
-
-  /*
-   * No such namespace, said once.
-   *
-   * dev-api runs on every cluster a workspace can land on and the agent pod is only ever on
-   * `local`, so downstream this is the normal and permanent answer. The three reconcilers above
-   * each learned the expensive way that a failure logged every tick, forever, on every downstream
-   * cluster is worse than no feature; see `installations`.
-   */
-  if (missing) {
-    noAgentPod = true;
-    console.log(`[dev-api] conversations: ${ AGENT_NAMESPACE } is not on this cluster, so there is no agent pod to watch; not asking again.`);
-  }
-
-  return null;
+  return (pods?.items || []).find((pod) => pod.status?.phase === 'Running' && !pod.metadata?.deletionTimestamp) || null;
 }
 
 /*
@@ -8522,13 +8462,9 @@ function terminalAccept(input) {
 }
 
 async function serveTerminal(req, socket, head, id, url, segment = '') {
-  socket.setNoDelay(true);
-  socket.on('error', () => {});
-  const key = String(req.headers['sec-websocket-key'] || '');
+  const key = socketKey(req, socket);
 
-  if (!key || String(req.headers.upgrade || '').toLowerCase() !== 'websocket') {
-    socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
-
+  if (!key) {
     return;
   }
   const protocols = terminalProtocols(req.headers['sec-websocket-protocol']);
@@ -8550,28 +8486,9 @@ async function serveTerminal(req, socket, head, id, url, segment = '') {
   await personPodKnown(person);
   const up = await agentsApiFor(person).upgrade(`/conversations/terminal?${ query }`, { protocols });
 
-  // The page went while agents-api was being asked: nothing to pass through to.
-  if (socket.destroyed) {
-    up.socket?.destroy();
-
-    return;
-  }
-  if (up.status !== 101) {
-    refuseTerminal(socket, key, protocols[0], {
-      status: up.status, error: up.status ? up.error || agentsApiReason(up) : up.code || up.error || '', lacking: agentsApiLacking(up),
-    });
-
-    return;
-  }
-  socket.write(handshakeResponse(key, terminalAccept, { 'Sec-WebSocket-Protocol': up.protocol }));
-  if (up.head?.length) {
-    socket.write(up.head);
-  }
-  if (head?.length) {
-    up.socket.write(head);
-  }
-  socket.on('close', personPodStream(person));
-  relayTerminal(id, socket, up.socket);
+  passSocket({
+    socket, head, key, up, person, id: id, open: terminalsOpen, tally: terminalTally, refuse: (answer) => refuseTerminal(socket, key, protocols[0], answer),
+  });
 }
 
 /** A machine terminal tab's socket: the workspace's name, the tab and the ask (socket-ask.mjs), as the GET route's path. */
@@ -8583,13 +8500,9 @@ const MACHINE_TERMINAL_SOCKET = /^\/me\/machine-workspaces\/([a-z0-9][a-z0-9-]{0
  * machines.mjs's to say (its `terminal` op, the GET route's): a refusal is a Status and a close, as any terminal's.
  */
 async function serveMachineTerminal(req, socket, head, [, name, tab, segment], url) {
-  socket.setNoDelay(true);
-  socket.on('error', () => {});
-  const key = String(req.headers['sec-websocket-key'] || '');
+  const key = socketKey(req, socket);
 
-  if (!key || String(req.headers.upgrade || '').toLowerCase() !== 'websocket') {
-    socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
-
+  if (!key) {
     return;
   }
   const protocols = terminalProtocols(req.headers['sec-websocket-protocol']);
@@ -8618,38 +8531,39 @@ async function serveMachineTerminal(req, socket, head, [, name, tab, segment], u
   await personPodKnown(person);
   const up = await agentsApiFor(person).upgrade(`/machines/terminal?${ query }`, { protocols });
 
-  if (socket.destroyed) {
-    up.socket?.destroy();
-
-    return;
-  }
-  if (up.status !== 101) {
-    refuseTerminal(socket, key, protocols[0], {
-      status: up.status, error: up.status ? up.error || agentsApiReason(up) : up.code || up.error || '', lacking: agentsApiLacking(up),
-    });
-
-    return;
-  }
-  socket.write(handshakeResponse(key, terminalAccept, { 'Sec-WebSocket-Protocol': up.protocol }));
-  if (up.head?.length) {
-    socket.write(up.head);
-  }
-  if (head?.length) {
-    up.socket.write(head);
-  }
-  socket.on('close', personPodStream(person));
-  relayTerminal(to.session, socket, up.socket);
+  passSocket({
+    socket, head, key, up, person, id: to.session, open: terminalsOpen, tally: terminalTally, refuse: (answer) => refuseTerminal(socket, key, protocols[0], answer),
+  });
 }
 
-/** The page's upgrade answered, then why there is no terminal: a Status on channel 3 and a close with its code. */
+/** Why there is no terminal: a Status on channel 3 and a close with its code. */
 function refuseTerminal(socket, key, protocol, answer) {
   const refusal = terminalRefusal(answer);
 
-  terminalTally.refused++;
-  terminalTally.last = { at: new Date().toISOString(), code: refusal.code, reason: refusal.reason };
+  refuseSocket(socket, key, terminalTally, refusal, channelFrame(protocol === TERMINAL_V4, 3, JSON.stringify(refusal.status)), protocol);
+}
+
+/** A page's WebSocket ask made ready to answer: its key, or '' after a 400 when it is not one. */
+function socketKey(req, socket) {
+  const key = String(req.headers['sec-websocket-key'] || '');
+
+  socket.setNoDelay(true);
+  socket.on('error', () => {});
+  if (key && String(req.headers.upgrade || '').toLowerCase() === 'websocket') {
+    return key;
+  }
+  socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+
+  return '';
+}
+
+/** The page's upgrade answered, then why nothing is passed through: `frame`, and a close with the refusal's code. */
+function refuseSocket(socket, key, tally, refusal, frame, protocol = '') {
+  tally.refused++;
+  tally.last = { at: new Date().toISOString(), code: refusal.code, reason: refusal.reason };
   try {
-    socket.write(handshakeResponse(key, terminalAccept, { 'Sec-WebSocket-Protocol': protocol || '' }));
-    socket.write(channelFrame(protocol === TERMINAL_V4, 3, JSON.stringify(refusal.status)));
+    socket.write(handshakeResponse(key, terminalAccept, { 'Sec-WebSocket-Protocol': protocol }));
+    socket.write(frame);
     socket.end(closeFrame(refusal.code, refusal.reason));
   } catch {
     socket.destroy();
@@ -8657,23 +8571,47 @@ function refuseTerminal(socket, key, protocol, answer) {
   setTimeout(() => socket.destroy(), 2_000).unref?.();
 }
 
-/** The two sockets piped to each other until either closes, which ends the other. */
-function relayTerminal(id, page, upstream) {
-  const open = { id, at: Date.now() };
+/**
+ * The page's socket passed through to `up`, agents-api's answer to the upgrade: refused with why when it did not take
+ * it, else answered, held against the person's pod stopping, and piped both ways until either side closes. `open` is
+ * the set of those open and `tally` its counts, both as /system/agents-api reports them.
+ */
+function passSocket({ socket, head, key, up, person, id, open, tally, refuse }) {
+  // The page went while agents-api was being asked: nothing to pass through to.
+  if (socket.destroyed) {
+    up.socket?.destroy();
+
+    return;
+  }
+  if (up.status !== 101) {
+    refuse({ status: up.status, error: up.status ? up.error || agentsApiReason(up) : up.code || up.error || '', lacking: agentsApiLacking(up) });
+
+    return;
+  }
+  const upstream = up.socket;
+  const pair = { id, at: Date.now() };
   const over = (other) => () => {
-    terminalsOpen.delete(open);
+    open.delete(pair);
     other.end();
     setTimeout(() => other.destroy(), 2_000).unref?.();
   };
 
-  terminalsOpen.add(open);
-  terminalTally.opened++;
+  socket.write(handshakeResponse(key, terminalAccept, { 'Sec-WebSocket-Protocol': up.protocol }));
+  if (up.head?.length) {
+    socket.write(up.head);
+  }
+  if (head?.length) {
+    upstream.write(head);
+  }
+  socket.on('close', personPodStream(person));
+  open.add(pair);
+  tally.opened++;
   upstream.setNoDelay(true);
   upstream.on('error', () => {});
-  page.pipe(upstream);
-  upstream.pipe(page);
-  page.on('close', over(upstream));
-  upstream.on('close', over(page));
+  socket.pipe(upstream);
+  upstream.pipe(socket);
+  socket.on('close', over(upstream));
+  upstream.on('close', over(socket));
 }
 
 /*
@@ -8693,13 +8631,9 @@ const chatsOpen = new Set();
 const chatTally = { opened: 0, refused: 0, last: null };
 
 async function serveChat(req, socket, head, id, url, segment = '') {
-  socket.setNoDelay(true);
-  socket.on('error', () => {});
-  const key = String(req.headers['sec-websocket-key'] || '');
+  const key = socketKey(req, socket);
 
-  if (!key || String(req.headers.upgrade || '').toLowerCase() !== 'websocket') {
-    socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
-
+  if (!key) {
     return;
   }
   // As a terminal's: the ask is the path's last segment, or the query of a caller that reached this directly.
@@ -8716,63 +8650,16 @@ async function serveChat(req, socket, head, id, url, segment = '') {
   await personPodKnown(person);
   const up = await agentsApiFor(person).upgrade(`/conversations/chat?id=${ encodeURIComponent(id) }&${ chatSocketQuery(ask) }`, { kind: 'chat' });
 
-  // The page went while agents-api was being asked: nothing to pass through to.
-  if (socket.destroyed) {
-    up.socket?.destroy();
-
-    return;
-  }
-  if (up.status !== 101) {
-    refuseChat(socket, key, {
-      status: up.status, error: up.status ? up.error || agentsApiReason(up) : up.code || up.error || '', lacking: agentsApiLacking(up),
-    });
-
-    return;
-  }
-  socket.write(handshakeResponse(key, terminalAccept));
-  if (up.head?.length) {
-    socket.write(up.head);
-  }
-  if (head?.length) {
-    up.socket.write(head);
-  }
-  socket.on('close', personPodStream(person));
-  relayChat(id, socket, up.socket);
+  passSocket({
+    socket, head, key, up, person, id, open: chatsOpen, tally: chatTally, refuse: (answer) => refuseChat(socket, key, answer),
+  });
 }
 
-/** The page's upgrade answered, then why there is no push: a `refused` frame and a close with its code. */
+/** Why there is no push: a `refused` frame and a close with its code. */
 function refuseChat(socket, key, answer) {
   const refusal = chatSocketRefusal(answer);
 
-  chatTally.refused++;
-  chatTally.last = { at: new Date().toISOString(), code: refusal.code, reason: refusal.reason };
-  try {
-    socket.write(handshakeResponse(key, terminalAccept));
-    socket.write(encodeFrame(OP_TEXT, JSON.stringify(refusal.frame)));
-    socket.end(closeFrame(refusal.code, refusal.reason));
-  } catch {
-    socket.destroy();
-  }
-  setTimeout(() => socket.destroy(), 2_000).unref?.();
-}
-
-/** The two sockets piped to each other until either closes, which ends the other. */
-function relayChat(id, page, upstream) {
-  const open = { id, at: Date.now() };
-  const over = (other) => () => {
-    chatsOpen.delete(open);
-    other.end();
-    setTimeout(() => other.destroy(), 2_000).unref?.();
-  };
-
-  chatsOpen.add(open);
-  chatTally.opened++;
-  upstream.setNoDelay(true);
-  upstream.on('error', () => {});
-  page.pipe(upstream);
-  upstream.pipe(page);
-  page.on('close', over(upstream));
-  upstream.on('close', over(page));
+  refuseSocket(socket, key, chatTally, refusal, encodeFrame(OP_TEXT, JSON.stringify(refusal.frame)));
 }
 
 /**
@@ -8816,16 +8703,22 @@ function agentsHeldFor(person) {
   return pod ? agentsHeldPods.get(pod)?.held || agentsListingEmpty() : agentsHeld;
 }
 
-/** A conversation's row as `person` names it (P3.4, plan 2.5): their own pod's, else the adopted pod's, by its id. */
-async function conversationRowFor(person, id) {
-  return (await conversationDoc())?.items?.[agentsListingKey(id, listingPodOf(person))] || null;
+/**
+ * A conversation's row as `person` names it (P3.4, plan 2.5): their own pod's, else the adopted pod's, by its id.
+ * `fresh` reads the document now; one that cannot be read leaves the copy held.
+ */
+async function conversationRowFor(person, id, fresh = false) {
+  const doc = await (fresh ? conversationDoc(true).catch(() => conversationDoc()) : conversationDoc());
+
+  return doc?.items?.[agentsListingKey(id, listingPodOf(person))] || null;
 }
 
 /**
  * The row the guard judges a conversation route by (P3.4): in the caller's own pod an id is theirs whether or not its
- * row is listed yet, since the route reaches no other pod; elsewhere the adopted pod's row by its id, as in phase 2.
+ * row is listed yet, since the route reaches no other pod, where it could be there (conversationGuardMayHold);
+ * elsewhere the adopted pod's row by its id, as in phase 2.
  */
-async function conversationGuardRow(person, id) {
+async function conversationGuardRow(person, id, caller = null) {
   const pod = listingPodOf(person);
   const own = await conversationRowFor(person, id);
 
@@ -8841,7 +8734,20 @@ async function conversationGuardRow(person, id) {
     return found;
   }
 
-  return pod ? { owner: pod } : null;
+  return pod && await conversationGuardMayHold(id, caller) ? { owner: pod } : null;
+}
+
+/**
+ * Whether an id nobody has listed can be in the caller's own pod: their drawer's, a private or a machine workspace's,
+ * or one in a workspace they collaborate on. Any other is judged by its workspace's owner (object-owner.mjs), so an
+ * unknown workspace and somebody else's get the same 403, and neither is told from the other.
+ */
+async function conversationGuardMayHold(id, caller) {
+  const workspace = conversationProject(id);
+
+  return !workspace || projectMembersCallerRole({
+    caller, workspace: await installationNamed(workspace), memberships: projectMembersState.current,
+  }) === 'collaborator';
 }
 
 /** Where a pod's /workspace is, as this pod sees it: the adopted pod's (AGENT_ROOT), or a person's home (P3.4). */
@@ -9033,7 +8939,7 @@ async function listingWork() {
    * idempotent; another process answers /conversations from the ConfigMap the holder writes, and
    * keeps what agents-api's stream says meanwhile, for when the lease comes to it.
    */
-  if (noAgentPod || !auto.holder) {
+  if (!auto.holder) {
     return;
   }
   const started = Date.now();
@@ -9099,13 +9005,9 @@ async function listingWork() {
 
 /** A listing that could not read the list: noted, the document left as it is. */
 async function listingFailed(detail, started) {
-  // Which failure it is: no agent pod on this cluster at all (said once, and nothing is asked again),
-  // no pod running, or a pod whose service is not answering, which the lease holder starts again.
+  // Which failure it is: no pod running, or a pod whose service is not answering, which the lease holder starts again.
   const pod = await agentPod().catch(() => null);
 
-  if (noAgentPod) {
-    return;
-  }
   note(pod ? `${ detail }; keeping the last snapshot` : 'the agent pod is not running, so the conversations could not be listed', started);
 }
 
@@ -9128,9 +9030,6 @@ async function agentPodNamed(startedAt) {
  * nothing in it moved, so the note does not outlast the failure by up to a floor.
  */
 function agentsFrame(frame) {
-  if (noAgentPod) {
-    return;
-  }
   if (frame?.ok === false) {
     note(`agents-api's listing is failing (${ frame.error || 'it did not say why' }); keeping the last snapshot`, Date.now());
 
@@ -9165,9 +9064,6 @@ async function followAgents() {
 
   for (;;) {
     await listingTick().catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
-    if (noAgentPod) {
-      return;
-    }
     const opened = Date.now();
     const why = await agentsApiClient.follow('/conversations/stream', agentsFrame);
     const lasted = Date.now() - opened;
@@ -9184,7 +9080,7 @@ async function followAgents() {
 
 /** The floor: the whole list when nothing has read it for a minute, stream or no stream. */
 function listingFloor() {
-  if (!noAgentPod && agentsListingDue(listingReadAt, Date.now())) {
+  if (agentsListingDue(listingReadAt, Date.now())) {
     listingTick().catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
   }
 }
@@ -9539,7 +9435,8 @@ function hookEvents(id, limit, bornAt = '', sessions = AGENT_SESSIONS) {
  * line of that is dropped because it was cut in the middle.
  */
 function detailOf(row, root = AGENT_ROOT, sessions = AGENT_SESSIONS) {
-  const local = row.transcript.startsWith(AGENT_PREFIX) ? `${ root }/${ row.transcript.slice(AGENT_PREFIX.length) }` : '';
+  // In that pod's own directory alone: the path is what a hook in the pod wrote.
+  const local = row.transcript.startsWith(AGENT_PREFIX) ? artifactInside(root, path.join(root, row.transcript.slice(AGENT_PREFIX.length))) : '';
   const detail = { said: '', question: null };
 
   if (!local) {
@@ -9787,7 +9684,9 @@ async function conversationsAnswer(url, req) {
   const waiting = pod ? await personPodWaitingOf(person) : new Set();
   const memberships = projectMembersState.current;
   const homeDir = person?.userId ? `${ PERSON_RECORD_MOUNTS.users }/${ person.userId }` : '';
-  const endedMap = homeDir ? membersReadEnded({ fs, path, homeDir }) : {};
+  const endedMap = homeDir ? membersReadEnded({
+    fs, path, homeDir, userId: person.userId, memberships,
+  }) : {};
   const wsInstances = memberships ? (kube.list('instances') || []) : [];
   const wsByName = new Map(wsInstances.map((i) => [String(i.metadata?.labels?.[LABEL_WORKSPACE] || i.metadata?.name || ''), i]));
   const [usersRes, records] = req ? await Promise.all([
@@ -9864,8 +9763,9 @@ async function conversationsAnswer(url, req) {
     .filter((c) => !workspace || c.workspace === workspace)
     .filter((c) => !states.length || states.includes(c.state))
     .sort((a, b) => String(b.changedAt).localeCompare(String(a.changedAt)));
+  const lines = capacity.conversationLines(await capacity.who(req || undefined));
 
-  return { conversations: filtered, ...freshness() };
+  return { conversations: lines.size ? filtered.map((c) => (lines.has(c.id) ? { ...c, line: lines.get(c.id) } : c)) : filtered, ...freshness() };
 }
 
 /**
@@ -9930,7 +9830,7 @@ const STRATA_STORES = { '': 'strata.db', test: 'strata-test.db' };
 function strataStoreOf(url) {
   const asked = url?.searchParams?.get('store') || '';
 
-  if (!(asked in STRATA_STORES)) {
+  if (!Object.hasOwn(STRATA_STORES, asked)) {
     throw failure(400, `There is no "${ asked }" store; there is the person's, and test.`);
   }
 
@@ -9945,8 +9845,12 @@ function strataDbAt(dir, store = '') {
     strataOpening.set(key, (async() => {
       const { DatabaseSync } = await import('node:sqlite');
 
+      const file = path.join(dir, STRATA_STORES[store]);
+
       fs.mkdirSync(dir, { recursive: true });
-      const db = new DatabaseSync(path.join(dir, STRATA_STORES[store]));
+      // Asked for its refusal of a link, which sqlite would follow into somebody else's notes.
+      fs.statSync(file, { throwIfNoEntry: false });
+      const db = new DatabaseSync(file);
 
       strataInit(db);
 
@@ -10372,6 +10276,15 @@ async function installationNamed(name) {
   return held !== undefined ? held : k8s(`${ INSTANCES }/${ encodeURIComponent(name) }`).catch(() => null);
 }
 
+/** What using Workbench's API is to the apiserver: null while the aggregator's group is not known. */
+async function workbenchUse() {
+  const group = String((await aggHere()).groupVersion || '').split('/')[0];
+
+  return group ? {
+    verb: 'get', group, resource: 'devapis', subresource: 'proxy', namespace: NAMESPACE,
+  } : null;
+}
+
 /*
  * Who each caller is, whose each named object is, and what each route lets each caller do (multi-user phase 1,
  * P1.1: caller-class.mjs, object-owner.mjs, route-guard.mjs). Decided before every route, every socket and every
@@ -10396,6 +10309,8 @@ const callerClass = callerClassFor({
   },
   peer:     holderPeerAt,
   users:    async() => (await k8s('/apis/management.cattle.io/v3/users')).items || [],
+  // A user who never signed in has no UserAttribute, and so no groups.
+  groups:   async(user) => accessPeopleGroupsIn(await k8s(`/apis/management.cattle.io/v3/userattributes/${ encodeURIComponent(user) }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)))),
   review:   async(spec) => (await k8s('/apis/authorization.k8s.io/v1/subjectaccessreviews', {
     method: 'POST', body: JSON.stringify({ apiVersion: 'authorization.k8s.io/v1', kind: 'SubjectAccessReview', spec }),
   })).status,
@@ -10408,7 +10323,7 @@ const callerClass = callerClassFor({
   // every session here too.
   verify:         async({ proof, workspace, owner }) => {
     const inst = await installationNamed(workspace).catch(() => null);
-    const memberships = projectMembersState.current || (owner ? await projectMembersLoadAll({ k8s, records: await people.people().catch(() => []) }).catch(() => null) : null);
+    const memberships = owner ? await projectMembersNow() : projectMembersState.current;
 
     return proofVerify({
       crypto,
@@ -10442,14 +10357,13 @@ const callerClass = callerClassFor({
   agentApp:       AGENT_APP,
   previewApp:     PREVIEW_APP,
   // Using Workbench's API (N=42): a read of dev-api through the aggregator, which Workbench's user ClusterRoles grant.
-  workbench:      async() => {
-    const group = String((await aggHere()).groupVersion || '').split('/')[0];
-
-    return group ? {
-      verb: 'get', group, resource: 'devapis', subresource: 'proxy', namespace: NAMESPACE,
-    } : null;
-  },
+  workbench:      workbenchUse,
 });
+
+/** Whether a Rancher user is an administrator, by their own rights or their groups'; null when that could not be told. */
+async function userIsAdmin(uid) {
+  return (await callerClass.rightsOf(uid)).admin;
+}
 
 const routeGuard = routeGuardFor({
   classify: (req) => callerClass.of({
@@ -10458,7 +10372,7 @@ const routeGuard = routeGuardFor({
   // A conversation by conversationOwner (2.6): its row's stamp, else its workspace's, else the agent pod's person's.
   // Since P3.4 an id names a conversation in the caller's own pod, if they have one, which is theirs (plan 2.5).
   objectOf:  objectOwnerFor({
-    instance: installationNamed, row: async(id, caller) => conversationGuardRow(caller ? await people.forCaller(caller).catch(() => null) : null, id), agent: async() => (await people.agent())?.owner || '',
+    instance: installationNamed, row: async(id, caller) => conversationGuardRow(caller ? await people.forCaller(caller).catch(() => null) : null, id, caller), agent: async() => (await people.agent())?.owner || '',
   }),
   shareRoleOf: async(caller, object) => {
     if (!object?.workspace || !projectMembersState.current) {
@@ -10857,17 +10771,18 @@ const hooksStore = hooksStoreCreate({
       limits:        s.hooksToolsLimits,
     };
   },
+  onToolHeld:    userToolHeld,
   onToolDeleted: async(person, toolKind) => {
-    const running = await userToolRunningListForUser(person.userId);
+    // The hook is deleted by now, so a tool of it that cannot be stopped is said rather than failing the delete.
+    const unstopped = (e) => console.error(`[dev-api] ${ toolKind }'s hook is deleted and the tool could not be stopped:`, e.message || e);
+    const running = await userToolRunningListForUser(person.userId).catch((e) => (unstopped(e), []));
 
-    for (const item of running) {
-      if (item.toolKind === toolKind) {
-        if (item.personal && item.namespace) {
-          await k8s(`/api/v1/namespaces/${ item.namespace }`, { method: 'DELETE' }).catch(() => null);
-          toolsMoved('me');
-        } else {
-          await stopTool(item.workspace, item.toolKind).catch(() => null);
-        }
+    for (const item of running.filter((i) => i.toolKind === toolKind)) {
+      if (item.personal && item.namespace) {
+        await k8s(`/api/v1/namespaces/${ item.namespace }`, { method: 'DELETE' }).catch(unstopped);
+        toolsMoved('me');
+      } else {
+        await stopTool(item.workspace, item.toolKind).catch(unstopped);
       }
     }
     // Whether it was running or not: a namespace deleted by hand leaves the disk behind, and no Start will come to empty it.
@@ -11179,7 +11094,7 @@ async function hooksWorkspaceOpen(req, body = {}) {
 }
 
 // Not claudeConnection: POST /claude/connection writes it, and only once AWS has answered for its values.
-const CLUSTER_SETTINGS_ALLOWED = new Set([...Object.keys(DEV_SETTINGS_KEYS).filter((k) => k !== 'claudeConnection'), 'toolLimits', 'hooksEnabled']);
+const CLUSTER_SETTINGS_ALLOWED = new Set([...Object.keys(DEV_SETTINGS_KEYS).filter((k) => k !== 'claudeConnection'), 'toolLimits', 'capacity', 'hooksEnabled']);
 
 /** GET /defaults/layout (P4.6): cluster default My Work layout (`dev-system/dev-my-work`). */
 async function defaultsLayoutRead() {
@@ -11300,7 +11215,7 @@ const routes = [
   // administrator's, not a person's (multi-user R2, P2.15): before Finish GET /me answers the gate's 409, and the page
   // learns what is unfinished here, so the guard must not answer it 409 too. Only an administrator read it before.
   // The shared read, with `cli` the caller's own pod's (P3.7): their reading as last held, never a fresh exec.
-  ['GET', /^\/system\/health$/, async(m, url, body, req) => systemHealthForCaller(await systemHealth.get(), (await planUsageFor(await personOf(req).catch(() => null), { read: false })).value), 'a'],
+  ['GET', /^\/system\/health$/, async(m, url, body, req) => ({ ...systemHealthForCaller(await systemHealth.get(), (await planUsageFor(await personOf(req).catch(() => null), { read: false })).value), capacity: capacity.health() }), 'a'],
   // The apiserver's proxied request back to this pod (network-policy-loop.mjs): its source address is what the
   // NetworkPolicies let in for the person's tool pages. Only a nonce this process is waiting on is recorded.
   ['GET', /^\/system\/network-source$/, async(m, url, body, req) => {
@@ -11366,11 +11281,11 @@ const routes = [
     groupId:          String(body?.groupId || body?.id || ''),
     displayName:      String(body?.displayName || body?.name || ''),
     hash:             migrationHash,
-    sweepRevocations: () => accessPeopleSweepRun(),
+    sweepRevocations: accessPeopleSweepNow,
   }), 'a'],
   ['DELETE', /^\/people\/group$/, async() => accessPeopleClearGroup({
     k8s,
-    sweepRevocations: () => accessPeopleSweepRun(),
+    sweepRevocations: accessPeopleSweepNow,
   }), 'a'],
   ['POST', /^\/people$/, async(m, url, body, req) => accessPeopleGrantUserNow(body?.userId, body?.displayName, req), 'a'],
   ['DELETE', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})$/, async(m, url, body, req) => accessPeopleRevokeUserNow(m[1], body, req), 'a'],
@@ -11388,16 +11303,21 @@ const routes = [
     });
   }, 'a'],
   ['DELETE', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})\/data$/, async(m, url, body, req) => {
-    const [caller, recs] = await Promise.all([routeGuard.caller(req).catch(() => null), people.people().catch(() => [])]);
+    // Every read here fails the removal: a person whose record or rights could not be read is not one to delete.
+    const [caller, recs] = await Promise.all([routeGuard.caller(req).catch(() => null), peopleRecordsNow()]);
+
+    if (!recs) {
+      throw failure(503, 'The people could not be read, so nothing was removed. Try again in a moment.');
+    }
 
     return accessPeopleRemoveData({
       k8s,
       userId:      m[1],
       actorUserId: String(caller?.username || ''),
       reason:      routeGuardAdminReason(req, body),
-      record:      (recs || []).find((r) => r.userId === m[1]) || null,
-      isAdmin:     async(uid) => (await callerClass.adminOf({ user: uid, groups: ['system:authenticated', 'system:cattle:authenticated'] }).catch(() => false)) === true,
-      instances:   async() => (await k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`).catch(() => ({ items: [] })))?.items || [],
+      record:      recs.find((r) => r.userId === m[1]) || null,
+      isAdmin:     async(uid) => (await userIsAdmin(uid)) !== false,
+      instances:   accessPeopleInstances,
       audit:       (entry) => console.log(`[dev-api] admin-audit ${ JSON.stringify(routeGuardAdminAudit(entry)) }`),
     });
   }, 'a'],
@@ -11437,14 +11357,14 @@ const routes = [
     k8s,
     groupId:          decodeURIComponent(m[1]),
     hash:             migrationHash,
-    sweepRevocations: () => accessPeopleSweepRun(),
+    sweepRevocations: accessPeopleSweepNow,
   }), 'a'],
   ['GET', /^\/access\/rancher-users$/, async(m, url) => accessPeopleSearchUsersNow(url), 'a'],
   ['GET', /^\/access\/rancher-groups$/, async(m, url) => accessPeopleSearchGroupsNow(url), 'a'],
   ['GET', /^\/access\/check$/, async(m, url, body, req) => {
     const [caller, allRecs, bindings] = await Promise.all([
       routeGuard.caller(req).catch(() => null),
-      people.people().catch(() => []),
+      peopleRecordsNow(),
       accessPeopleBindings(k8s).catch(() => ({ groupBindings: [] })),
     ]);
     const uid = String(caller?.username || '');
@@ -11614,10 +11534,8 @@ const routes = [
   // immediate sync/notify audit & bell items, and unread share bell reader.
   ['GET', /^\/members$/, async(m, url, body, req) => {
     const person = await personHere(req);
-    const memberships = projectMembersState.current || await projectMembersLoadAll({ k8s, records: await people.people().catch(() => []) });
-
-    projectMembersState.current = memberships;
-    const [usersRes, records, convDoc] = await Promise.all([
+    const [memberships, usersRes, records, convDoc] = await Promise.all([
+      projectMembersNow(),
       meUsers.get().catch(() => null),
       people.people().catch(() => []),
       conversationDoc().catch(() => ({ items: {} })),
@@ -11660,11 +11578,14 @@ const routes = [
   ['POST', /^\/members\/notify$/, async(m, url, body, req) => {
     const person = await personHere(req);
     const synced = await projectMembersSyncRun();
-    const memberUserId = String(body?.memberUserId || '').trim();
-    const action = String(body?.action || '').trim();
+    // The page says { action: 'add', userId, roleTemplateName }.
+    const memberUserId = String(body?.memberUserId || body?.userId || '').trim();
+    const action = { add: 'added', change: 'changed', remove: 'removed' }[body?.action] || String(body?.action || '').trim();
+    const toRole = String(body?.toRole || /^workbench-(viewer|collaborator)$/.exec(body?.roleTemplateName || '')?.[1] || '');
     let notice = null;
 
-    if (memberUserId && (action === 'added' || action === 'changed' || action === 'removed')) {
+    // The id names a folder the notice is written in, so it is one of Rancher's and never a path.
+    if (personIdValid(memberUserId) && (action === 'added' || action === 'changed' || action === 'removed')) {
       const alreadyRevoked = (synced?.revocations || []).some((r) => r.member === memberUserId && r.owner === person.owner);
 
       if (!alreadyRevoked) {
@@ -11680,7 +11601,7 @@ const routes = [
           memberUserId,
           action,
           fromRole:     String(body?.fromRole || ''),
-          toRole:       String(body?.toRole || ''),
+          toRole,
           endedCount:   Number(body?.endedCount) || 0,
         });
         console.log(`[dev-api] share-audit ${ JSON.stringify(notice.audit) }`);
@@ -11963,7 +11884,7 @@ const routes = [
     return { ok: true };
   }, 'a'],
   ['DELETE', /^\/prompts\/([A-Za-z0-9-]+)$/, async(m) => {
-    await writeConfigValue(`prompt__${ m[1] }`, null).catch(() => {});
+    await writeConfigValue(`prompt__${ m[1] }`, null);
 
     return { ok: true };
   }, 'a'],
@@ -12071,14 +11992,14 @@ const routes = [
     const file = artifactFile(body?.path, num);
 
     if (!file) {
-      throw new Error(`No such file in the agent workspace: ${ body?.path }`);
+      throw failure(404, `No such file in the agent workspace: ${ body?.path }`);
     }
 
-    const repo = typeof body?.repo === 'string' && body.repo.includes('/') ? body.repo : await prRepoOf(url, num);
+    const repo = REPO_NAME.test(String(body?.repo || '')) ? body.repo : await prRepoOf(url, num);
     const { href, cached } = await uploadToGithub(file, `https://github.com/${ repo }/pull/${ num }`);
 
     return {
-      href, cached, name: path.basename(file), kind: attachmentKind(file),
+      href, cached, name: path.basename(file), kind: artifactKind(file),
     };
   }, 'p'],
   // Ask for a run of an automation from inside the cluster - the "On an API call" trigger
@@ -12197,7 +12118,7 @@ const routes = [
     const runs = autoRuns(m[1]);
 
     // Runs from before the history moved to the disk were kept in a ConfigMap beside the definition: phase 1's person's.
-    return { runs: runs.length || !autoAdopted(partsPerson()) ? runs.slice().reverse() : ((await readDoc(`dev-agent-runs-${ m[1] }`, 'runs.json').catch(() => null)) || []).slice().reverse() };
+    return { runs: runs.length || !autoAdopted(partsPerson()) ? runs.slice().reverse().map(capacity.runSaid) : ((await readDoc(`dev-agent-runs-${ m[1] }`, 'runs.json').catch(() => null)) || []).slice().reverse() };
   }, 'p'],
   ['POST', /^\/automations\/([a-z0-9-]+)\/run$/, async(m, url, body, req) => {
     await personHere(req);
@@ -12263,10 +12184,9 @@ const routes = [
     ]);
     const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
     const ownerNames = accessPeopleOwnerDisplayNames({ users, records: records || [] });
-    const memberships = scopeShared
-      ? (projectMembersState.current || await projectMembersLoadAll({ k8s, records: records || [] }).catch(() => null))
-      : projectMembersState.current;
+    const memberships = scopeShared ? await projectMembersNow() : projectMembersState.current;
     const homeDir = person?.userId ? `${ PERSON_RECORD_MOUNTS.users }/${ person.userId }` : '';
+    const room = await capacity.who(req);
     const seenMap = scopeShared && homeDir ? membersReadSeen({ fs, path, homeDir }) : {};
 
     return {
@@ -12294,7 +12214,11 @@ const routes = [
           const shareRole = scopeShared ? projectMembersCallerRole({ caller, workspace: instance, memberships }) : '';
           const entry = scopeShared && owner ? (memberships?.byOwner?.get(owner) || memberships?.byOwnerUserId?.get(owner)) : null;
 
+          const line = capacity.lineOf(wsName, room);
+
           return {
+            ...(line ? { line } : {}),
+            ...(wsSetup.records.get(wsName)?.takenOut === 'workspace' ? { takenOut: true } : {}),
             name:             wsName,
             namespace:        instance.spec?.namespace || `dev-${ wsName }`,
             app:              instance.spec?.app || '',
@@ -12349,6 +12273,7 @@ const routes = [
     const mine = new Set([person?.owner, ...(caller?.names || [])].filter(Boolean));
     const held = kube.list('instances') || [];
     const ownerByWs = new Map(held.map((i) => [String(i.metadata?.labels?.[LABEL_WORKSPACE] || i.metadata?.name || ''), String(i.metadata?.labels?.['dev.rancher.io/owner'] || '')]));
+    const room = await capacity.who(req);
 
     return {
       setups: [...wsSetup.records.values()]
@@ -12360,17 +12285,17 @@ const routes = [
 
           return wsOwner ? mine.has(wsOwner) : caller?.admin === true;
         })
-        .map(setupSummary)
+        .map((r) => capacity.setupAnswer(r, room))
         .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))),
     };
   }, 'p'],
   ['GET', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/setup$/, async(m) => {
     wsSetupLoad();
 
-    return { name: m[1], setup: setupSummary(wsSetup.records.get(m[1])) };
+    return { name: m[1], setup: capacity.setupAnswer(wsSetup.records.get(m[1]), await capacity.who()) };
   }, 'p:ws1'],
   // Try a stopped or waiting setup again now, from the step it is on.
-  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/setup\/retry$/, async(m) => {
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/setup\/retry$/, async(m, url, body) => {
     wsSetupLoad();
     const record = wsSetup.records.get(m[1]);
 
@@ -12378,12 +12303,20 @@ const routes = [
       throw failure(404, `${ m[1] } has no setup to retry.`);
     }
     if (record.state !== 'done') {
-      setupResumed(record);
+      // One being set up has its turn: Retry only cuts short the wait before its next try.
+      const going = record.state === 'working' && !!record.turn && !record.inLine;
+
+      if (!record.inLine) {
+        setupResumed(record);
+      }
+      if (!going && CAPACITY_SETUP_STEPS.includes(record.step) && capacity.local(await installationNamed(m[1]))) {
+        await capacity.setup(record, 'workspace', { owner: workspaceOwnerOf(m[1]), room: body?.room });
+      }
       wsSetupSave(record);
       wsSetupKick(m[1]);
     }
 
-    return { name: m[1], setup: setupSummary(record) };
+    return { name: m[1], setup: capacity.setupAnswer(record, await capacity.who()) };
   }, 'p:ws1'],
   /*
    * A Rancher token a dashboard minted for a setup waiting on one (`needs: 'rancher-token'`). Kept in
@@ -12507,7 +12440,7 @@ const routes = [
     }
     const inst = await k8s(`${ INSTANCES }/${ m[1] }`).catch(() => null);
     const owner = String(inst?.metadata?.labels?.['dev.rancher.io/owner'] || '');
-    const memberships = projectMembersState.current || (owner ? await projectMembersLoadAll({ k8s, records: await people.people().catch(() => []) }).catch(() => null) : null);
+    const memberships = owner ? await projectMembersNow() : projectMembersState.current;
     const role = owner
       ? projectMembersCallerRole({ caller, workspace: inst || { name: m[1], owner }, memberships })
       : (caller.admin === true ? 'owner' : 'none');
@@ -12555,9 +12488,46 @@ const routes = [
 
     return minted;
   }, 'p:ws1'],
-  // Start or stop one: `{"running": true|false}`, and `"manual": true` for a person's Restart (wsStartAsked).
+  // One of the caller's own tools that belongs to no workspace, paused by the call that pauses a workspace.
+  ['POST', /^\/workspaces\/me\/running$/, async(m, url, body, req) => {
+    if (body?.running !== false || body?.pause !== true || !body?.tool) {
+      throw failure(400, 'Send {"running": false, "pause": true, "tool": "u-<name>"}.');
+    }
+    await stopPersonalTool(String(body.tool), req);
+
+    return {
+      name: 'me', tool: String(body.tool), running: false, paused: true, rested: 0, stopped: [String(body.tool)],
+    };
+  }, 'p:me'],
+  ['GET', /^\/workspaces\/me\/pause$/, async(m, url, body, req) => capacity.pauseLook('me', await capacity.who(req), String(url.searchParams.get('tool') || 'none')), 'p:me'],
+  ['GET', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/pause$/, async(m, url, body, req) => {
+    await conversationDoc();
+
+    return capacity.pauseLook(m[1], await capacity.who(req));
+  }, 'p:ws1'],
+  // How much of this Rancher is in use, who waits for room, and the line's two acts (capacity.mjs).
+  ['GET', /^\/capacity$/, async(m, url, body, req) => {
+    await conversationDoc().catch(() => null);
+
+    return capacity.answer(await capacity.who(req));
+  }, 'p'],
+  ['POST', /^\/capacity\/line$/, async(m, url, body, req) => capacity.act(body, await capacity.who(req)), 'p'],
+  // Start or stop one: `{"running": true|false}`, `"manual": true` for a person's Restart (wsStartAsked), `"pause": true`
+  // to rest its agents and stop its tools as well, and `room` for how a start is asked (capacity.start).
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/running$/, async(m, url, body, req) => {
     await wsRequireAdminReasonIfOther(m[1], req, body, `POST /workspaces/${ m[1] }/running`);
+    if (body?.running === false && body.pause === true) {
+      return capacity.pause(m[1]);
+    }
+    if (body?.running === false) {
+      await capacity.leave((entry) => entry.workspace === m[1]);
+    } else {
+      const waits = await capacity.start(m[1], body, await installationNamed(m[1]));
+
+      if (waits) {
+        return waits;
+      }
+    }
 
     return wsStartAsked(m[1], body?.running !== false, body?.manual === true);
   }, 'p:ws1'],
@@ -12583,7 +12553,7 @@ const routes = [
   // cluster (`$CLAUDE_HARNESS_API/tools/...`, which is what `bin/tools` calls) and by the page.
   ['GET', /^\/tools$/, async(m, url, body, req) => {
     const [namespaces, instances, person, callerInfo] = await Promise.all([
-      Promise.resolve(kubeList('toolNamespaces')).then((l) => l || k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => ({ items: [] }))),
+      toolNamespacesNow().catch(() => []),
       Promise.resolve(kubeList('instances')).then((l) => l || k8s(INSTANCES).catch(() => ({ items: [] }))),
       personOf(req).catch(() => null),
       routeGuard.caller(req).catch(() => null),
@@ -12595,7 +12565,7 @@ const routes = [
     const activeByKind = {};
     const tools = [];
 
-    for (const ns of namespaces.items || []) {
+    for (const ns of namespaces) {
       const kind = ns.metadata?.labels?.[LABEL_TOOL];
       const isPersonal = userToolIsPersonalNamespace(ns);
       const ws = isPersonal ? '' : ns.metadata?.labels?.[LABEL_TOOL_OF];
@@ -12659,11 +12629,12 @@ const routes = [
       }
       // F23.2: strip `login.password` from every item in `GET /tools`; `GET /tools/:ws/rancher` keeps it.
       const item = await podTool(ws, kind).catch(() => ({ kind, workspace: ws, running: true }));
+      const seen = wsRole === 'viewer' ? viewerTool : (tool) => tool;
 
       if ((userToolIsKind(kind) || item.userTool) && wsOwner && wsOwner !== callerOwner) {
         const ownerName = await userToolOwnerDisplayName(item.ownerUid || '', item.owner || wsOwner);
 
-        tools.push({
+        tools.push(seen({
           kind,
           workspace:      ws,
           running:        true,
@@ -12674,11 +12645,12 @@ const routes = [
           userTool:       true,
           memberOpenOnly: true,
           ...(isAdmin ? { adminCanStop: true } : {}),
-        });
+        }));
       } else {
-        tools.push(toolStripPassword(item));
+        tools.push(seen(toolStripPassword(item)));
       }
     }
+    tools.push(...capacity.toolsOf(await capacity.who(req)).map(capacity.toolAnswer));
 
     const clusterFull = Object.fromEntries(
       Object.keys(configured.cluster).map((k) => [k, (activeByKind[k] || 0) >= configured.cluster[k]]),
@@ -12692,8 +12664,21 @@ const routes = [
   }, 'p:me'],
   ['GET', /^\/tools\/me$/, async(m, url, body, req) => userToolsForPerson(req), 'p:me'],
   ['GET', /^\/tools\/me\/([a-z0-9-]+)$/, async(m, url, body, req) => personalToolState(m[1], req), 'p:me'],
-  ['POST', /^\/tools\/me\/([a-z0-9-]+)$/, async(m, url, body, req) => startPersonalTool(m[1], req), 'p:me'],
-  ['DELETE', /^\/tools\/me\/([a-z0-9-]+)$/, async(m, url, body, req) => stopPersonalTool(m[1], req), 'p:me'],
+  ['POST', /^\/tools\/me\/([a-z0-9-]+)$/, async(m, url, body, req) => {
+    const { caller, nsName } = await personalToolOf(m[1], req);
+
+    // What is refused is refused now rather than after a wait.
+    const { checked } = await userToolToStart(caller, m[1], true);
+
+    return await capacity.tool('', m[1], body, nsName, checked.spec.label) || startPersonalTool(m[1], req);
+  }, 'p:me'],
+  ['DELETE', /^\/tools\/me\/([a-z0-9-]+)$/, async(m, url, body, req) => {
+    const { nsName } = await personalToolOf(m[1], req);
+
+    await capacity.leave((entry) => entry.kind === 'tool' && entry.namespace === nsName);
+
+    return stopPersonalTool(m[1], req);
+  }, 'p:me'],
   ['GET', /^\/tools\/me\/([a-z0-9-]+)\/logs$/, async(m, url, body, req) => personalToolLogs(m[1], url.searchParams.get('tail'), req), 'p:me'],
   ['GET', /^\/tools\/([a-z0-9-]+)$/, async(m, url, body, req) => {
     const [list, caller, inst] = await Promise.all([
@@ -12707,7 +12692,8 @@ const routes = [
 
     return {
       workspace: m[1],
-      tools:     role === 'viewer' ? allTools.map((item) => toolStripPassword(item)) : allTools,
+      note:      capacity.slowedNote(m[1]),
+      tools:     role === 'viewer' ? allTools.map((item) => viewerTool(toolStripPassword(item))) : allTools,
     };
   }, 'p:ws1'],
   // Fresh, and kept for the /tools reads: the Tools page changes pause and pin on the master's own
@@ -12741,15 +12727,22 @@ const routes = [
       throw failure(409, LIVE_SLOT_ALWAYS_ON);
     }
 
-    return startTool(m[1], m[2], body, req);
+    const named = userToolIsKind(m[2]) ? (await userToolToStart((await userToolRequireOwner(m[1], req)).caller, m[2], false)).checked.spec.label : '';
+
+    return await capacity.tool(m[1], m[2], body, toolNs(m[1], m[2]), named) || startTool(m[1], m[2], body, req);
   }, 'p:tool1'],
-  ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)\/renew$/, async(m, url, body, req) => renewTool(m[1], m[2], body?.minutes, req), 'p:tool1'],
+  ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)\/renew$/, async(m, url, body, req) => await capacity.toolWaits(m[1], m[2]) || renewTool(m[1], m[2], body?.minutes, req), 'p:tool1'],
   ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)\/stop$/, async(m, url, body, req) => adminStopUserTool(m[1], m[2], req, body || {}), 'a'],
   ['GET', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)\/logs$/, async(m, url, body, req) => toolLogs(m[1], m[2], url.searchParams.get('tail'), req), 'p:tool1'],
   ['DELETE', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)$/, async(m, url, body, req) => {
     if (m[2] === LIVE_SLOT_KIND) {
       throw failure(409, LIVE_SLOT_ALWAYS_ON);
     }
+
+    if (userToolIsKind(m[2])) {
+      await userToolRequireOwner(m[1], req);
+    }
+    await capacity.leave((entry) => entry.kind === 'tool' && entry.workspace === m[1] && entry.tool === m[2]);
 
     return stopTool(m[1], m[2], req);
   }, 'p:tool1'],
@@ -13060,11 +13053,14 @@ const routes = [
     const filePath = url.searchParams.get('path') || '';
     const ref = url.searchParams.get('ref') || '';
 
-    if (!filePath || !ref) {
-      throw failure(400, 'path and ref are required');
+    const parts = filePath.split('/');
+
+    // Not `..`, which an address resolves: it would ask GitHub for something that is not this repository's.
+    if (!ref || parts.some((part) => ['', '.', '..'].includes(part))) {
+      throw failure(400, 'path and ref are required, and path is a file from the top of the repository');
     }
 
-    const response = await githubRaw(`/repos/${ await prRepoOf(url, m[1]) }/contents/${ encodeURI(filePath) }?ref=${ encodeURIComponent(ref) }`, 'application/vnd.github.raw').catch((e) => {
+    const response = await githubRaw(`/repos/${ await prRepoOf(url, m[1]) }/contents/${ parts.map(encodeURIComponent).join('/') }?ref=${ encodeURIComponent(ref) }`, 'application/vnd.github.raw').catch((e) => {
       throw e.github ? failure(502, `GitHub contents -> ${ e.github }`) : e;
     });
 
@@ -13676,6 +13672,10 @@ const routes = [
   ['POST', /^\/strata\/backup$/, async(m, url, body, req) => {
     const place = await strataPlaceOf(req);
 
+    // A choice waits for the backup already running, which ends by writing the one it started with over it.
+    if (body?.local === true || body?.repo) {
+      await strataBackingUp.get(place.dir);
+    }
     if (body?.local === true) {
       strataBackupLocal(place.dir);
     } else {
@@ -14110,23 +14110,26 @@ async function keepRegistrar(workspaces) {
 
     if (stored && JSON.stringify(stored.workspaces || []) === text) {
       registrarDoc = {
-        rev: 1, changedAt: stored.changedAt || stored.at || now, checkedAt: now, workspaces, text,
+        rev: 1, changedAt: stored.changedAt || stored.at || now, checkedAt: now, workspaces, text, written: true,
       };
 
       return;
     }
   }
-  if (registrarDoc && registrarDoc.text === text) {
+  if (registrarDoc?.text === text) {
     registrarDoc.checkedAt = now;
-
-    return;
+  } else {
+    registrarDoc = {
+      rev: (registrarDoc?.rev || 0) + 1, changedAt: now, checkedAt: now, workspaces, text, written: false,
+    };
+    // Before the write, which may fail: the pages read this process's copy.
+    hubPublish((p) => p === '/registrar');
   }
-  registrarDoc = {
-    rev: (registrarDoc?.rev || 0) + 1, changedAt: now, checkedAt: now, workspaces, text,
-  };
-  // `at` too, for a page of an older version still reading the ConfigMap for its staleness.
-  await writeDoc(REGISTRAR, 'workspaces.json', { at: now, changedAt: now, workspaces }, { 'dev.rancher.io/kind': 'registrar' });
-  hubPublish((p) => p === '/registrar');
+  if (!registrarDoc.written) {
+    // `at` too, for a page of an older version still reading the ConfigMap for its staleness.
+    await writeDoc(REGISTRAR, 'workspaces.json', { at: now, changedAt: registrarDoc.changedAt, workspaces }, { 'dev.rancher.io/kind': 'registrar' });
+    registrarDoc.written = true;
+  }
 }
 
 async function reconcileRegistrar(instances) {
@@ -14548,244 +14551,6 @@ function watchPeople() {
   kube.add('personNamespaces', { path: '/api/v1/namespaces', query: label('dev.rancher.io/kind=person') });
 }
 
-// ── Workspace media (Review tab) ──────────────────────────────────────────────
-const MEDIA_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.webm', '.mp4', '.mov']);
-
-/** A workspace's artifacts tree on the node, as this pod sees it (read-only mount). */
-function workspaceArtifactsRoot(ws) {
-  /*
-   * A kept set, asked for as `set:<workspace>`.
-   *
-   * Artifacts are hardlinked into `.artifacts/<workspace>` before a workspace's tree is
-   * deleted (housekeeping.mjs, captureArtifacts), so what the work produced outlives the
-   * workspace that produced it. Those sets are served through this same route, which is what
-   * gives them the containment check, the content types and the range handling already here -
-   * a second file route for the same files would be the place the two disagree.
-   *
-   * `set:<name>` is the internal spelling; on the wire it is a path segment
-   * (`/workspace/set/<name>/media`), because a colon in a URL is percent-escaped by the client
-   * and `url.pathname` does not decode it - so a route matching a colon would never fire.
-   *
-   * The set's own name still goes through the same check as a workspace's.
-   */
-  const kept = /^set:(.+)$/.exec(String(ws || ''));
-
-  if (kept) {
-    return /^[a-z0-9][a-z0-9-]*$/.test(kept[1]) ? path.join(WORKSPACES_ROOT, '.artifacts', kept[1]) : '';
-  }
-
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(ws)) {
-    return '';
-  }
-
-  return path.join(WORKSPACES_ROOT, ws, 'artifacts');
-}
-
-/**
- * Everything under a workspace's artifacts, newest first, with its path and type.
- *
- * `mediaOnly` because there are two callers with different needs. The review panel wants the
- * images and the recordings, which is what it can show. A card wants whatever the agent actually
- * left there - a log, a JSON report, a diff - because `wants` is no longer a closed list of
- * fourteen names and a card can surface anything in this tree. Filtering to media by default
- * would make the wider case the surprising one, so the filter is the caller's to ask for.
- */
-function listWorkspaceMedia(ws, mediaOnly = false) {
-  const root = workspaceArtifactsRoot(ws);
-
-  if (!root) {
-    return [];
-  }
-
-  const found = [];
-  const walk = (dir, rel) => {
-    if (found.length >= 300) {
-      return;
-    }
-
-    let entries = [];
-
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-
-    for (const entry of entries) {
-      const abs = path.join(dir, entry.name);
-      const relPath = rel ? `${ rel }/${ entry.name }` : entry.name;
-
-      if (entry.isDirectory()) {
-        walk(abs, relPath);
-      } else if (!mediaOnly || MEDIA_EXTS.has(extOf(entry.name))) {
-        let stat = { size: 0, mtimeMs: 0 };
-
-        try {
-          stat = fs.statSync(abs);
-        } catch { /* raced deletion */ }
-
-        found.push({
-          path: relPath, name: entry.name, type: ARTIFACT_TYPES[extOf(entry.name)] || 'application/octet-stream', size: stat.size, mtimeMs: stat.mtimeMs,
-        });
-      }
-    }
-  };
-
-  walk(root, '');
-
-  return found.sort((a, b) => b.mtimeMs - a.mtimeMs);
-}
-
-/** How many files one walk of an artifacts tree will stat before it says the rest is uncounted. */
-const ARTIFACT_WALK_MAX = 20000;
-
-/**
- * Every file under one directory of a workspace's artifacts, however deep, as `{ path, name,
- * type, size, mtimeMs }` with `path` relative to the artifacts root. `deep` false keeps to the
- * directory's own files, which is what the root's group is: its subdirectories are groups of
- * their own. Only regular files - a link is not followed out of the tree.
- */
-function walkArtifacts(root, rel, deep, each) {
-  let seen = 0;
-  const walk = (dir, at) => {
-    let entries = [];
-
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (seen >= ARTIFACT_WALK_MAX) {
-        return;
-      }
-      const abs = path.join(dir, entry.name);
-      const relPath = at ? `${ at }/${ entry.name }` : entry.name;
-
-      if (entry.isDirectory()) {
-        if (deep) {
-          walk(abs, relPath);
-        }
-      } else if (entry.isFile()) {
-        let stat;
-
-        try {
-          stat = fs.statSync(abs);
-        } catch {
-          continue; // raced deletion
-        }
-        seen++;
-        each({
-          path: relPath, name: entry.name, type: ARTIFACT_TYPES[extOf(entry.name)] || 'application/octet-stream', size: stat.size, mtimeMs: stat.mtimeMs,
-        });
-      }
-    }
-  };
-
-  walk(rel ? path.join(root, rel) : root, rel);
-
-  return seen >= ARTIFACT_WALK_MAX;
-}
-
-/** The whole-tree answer is asked for by every open workspace page once a minute; kept a few seconds. */
-const artifactGroupCache = new Map();
-
-/**
- * A workspace's artifacts as the directory it is: one group per top-level directory, and one
- * for the files that sit loose beside them (`dir: ''`). Each group says how many files it holds
- * in all, how large they are together and when the newest was written, and carries its newest
- * `per` files - enough to draw the group, without a recording's six thousand frames costing a
- * megabyte of JSON on every poll. The rest of a group is read a page at a time (pageArtifacts).
- */
-function groupArtifacts(ws, per = 12) {
-  const root = workspaceArtifactsRoot(ws);
-
-  if (!root) {
-    return { groups: [], total: 0, truncated: false };
-  }
-  const key = `${ ws }:${ per }`;
-  const hit = artifactGroupCache.get(key);
-
-  if (hit && Date.now() - hit.at < 5000) {
-    return hit.value;
-  }
-  const groups = new Map();
-  const truncated = walkArtifacts(root, '', true, (file) => {
-    const slash = file.path.indexOf('/');
-    const dir = slash === -1 ? '' : file.path.slice(0, slash);
-    let group = groups.get(dir);
-
-    if (!group) {
-      group = {
-        dir, count: 0, size: 0, mtimeMs: 0, files: [],
-      };
-      groups.set(dir, group);
-    }
-    group.count++;
-    group.size += file.size;
-    group.mtimeMs = Math.max(group.mtimeMs, file.mtimeMs);
-    group.files.push(file);
-    // Only the newest are kept, trimmed as the walk goes so a directory of frames is never held whole.
-    if (group.files.length > per * 8) {
-      group.files = group.files.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, per);
-    }
-  });
-  const list = [...groups.values()].map((g) => ({ ...g, files: g.files.sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path)).slice(0, per) }))
-    .sort((a, b) => b.mtimeMs - a.mtimeMs);
-  const value = { groups: list, total: list.reduce((n, g) => n + g.count, 0), truncated };
-
-  artifactGroupCache.set(key, { at: Date.now(), value });
-  if (artifactGroupCache.size > 200) {
-    artifactGroupCache.delete(artifactGroupCache.keys().next().value);
-  }
-
-  return value;
-}
-
-/** One group's files, newest first, a page at a time. `dir` is a top-level directory, or '' for the loose files. */
-function pageArtifacts(ws, dir, offset = 0, limit = 48) {
-  const root = workspaceArtifactsRoot(ws);
-
-  if (!root || dir.includes('/') || dir === '.' || dir === '..') {
-    return { files: [], count: 0 };
-  }
-  const files = [];
-
-  walkArtifacts(root, dir, !!dir, (file) => files.push(file));
-  files.sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path));
-
-  return { files: files.slice(offset, offset + limit), count: files.length };
-}
-
-/**
- * Resolve one artifact's absolute path, or '' if it escapes the tree or is gone.
- *
- * The extension-only check went with the lister's: a card can now list anything an agent left
- * here, and a listing of files that cannot be fetched is a listing of dead links. What stays is
- * the only check that was ever load-bearing - the resolved path has to be inside the workspace's
- * own artifacts directory, so `../../etc/passwd` resolves out and is refused. The type is still
- * reported from the extension (see ARTIFACT_TYPES), with a byte stream as the fallback.
- */
-function workspaceMediaPath(ws, rel) {
-  const root = workspaceArtifactsRoot(ws);
-
-  if (!root) {
-    return '';
-  }
-
-  const file = path.resolve(root, rel);
-
-  if (file !== root && !file.startsWith(root + path.sep)) {
-    return '';
-  }
-
-  try {
-    return fs.statSync(file).isFile() ? file : '';
-  } catch {
-    return '';
-  }
-}
-
 // ── The event socket ────────────────────────────────────────────────────────────────────────
 //
 // One WebSocket per page, carrying everything the page used to poll for.
@@ -14824,9 +14589,14 @@ const WATCHABLE = [
   // and `df` is a syscall per mount. Ten seconds is well under the rate either number changes
   // meaningfully, and the hub only pushes when it actually has.
   [/^\/system\/stats$/, 10_000],
+  // Pushed at once when the line moves, and with each reading of the machine.
+  [/^\/capacity$/, 15_000],
   // The plan's usage: dev-api reads it at most every five minutes whoever asks, so this is only
   // how soon a new number reaches the sidebar.
   [/^\/system\/usage$/, 60_000],
+  // The same for the footer's meters, and the tours, pushed as one is saved.
+  [/^\/me\/usage$/, 60_000],
+  [/^\/tours$/, 60_000],
   // Read by every page's status chip; one reading shared by every tab, pushed when it changes.
   [/^\/system\/health$/, 30_000],
   // Pushed as each workspace is prepared; the floor is for another replica's.
@@ -14908,6 +14678,12 @@ const PING_MS = 25_000;
 
 /** What one page is allowed to watch at once - a bound on what a bug in the browser can do. */
 const MAX_TOPICS = 64;
+
+/**
+ * How much may wait for one page to read it: past this it is let go, and asks again when it wakes. A laptop put to
+ * sleep reads nothing and closes nothing, so every frame since was kept here for it.
+ */
+const HUB_BEHIND_BYTES = 16 * 1024 * 1024;
 
 /** path -> the one loop reading it, shared by every page watching it. */
 const watches = new Map();
@@ -15071,7 +14847,7 @@ async function registrarAnswerFor(req) {
     people.people().catch(() => []),
   ]);
   const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
-  const memberships = projectMembersState.current || await projectMembersLoadAll({ k8s, records: records || [] }).catch(() => null);
+  const memberships = await projectMembersNow();
   const ownerNames = accessPeopleOwnerDisplayNames({ users, records: records || [] });
 
   return accessPeopleFilterRegistrar(doc, {
@@ -15090,7 +14866,7 @@ const HUB_SHARED = new Set(['/system/stats', '/live', '/settings']);
 
 /** The key a client's subscription to `path` is filed under: its person's owner name, or '' for a shared topic. */
 function hubKey(client, path) {
-  return `${ HUB_SHARED.has(new URL(path, 'http://dev-api').pathname) ? '' : client.owner }\u0000${ path }`;
+  return `${ HUB_SHARED.has(path.split('?')[0]) ? '' : client.owner }\u0000${ path }`;
 }
 
 /**
@@ -15125,7 +14901,7 @@ function joinGuarded(client, path) {
 
 /** Start watching `path` for `client`, joining the loop if one is already running. */
 function join(client, path) {
-  const every = watchableEvery(new URL(path, 'http://dev-api').pathname);
+  const every = watchableEvery(path.split('?')[0]);
 
   if (!every) {
     client.send(JSON.stringify({ t: path, e: 'That path is not watchable.' }));
@@ -15150,15 +14926,16 @@ function join(client, path) {
 
   const returning = !watch.subs.size;
 
+  // Subscribed before the frame: one that lets the page go (HUB_BEHIND_BYTES) has to take this watch with it.
+  watch.subs.add(client);
+  client.topics.add(key);
   if (watch.text) {
     // Whatever the loop last read, now, so a page that has just subscribed is not blank until
     // the next tick. It is the same frame the loop would have sent.
     client.send(`{"t":${ JSON.stringify(watch.path) },"r":${ watch.rev },"d":${ watch.text }}`);
   }
-  watch.subs.add(client);
-  client.topics.add(key);
 
-  if (returning) {
+  if (returning && client.topics.has(key)) {
     // Back to a lingering loop: it reads when its floor falls due, or at once if a change was
     // published while nobody was watching. A read still on its way schedules itself.
     clearTimeout(watch.linger);
@@ -15236,6 +15013,10 @@ function serveEventStream(req, res, url) {
         } catch {
           // The close handler below is about to tidy this client up.
         }
+        if (res.writableLength > HUB_BEHIND_BYTES) {
+          shut();
+          res.destroy();
+        }
       }
     },
   };
@@ -15273,7 +15054,8 @@ function serveEventStream(req, res, url) {
     client.owner = owner || '';
     client.send(JSON.stringify({ hello: 1, every: PING_MS }));
     for (const path of url.searchParams.getAll('sub').slice(0, MAX_TOPICS)) {
-      if (path.startsWith('/')) {
+      // A frame before this one may have let the page go.
+      if (client.alive && path.startsWith('/')) {
         joinGuarded(client, path);
       }
     }
@@ -15342,6 +15124,9 @@ async function serveEvents(req, socket, head) {
         } catch {
           // A socket that has gone while we were writing to it is a socket that has gone; the
           // close handler is about to run and clean this client up.
+        }
+        if (socket.writableLength > HUB_BEHIND_BYTES) {
+          shut();
         }
       }
     },
@@ -15968,7 +15753,17 @@ async function automationDefs(force = false) {
   if (!held && !force && Date.now() - auto.defs.at < 10_000) {
     return auto.defs.list;
   }
-  const list = held ? { items: held } : await k8s('/api/v1/configmaps?labelSelector=dev.rancher.io%2Fkind%3Dagent');
+  let list;
+
+  try {
+    list = held ? { items: held } : await k8s('/api/v1/configmaps?labelSelector=dev.rancher.io%2Fkind%3Dagent');
+  } catch (e) {
+    // The ones last read stand: an event or a schedule put to none of them is passed over for good.
+    if (!force && auto.defs.at) {
+      return auto.defs.list;
+    }
+    throw e;
+  }
   // The acting person's (P2.9): their namespace once automation-defs moved them, else dev-system's.
   const scope = people.scope(partsPerson());
   const at = scope?.moved('automations') ? scope.namespace : NAMESPACE;
@@ -16160,6 +15955,16 @@ async function startAutoRun(def, run, event = null, context = null) {
     fs.writeFileSync(path.join(dir, 'event.json'), JSON.stringify(event || {
       source: 'manual', name: run.trigger, at: run.startedAt, payload: context || {},
     }, null, 2));
+    const line = actionOf(def) === 'script' ? null : await capacity.admit({
+      kind: 'run', automation: def.name, run: run.id, what: def.name, owner: String(run.owner || ''), from: 'automation',
+    });
+
+    if (line) {
+      // Neither dropped nor failed: `requested`, the state of a run in the queue, until there is room.
+      updateAutoRun(def.name, run.id, { state: 'requested', inLine: line.id, note: line.text });
+
+      return;
+    }
     const pod = await autoPodFor(partsPerson());
 
     if (!pod) {
@@ -16237,6 +16042,34 @@ async function startAutoRun(def, run, event = null, context = null) {
   }
 }
 
+/** A run that waited for room, started now from what its directory holds. One that no longer waits is left alone. */
+async function autoRunFromLine(name, id) {
+  const run = autoRuns(name).find((r) => r.id === id);
+  const def = (await automationDefs(true)).find((d) => d.name === name);
+
+  if (run?.state !== 'requested') {
+    return;
+  }
+  if (!def) {
+    updateAutoRun(name, id, {
+      state: AUTO_SKIPPED, inLine: '', note: 'The automation was removed while this waited.', endedAt: new Date().toISOString(),
+    });
+
+    return;
+  }
+  let event = null;
+
+  try {
+    event = JSON.parse(fs.readFileSync(path.join(autoPath('runs', id), 'event.json'), 'utf8'));
+  } catch { /* its brief is on the run */ }
+  // From now, since a run's age is what says it was lost (settleAutoRuns).
+  const going = updateAutoRun(name, id, {
+    state: 'starting', inLine: '', note: '', askedAt: run.startedAt, startedAt: new Date().toISOString(),
+  });
+
+  await startAutoRun(def, going, event?.id ? event : run.event, run.context);
+}
+
 /** The last line a script printed, as the one-line result its row shows. */
 function lastLine(file) {
   try {
@@ -16259,6 +16092,12 @@ async function settleAutoRuns() {
 
   for (const name of autoRunNames()) {
     for (const run of autoRuns(name).filter((r) => LIVE_RUN_STATES.has(r.state))) {
+      if (run.inLine) {
+        if (!capacity.has(run.inLine)) {
+          await autoRunFromLine(name, run.id);
+        }
+        continue;
+      }
       const age = Date.now() - (Date.parse(run.startedAt) || Date.now());
       const dir = autoPath('runs', run.id);
 
@@ -16290,7 +16129,8 @@ async function settleAutoRuns() {
       }
       doc = doc || await conversationDoc().catch(() => null);
       // Under its key: an agent run's conversation is in its person's own pod since P3.4 (agentsListingKey).
-      const item = doc?.items?.[agentsListingKey(run.conversation, listingPodOf(partsPerson()))];
+      const pod = listingPodOf(partsPerson());
+      const item = doc?.items?.[agentsListingKey(run.conversation, pod)];
 
       if (!item) {
         if (age > 10 * 60_000) {
@@ -16298,7 +16138,7 @@ async function settleAutoRuns() {
         }
         continue;
       }
-      const said = () => detailOf({ transcript: String(item.transcript || '') }).said;
+      const said = () => detailOf({ transcript: String(item.transcript || '') }, agentRootOf(pod)).said;
 
       if (item.state === 'gone') {
         updateAutoRun(name, run.id, { state: 'done', note: 'the conversation was ended', endedAt: new Date().toISOString() });
@@ -16861,20 +16701,31 @@ async function workspaceCostTick() {
   }
 }
 
-/** Schedules, in the zone each was written in (the editor saves it with the definition). */
+/** How late a schedule may still start: what a look held up by a slow GitHub read makes up for. */
+const CRON_LATE_MS = 15 * 60_000;
+
+/**
+ * Schedules, in the zone each was written in (the editor saves it with the definition). Every minute since the last
+ * look is asked about: the tick waits for each person's GitHub poll first, which can take minutes.
+ */
 async function cronAutoTick(defs) {
-  const now = new Date();
-  const slot = now.toISOString().slice(0, 16);
+  const slot = new Date().toISOString().slice(0, 16);
 
   if (auto.cronSlot === slot) {
     return;
+  }
+  const now = Date.parse(`${ slot }Z`);
+  const minutes = [new Date(now)];
+
+  for (let at = now - 60_000; auto.cronSlot && at > Date.parse(`${ auto.cronSlot }Z`) && at >= now - CRON_LATE_MS; at -= 60_000) {
+    minutes.push(new Date(at));
   }
   auto.cronSlot = slot;
   for (const def of defs) {
     if (def.enabled === false || auto.state.cron[def.name] === slot) {
       continue;
     }
-    const due = triggersOfDef(def).some((t) => t.type === 'cron' && t.cron && cronDueAt(t.cron, now, def.tz || 'UTC'));
+    const due = triggersOfDef(def).some((t) => t.type === 'cron' && t.cron && minutes.some((at) => cronDueAt(t.cron, at, def.tz || 'UTC')));
 
     if (!due) {
       continue;
@@ -16963,7 +16814,7 @@ function automationStatusAnswer() {
   const runs = {};
 
   for (const name of autoRunNames()) {
-    runs[name] = autoRuns(name).slice(-12).reverse();
+    runs[name] = autoRuns(name).slice(-12).reverse().map(capacity.runSaid);
   }
   const attempts = {};
 
@@ -17355,7 +17206,7 @@ function automationRunAnswer(id) {
   const output = read('output.log', AUTO_OUTPUT_MAX);
 
   return {
-    run,
+    run:       capacity.runSaid(run),
     output:    output.text,
     size:      output.size,
     truncated: output.cut,
@@ -17710,7 +17561,7 @@ async function workspacesForStatus() {
 
 /** The busiest of each workspace's conversations, as the watcher last saw them: the page's own reading too (stage-derive.mjs). */
 async function agentsByWorkspace() {
-  const doc = await conversationDoc().catch(() => null);
+  const doc = await conversationDoc();
 
   return workspaceAgents(Object.values(doc?.items || {}));
 }
@@ -17790,7 +17641,6 @@ async function readWorkspaceGithub(w, i) {
   // From the store, which holds it current: no GitHub read here unless it holds nothing yet.
   i.detail = i.pr ? stageInputs(await prDetail(w.repo, i.pr)) : null;
   i.detailAt = Date.now();
-  i.fresh = false;
   i.error = '';
 }
 
@@ -17938,7 +17788,6 @@ async function readWorkspaceTicket(bug, i) {
     status, resolution: f.resolution?.name || null, summary: f.summary || '', overdue: sla !== null && businessDaysSince(f.created || '') > sla,
   };
   i.detailAt = Date.now();
-  i.fresh = false;
   i.error = '';
 }
 
@@ -17997,7 +17846,14 @@ const workspaceStatusTick = singleFlight(async() => {
   }
   // The ones somebody is waiting on first, so a refresh is not queued behind a fresh start's reads.
   const list = found.sort((a, b) => Number(!!wsStatus.inputs[b.name]?.fresh) - Number(!!wsStatus.inputs[a.name]?.fresh));
-  const agents = await agentsByWorkspace();
+  // Read as no agent anywhere, a failed read would write other stages and fire what runs on them.
+  const agents = await agentsByWorkspace().catch(() => null);
+
+  if (!agents) {
+    statusPassDone('the conversations could not be read');
+
+    return;
+  }
   let stored = wsStatus.stored;
 
   if (!stored) {
@@ -18045,10 +17901,13 @@ const workspaceStatusTick = singleFlight(async() => {
 
     if (due && reads < STATUS_READS_PER_TICK) {
       reads++;
+      // Cleared before the read, not after: something said to have moved while it ran is read by the next pass.
+      i.fresh = false;
       try {
         // As the workspace's owner, or for one nobody owns the person the agent pod acts for (multi-user P2.4).
         await personAs(w.owner, () => (bug ? readWorkspaceTicket(bug, i) : readWorkspaceGithub(w, i)));
       } catch (e) {
+        i.fresh = true;
         // external-services-api not answering yet is waited out: the inputs read last stand,
         // nothing is marked failing, and it is asked again on a near tick (see pollGithubEvents).
         // It makes Jira's reads as well as GitHub's, so a bug's ticket waits the same way.
@@ -18264,7 +18123,13 @@ async function resolveResourceType(type) {
     }
 
     return { at: Date.now(), path: `${ base }/${ found.name }`, base, resource: found.name, namespaced: !!found.namespaced };
-  })().catch((e) => ({ at: Date.now(), error: String(e?.message || e) }));
+  })().catch((e) => {
+    // Could not be asked, rather than not there: what it resolved to stands, or its watch would end and forget what it
+    // had seen, and nothing would fire for what changed meanwhile. Asked again in a minute either way.
+    const at = e?.status === 404 ? Date.now() : Date.now() - 9 * 60_000;
+
+    return held?.path && e?.status !== 404 ? { ...held, at } : { at, error: String(e?.message || e) };
+  });
 
   resourceWatch.types.set(type, answer);
 
@@ -18846,7 +18711,8 @@ async function newConversation({
   });
 
   if (!CONVERSATION_ID.test(String(made?.id || ''))) {
-    throw new Error(`The agent pod answered "${ String(made?.id || '').slice(0, 80) }" when asked for a conversation.`);
+    console.error(`[dev-api] agents-api answered "${ String(made?.id || '').slice(0, 80) }" when asked for a conversation`);
+    throw new Error('The conversation did not start. Try again.');
   }
   if (own && !privateWorkspaceOwnsId(own, made.id)) {
     await endHeldConversation(made.id).catch(() => false);
@@ -18917,10 +18783,6 @@ async function conversationsIn(workspace) {
     .map(([id, title]) => ({ id, title: String(title || '').trim() }));
 }
 
-function inAgent(pod, argv, timeoutMs = 30_000) {
-  return podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, argv, timeoutMs).then(String);
-}
-
 /**
  * What agents-api says about a conversation's pane: `{ alive, agent, queued }` - whether its tmux
  * session is running, whether the agent is what is running in it rather than the shell it drops to,
@@ -18959,14 +18821,26 @@ async function stageContext(id, text) {
  * before the pane starts is said after the first rather than instead of it; the answer is all that
  * is waiting now, which is what to type in if the pane started without reading it.
  */
-async function queueFirstMessage(id, text) {
-  const queued = await agentsApiWrite('/conversations/queue', { id, text });
+async function queueFirstMessage(id, text, messageId = '') {
+  const queued = await agentsApiWrite('/conversations/queue', { id, text, ...(messageId ? { messageId } : {}) });
 
   if (!queued?.ok) {
     throw new Error('The first message could not be queued in the agent pod.');
   }
 
   return typeof queued.queued === 'string' && queued.queued ? queued.queued : text;
+}
+
+/** Whether a message was queued under this id before, and so went with the start. An agents-api from before ids says no. */
+async function messageTaken(id, messageId) {
+  const answer = await agentsApiWrite('/conversations/said', { id, messageId }).catch((e) => {
+    if (e?.status === 404 || ['lacking', 'held'].includes(e?.notYet)) {
+      return null;
+    }
+    throw e;
+  });
+
+  return answer?.said === true;
 }
 
 /**
@@ -19153,7 +19027,7 @@ async function wsConversation(workspace, message, made = null) {
       if (!message.prompt) {
         return { ...chosen, reused: true, delivery: 'none' };
       }
-      const row = (await conversationDoc(true).catch(() => null))?.items?.[chosen.id] || {};
+      const row = await conversationRowFor(partsPerson(), chosen.id, true).catch(() => null) || {};
       const state = row.state || '';
 
       if (state === 'input') {
@@ -19460,10 +19334,13 @@ async function conversationCreate(body, req) {
     // Restarted now if nothing of theirs runs; else by the minute's tend, once nothing does (decision 6).
     personPodApply(person).catch((e) => console.error(`[dev-api] agent pod of ${ person.owner }: ${ e?.message || e }`));
   }
-  const prepared = ask.start && !waiting && ask.prepare && ask.workspace ? await conversationPrepare(ask.workspace) : undefined;
+  const line = ask.start && !waiting && ask.workspace && !own && !onMachine ? await capacity.agent(id, {
+    workspace: ask.workspace, title, cli: launch.cli, room: body?.room, queued,
+  }) : null;
+  const prepared = ask.start && !waiting && !line && ask.prepare && ask.workspace ? await conversationPrepare(ask.workspace) : undefined;
   let started = null;
 
-  if (ask.start && !waiting) {
+  if (ask.start && !waiting && !line) {
     // What it was made with, so an agents-api from before adapter-at-birth still starts it on its owner's setting.
     const adapter = born.asked;
 
@@ -19499,7 +19376,8 @@ async function conversationCreate(body, req) {
     // listing has its row. They differ when a structured start fell back to the terminal (chats B3).
     adapter:   born.adapter || '',
     ...conversationStartedAdapter(started),
-    started:   ask.start && !waiting,
+    started:   ask.start && !waiting && !line,
+    ...(line ? { line } : {}),
     ...(waiting ? { waiting: true } : {}),
     ...(prepared === undefined ? {} : { prepared }),
     ...(queued ? { queued } : {}),
@@ -19549,6 +19427,8 @@ async function conversationRest(id) {
 /** A conversation's tab closed: if it waited for its person's pod, it waits no more, and is never started (plan 2.1). */
 async function conversationUnwait(id) {
   const person = partsPerson();
+
+  await capacity.leave((entry) => entry.kind === 'agent' && entry.conversation === id);
 
   if (listingPodOf(person) && (await personPodWaitingOf(person)).has(id)) {
     await personPodWaitingClosed(person, id);
@@ -19619,14 +19499,45 @@ function conversationStartedAdapter(started) {
 /** `POST /conversations/{id}/start`: its pane, started detached; `{ cli }` for one that has never run. */
 async function conversationStart(id, body) {
   const cli = conversationCli(body);
+  const text = body?.text === undefined ? '' : conversationText(body, 'text');
+  const messageId = String(body?.messageId || '');
+
+  if (!!text.trim() !== !!messageId || (messageId && !/^[\w.-]{1,120}$/.test(messageId))) {
+    throw failure(400, 'Send "text" and "messageId" together, or neither.');
+  }
+
+  return capacity.alone(id, async() => {
+    const workspace = conversationProject(id);
+    const row = workspace || messageId ? await conversationRowFor(partsPerson(), id).catch(() => null) : null;
+
+    // It runs, or did: its queue was handed over, so the message went with that or is sent as any other.
+    if (messageId && ((await paneOf(id)).alive || Number(row?.wroteAgo) >= 0)) {
+      return { id, started: true, taken: await messageTaken(id, messageId) };
+    }
+    const queued = messageId ? await queueFirstMessage(id, text, messageId) : '';
+
+    if (messageId || capacity.agentWaits(id, workspace) || (row && !row.alive && Number(row.wroteAgo) < 0 && row.state !== 'gone')) {
+      const line = await capacity.agent(id, {
+        workspace, title: String(row?.tabTitle || ''), cli, room: body?.room, queued,
+      });
+
+      if (line) {
+        return { id, started: false, line };
+      }
+    }
+
+    return { ...(await conversationStartNow(id, cli)), ...(messageId ? { taken: true } : {}) };
+  }, CAPACITY_ALONE_MS);
+}
+
+/** A conversation's pane started now, past the guard: by `/start`, or by the line when its turn comes. */
+async function conversationStartNow(id, cli) {
   const started = await conversationPaneStart(id, cli).catch((e) => {
     throw failure(paneStartStatus(e), `${ id }'s pane did not start: ${ e.message || e }`);
   });
 
   conversationsRing(id);
-  if (typeof conversationsListFresh === 'function') {
-    await conversationsListFresh(id);
-  }
+  await conversationsListFresh(id);
 
   return { id, started: true, ...conversationStartedAdapter(started) };
 }
@@ -20272,7 +20183,20 @@ const renderCheck = singleFlight(async() => {
     if (!name || !app || rendersInBrowser(instance) || instance.metadata?.deletionTimestamp) {
       continue;
     }
-    const fp = renderFingerprint(app, instance, await renderValuesMeta(instance));
+    const setup = wsSetup.records.get(name);
+
+    if (setup?.inLine || setup?.takenOut === 'workspace') {
+      continue;
+    }
+    const secret = await renderValuesMeta(instance).catch(() => undefined);
+
+    // Its Secret could not be read: the others are rendered all the same, and this one is asked about again.
+    if (secret === undefined) {
+      names.add(name);
+      next = Math.min(next, now + RENDER_RETRY_MS);
+      continue;
+    }
+    const fp = renderFingerprint(app, instance, secret);
 
     if (instance.metadata?.annotations?.[RENDERED_INPUTS] === fp) {
       continue;
@@ -20661,20 +20585,25 @@ async function wsPersonId(owner) {
 }
 
 /**
+ * A tree's own `.env`, `{ text, at }`, or null when it has none. Never through a link: a tree is whatever last ran in it
+ * (see housekeeping.mjs), and a link to another person's `.env` would have handed their Rancher token to this one.
+ */
+function wsTreeEnv(workspace) {
+  const file = path.join(WORKSPACES_ROOT, workspace, '.env');
+
+  try {
+    return { text: fs.readFileSync(file, { encoding: 'utf8', flag: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW }), at: fs.lstatSync(file).mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * A Rancher token that works, and the Rancher it answers on: the workspace's own, else one a
  * dashboard minted and handed over for it, else one of the person's other workspaces'. Each is tried
  * on the pod's own Rancher, the workspace's `rancherUrl` and the Rancher the dashboard is on.
  * `handed` says a dashboard's token was among them, so one that does not work is said, not waited on.
  */
-/** Whether a tree's own .env still holds a Rancher token, one the rancher-tokens migration has not moved yet. */
-function wsTreeRancherToken(workspace) {
-  try {
-    return /^RANCHER_TOKEN=\S+$/m.test(fs.readFileSync(path.join(WORKSPACES_ROOT, workspace, '.env'), 'utf8'));
-  } catch {
-    return false;
-  }
-}
-
 async function wsRancherToken(target, workspace, host) {
   // The person's own kept token first (multi-user P1.6a): the helper fetches it from ext-api under the setup proof, so
   // it is in no exec's arguments; dev-api reads only where it was minted, as one more Rancher to try it on.
@@ -20684,7 +20613,7 @@ async function wsRancherToken(target, workspace, host) {
 
   // A tree whose .env still holds its token is prepared as before phase 1 until the rancher-tokens migration moves it,
   // so `kept` (the helper's way, with no token in .env) is only for a tree that holds none.
-  if (kept && !wsTreeRancherToken(workspace)) {
+  if (kept && !/^RANCHER_TOKEN=\S+$/m.test(wsTreeEnv(workspace)?.text || '')) {
     const said = String(await inWorkspacePod(target, workspace, firstWorkingTokenScript([], [host, kept.rancher], { helper: true }), false, { proof: true })).trim().split('\n').pop() || '';
     const [token = '', answered = ''] = said.split(' ');
 
@@ -20708,14 +20637,12 @@ async function wsRancherToken(target, workspace, host) {
   const owners = wsTokenOwnerMap(await k8s(INSTANCES).catch(() => null));
 
   for (const dir of wsTokenOwnerSources(workspace, workspaceDirs() || [], owners)) {
-    try {
-      const file = path.join(WORKSPACES_ROOT, dir, '.env');
-      const token = /^RANCHER_TOKEN=(\S+)$/m.exec(fs.readFileSync(file, 'utf8'))?.[1] || '';
+    const env = wsTreeEnv(dir);
+    const token = /^RANCHER_TOKEN=([A-Za-z0-9_-]+:[A-Za-z0-9]+)$/m.exec(env?.text || '')?.[1];
 
-      if (/^[A-Za-z0-9_-]+:[A-Za-z0-9]+$/.test(token)) {
-        found.push({ token, at: fs.statSync(file).mtimeMs });
-      }
-    } catch { /* no .env in that tree */ }
+    if (token) {
+      found.push({ token, at: env.at });
+    }
   }
   const tokens = [...new Set(found.sort((a, b) => b.at - a.at).map((t) => t.token))].slice(0, 8);
 
@@ -20775,7 +20702,8 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
 
     return out;
   };
-  const instance = await k8s(`${ INSTANCES }/${ workspace }`).catch(() => null);
+  // Tried again by whoever asked when it cannot be read: taken for none, it was prepared for no owner and no branch.
+  const instance = await k8s(`${ INSTANCES }/${ workspace }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
   // What it is for, from its labels (step 17): the skills' issue or pull request, and whether it is leased.
   const identity = identityOf(instance?.metadata ? instance : { name: workspace });
   const ctx = context || identityContext(identity);
@@ -20958,7 +20886,7 @@ const WS_STEPS = {
     for (let c = setupToStart(record)[0]; c; c = setupToStart(record)[0]) {
       say(`starting ${ c.title || c.id }`);
       // Nobody is watching a setup: a rollout's window or a held restart is waited out rather than failed (paneWrite).
-      const started = await wsStartPane(record.name, c.id, c.cli, { patient: onHold || true }).catch((e) => Promise.reject(wsStartRefused(c, e)));
+      const started = await capacity.alone(c.id, () => wsStartPane(record.name, c.id, c.cli, { patient: onHold || true })).catch((e) => Promise.reject(wsStartRefused(c, e)));
 
       // What it runs, for the words a failure is said in.
       if (started?.adapter) {
@@ -21005,7 +20933,7 @@ const WS_STEPS = {
               ? `${ name } will not stay running, so its first message is still waiting.`
               : `${ name }'s pane will not stay up, so its first message is still waiting.`);
           }
-          const started = await wsStartPane(record.name, c.id, c.cli, { patient: onHold || true }).catch((e) => Promise.reject(wsStartRefused(c, e)));
+          const started = await capacity.alone(c.id, () => wsStartPane(record.name, c.id, c.cli, { patient: onHold || true })).catch((e) => Promise.reject(wsStartRefused(c, e)));
 
           if (started?.adapter) {
             c.adapter = started.adapter;
@@ -21204,7 +21132,7 @@ async function wsSetupSettled(name, timeoutMs = WS_POD_WAIT_MS + 10 * 60_000) {
     if (!record) {
       return null;
     }
-    if (record.state === 'done' || record.state === 'failed' || record.state === 'waiting') {
+    if (record.inLine || record.state === 'done' || record.state === 'failed' || record.state === 'waiting') {
       return record;
     }
     if (Date.now() >= until) {
@@ -21488,6 +21416,14 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
     if (live && asked.title && !record.title) {
       record.title = asked.title;
     }
+    const roomOwner = String(instance.metadata?.labels?.['dev.rancher.io/owner'] || '');
+    // Taken out of line before it was ever made, it is made now.
+    const unmade = created || before?.takenOut === 'workspace';
+    const stopped = !unmade && (await registrarAnswer()).workspaces.find((w) => w.name === name)?.replicas === 0;
+
+    if (capacity.local(instance) && (record.inLine ? body?.room === 'now' : !live && (unmade || stopped))) {
+      await capacity.setup(record, unmade ? 'workspace' : 'start', { owner: roomOwner, room: body?.room });
+    }
     wsSetupSave(record);
     wsSetupKick(name);
     workspaceMoved(name);
@@ -21518,8 +21454,13 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
       return null;
     }) : null;
 
+    if (conversation && !conversation.reused && !unmade && !stopped && !live && !record.inLine && capacity.local(instance)) {
+      await capacity.setup(record, 'agent', { owner: roomOwner, room: body?.room, conversation });
+    }
     if (conversation) {
       addConversation(record, conversation, message);
+      // Its note again, which going back to the conversation's step wrote over.
+      capacity.setupPlaced(record);
       wsSetupSave(record);
       wsSetupKick(name);
     }
@@ -21553,7 +21494,7 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
       const previous = (await readReview(repo, pr, 'run.json').catch(() => null)) || {};
 
       await writeReview(repo, pr, 'run.json', {
-        pr, repo, project: name, state: 'starting', note: 'started; dev-api is setting up the workspace', startedAt: previous.startedAt || new Date().toISOString(), updatedAt: new Date().toISOString(),
+        pr, repo, project: name, state: 'starting', note: 'It starts by itself once its workspace is ready.', startedAt: previous.startedAt || new Date().toISOString(), updatedAt: new Date().toISOString(),
       }).catch(() => {});
       rememberReviewWorkspace(pr, { project: name });
     }
@@ -21580,8 +21521,10 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
     const now = settled || wsSetup.records.get(name) || record;
     // A message kept for the setup is said as the conversation it went to, once it has gone.
     const conversation = answered || kept?.given || null;
+    const line = now?.inLine ? capacity.lineOf(name, await capacity.who(req || undefined)) : null;
 
     return {
+      ...(line ? { line } : {}),
       name,
       namespace:    `dev-${ name }`,
       created,
@@ -21597,11 +21540,11 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
         reused:   !!conversation.reused,
         delivery: conversation.delivery,
       } : null,
-      setup:        setupSummary(now),
+      setup:        line ? { ...setupSummary(now), line } : setupSummary(now),
       waiting:      now?.state === 'waiting' || undefined,
       // Its message on the setup, for agents-api to be able to take it (W5): `setup.held` says until when, if held.
       ...(kept && !conversation ? { deferred: true } : {}),
-      note:         kept && !conversation ? requestDeferredNote(name, now) : requestNote(name, conversation, now, !!settled),
+      note:         line ? line.text : kept && !conversation ? requestDeferredNote(name, now) : requestNote(name, conversation, now, !!settled),
     };
   });
 }
@@ -21958,6 +21901,11 @@ async function wsStartAnswer(name) {
   if (row && !wsStartLocal(row)) {
     return answer({ state: 'unknown' });
   }
+  const line = capacity.lineOf(name);
+
+  if (line && line.kind !== 'agent') {
+    return { ...answer({ state: 'starting', step: 'schedule', since: Date.parse(line.since) }), line: capacity.lineOf(name, await capacity.who()) };
+  }
   const held = wsStarts.get(name);
   const { deployment, generation, reading } = await wsStartRead(name, held?.startedAt || 0);
 
@@ -22014,22 +21962,40 @@ async function wsRequireAdminReasonIfOther(name, req, body, action) {
   })) }`);
 }
 
+/** Every workspace's Installation, whose owner label says whose it is. A list that failed throws. */
+async function accessPeopleInstances() {
+  return (await k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`))?.items || [];
+}
+
 /** Shared handlers for `/people*` and `/access*` routes (P5.3). */
 async function accessPeopleListNow() {
   const [usersRes, instances, records] = await Promise.all([
     meUsers.get().catch(() => null),
-    k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`).then((l) => l?.items || []).catch(() => []),
-    people.people().catch(() => []),
+    accessPeopleInstances().catch(() => []),
+    peopleRecordsNow(),
   ]);
   const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
+
+  if (!records) {
+    throw failure(503, 'The people could not be read just now. Try again in a moment.');
+  }
 
   return accessPeopleList({
     k8s,
     users,
-    records:   records || [],
+    records,
     instances,
-    isAdmin:   async(uid) => (await callerClass.adminOf({ user: uid, groups: ['system:authenticated', 'system:cattle:authenticated'] }).catch(() => false)) === true,
+    isAdmin:      async(uid) => (await userIsAdmin(uid)) === true,
+    agentStateOf: accessPeopleAgentState,
   });
+}
+
+/** How a person's agent pod is doing, in the People list's words; '' when their pod could not be read. */
+async function accessPeopleAgentState(record) {
+  const namespace = agentPlacesAdopted(record) ? AGENT_NAMESPACE : personPodNamespace(record);
+  const { deployment, state } = await personPodLook(namespace).catch(() => ({ state: { state: '' } }));
+
+  return deployment === null ? 'never' : ({ 'no-room': 'failing', failed: 'failing', restarting: 'starting' })[state.state] || state.state;
 }
 
 async function accessPeopleGrantUserNow(userId, displayName, req, fn = accessPeopleGrantUser) {
@@ -22053,7 +22019,11 @@ async function accessPeopleRevokeUserNow(userId, body, req) {
   const caller = await routeGuard.caller(req).catch(() => null);
   const usersRes = await meUsers.get().catch(() => null);
   const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
-  const isAdmin = async(uid) => (await callerClass.adminOf({ user: uid, groups: ['system:authenticated', 'system:cattle:authenticated'] }).catch(() => false)) === true;
+  const isAdmin = async(uid) => (await userIsAdmin(uid)) === true;
+
+  if ((await userIsAdmin(userId)) === null) {
+    throw failure(503, 'Rancher did not say whether this person is an administrator, so nothing was changed. Try again in a moment.');
+  }
 
   return accessPeopleRevokeUser({
     k8s,
@@ -22072,7 +22042,7 @@ async function accessPeopleRevokeUserNow(userId, body, req) {
 
       return n;
     },
-    instances:   async() => (await k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`).catch(() => ({ items: [] })))?.items || [],
+    instances:   accessPeopleInstances,
   });
 }
 
@@ -22096,65 +22066,78 @@ async function accessPeopleSearchGroupsNow(url) {
   });
 }
 
-/** S18 revocation sweep: scale down workloads of any user who no longer has Workbench access. */
+/**
+ * S18 revocation sweep: scale down workloads of any user who no longer has Workbench access. Only a no that is certain
+ * counts: while a binding, a person's groups or a review cannot be read, they keep what they have until the next look.
+ */
 async function accessPeopleSweepRun() {
+  // While the aggregator's group is not known nobody's access can be told, so there is nothing to look through.
+  if (!await workbenchUse()) {
+    return { checked: 0, revoked: [] };
+  }
   const [records, instances, bindings] = await Promise.all([
     people.people().catch(() => []),
-    k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`).then((l) => l?.items || []).catch(() => []),
-    accessPeopleBindings(k8s).catch(() => ({ userBindings: [], groupBindings: [] })),
+    accessPeopleInstances(),
+    accessPeopleBindings(k8s),
   ]);
-  const directSet = new Set((bindings.userBindings || []).map((b) => b.userId));
-  const hasGroup = (bindings.groupBindings || []).length > 0;
+  const direct = new Set(bindings.userBindings.map((b) => b.userId));
 
   return accessPeopleRevocationSweep({
     k8s,
     records:   records || [],
     instances,
     hasAccess: async(uid) => {
-      if (directSet.has(uid)) {
+      if (direct.has(uid)) {
         return true;
       }
-      const subject = { user: uid, groups: ['system:authenticated', 'system:cattle:authenticated'] };
+      const { admin, user } = await callerClass.rightsOf(uid);
 
-      if ((await callerClass.adminOf(subject).catch(() => false)) === true) {
-        return true;
-      }
-      if (hasGroup) {
-        const res = await k8s('/apis/authorization.k8s.io/v1/subjectaccessreviews', {
-          method: 'POST',
-          body:   JSON.stringify({
-            apiVersion: 'authorization.k8s.io/v1',
-            kind:       'SubjectAccessReview',
-            spec:       { user: uid, resourceAttributes: { namespace: NAMESPACE, verb: 'get', group: 'ui.dev-extension.rancher.io', resource: 'devapis', subresource: 'proxy' } },
-          }),
-        }).catch(() => null);
-
-        if (res?.status?.allowed === true) {
-          return true;
-        }
-      }
-
-      return false;
+      // Shut out only by two answers of no: what could not be told is not one.
+      return admin !== false || user !== false;
     },
     log: (line) => console.log(`[dev-api] access-revoke: ${ line }`),
   });
 }
 
-/** P6.1 + P6.2: cached project memberships, 60 s sync + immediate trigger, and S31 stale edit RoleBinding cleanup. */
-const projectMembersState = { current: null };
+/** The sweep at once, for a group that was just taken away: no answer held from before it counts. */
+function accessPeopleSweepNow() {
+  callerClass.forgetRights();
+
+  return accessPeopleSweepRun();
+}
+
+/**
+ * P6.1 + P6.2: cached project memberships, 60 s sync + immediate trigger, and S31 stale edit RoleBinding cleanup.
+ * `current` is the freshest load, which the guard and the lists read; `synced` the one the last sync acted on, which the
+ * next compares with, so a change a skipped sync did not act on is not lost.
+ */
+const projectMembersState = { current: null, synced: null };
+
+/** The memberships as last read, or read now where no sync has run yet. */
+async function projectMembersNow() {
+  return projectMembersState.current || projectMembersLoadAll({ k8s, records: await people.people().catch(() => null) });
+}
 
 const projectMembersSyncRun = singleFlight(async() => {
   const [records, instances, usersRes] = await Promise.all([
-    people.people().catch(() => []),
-    k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`).then((l) => l?.items || []).catch(() => []),
+    people.people().catch(() => null),
+    k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`).then((l) => l?.items || []).catch(() => null),
     meUsers.get().catch(() => null),
   ]);
   const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
   const displayNames = accessPeopleOwnerDisplayNames({ users, records: records || [] });
-  const memberships = await projectMembersLoadAll({ k8s, records: records || [] });
-  const prevMemberships = projectMembersState.current;
+  const memberships = await projectMembersLoadAll({ k8s, records, previous: projectMembersState.current });
+  const prevMemberships = projectMembersState.synced;
 
   projectMembersState.current = memberships;
+  if (!memberships.complete || !instances) {
+    console.log(`[dev-api] project-members: not read (${ [...memberships.failed, ...(instances ? [] : ['installations'])].join(', ') }); the members last read stand`);
+  }
+  // Without the workspaces, a sync would revoke without ending what runs in them: none, until they can be read.
+  if (!instances) {
+    return { skipped: 'installations', revocations: [] };
+  }
+  projectMembersState.synced = memberships;
 
   return projectMembersSync({
     k8s,
@@ -22163,7 +22146,6 @@ const projectMembersSyncRun = singleFlight(async() => {
     memberships,
     prevMemberships,
     instances,
-    previewApp:        PREVIEW_APP,
     displayNameOf:     (uid, owner) => displayNames.get(uid) || displayNames.get(owner) || owner || uid,
     homeOf:            (uid) => `${ PERSON_RECORD_MOUNTS.users }/${ uid }`,
     listConversations: async(uid, wsNames) => {
@@ -22388,6 +22370,16 @@ function wsListMoved(name) {
   reconcileWorkspaces().catch(() => {}).finally(() => hubPublish((p) => p === '/workspaces' || p === '/registrar'));
 }
 
+/** A workspace's Installation deleted, with the finalizer that has what it made taken before it goes. */
+async function wsInstallationDelete({ metadata }) {
+  const at = `${ INSTANCES }/${ metadata.name }`;
+
+  if (!(metadata.finalizers || []).includes(CLEANUP_FINALIZER)) {
+    await k8s(at, { method: 'PATCH', body: JSON.stringify({ metadata: { finalizers: [...(metadata.finalizers || []), CLEANUP_FINALIZER] } }) }).catch(() => null);
+  }
+  await k8s(at, { method: 'DELETE' }).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+}
+
 /**
  * Take a removed workspace's tree once nothing can write to it: the Installation gone (its Bundle
  * takes the namespace), a namespace it left behind deleted here, and no pod of it left anywhere.
@@ -22406,6 +22398,10 @@ async function wsTeardown(name) {
     const ours = ns && ns.metadata?.labels?.[LABEL_WORKSPACE] === name;
     const running = pods ? (pods.items || []).length : 1;
 
+    // Its delete was refused, or a restart came before it: nothing else takes it, and its pod would outlive its tree.
+    if (inst?.metadata?.labels?.[LABEL_WORKSPACE] === name && !inst.metadata.deletionTimestamp) {
+      await wsInstallationDelete(inst).catch(() => null);
+    }
     if (inst === null && ours && !ns.metadata?.deletionTimestamp) {
       await k8s(`/api/v1/namespaces/${ namespace }`, { method: 'DELETE' }).catch(() => null);
     }
@@ -22478,16 +22474,9 @@ const wsDeleteTick = singleFlight(async() => {
  * token answers on), and one a dashboard handed over for its setup that the setup has not used yet.
  */
 function wsTokensHeld(name) {
-  const held = [];
-
-  try {
-    // Never through a link: a tree is whatever last ran in it (see housekeeping.mjs).
-    const env = tokenRevokeEnv(fs.readFileSync(path.join(WORKSPACES_ROOT, name, '.env'), { encoding: 'utf8', flag: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW }));
-
-    if (env) {
-      held.push(env);
-    }
-  } catch { /* no .env: a workspace whose setup never wrote one holds no token there */ }
+  // None when it has no .env: a workspace whose setup never wrote one holds no token there.
+  const env = tokenRevokeEnv(wsTreeEnv(name)?.text);
+  const held = env ? [env] : [];
   const handed = wsSetup.tokens.get(name);
 
   if (handed?.token && !held.some((h) => h.token === handed.token)) {
@@ -22551,11 +22540,13 @@ function wsKept(entry) {
  */
 async function workspaceDelete(name, { tree = false } = {}) {
   const namespace = `dev-${ name }`;
-  const instance = await k8s(`${ INSTANCES }/${ name }`).catch(() => null);
+  const none = (e) => (e?.status === 404 ? null : Promise.reject(e));
+  // One that cannot be read is not one that is not there: the rest went, and the Installation stayed with no tree.
+  const instance = await k8s(`${ INSTANCES }/${ name }`).catch(none);
   const hasTree = (workspaceDirs() || []).includes(name);
   // Only a namespace that says it is this workspace's: `dev-system` and `dev-agents` are named the
   // same way and are not anybody's workspace, so a DELETE of "system" must find nothing to remove.
-  const held = await k8s(`/api/v1/namespaces/${ namespace }`).catch(() => null);
+  const held = await k8s(`/api/v1/namespaces/${ namespace }`).catch(none);
   const hasNamespace = held?.metadata?.labels?.[LABEL_WORKSPACE] === name;
 
   if (instance && instance.metadata?.labels?.[LABEL_WORKSPACE] !== name) {
@@ -22589,10 +22580,7 @@ async function workspaceDelete(name, { tree = false } = {}) {
   }).catch(() => null);
   await Promise.all(TOOL_KINDS.map((kind) => stopTool(name, kind).catch(() => null)));
   if (instance) {
-    if (!(instance.metadata?.finalizers || []).includes(CLEANUP_FINALIZER)) {
-      await k8s(`${ INSTANCES }/${ name }`, { method: 'PATCH', body: JSON.stringify({ metadata: { finalizers: [...(instance.metadata?.finalizers || []), CLEANUP_FINALIZER] } }) }).catch(() => null);
-    }
-    await k8s(`${ INSTANCES }/${ name }`, { method: 'DELETE' }).catch((e) => (e.status === 404 ? null : Promise.reject(e)));
+    await wsInstallationDelete(instance);
   }
   for (const share of [`preview-${ name }`.slice(0, 40), `storybook-${ name }`.slice(0, 40)]) {
     const held = await k8s(`${ INSTANCES }/${ share }`).catch(() => null);
@@ -22683,7 +22671,7 @@ async function reviewHere(number, repo, title = '', start = true) {
   const answer = await workspaceRequest(reviewRequest(number, repo, title, start), null, { wait: WS_AUTOMATION_WAIT_S });
 
   return {
-    pr: number, repo, workspace: answer.name, conversation: answer.conversation?.id, created: answer.created, started: start, already: answer.conversation?.delivery === 'left', waiting: answer.waiting, setup: answer.setup, note: answer.note,
+    pr: number, repo, workspace: answer.name, conversation: answer.conversation?.id, created: answer.created, started: start, already: answer.conversation?.delivery === 'left', ...(answer.line ? { line: answer.line } : {}), waiting: answer.waiting, setup: answer.setup, note: answer.note,
   };
 }
 
@@ -22722,7 +22710,7 @@ async function reviewAgainHere(number, repo, head = '', start = true) {
   }, null, { wait: WS_AUTOMATION_WAIT_S });
 
   return {
-    pr: number, repo, head, workspace: answer.name, conversation: answer.conversation?.id || answer.conversation, created: answer.created, started: start, already: !!answer.already, waiting: answer.waiting, setup: answer.setup, note: answer.note,
+    pr: number, repo, head, workspace: answer.name, conversation: answer.conversation?.id || answer.conversation, created: answer.created, started: start, already: !!answer.already, ...(answer.line ? { line: answer.line } : {}), waiting: answer.waiting, setup: answer.setup, note: answer.note,
   };
 }
 
@@ -22755,7 +22743,7 @@ async function addressFeedbackHere(workspace, repo, number, req = null) {
     }, req, { wait: WS_AUTOMATION_WAIT_S });
 
     return {
-      workspace, pr: number, repo, conversation: answer.conversation?.id, waiting: answer.waiting, setup: answer.setup, note: answer.note,
+      workspace, pr: number, repo, conversation: answer.conversation?.id, ...(answer.line ? { line: answer.line } : {}), waiting: answer.waiting, setup: answer.setup, note: answer.note,
     };
   } catch (e) {
     if (e.status === 409 && /waiting on your answer/.test(e.message)) {
@@ -22802,7 +22790,7 @@ const sharedVpn = sharedVpnFor({
   onConnected:        () => vpnAllowLoop.tick(true).catch(() => {}),
 });
 const {
-  labAnswers, vpnToken, ensureVpnPod, vpnControl, vpnSecrets, vpnDoc, vpnWriteDoc, vpnChanged, vpnStatus, vpnRequest, vpnLogin,
+  vpnControl, vpnDoc, vpnWriteDoc, vpnChanged, vpnStatus, vpnRequest, vpnLogin,
 } = sharedVpn;
 
 /** Admin pod IP allowlist pushed to `dev-vpn`'s `POST /allow-ips` on the Lease holder (P4.3). */
@@ -22811,21 +22799,29 @@ const vpnAllowLoop = vpnAllowLoopFor({
     const [podsRes, instRes, toolRes, records] = await Promise.all([
       k8s('/api/v1/pods?fieldSelector=status.phase%3DRunning'),
       installations('vpn allow'),
-      Promise.resolve(kubeList('toolNamespaces') || k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`)).catch(() => null),
-      peopleRecordsNow().catch(() => []),
+      toolNamespacesNow(),
+      peopleRecordsNow(),
     ]);
+
+    // What could not be read leaves the last list standing: read as nothing, it took the VPN from every administrator's workspace.
+    if (!records || (!instRes && !kube.absent('instances'))) {
+      throw new Error(`the ${ records ? 'workspaces' : 'people' } could not be listed`);
+    }
     const adminOwners = new Set();
     const adminUsers = new Set();
 
-    for (const rec of (records || []).filter(personScopeActive)) {
+    for (const rec of records.filter(personScopeActive)) {
       const userId = String(rec.userId || '');
 
       if (!userId) {
         continue;
       }
-      const isAdmin = await callerClass.adminOf({ user: userId, groups: ['system:authenticated', 'system:cattle:authenticated'] });
+      const isAdmin = await userIsAdmin(userId);
 
-      if (isAdmin === true) {
+      if (isAdmin === null) {
+        throw new Error('Rancher did not say who is an administrator');
+      }
+      if (isAdmin) {
         adminUsers.add(userId);
         if (rec.owner) {
           adminOwners.add(String(rec.owner));
@@ -22836,7 +22832,7 @@ const vpnAllowLoop = vpnAllowLoopFor({
     return {
       pods:           podsRes?.items || [],
       instances:      instRes?.items || [],
-      toolNamespaces: toolRes?.items || [],
+      toolNamespaces: toolRes,
       adminOwners,
       adminUsers,
       devSystem:      NAMESPACE,
@@ -22844,14 +22840,17 @@ const vpnAllowLoop = vpnAllowLoopFor({
       agentApp:       AGENT_APP,
     };
   },
-  push:   async(ips) => {
-    await vpnControl('POST', '/allow-ips', { ips }, 5_000).catch(() => null);
-  },
+  push:   (ips) => vpnControl('POST', '/allow-ips', { ips }, 5_000).then(() => true, () => false),
   holder: () => auto.holder,
   log:    (line) => console.error(`[dev-api] ${ line }`),
 });
 
 const server = http.createServer(async(req, res) => {
+  // What a route throws is its caller's answer: a rejection nothing takes ends the process, and everyone's pages with it.
+  await serveRequest(req, res).catch((e) => (res.headersSent ? res.destroy() : sendFailure(res, e)));
+});
+
+async function serveRequest(req, res) {
   const url = new URL(req.url, 'http://dev-api');
 
   // Which process answered, on every answer (step 12): two serve for the seconds of a roll.
@@ -22923,16 +22922,15 @@ const server = http.createServer(async(req, res) => {
   const artifact = /^\/my-work\/pr\/\d+\/artifact$/.test(url.pathname) && req.method === 'GET';
 
   if (artifact) {
-    const file = artifactFile(url.searchParams.get('path'), Number(url.pathname.split('/')[3]));
+    await partsPersonOf(req);
+    const file = artifactFile(url.searchParams.get('path'), Number(url.pathname.split('/')[3]), req.devPerson);
 
     if (!file) {
       return send(res, 404, { error: 'No such file in the agent workspace.' });
     }
 
-    const type = ARTIFACT_TYPES[extOf(file)] || 'application/octet-stream';
-
     // In ranges, so a recording attached to a comment can be scrubbed: see sendBytes.
-    sendBytes(req, res, { 'content-type': type, 'access-control-allow-origin': '*', 'cache-control': 'private, max-age=60' }, fs.statSync(file).size, (start, end) => fs.createReadStream(file, { start, end }).pipe(res));
+    sendFile(req, res, artifactHeaders(file), file);
 
     return;
   }
@@ -22946,9 +22944,9 @@ const server = http.createServer(async(req, res) => {
   const share = /^\/share\/([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)\.tar\.gz$/.exec(url.pathname);
 
   if (share && req.method === 'GET') {
-    const dir = path.join(WORKSPACES_ROOT, share[1], 'share', share[2]);
+    const dir = artifactTrees.share(share[1], share[2]);
 
-    if (!['index.html', 'uiplugins.json', 'dashboard/index.html'].some((f) => fs.existsSync(path.join(dir, f)))) {
+    if (!dir || !['index.html', 'uiplugins.json', 'dashboard/index.html'].some((f) => fs.existsSync(path.join(dir, f)))) {
       return send(res, 404, { error: 'No build there yet.' });
     }
 
@@ -22977,15 +22975,7 @@ const server = http.createServer(async(req, res) => {
     const wantBase = url.searchParams.get('base') || '';
 
     if (wantBase) {
-      const statusFile = path.join(WORKSPACES_ROOT, share[1], '.share', `${ share[2] }.status`);
-      const status = (() => {
-        try {
-          return fs.readFileSync(statusFile, 'utf8').trim().split(/\s+/);
-        } catch {
-          return [];
-        }
-      })();
-      const [state = '', , , , builtBase = ''] = status;
+      const [state = '', , , , builtBase = ''] = artifactTrees.shareStatus(share[1], share[2]);
 
       if (state !== 'ok') {
         return send(res, 409, { error: `The build is ${ state || 'not started' }, not ready.`, state, base: builtBase });
@@ -23048,7 +23038,7 @@ const server = http.createServer(async(req, res) => {
   // screenshots - listed and served from the workspace's own artifacts tree. The Review tab shows
   // these; a workspace pod cannot serve its own files and the browser cannot read the node disk,
   // so this pod, which has the tree mounted, serves them.
-  // `/workspace/set/<name>/media` is a kept set; see workspaceArtifactsRoot.
+  // `/workspace/set/<name>/media` is a kept set; see artifacts.mjs.
   const mediaList = /^\/workspace\/(set\/)?([a-z0-9][a-z0-9-]*)\/media$/.exec(url.pathname);
   const mediaListName = mediaList ? `${ mediaList[1] ? 'set:' : '' }${ mediaList[2] }` : '';
 
@@ -23058,14 +23048,14 @@ const server = http.createServer(async(req, res) => {
     // The directory as a directory: `?groups=<n>` is every top-level directory with its newest
     // n files, and `?dir=<name>&offset=&limit=` is one of them a page at a time.
     if (url.searchParams.has('groups')) {
-      return send(res, 200, groupArtifacts(mediaListName, count('groups', 12, 48) || 12));
+      return send(res, 200, artifactTrees.groups(mediaListName, count('groups', 12, 48) || 12));
     }
     if (url.searchParams.has('dir')) {
-      return send(res, 200, pageArtifacts(mediaListName, url.searchParams.get('dir') || '', count('offset', 0, ARTIFACT_WALK_MAX), count('limit', 48, 500) || 48));
+      return send(res, 200, artifactTrees.page(mediaListName, url.searchParams.get('dir') || '', count('offset', 0, ARTIFACT_WALK_MAX), count('limit', 48, 500) || 48));
     }
 
     // `?media=1` keeps the old answer for the review panel; everything else gets the whole tree.
-    return send(res, 200, { files: listWorkspaceMedia(mediaListName, url.searchParams.get('media') === '1') });
+    return send(res, 200, { files: artifactTrees.list(mediaListName, url.searchParams.get('media') === '1') });
   }
 
   // An image or a recording attached to a GitHub comment. The browser cannot fetch those
@@ -23190,9 +23180,9 @@ const server = http.createServer(async(req, res) => {
       const got = await fetchGithubAsset(asset);
 
       if (url.searchParams.get('meta')) {
-        return send(res, 200, { type: got.type, size: got.body?.length || got.tooBig || 0, tooBig: !!got.tooBig });
+        return send(res, 200, { type: got.type, size: got.size, tooBig: !!got.tooBig });
       }
-      if (!got.body) {
+      if (got.tooBig) {
         return send(res, 413, { error: 'The attachment is too large to show here; open it on GitHub.' });
       }
       // In ranges: the before-and-after recordings of a pull request are GitHub attachments, and
@@ -23201,7 +23191,7 @@ const server = http.createServer(async(req, res) => {
         'content-type':                got.type || 'application/octet-stream',
         'access-control-allow-origin': '*',
         'cache-control':               'private, max-age=3600',
-      }, got.body.length, (start, end) => res.end(got.body.subarray(start, end + 1)));
+      }, got.size, (start, end) => pipeline(fs.createReadStream('', { fd: got.open(), start, end }), res, () => {}));
     } catch (e) {
       return send(res, e.status || 502, { error: `GitHub asset: ${ e.message }` });
     }
@@ -23212,23 +23202,14 @@ const server = http.createServer(async(req, res) => {
   const mediaFile = /^\/workspace\/(set\/)?([a-z0-9][a-z0-9-]*)\/media\/file$/.exec(url.pathname);
 
   if (mediaFile && req.method === 'GET') {
-    const file = workspaceMediaPath(`${ mediaFile[1] ? 'set:' : '' }${ mediaFile[2] }`, url.searchParams.get('path') || '');
+    const file = artifactTrees.file(`${ mediaFile[1] ? 'set:' : '' }${ mediaFile[2] }`, url.searchParams.get('path'));
 
     if (!file) {
       return send(res, 404, { error: 'No such media in the workspace.' });
     }
 
-    const type = ARTIFACT_TYPES[extOf(file)] || 'application/octet-stream';
-    const { size } = fs.statSync(file);
-    const headers = {
-      'content-type':                /^text\/|json$/.test(type) ? `${ type }; charset=utf-8` : type,
-      'access-control-allow-origin': '*',
-      'cache-control':               'private, max-age=60',
-      'x-content-type-options':      'nosniff',
-    };
-
     // A player seeking, or a thumbnail that wants the first screenful of a log rather than the log.
-    sendBytes(req, res, headers, size, (start, end) => fs.createReadStream(file, { start, end }).pipe(res));
+    sendFile(req, res, artifactHeaders(file), file);
 
     return;
   }
@@ -23275,7 +23256,7 @@ const server = http.createServer(async(req, res) => {
   } catch (e) {
     return sendFailure(res, e);
   }
-});
+}
 
 /*
  * The event socket, on the same port and the same server.
@@ -23339,6 +23320,10 @@ async function upgradeGuarded(req, socket, url) {
 }
 
 server.on('upgrade', async(req, socket, head) => {
+  await serveUpgrade(req, socket, head).catch(() => socket.destroy());
+});
+
+async function serveUpgrade(req, socket, head) {
   const url = new URL(req.url, 'http://dev-api');
 
   // Unread until a route takes it (Node hands the socket over with nothing reading it), so nothing is
@@ -23396,7 +23381,7 @@ server.on('upgrade', async(req, socket, head) => {
   } else {
     socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
   }
-});
+}
 
 // -- Housekeeping ----------------------------------------------------------------------------
 //
@@ -23548,7 +23533,8 @@ async function healthPersons() {
       }),
     }).catch(() => null);
 
-    return { owner: person.owner, name: String(person.displayName || await meNameOf(String(person.userId || ''))), storeReadable: !!review?.status?.allowed };
+    // A review that was not answered refused nothing: it would raise a store nobody can read in everybody's Inbox.
+    return { owner: person.owner, name: String(person.displayName || await meNameOf(String(person.userId || ''))), storeReadable: !review || !!review.status?.allowed };
   }));
 
   return {
@@ -23567,9 +23553,6 @@ const healthPersonsHeld = heldFor(60_000, healthPersons);
  * missing from a list that is read to stop every pod.
  */
 async function systemAgentPods() {
-  if (noAgentPod) {
-    return [];
-  }
   const everyone = (await people.people()) || [];
   const rows = everyone.some(agentPlacesAdopted) ? everyone : [{ agentPod: `${ AGENT_NAMESPACE }/${ PERSON_POD_NAME }`, owner: '', userId: '' }, ...everyone];
   const pods = await Promise.all(rows.map(async(person) => {
@@ -23886,7 +23869,10 @@ async function planUsageFor(person, { read = true } = {}) {
 
   if (!held.loaded) {
     held.loaded = true;
-    const saved = await planUsageLoad(person).catch(() => null);
+    // Read again by the next caller when it could not be: a stopped pod has no other reading to give.
+    const saved = await planUsageLoad(person).catch(() => {
+      held.loaded = false;
+    });
 
     if (saved && (saved.claude?.week || saved.agy?.week)) {
       held.value = saved;
@@ -24076,6 +24062,20 @@ const sweepOnce = singleFlight(async() => {
   return report;
 });
 
+/** The room on this Rancher: what is in use, the line of what waits, and the governor (capacity-service.mjs). */
+const capacity = capacityServiceFor({
+  LABEL_CLUSTER, LABEL_TOOL, LABEL_TOOL_OF, LABEL_WORKSPACE, PREVIEW_APP, TOOL_KINDS, AUTO_SKIPPED, NAMESPACE,
+  failure, k8s, kube, people, wsSetup, wsStatus, auto, callerRequest, routeGuard, personOf, personActing, personAs, meUsers, projectMembersState, userIsAdmin,
+  saToken, devSettings, hubPublish, registrarAnswer, installationNamed, workspaceMoved, workspaceOwnerOf, toolsMoved, toolNamespacesNow, conversationDoc,
+  wsSetupLoad, wsSetupSave, wsSetupKick, wsDeletingNames, wsStartAsked, startTool, stopTool, startPersonalTool, conversationPrepare, conversationStartNow, conversationRest, autoRunFromLine, updateAutoRun,
+  fetch:         (url, init) => fetch(url, init),
+  readFile:      (file) => fs.readFileSync(file, 'utf8'),
+  podName:       process.env.HOSTNAME || '',
+  registrar:     () => registrarDoc?.workspaces || [],
+  conversations: () => Object.values(memo.doc?.items || {}),
+  newId:         () => `${ Date.now().toString(36) }${ crypto.randomBytes(3).toString('hex') }`,
+});
+
 /** A chain of timeouts rather than an interval, so the gap is new each time and starts at the end. */
 function scheduleHousekeeping(delay) {
   setTimeout(() => {
@@ -24179,6 +24179,11 @@ server.listen(PORT, () => {
   // The live build, always on: kept running on lte-live by the Lease holder (liveAlwaysTick).
   setTimeout(() => liveAlwaysTick().catch(() => {}), 25_000);
   setInterval(() => liveAlwaysTick().catch(() => {}), LIVE_SLOT_ALWAYS_EVERY_MS);
+
+  // The room there is: read in every process, since each answers for it, and the governor and the line by the holder.
+  setTimeout(() => capacity.look(), 3_000);
+  setInterval(() => capacity.look(), CAPACITY_READ_MS);
+  setInterval(() => capacity.tick().catch((e) => console.error('[dev-api] the line failed:', e.message || e)), CAPACITY_TICK_MS);
 
   // Workspace starts, by the lease holder: a start that stalls is restarted once (wsStartTick).
   setInterval(() => wsStartTick().catch((e) => console.error('[dev-api] workspace start tick failed:', e.message || e)), WS_START_TICK_MS);

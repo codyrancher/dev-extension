@@ -491,14 +491,13 @@ test('a bug\'s ticket is read once per bug by the tick, with the fields its stat
       };
     },
   }, ['readWorkspaceTicket']);
-  const i = { fresh: true, error: 'the last one failed' };
+  const i = { error: 'the last one failed' };
 
   await readWorkspaceTicket('SURE-12', i);
   assert.deepEqual(asked, ['/rest/api/2/issue/SURE-12?fields=summary,status,resolution,created']);
   assert.deepEqual(i.ticket, {
     status: 'New', resolution: null, summary: 'It breaks', overdue: true,
   });
-  assert.equal(i.fresh, false);
   assert.equal(i.error, '');
   assert.ok(i.detailAt > 0);
 
@@ -621,7 +620,7 @@ async function pageRig() {
     text.slice(text.indexOf('const serverTaken = versionedStore('), text.indexOf('\n});\n', text.indexOf('const serverTaken = versionedStore(')) + 5),
     fnOf(text, 'function takeServer('),
     'const serverStatuses = async() => { if (rig.doc) { takeServer(rig.doc); } };',
-    ...['export function knownStatus(', 'async function writeStage(', 'export function setManualStage(', 'export function clearManualStage(', 'export function isManual(', 'export async function storedStages('].map((h) => fnOf(text, h)),
+    ...['export function knownStatus(', 'async function writeStage(', 'export function setManualStage(', 'export function clearManualStage(', 'export async function storedStages('].map((h) => fnOf(text, h)),
     'export { takeServer };',
   ].join('\n'));
   try {
@@ -645,12 +644,12 @@ test('the page holds a stage through the route and takes the status dev-api answ
 
   assert.deepEqual(rig.sent, [['PUT', '/workspaces/lte-issue-1/stage', { stage: 'feedback' }]]);
   assert.equal(status.stage, 'feedback');
-  assert.equal(mod.isManual('lte-issue-1'), true);
+  assert.equal(mod.knownStatus('lte-issue-1').manual, true);
   assert.equal(rig.persisted, 1);
   rig.answer = { record: { stage: 'review' }, status: { kind: 'fix', stage: 'review', manual: false, rev: 5, gen: 'g' } };
   await mod.clearManualStage('lte-issue-1');
   assert.deepEqual(rig.sent[1], ['PUT', '/workspaces/lte-issue-1/stage', { stage: null }]);
-  assert.equal(mod.isManual('lte-issue-1'), false);
+  assert.equal(mod.knownStatus('lte-issue-1').manual, false);
   assert.equal(mod.knownStatus('lte-issue-1').stage, 'review');
   // An older answer (a push that lost the race) does not undo it.
   rig.answer = { status: { kind: 'fix', stage: 'feedback', manual: true, rev: 4, gen: 'g' } };

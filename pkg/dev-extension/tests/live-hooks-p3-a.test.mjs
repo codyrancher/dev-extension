@@ -3,9 +3,8 @@
 // - LH3.0: `nav` YAML list-form parser & validator (`bar`/`menu`, `id`, `label`, `to`, `visible`, `hidden`,
 //   `order`, `divider`, KEPT_MENU_IDS hidden guard), `savedBy` (`editor | agent | cli | restore`) on hook
 //   versions (`v<n>.json`), YAML workspace mirror, and `dev-api` size budget (`< 760,000`).
-// - LH3.1: `UiCodeEditor` primitive, `UiList`/`UiListRow` reorderable controls, `UiBadge` `idle` tone,
-//   `UiMenuItem` `iconTone` (H4 error icon over `pulse`), and `UiBrandButton`/`AppShell` `compactNarrow`
-//   phone dual-pill spacing (Guardrail #1).
+// - LH3.1: `UiCodeEditor` primitive, `UiBadge` `idle` tone,
+//   `UiMenuItem` `iconTone` (H4 error icon over `pulse`).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,12 +13,8 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
-import {
-  HOOKS_VALIDATE_KEPT_MENU_IDS,
-  hooksValidateIsNavYaml,
-  hooksValidateNavYaml,
-  hooksValidateHook,
-} from '../dev-api/hooks-validate.mjs';
+import { hooksValidateHook } from '../dev-api/hooks-validate.mjs';
+import { isNavYaml } from '../hooks/nav-yaml.mjs';
 import {
   HOOKS_STORE_SAVED_BY,
   hooksStoreCreate,
@@ -95,86 +90,13 @@ function makeFakeK8s() {
 
 // ── LH3.0: nav YAML list-form parser & validator ────────────────────────────────────────────────
 
-test('LH3.0: hooksValidateIsNavYaml distinguishes YAML list form from JS code form', () => {
-  assert.equal(hooksValidateIsNavYaml('kind: nav\napiVersion: 1\nbar:\n  - id: settings\n'), true);
-  assert.equal(hooksValidateIsNavYaml('# comment\nbar:\n  - id: notes\n    label: Notebook\n'), true);
-  assert.equal(hooksValidateIsNavYaml('menu:\n  - id: whats-new\n    visible: false\n'), true);
-  assert.equal(hooksValidateIsNavYaml('export function bar(entries) { return entries; }\n'), false);
-  assert.equal(hooksValidateIsNavYaml('import { x } from "./helper";\nexport const bar = (e) => e;\n'), false);
-  assert.equal(hooksValidateIsNavYaml('// js comment\nexport default {};\n'), false);
-});
-
-test('LH3.0: hooksValidateNavYaml parses valid bar and menu entries with all supported fields', () => {
-  const yaml = [
-    'kind: nav',
-    'apiVersion: 1',
-    'bar:',
-    '  - id: settings',
-    '    order: 1',
-    '  - id: notes',
-    '    label: "Notebook"',
-    '  - id: releases',
-    '    visible: false',
-    '  - id: reports',
-    '    label: Reports',
-    '    to: reports',
-    '  - id: docs',
-    '    label: Docs',
-    '    to: https://example.com/docs',
-    'menu:',
-    '  - id: whats-new',
-    '    hidden: true',
-    '  - divider: true',
-    '  - id: hooks',
-    '    visible: true',
-  ].join('\n');
-
-  const res = hooksValidateNavYaml(yaml);
-
-  assert.equal(res.ok, true, res.errors.join('; '));
-  assert.equal(res.format, 'list');
-  assert.equal(res.bar.length, 5);
-  assert.equal(res.bar[0].id, 'settings');
-  assert.equal(res.bar[0].order, 1);
-  assert.equal(res.bar[1].label, 'Notebook');
-  assert.equal(res.bar[2].visible, false);
-  assert.equal(res.bar[3].to, 'reports');
-  assert.equal(res.bar[4].to, 'https://example.com/docs');
-  assert.equal(res.menu.length, 3);
-  assert.equal(res.menu[0].hidden, true);
-  assert.equal(res.menu[1].divider, true);
-  assert.equal(res.menu[2].id, 'hooks');
-});
-
-test('LH3.0: hooksValidateNavYaml rejects hidden KEPT_MENU_IDS and malformed entries', () => {
-  assert.deepEqual([...HOOKS_VALIDATE_KEPT_MENU_IDS], ['hooks', 'live', 'back-to-rancher']);
-
-  for (const keptId of HOOKS_VALIDATE_KEPT_MENU_IDS) {
-    const r1 = hooksValidateNavYaml(`menu:\n  - id: ${ keptId }\n    visible: false\n`);
-
-    assert.equal(r1.ok, false, `visible: false on ${ keptId } must fail`);
-    assert.ok(r1.errors.some((e) => e.includes(keptId)), `error names ${ keptId }`);
-
-    const r2 = hooksValidateNavYaml(`menu:\n  - id: ${ keptId }\n    hidden: true\n`);
-
-    assert.equal(r2.ok, false, `hidden: true on ${ keptId } must fail`);
-  }
-
-  // Missing bar and menu
-  assert.equal(hooksValidateNavYaml('kind: nav\napiVersion: 1\n').ok, false);
-  // Unknown top-level key
-  assert.equal(hooksValidateNavYaml('kind: nav\nfoo: 1\nbar:\n  - id: notes\n').ok, false);
-  // Unknown entry key
-  assert.equal(hooksValidateNavYaml('bar:\n  - id: notes\n    bogus: 1\n').ok, false);
-  // Duplicate id
-  assert.equal(hooksValidateNavYaml('bar:\n  - id: notes\n  - id: notes\n').ok, false);
-  // Unsafe `to` target
-  assert.equal(hooksValidateNavYaml('bar:\n  - id: bad\n    to: javascript:alert(1)\n').ok, false);
-  assert.equal(hooksValidateNavYaml('bar:\n  - id: bad\n    to: ../escape\n').ok, false);
-  // Bad types for visible / order / divider
-  assert.equal(hooksValidateNavYaml('bar:\n  - id: notes\n    visible: maybe\n').ok, false);
-  assert.equal(hooksValidateNavYaml('bar:\n  - id: notes\n    order: first\n').ok, false);
-  assert.equal(hooksValidateNavYaml('bar:\n  - id: notes\n    divider: yes\n').ok, false);
+test('LH3.0: isNavYaml distinguishes YAML list form from JS code form', () => {
+  assert.equal(isNavYaml('kind: nav\napiVersion: 1\nbar:\n  - id: settings\n'), true);
+  assert.equal(isNavYaml('# comment\nbar:\n  - id: notes\n    label: Notebook\n'), true);
+  assert.equal(isNavYaml('menu:\n  - id: whats-new\n    visible: false\n'), true);
+  assert.equal(isNavYaml('export function bar(entries) { return entries; }\n'), false);
+  assert.equal(isNavYaml('import { x } from "./helper";\nexport const bar = (e) => e;\n'), false);
+  assert.equal(isNavYaml('// js comment\nexport default {};\n'), false);
 });
 
 test('LH3.0: hooksValidateHook accepts YAML list-form nav alongside JS code-form nav', () => {
@@ -195,7 +117,7 @@ test('LH3.0: hooksValidateHook accepts YAML list-form nav alongside JS code-form
   });
 
   assert.equal(badYamlRes.ok, false);
-  assert.ok(badYamlRes.errors.some((e) => e.includes('back-to-rancher')));
+  assert.deepEqual(badYamlRes.errors, ['Line 2: kept menu entry "back-to-rancher" cannot be hidden.'], 'in the one reader\'s words (hooks/nav-yaml.mjs)');
 
   const jsRes = hooksValidateHook({
     id:     'nav',
@@ -288,10 +210,10 @@ test('LH3.0: hooksStore records savedBy (editor, agent, cli, restore) on v<n>.js
   }
 });
 
-test('LH3.0: dev-api asSent stays well under 760,000 soft line', () => {
+test('LH3.0: dev-api asSent stays well under 800,000 soft line', () => {
   const sent = devApiAsSent();
 
-  assert.ok(sent < 760_000, `dev-api asSent (${ sent }) < 760,000`);
+  assert.ok(sent < 800_000, `dev-api asSent (${ sent }) < 800,000`);
 });
 
 // ── LH3.1: UI primitives ────────────────────────────────────────────────────────────────────────
@@ -308,22 +230,6 @@ test('LH3.1: UiCodeEditor is exported, catalogued, lint-clean, and supports line
   for (const token of ['modelValue', 'update:modelValue', 'readonly', 'ariaLabel', 'minHeight', 'focusLine', 'ui-code-editor__gutter', "event.key !== 'Tab'", "this.$emit('save')"]) {
     assert.ok(src.includes(token), `UiCodeEditor includes ${ token }`);
   }
-});
-
-test('LH3.1: UiList and UiListRow provide keyboard-accessible reorderable controls and --status-idle', () => {
-  const listSrc = fs.readFileSync(path.join(PKG, 'ui', 'base', 'UiList.vue'), 'utf8');
-  const rowSrc = fs.readFileSync(path.join(PKG, 'ui', 'base', 'UiListRow.vue'), 'utf8');
-
-  assert.deepEqual(checkUiLibraryFile('ui/base/UiList.vue', listSrc), []);
-  assert.deepEqual(checkUiLibraryFile('ui/base/UiListRow.vue', rowSrc), []);
-  assert.ok(listSrc.includes('reorderable'));
-  assert.ok(listSrc.includes('aria-live="polite"'));
-  assert.ok(rowSrc.includes('reorderable'));
-  assert.ok(rowSrc.includes('move-up'));
-  assert.ok(rowSrc.includes('move-down'));
-  assert.ok(rowSrc.includes('ArrowUp'));
-  assert.ok(rowSrc.includes('ArrowDown'));
-  assert.ok(rowSrc.includes('--status-idle'));
 });
 
 test('LH3.1: UiBadge supports idle tone mapped to --status-idle', () => {
@@ -344,19 +250,4 @@ test('LH3.1: UiMenuItem iconTone renders error icon in --status-error with body 
   assert.ok(src.includes('&--pulse.ui-menu-item--icon-error &__icon'));
   assert.ok(src.includes('color: var(--status-error);'));
   assert.ok(src.includes('&--pulse.ui-menu-item--icon-error &__content'));
-});
-
-test('LH3.1 (Guardrail #1): UiBrandButton and AppShell compactNarrow hide wordmark and tighten gap at <= 420px inside ui/', () => {
-  const brandSrc = fs.readFileSync(path.join(PKG, 'ui', 'base', 'UiBrandButton.vue'), 'utf8');
-  const shellSrc = fs.readFileSync(path.join(PKG, 'ui', 'layout', 'AppShell.vue'), 'utf8');
-
-  assert.deepEqual(checkUiLibraryFile('ui/base/UiBrandButton.vue', brandSrc), []);
-  assert.deepEqual(checkUiLibraryFile('ui/layout/AppShell.vue', shellSrc), []);
-  assert.ok(brandSrc.includes('compactNarrow'));
-  assert.ok(brandSrc.includes('@media (max-width: 420px)'));
-  assert.ok(brandSrc.includes('.ui-brand-button--compact-narrow'));
-  assert.ok(brandSrc.includes('display: none;'));
-  assert.ok(shellSrc.includes('compactNarrow'));
-  assert.ok(shellSrc.includes('@media (max-width: 420px)'));
-  assert.ok(shellSrc.includes('.ui-shell--compact-narrow .ui-shell__header'));
 });

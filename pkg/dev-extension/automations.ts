@@ -41,41 +41,6 @@ export interface AutoEvent {
   payload?: Json;
 }
 
-export interface SourceStatus {
-  ok?: boolean;
-  error?: string;
-  at?: string;
-  next?: string;
-  every?: number;
-  items?: number;
-  open?: number;
-  login?: string;
-  live?: boolean;
-  since?: string;
-}
-
-export interface EventsAnswer {
-  events: AutoEvent[];
-  total: number;
-  mutes: string[];
-  names: Record<string, string[]>;
-  sources: { github: SourceStatus; workspace: SourceStatus };
-  recorder: string;
-}
-
-export interface Attempt {
-  at: string;
-  event: AutoEvent;
-  outcome: EventMatch['outcome'];
-  reason: string;
-  condition: string;
-}
-
-export interface StatusAnswer {
-  runs: Record<string, AgentRun[]>;
-  attempts: Record<string, Attempt[]>;
-}
-
 export interface RunAnswer {
   run: AgentRun;
   output: string;
@@ -154,20 +119,6 @@ export function tryDefinition(def: AgentDef, events: AutoEvent[], me = ''): { ev
   }
 
   return out;
-}
-
-/** "3m ago", "in 2m", for a time near now. */
-export function near(iso: string | undefined, now = Date.now()): string {
-  const at = Date.parse(iso || '');
-
-  if (!at) {
-    return '';
-  }
-  const s = Math.round((at - now) / 1000);
-  const a = Math.abs(s);
-  const span = a < 60 ? `${ a }s` : a < 3600 ? `${ Math.round(a / 60) }m` : a < 86400 ? `${ Math.round(a / 3600) }h` : `${ Math.round(a / 86400) }d`;
-
-  return s >= 0 ? `in ${ span }` : `${ span } ago`;
 }
 
 /** A time the way a log line says it: today's as a clock, older ones with the day. */

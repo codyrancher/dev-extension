@@ -17,6 +17,7 @@
 // Pure apart from what it is handed: the database, a `gh(method, path, body) -> { status, body }`
 // and a `hash(bytes) -> git blob id`. tests/strata-backup.test.mjs drives it with fakes. No
 // imports but local ones, because gen-dev-api.mjs inlines this into server.mjs.
+import { githubFilesFailure, githubFilesPush } from './github-files.mjs';
 import { strataHtmlToMarkdown } from './strata-markdown.mjs';
 import { strataBackupForeign } from '../strata-backup-owner.mjs';
 
@@ -166,148 +167,20 @@ export function strataOwnsPath(path) {
   return path === 'strata.json' || path === 'README.md' || path.startsWith('notes/') || path.startsWith('images/');
 }
 
-/**
- * What has to change in the repository: files whose blob differs from the one there, and files the
- * backup owns that it no longer has. `keepReadme` when the README there is somebody else's.
- */
-export function strataBackupPlan(files, existing, hash, { keepReadme = false } = {}) {
-  const wanted = new Set(files.map((f) => f.path));
-  const upload = [];
-
-  for (const file of files) {
-    if (file.path === 'README.md' && keepReadme) {
-      continue;
-    }
-    const sha = hash(file.bytes);
-
-    if (existing.get(file.path) !== sha) {
-      upload.push({ ...file, sha });
-    }
-  }
-  const remove = [...existing.keys()].filter((p) => strataOwnsPath(p) && p !== 'README.md' && !wanted.has(p)).sort();
-
-  return { upload, remove };
-}
-
-function strataGhFailure(what, answer) {
-  const detail = answer?.body?.message || (typeof answer?.body === 'string' ? answer.body : '');
-
-  return Object.assign(new Error(`GitHub: ${ what } answered ${ answer?.status }${ detail ? `: ${ detail }` : '' }`), { status: 502 });
-}
-
-/**
- * Write a backup to `repo`, making the repository - private - if it is not there and is the
- * token's own to make. Never writes to a public repository. Commits only when a file changed.
- */
-export async function strataBackupRun({
-  files, gh, hash, repo, login, message, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-}) {
-  const [owner, name] = String(repo).split('/');
-
-  if (!owner || !name) {
+/** Write a backup to `repo` in one commit when a file changed (github-files.mjs); never to a public repository. */
+export async function strataBackupRun({ repo, ...rest }) {
+  if (!/^[^/]+\/[^/]+/.test(String(repo))) {
     throw Object.assign(new Error(`"${ repo }" is not an owner/name repository.`), { status: 400 });
   }
-  let created = false;
-  let info = await gh('GET', `/repos/${ owner }/${ name }`);
 
-  if (info.status === 404) {
-    if (owner.toLowerCase() !== String(login || '').toLowerCase()) {
-      throw Object.assign(new Error(`${ repo } does not exist, and only a repository of ${ login || 'the token\'s own' } can be made here.`), { status: 404 });
-    }
-    info = await gh('POST', '/user/repos', {
-      name, private: true, auto_init: true, description: 'Strata notes, backed up daily by Workbench.'
-    });
-    if (info.status >= 300) {
-      throw strataGhFailure('making the repository', info);
-    }
-    created = true;
-  } else if (info.status >= 300) {
-    throw strataGhFailure('reading the repository', info);
-  }
-  if (!info.body?.private) {
-    throw Object.assign(new Error(`${ repo } is public. Notes are only ever backed up to a private repository.`), { status: 409 });
-  }
-  const branch = info.body.default_branch || 'main';
-  let ref = null;
-
-  // A repository made a moment ago can take a few seconds to have its first commit.
-  for (let k = 0; k < 6; k++) {
-    ref = await gh('GET', `/repos/${ owner }/${ name }/git/ref/heads/${ encodeURIComponent(branch) }`);
-    if (ref.status < 300 || !created) {
-      break;
-    }
-    await wait(2000);
-  }
-  if (ref.status >= 300) {
-    throw strataGhFailure(`reading ${ branch }`, ref);
-  }
-  const head = ref.body.object.sha;
-  const commit = await gh('GET', `/repos/${ owner }/${ name }/git/commits/${ head }`);
-
-  if (commit.status >= 300) {
-    throw strataGhFailure('reading the last commit', commit);
-  }
-  const baseTree = commit.body.tree.sha;
-  const tree = await gh('GET', `/repos/${ owner }/${ name }/git/trees/${ baseTree }?recursive=1`);
-
-  if (tree.status >= 300) {
-    throw strataGhFailure('reading the tree', tree);
-  }
-  // A truncated listing only means more is uploaded than needed: GitHub keeps one copy of a blob.
-  const existing = new Map((tree.body.tree || []).filter((e) => e.type === 'blob').map((e) => [e.path, e.sha]));
-  let keepReadme = false;
-
-  if (existing.has('README.md')) {
-    const readme = await gh('GET', `/repos/${ owner }/${ name }/git/blobs/${ existing.get('README.md') }`);
-    const text = readme.status < 300 ? Buffer.from(readme.body.content || '', 'base64').toString('utf8') : '';
-
-    // Ours (it carries the mark), or GitHub's placeholder in a repository made just now, is
-    // rewritten; a README somebody else wrote is left alone.
-    keepReadme = !created && !text.includes(STRATA_BACKUP_MARK);
-  }
-  const plan = strataBackupPlan(files, existing, hash, { keepReadme });
-
-  if (!plan.upload.length && !plan.remove.length) {
-    return {
-      changed: false, commit: head, repo, branch, created
-    };
-  }
-  const entries = [];
-
-  for (const file of plan.upload) {
-    const blob = await gh('POST', `/repos/${ owner }/${ name }/git/blobs`, { content: file.bytes.toString('base64'), encoding: 'base64' });
-
-    if (blob.status >= 300) {
-      throw strataGhFailure(`uploading ${ file.path }`, blob);
-    }
-    entries.push({
-      path: file.path, mode: '100644', type: 'blob', sha: blob.body.sha
-    });
-  }
-  for (const path of plan.remove) {
-    entries.push({
-      path, mode: '100644', type: 'blob', sha: null
-    });
-  }
-  const newTree = await gh('POST', `/repos/${ owner }/${ name }/git/trees`, { base_tree: baseTree, tree: entries });
-
-  if (newTree.status >= 300) {
-    throw strataGhFailure('writing the tree', newTree);
-  }
-  const newCommit = await gh('POST', `/repos/${ owner }/${ name }/git/commits`, { message, tree: newTree.body.sha, parents: [head] });
-
-  if (newCommit.status >= 300) {
-    throw strataGhFailure('writing the commit', newCommit);
-  }
-  const moved = await gh('PATCH', `/repos/${ owner }/${ name }/git/refs/heads/${ encodeURIComponent(branch) }`, { sha: newCommit.body.sha });
-
-  if (moved.status >= 300) {
-    throw strataGhFailure(`moving ${ branch }`, moved);
-  }
-
-  return {
-    changed: true, commit: newCommit.body.sha, repo, branch, created, uploaded: plan.upload.map((f) => f.path), removed: plan.remove
-  };
+  return githubFilesPush({
+    ...rest,
+    repo:         String(repo),
+    owns:         strataOwnsPath,
+    mark:         STRATA_BACKUP_MARK,
+    description:  'Strata notes, backed up daily by Workbench.',
+    refusePublic: 'Notes are only ever backed up to a private repository.',
+  });
 }
 
 // ── Another Rancher's notes (the fresh-install test, W3) ──────────────────────────────────────────────────────
@@ -337,7 +210,7 @@ export async function strataBackupCheckRepo({
     return '';
   }
   if (file.status >= 300) {
-    throw strataGhFailure('reading strata.json', file);
+    throw githubFilesFailure('reading strata.json', file);
   }
   let content = file.body?.content || '';
 

@@ -91,8 +91,8 @@ export function installersOf({ api, ensure, apps }) {
     'const DEFINITION_STAMP = \'dev.rancher.io/definition-stamp\';',
     `function extensionVersion() { return '${ OURS }'; }`,
     ...['clusterBase', 'laterThan', 'noteInstall', 'installProblems', 'ensure', 'ensureDevNamespace', 'rollDeployment', 'ensureSourceConfigMap', 'ensureVersioned', 'ensureUiAggregatorApi', 'ensureUiAggregatorApiService'].map((name) => fnFrom(api, name)),
-    // A tree from before N=15's fix, or from before the overload release, has none of these.
-    ...['sourceKey', 'rollOntoSource', 'sourceAnnotations', 'nodeRoom', 'serviceContainer', 'requestNext', 'waitsForRoom', 'requestInBody', 'patchContainer', 'lookForRoom', 'fitDeployment'].filter((name) => api.includes(`function ${ name }(`)).map((name) => fnFrom(api, name)),
+    // An older tree has not got all of these.
+    ...['sourceKey', 'rollOntoSource', 'sourceAnnotations', 'noteFailed', 'nodeRoom', 'serviceContainer', 'requestNext', 'waitsForRoom', 'requestInBody', 'patchContainer', 'lookForRoom', 'fitDeployment'].filter((name) => api.includes(`function ${ name }(`)).map((name) => fnFrom(api, name)),
     pinBlock,
     ...['objectPath', 'objectExists', 'createIfAbsent'].map((name) => fnFrom(pod, name)),
     ensureTs,

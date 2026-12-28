@@ -47,7 +47,7 @@ while [ $# -gt 0 ]; do
 done
 if [ "$op" = check ]; then [ -e "$sock" ]; exit $?; fi
 if [ "$op" = exit ]; then rm -f "$sock"; exit 0; fi
-if [ -n "$master" ]; then echo "$sock" >> "$HOME/masters.log"; : > "$sock"; while [ -e "$sock" ]; do sleep 0.1; done; exit 255; fi
+if [ -n "$master" ]; then echo "$sock" >> "$HOME/masters.log"; : > "$sock"; while [ -e "$sock" ] && kill -0 ${ process.pid } 2>/dev/null; do sleep 0.1; done; exit 255; fi
 [ -e "$sock" ] || { echo 'user@host: Permission denied (publickey).' >&2; exit 255; }
 [ -n "$tt" ] && env | sed 's/=.*//' | sort > "$HOME/terminal-env"
 # agents-api gives ssh its own HOME and PATH and nothing else: the homes are under its HOME.
@@ -224,7 +224,8 @@ test('a terminal types into the machine\'s shell in the folder and tmux session,
 
   assert.deepEqual(names.filter((n) => !['PWD', 'OLDPWD', 'SHLVL', '_', 'LC_CTYPE'].includes(n)), ['HOME', 'PATH', 'TERM']);
   assert.equal(tmuxOf('withtmux', 'list-sessions', '-F', '#{session_name} #{session_attached}').stdout.trim(), `${ session } 1`, 'inside the tab\'s session');
-  first.type('top -b -d 60 | head -n 1 >/dev/null; sleep 600\r');
+  // Nothing before the sleep: `top` there took the Ctrl+C below for itself, and the sleep ran on.
+  first.type('sleep 600\r');
   // In the session before the socket goes, or the reattach finds an idle prompt and shows nothing of T2.
   await until(() => first.out.includes('sleep 600'), 'the long command typed');
   first.ws.close();
@@ -234,7 +235,8 @@ test('a terminal types into the machine\'s shell in the folder and tmux session,
   const again = terminal({ machine: id, session, folder: '~/proj' });
 
   assert.equal(await again.opened, true);
-  await sleep(300);
+  // Typed once tmux has drawn the screen it kept: before that, Ctrl+C ends the shell that starts tmux (exit 130).
+  await until(() => again.out.includes('sleep 600'), 'the session\'s screen drawn again');
   again.type('\u0003echo "back-$((1 + 1))"\r');
   await until(() => again.out.includes('back-2'), 'the same session, reattached');
   assert.deepEqual((await post('/machines/terminal-end', { id, session })).body.ended, true);

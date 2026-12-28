@@ -173,7 +173,7 @@ export default {
             {{ a.caption }}
           </UiText>
           <UiText
-            v-if="!there(a)"
+            v-if="!there(a) && a.found !== null"
             size="xs"
             tone="error"
           >

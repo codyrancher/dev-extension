@@ -25,10 +25,12 @@ import ChatQuestion from './ChatQuestion.vue';
 import { useConversation } from '../../chat-conversation';
 import { continueAfterInterrupted } from '../../chat-interrupted.mjs';
 import { readLook } from '../../look';
+import { room, roomAct } from '../../room';
+import { ROOM_RUN_TAKEN_OUT, roomChatAction, roomChatWords } from '../../room-words.mjs';
 import { AGENT_NS } from '../../pod';
 import { AGENT_CONTAINER } from '../../agent';
 import {
-  Box, Card, Row, Spacer, Stack, UiButton, UiChip, UiCode, UiText,
+  Box, Card, Row, Stack, UiButton, UiCode, UiText,
 } from '../../ui';
 
 const props = withDefaults(defineProps<{
@@ -40,21 +42,9 @@ const props = withDefaults(defineProps<{
   live?: boolean;
   /** A line above the history saying which conversation this is. */
   title?: string;
-  /** Something to put in the box, unsent, when the chat first appears. */
-  draftText?: string;
-  /** Buttons that fill the box with a ready-made question. */
-  shortcuts?: { label: string; prompt: string }[];
-  /**
-   * Only the answer: the question card, the quick replies and the box, no history (Next up's cards,
-   * 2026-11-27): the card already says what the agent last said, and a transcript there grew it to 4,000px.
-   */
-  compact?: boolean;
 }>(), {
-  command: null, live: true, title: '', draftText: '', shortcuts: () => [], compact: false,
+  command: null, live: true, title: '',
 });
-
-// `chose`: an answer to the question card went in (Next up's context modal closes on it, 2026-11-27).
-const emit = defineEmits<{ (e: 'sent', text: string): void; (e: 'chose', option: unknown): void }>();
 
 const chat = useConversation(() => ({
   session:   props.session || '',
@@ -72,8 +62,27 @@ const chat = useConversation(() => ({
 // unwrapped in a template, only a top-level one is.
 const {
   turns, working, pane, state, draft, draftImages, canSend, sending, canForceSend, forcing, slashMatches, slashSpot, caret,
-  grew, restarted, attached, error, pending, paneTail, modelInfo, heldNote,
+  grew, restarted, attached, error, pending, paneTail, modelInfo, heldNote, chatLine, chatOut, wakeWords,
 } = chat;
+/** A new conversation in line for room, as the drawer says it (chat-line.ts), and the one thing to do about it. */
+const lineWords = computed(() => (chatLine.value ? roomChatWords(chatLine.value) : chatOut.value && (chatOut.value.why || ROOM_RUN_TAKEN_OUT)));
+const lineAction = computed(() => (chatLine.value && !chat.typedBy.value ? roomChatAction(chatLine.value, room.capacity) : null));
+const lineBusy = ref(false);
+
+async function actOnLine(): Promise<void> {
+  if (!chatLine.value || !lineAction.value) {
+    return;
+  }
+  lineBusy.value = true;
+  try {
+    // Neither of its two is asked about first.
+    await roomAct(lineAction.value.id, chatLine.value, async() => null);
+  } catch (e) {
+    error.value = (e as Error)?.message || String(e);
+  } finally {
+    lineBusy.value = false;
+  }
+}
 // A message the conversation has as a turn is drawn as that turn while it waits for its ack (hiddenByTurn): not waiting.
 const waitingCount = computed(() => pending.value.filter((p) => !chat.hiddenByTurn(p)).length + (Array.isArray(state.value?.queue) ? state.value.queue.length : 0));
 /** Whose conversation it is, for the turns' own words ("in Claude's queue"). */
@@ -112,7 +121,6 @@ function openSubagents(from: Element | null): void {
 const stuck = computed(() => !chat.structured.value && turns.value.some((turn) => turn.failed));
 
 const look = ref(readLook());
-const composer = ref<InstanceType<typeof ChatComposer> | null>(null);
 const turnsView = ref<InstanceType<typeof ChatTurns> | null>(null);
 
 // Open a thread and you want its last word, not its first.
@@ -127,32 +135,12 @@ const nothing = computed(() => {
   if (!props.session) {
     return 'Starting a conversation…';
   }
-  if (!attached.value && !chat.structured.value) {
+  if (!attached.value && !chat.structured.value && !lineWords.value) {
     return 'Nothing is running here yet. Say something to start it.';
   }
 
   return 'Nothing has been said yet.';
 });
-
-/** A question handed in by the host, put in the box rather than sent. */
-watch(() => props.draftText, (text) => {
-  if (text && !draft.value) {
-    draft.value = text;
-    nextTick(() => composer.value?.focus?.());
-  }
-}, { immediate: true });
-
-function use(prompt: string): void {
-  draft.value = draft.value ? `${ draft.value.trimEnd() }\n\n${ prompt }` : prompt;
-  nextTick(() => composer.value?.focus?.());
-}
-
-async function onSend(): Promise<void> {
-  const text = draft.value;
-
-  await chat.send();
-  emit('sent', text);
-}
 
 function onPaste(event: ClipboardEvent): void {
   const images = [...(event.clipboardData?.items || [])].filter((i) => i.kind === 'file' && i.type.startsWith('image/'));
@@ -171,15 +159,6 @@ function onComposerPress(event: PointerEvent): void {
   }
 }
 
-/** An answer to the question card: sent, then said, so a host can move on (Next up's context modal). */
-async function onChoose(option: Parameters<typeof chat.choose>[0]): Promise<void> {
-  await chat.choose(option);
-  // A row that opens a text field ("No, keep planning") sends nothing yet: the box below does.
-  if (!error.value && !(option as { input?: boolean })?.input) {
-    emit('chose', option);
-  }
-}
-
 function onCode(text: string): void {
   chat.code.value = text;
   chat.submitCode();
@@ -189,23 +168,12 @@ function onCode(text: string): void {
 <template>
   <Box as="section" aria-label="The conversation">
     <Stack gap="2">
-      <Row v-if="title || shortcuts.length" gap="2" align="center">
+      <Row v-if="title" gap="2" align="center">
         <AppIcon name="sparkle" :size="13" />
-        <UiText v-if="title" size="xs" tone="muted" truncate :title="title">{{ title }}</UiText>
-        <Spacer />
-        <UiChip
-          v-for="shortcut in shortcuts"
-          :key="shortcut.label"
-          size="xs"
-          :title="shortcut.prompt"
-          @click="use(shortcut.prompt)"
-        >{{ shortcut.label }}</UiChip>
+        <UiText size="xs" tone="muted" truncate :title="title">{{ title }}</UiText>
       </Row>
 
-      <Box
-        v-if="!compact"
-        scroll="y"
-      >
+      <Box scroll="y">
         <ChatTurns
           ref="turnsView"
           :turns="turns"
@@ -234,7 +202,7 @@ function onCode(text: string): void {
             <ChatQuestion
               v-if="pane.dialog"
               :dialog="pane.dialog"
-              @choose="onChoose($event)"
+              @choose="chat.choose($event)"
               @next="chat.nextQuestion()"
               @code="onCode"
             />
@@ -249,15 +217,6 @@ function onCode(text: string): void {
           @close="subagentsOpen = false"
         />
       </Box>
-
-      <!-- Only the answer: with no history to draw it in, what it is waiting on is above the box. -->
-      <ChatQuestion
-        v-if="pane.dialog && compact"
-        :dialog="pane.dialog"
-        @choose="onChoose($event)"
-        @next="chat.nextQuestion()"
-        @code="onCode"
-      />
 
       <Row
         v-if="error && (canForceSend || forcing)"
@@ -294,6 +253,10 @@ function onCode(text: string): void {
         </Row>
       </Row>
       <UiText v-else-if="error" as="p" size="xs" tone="error" data-testid="chat-error">{{ error }}</UiText>
+      <Row v-else-if="lineWords || wakeWords" gap="2" align="center" wrap role="status" data-testid="chat-in-line">
+        <UiText size="xs" :tone="chatOut ? 'muted' : 'waiting'">{{ lineWords || wakeWords }}</UiText>
+        <UiButton v-if="lineAction" variant="link" size="xs" :busy="lineBusy" data-testid="chat-line-action" @click="actOnLine">{{ lineAction.label }}</UiButton>
+      </Row>
       <!-- Held for a socket that is not there: the drawer's own words for it (NT-1). -->
       <UiText v-else-if="heldNote" as="p" size="xs" tone="muted">{{ heldNote }}</UiText>
       <UiText v-else-if="waitingCount" as="p" size="xs" tone="muted">{{ waitingCount }} waiting to go in.</UiText>
@@ -321,7 +284,6 @@ function onCode(text: string): void {
       </Row>
 
       <ChatComposer
-        ref="composer"
         :model-value="draft"
         :images="draftImages"
         :busy="working"
@@ -334,7 +296,7 @@ function onCode(text: string): void {
         @caret="caret = $event"
         @pick="chat.pickCommand($event)"
         @paste="onPaste"
-        @send="onSend"
+        @send="chat.send()"
         @focusin="chat.composerFocus(true)"
         @focusout="chat.composerFocus(false)"
         @pointerdown="onComposerPress"

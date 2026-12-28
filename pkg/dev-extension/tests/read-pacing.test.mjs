@@ -149,12 +149,8 @@ test('the wiring: the branch read is shared and the beats that exec rest when hi
   assert.match(source('pages/WorkspaceDetail.vue'), /visibilityState !== 'hidden' && Date\.now\(\) - this\.devPausedAt/);
 });
 
-test('the wiring: the dev server is read once as tools arrive, and the rail shares that read', () => {
-  const tools = source('components/WorkspaceTools.vue');
-  const watcher = tools.slice(tools.indexOf('this.stopTools = watch('), tools.indexOf('{ every: 20000 }'));
-
-  assert.doesNotMatch(watcher, /readOwn/);
-  assert.match(tools, /Promise\.all\(\[this\.read\(\), this\.readShares\(\), this\.readOwn\(\)\]\)/);
+test('the wiring: the rail alone reads a workspace\'s own dev server, and a second read in ten seconds is the first', () => {
+  assert.doesNotMatch(source('components/WorkspaceTools.vue'), /devServerState/);
   assert.match(source('workspace-tools.ts'), /const DEV_SERVER_FRESH_MS = 10_000;/);
   assert.match(source('components/WorkspaceRail.vue'), /this\.devServer = await devServerState\(this\.workspace\.name\)/);
 });
@@ -179,13 +175,11 @@ test('the conversations strip\'s + has dev-api prepare the workspace before its 
 
 test('the Tools bar has one Static site share entry, which opens the list of everything shared', () => {
   const tools = source('components/WorkspaceTools.vue');
-  const entries = tools.slice(tools.indexOf('    entries() {'), tools.indexOf('    opened() {'));
 
-  assert.match(entries, /this\.sharesEntry,/, 'one entry for the shares');
-  assert.doesNotMatch(entries, /sites\.map/, 'not one per share');
-  assert.match(tools, /label:\s+'Static site share'/);
+  assert.equal((tools.match(/@click="openShares"/g) || []).length, 1, 'one entry for the shares');
+  assert.match(tools, /title="Static site share"/);
   // The list: every share, whoever made it, in one loop; with none, the prompts (static-share-sheet.test.mjs).
-  const panel = tools.slice(tools.indexOf('v-if="opened.shares"'), tools.indexOf('v-else-if="opened.self"'));
+  const panel = tools.slice(tools.indexOf('v-if="sharesOpen"'));
 
   assert.match(panel, /v-for="site in sites"/);
   assert.ok(!panel.includes('unshare('), 'a row is its icon, its name and its link: no Release (static-share-sheet.test.mjs)');

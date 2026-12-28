@@ -11,7 +11,7 @@
 export const MU_P3_USER_ROUTES = [
   {
     call: 'POST /system/adopt', now: 'a', where: 'Cluster setup', decision: 'admin',
-    from: ['install-setup.ts:markSetupDone'],
+    from: ['install-setup.ts:adoptInstaller'],
   },
   {
     call: 'GET /', now: 'h', where: 'Settings and setup', decision: 'own',
@@ -152,7 +152,8 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'PUT /comment-style', now: 'a', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
-    from: ['comment-style.ts:saveCommentStyle'],
+    // The agents alone since Settings' editor for it went.
+    from: [],
   },
   {
     call: 'POST /connections/check', now: 'p', where: 'Settings and setup', decision: 'own',
@@ -212,7 +213,7 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'POST /conversations/{x}/start', now: 'p:conv1', where: 'drawer and conversations', decision: 'own',
-    from: ['conversations.ts:startConversationPane'],
+    from: ['conversations.ts:startInLine'],
   },
   {
     call: 'GET /conversations/{x}/terminal', now: 'p:conv1', where: 'drawer and conversations', decision: 'own',
@@ -248,6 +249,7 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'GET /github/items', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
+    // No page's since 2026-12-27; one opened before then still calls it.
     from: ['github-store.ts:watchGithubLines (hub)'],
   },
   {
@@ -260,6 +262,7 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'POST /github/refresh', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
+    // No page's since 2026-12-27; one opened before then still calls it.
     from: ['github-store.ts:refreshGithub'],
   },
   {
@@ -312,11 +315,12 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'GET /jira/rest/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
-    from: ['jira.ts:jira'],
+    // The agents' skills alone since 2026-12-27.
+    from: [],
   },
   {
     call: 'GET /live', now: 'a', where: 'every page: load; Live dev; the sidebar, Workspaces and a workspace; the bell; Settings and setup', decision: 'admin',
-    from: ['api-bootstrap.ts:probeDevApiHealth', 'components/LiveMenu.vue:workspaceTo (hub)', 'components/LiveTourRow.vue:row (hub)', 'components/WorkspaceTools.vue:idleStage (hub)', 'inbox.ts:follow (hub)', 'live-feed.ts:followAsLiveTab (hub)', 'live-feed.ts:followSlot (hub)', 'release-notice.ts:look', 'release-updates.ts:watchUpdates (hub)'],
+    from: ['api-bootstrap.ts:probeDevApiHealth', 'components/LiveMenu.vue:workspaceTo (hub)', 'components/LiveTourRow.vue:row (hub)', 'inbox.ts:follow (hub)', 'live-feed.ts:followAsLiveTab (hub)', 'live-feed.ts:followSlot (hub)', 'release-notice.ts:look', 'release-updates.ts:watchUpdates (hub)'],
   },
   {
     call: 'GET /me', now: 'p:me', where: 'every page: load', decision: 'own',
@@ -380,7 +384,8 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'POST /my-work/jira/{x}/attach', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
-    from: ['jira.ts:attachToJira'],
+    // The agents' skills alone since 2026-12-27.
+    from: [],
   },
   {
     call: 'GET /my-work/jira/{x}/detail', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
@@ -404,11 +409,13 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'GET /my-work/jira/{x}/run/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
-    from: ['jira.ts:jiraRun'],
+    // The agents' skills alone since 2026-12-27.
+    from: [],
   },
   {
     call: 'GET /my-work/jira/changes', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
-    from: ['jira.ts:jiraChanges'],
+    // The agents' skills alone since 2026-12-27.
+    from: [],
   },
   {
     call: 'GET /my-work/jira/queue', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
@@ -524,7 +531,8 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'PUT /prompts/{x}', now: 'a', where: 'Skills', decision: 'admin',
-    from: ['skills.ts:savePromptTemplate'],
+    // An older page's alone since the prompts moved to the action registry.
+    from: [],
   },
   {
     call: 'DELETE /rancher-master', now: 'a', where: 'Tools and Ranchers', decision: 'admin',
@@ -846,9 +854,26 @@ export const MU_P3_USER_ROUTES = [
     call: 'POST /workspaces/{x}/running', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
     from: ['workspace-service.ts:setWorkspaceRunningVia'],
   },
+  // Whether there is room (designs/capacity): the caller's own line and largest workspaces, from room.ts.
+  {
+    call: 'GET /capacity', now: 'p', where: 'every page: the busy sheet and sign', decision: 'own',
+    from: ['room.ts:readRoom', 'room.ts:watchRoom (hub)'],
+  },
+  {
+    call: 'POST /capacity/line', now: 'p', where: 'every page: the busy sheet and sign', decision: 'own',
+    from: ['room.ts:changeLine'],
+  },
+  {
+    call: 'GET /workspaces/{x}/pause', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
+    from: ['room.ts:pauseLoses'],
+  },
+  {
+    call: 'GET /workspaces/me/pause', now: 'p:me', where: 'every page: the busy sheet and sign', decision: 'own',
+    from: ['room.ts:pauseLoses'],
+  },
   {
     call: 'GET /workspaces/{x}/setup', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
-    from: ['workspace-service.ts:readSetup', 'workspace-service.ts:watchSetup (hub)'],
+    from: ['workspace-service.ts:watchSetup (hub)'],
   },
   {
     call: 'POST /workspaces/{x}/setup/retry', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
@@ -1169,8 +1194,8 @@ export const MU_P3_ADMIN_SURFACES = [
   // Live hooks phase 4: admin cluster/per-person hook controls are only called from admin-only Settings sections / H7.
   'api-hooks.ts:setClusterHooksEnabled', 'api-hooks.ts:getHooksSummary', 'api-hooks.ts:getPersonHooks',
   'api-hooks.ts:adminSetPersonHookEnabled', 'api-hooks.ts:adminSetPersonAllHooksEnabled',
-  // Fresh-install adoption: markSetupDone runs only from admin-only Cluster Setup once all rows are Ready.
-  'install-setup.ts:markSetupDone',
+  // Fresh-install adoption: run by admin-only Cluster Setup once all rows are Ready, and by an administrator's probe.
+  'install-setup.ts:adoptInstaller',
   // How new conversations connect: ClaudeConnection.vue, its only caller, is drawn in Settings → Agent CLI for an
   // administrator only (Settings' isAdmin), as the choice and its key are this Rancher's (2026-12-15).
   'claude-connect.ts:readClaudeConnection', 'claude-connect.ts:saveClaudeConnection',

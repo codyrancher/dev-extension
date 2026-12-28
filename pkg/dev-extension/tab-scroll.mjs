@@ -50,3 +50,49 @@ export function hiddenEdges({ scrollLeft, scrollWidth, clientWidth }) {
     end:   scrollLeft + clientWidth < scrollWidth - 1,
   };
 }
+
+/** The tabs not wholly inside the strip, by id, in order: rectangles on screen, with hiddenEdges's pixel of slack. */
+export function hiddenTabs(strip, tabs) {
+  const box = strip.getBoundingClientRect();
+
+  return tabs.filter((tab) => {
+    const at = tab.getBoundingClientRect();
+
+    return at.left < box.left - 1 || at.right > box.right + 1;
+  }).map((tab) => tab.id);
+}
+
+/**
+ * The "{n} more" menu of the tabs out of view: its `rows` for UiMenu, its words, how many ask the person something, and
+ * whether it pulses, which is while any of them waits on the person. `facts(name)` is what the strip's owner knows of a
+ * tab: `{ title, mark, note, asking, unread }`, or nothing for one that is gone. Null when there is none to list.
+ */
+export function moreTabs(names, facts) {
+  const tabs = names.map((id) => ({ id, ...facts(id) })).filter((t) => t.title);
+
+  if (!tabs.length) {
+    return null;
+  }
+  const asking = tabs.filter((t) => t.asking).length;
+  const unread = tabs.filter((t) => t.unread && !t.asking).length;
+
+  return {
+    rows: tabs.map((t) => ({
+      id:       t.id,
+      label:    t.title,
+      what:     t.title,
+      mark:     t.mark || null,
+      note:     t.asking ? 'asking you' : t.unread ? 'new reply' : t.note || '',
+      noteTone: t.asking ? 'asking' : '',
+      pulse:    !!(t.asking || t.unread),
+    })),
+    label:     `${ tabs.length } more`,
+    asking,
+    pulse:     asking + unread > 0,
+    ariaLabel: [
+      `${ tabs.length } more ${ tabs.length === 1 ? 'conversation' : 'conversations' }`,
+      asking && `${ asking } asking you a question`,
+      unread && `${ unread } with an unread reply`,
+    ].filter(Boolean).join(', '),
+  };
+}

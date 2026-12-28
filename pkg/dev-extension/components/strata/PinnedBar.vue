@@ -184,12 +184,15 @@ function onWindowUp() {
   dropTo.value = -1;
 }
 
-async function commitReorder(from: number, to: number) {
+function commitReorder(from: number, to: number) {
   const arr = [...items.value];
   const [moved] = arr.splice(from, 1);
   arr.splice(to, 0, moved);
 
   arr.forEach((item, i) => {
+    if (item.pin_order === i) {
+      return;
+    }
     if (item.type === 'note') {
       notesStore.setPinOrder(item.id, i);
     } else {

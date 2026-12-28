@@ -71,7 +71,7 @@ test('My Work draws nothing that will be replaced: a neutral loader until the la
   assert.match(page, /<UiLoading\n\s+v-if="!drawable"\n\s+inline/);
   assert.doesNotMatch(page, /layoutSource\.read\b/, 'drawn on known, not on read: a kept layout is drawn at once');
   assert.match(page, /return factsToDraw\(\{\n\s+live: this\.liveFacts, liveKnown: this\.factsKnown, kept: this\.keptFacts, waited: this\.factsWaited,/);
-  assert.match(page, /return !!home\.setup && \(!!home\.setup\.checked \|\| !!home\.setup\.untracked\) && home\.prefs !== null;/);
+  assert.match(page, /return !!home\.setup\?\.checked && home\.prefs !== null;/);
   assert.match(page, /setupReady: facts\.setupReady, setupJustDone: this\.setupWasOpen && this\.setupReady, jiraConnected: facts\.jiraConnected,/);
   assert.match(page, /const connected = \(this\.facts \|\| this\.liveFacts\)\.github;/, 'Dependabot by the same facts');
   assert.match(page, /this\.factsWaited = true;\n\s+\}, FACTS_WAIT_MS\);/);
@@ -172,7 +172,7 @@ test('phone or wide screen is decided before the first frame, never set on mount
   assert.match(read('design/narrow.ts'), /export function useNarrow\(\): Ref<boolean> \{\n\s+const narrow = ref\(isNarrow\(\)\);/, 'useNarrow');
   const pr = read('components/WorkspacePr.vue');
 
-  assert.match(pr, /const isNarrow = ref\(viewportIsNarrow\(\)\);/);
+  assert.match(pr, /const sheetNarrow = useNarrow\(\);/);
   assert.match(pr, /const sheetNarrow = useNarrow\(\);/);
   assert.doesNotMatch(pr, /const (isNarrow|sheetNarrow) = ref\(false\)/);
   assert.match(read('components/DevModal.vue'), /this\.overSheet = modalStack\.dialogs > 0 && isNarrow\(\);/);
@@ -233,7 +233,7 @@ test('a deep link\'s first render is its tab, and no Overview comes first', () =
   const overview = [...pr.matchAll(/tab\.value = 'overview';/g)];
 
   assert.equal(overview.length, 2);
-  assert.match(pr, /\} else if \(firstReview\.value && !tabRestored && !props\.focus && !linked\) \{\n(\s+\/\/[^\n]*\n)*\s+tab\.value = 'overview';/);
+  assert.match(pr, /\} else if \(\(firstReview\.value \|\| nothingSaid\.value\) && !tabRestored && !props\.focus && !linked\) \{\n(\s+\/\/[^\n]*\n)*\s+tab\.value = 'overview';/);
   assert.match(pr, /function openSummary\(\) \{\n\s+tab\.value = 'overview';/);
   // While it is read: the status line's, the tabs' and the cards' places (PrViewLoading), not a spinner's line.
   assert.match(pr, /<PrViewLoading\n\s+v-else-if="resolving"\n\s+part="all"\n\s+:tabs="tabs"\n\s+:tab="shownTab"/);

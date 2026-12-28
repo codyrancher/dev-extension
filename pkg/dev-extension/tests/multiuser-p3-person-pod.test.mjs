@@ -345,9 +345,9 @@ test('POST /me/agent/restart acts on the caller\'s own pod only, and is a 409 fo
   assert.match(server, /\['POST', \/\^\\\/me\\\/agent\\\/start\$\/, async\(m, url, body, req\) => personAgentStart\(req\), 'p:me'\],/);
   const code = server.slice(server.indexOf('async function personAgentStart('), server.indexOf('\n}\n', server.indexOf('async function personAgentStart(')) + 2);
   const applied = [];
-  const make = (person) => new Function('personHere', 'agentPlacesAdopted', 'failure', 'noAgentPod', 'personPodApply', 'personAgentAnswer', // eslint-disable-line no-new-func
+  const make = (person) => new Function('personHere', 'agentPlacesAdopted', 'failure', 'personPodApply', 'personAgentAnswer', // eslint-disable-line no-new-func
     `${ code }\nreturn personAgentStart;`)(
-    async() => person, (p) => p.agentPod === 'dev-agents/agent', (status, message) => Object.assign(new Error(message), { status }), false,
+    async() => person, (p) => p.agentPod === 'dev-agents/agent', (status, message) => Object.assign(new Error(message), { status }),
     async(p, how) => applied.push([p.owner, how]), async() => ({ pod: 'answer' }),
   );
 

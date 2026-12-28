@@ -67,8 +67,6 @@ export const CALLER_CLASS_DEFAULTS_MS = 30_000;
 export const CALLER_CLASS_DEFAULTS_ATTRS = { verb: 'update', group: 'dev.rancher.io', resource: 'defaults' };
 /** Addresses and administrator answers held at once; the oldest goes first. */
 export const CALLER_CLASS_HELD_MAX = 512;
-/** Every class there is, in the order /system/calls counts them. */
-export const CALLER_CLASS_NAMES = ['person', 'agent', 'workspace', 'service', 'unproven'];
 /** Shared HMAC Secret name in dev-system for downstream dev-api caller proofs (P5.6, S1 downstream). */
 export const CALLER_CLASS_DOWNSTREAM_SECRET = 'dev-downstream-proof';
 /** Prefix for downstream dev-api caller proofs (`d1.<payload>.<sig>`). */
@@ -262,19 +260,20 @@ function callerClassPersonPod(pod, userId, { agentApp, seen, unproven }) {
  * The classifier. Handed in: `pods(ip)` (the pods whose status.podIP is the address), `instance(name)` (an
  * Installation or null), `tool(namespace)` (whether it is a tool's), `gone(placement)` (true once the informer's
  * copy no longer holds that pod, undefined when it cannot say), `peer(ip)` (a dev-api pod's address), `users()`
- * (management.cattle.io users), `review(spec)` (a SubjectAccessReview's status), `agentPerson(placement)` (the record that names
+ * (management.cattle.io users), `groups(user)` (the names of the Rancher groups a user was last seen in), `review(spec)` (a SubjectAccessReview's status), `agentPerson(placement)` (the record that names
  * the agent pod, or for a person's own pod (`placement.userId`) that person's active record; null for none), `finish()` (what is unfinished before Finish: 'needed', 'setup', or '' once every migration R2
  * needs is applied, or when that cannot be told) and `verify({ proof, workspace, owner })` (a workspace command's proof: its
  * claims, or a throw saying why not), and `workbench()` (the resource attributes of using Workbench's API, or null
  * while the aggregator's group is not known).
  */
 export function callerClassFor({
-  pods, instance, tool = () => false, namespaceObj = null, clusterId = '', gone = () => undefined, peer = async() => false, users = async() => null, review, agentPerson = async() => null,
+  pods, instance, tool = () => false, namespaceObj = null, clusterId = '', gone = () => undefined, peer = async() => false, users = async() => null, groups = async() => [], review, agentPerson = async() => null,
   finish = async() => '', verify = null, verifyDownstream = null, workbench = async() => null,
   agentNamespace = 'dev-agents', agentApp = 'agent', previewApp = 'dashboard-preview', now = () => Date.now(),
 }) {
   const placed = new Map();
   const admins = new Map();
+  const userGroups = new Map();
   const counts = {
     placements: 0, held: 0, dropped: 0, reviews: 0, reviewsFailed: 0, usersFailed: 0, proofs: 0, proofsRefused: 0,
   };
@@ -389,8 +388,7 @@ export function callerClassFor({
 
   /**
    * Whether a user may use Workbench's API (N=42): an administrator (`admin`, as adminOf answered), or allowed what
-   * Workbench's user ClusterRoles grant. null when either cannot be told; false while the aggregator's group is unknown,
-   * since nobody reaches Workbench's API then.
+   * Workbench's user ClusterRoles grant. null when either cannot be told, as while the aggregator's group is unknown.
    */
   async function userOf(subject, admin) {
     if (admin !== false) {
@@ -408,7 +406,7 @@ export function callerClassFor({
       const attributes = await workbench();
 
       counts.reviews += attributes ? 1 : 0;
-      user = attributes ? (await review({ ...subject, resourceAttributes: attributes }))?.allowed === true : false;
+      user = attributes ? (await review({ ...subject, resourceAttributes: attributes }))?.allowed === true : null;
     } catch {
       counts.reviewsFailed += 1;
       user = null;
@@ -508,14 +506,13 @@ export function callerClassFor({
     const rows = await userRows();
     const user = String(record.userId || '') && Array.isArray(rows) && rows.some((u) => u?.metadata?.name === record.userId) ? String(record.userId) : await ownerUser(owner);
     const row = Array.isArray(rows) ? rows.find((u) => u?.metadata?.name === user) : null;
-    const subject = { user, groups: ['system:authenticated', 'system:cattle:authenticated'] };
-    const admin = user === null ? null : user === '' ? false : await adminOf(subject);
+    const rights = await rightsOf(user);
 
     return {
       ...placement,
       names:  [...new Set([...(user ? callerClassNames({ username: user, extra: { principalid: row?.principalIds || [] } }) : []), owner])],
-      admin,
-      user:   user ? await userOf(subject, admin) : admin,
+      admin:  rights.admin,
+      user:   rights.user,
       person: owner,
       ...(await unfinished()),
     };
@@ -532,6 +529,43 @@ export function callerClassFor({
       admin, user: await userOf(subject, admin), subject,
       ...(await unfinished()),
     };
+  }
+
+  /** The groups Rancher last saw a user in, as `groups` answered; null when they could not be read, which is asked again soon. */
+  async function groupsOf(user) {
+    const held = userGroups.get(user);
+
+    if (held && held.until > now()) {
+      return held.groups;
+    }
+    const found = await Promise.resolve(groups(user)).then((list) => list || [], () => null);
+
+    keep(userGroups, user, { groups: found, until: now() + (found ? CALLER_CLASS_ADMIN_MS : CALLER_CLASS_UNPLACED_MS) });
+
+    return found;
+  }
+
+  /**
+   * What a Rancher user who is not the one calling may do: an administrator, or allowed Workbench's API, each null when
+   * it could not be told. They are judged with their Rancher groups, since either right may be given to one: while those
+   * cannot be read a yes stands, and a no may only be a right nobody could see. `nobody` answers for no user.
+   */
+  async function rightsOf(user, nobody = false) {
+    if (!user) {
+      return user === null ? { admin: null, user: null } : { admin: nobody, user: nobody };
+    }
+    const theirs = await groupsOf(user);
+    const subject = { user, groups: ['system:authenticated', 'system:cattle:authenticated', ...(theirs || [])] };
+    const told = (answer) => (theirs || answer ? answer : null);
+    const admin = await adminOf(subject);
+
+    return { admin: told(admin), user: told(await userOf(subject, admin)) };
+  }
+
+  /** Every held answer let go: who may do what was just changed. */
+  function forgetRights() {
+    admins.clear();
+    userGroups.clear();
   }
 
   /** Whether a workspace command's proof holds for this placement: its claims, or why not. */
@@ -562,16 +596,13 @@ export function callerClassFor({
    */
   async function workspaceCaller(placement, proof = '') {
     const owner = placement.owner || '';
-    const user = owner ? await ownerUser(owner) : '';
-    const ownerSubject = { user, groups: ['system:authenticated', 'system:cattle:authenticated'] };
-    const ownerAdmin = user === null ? null : user === '' ? true : await adminOf(ownerSubject);
-    const ownerUserAccess = user === null ? null : user === '' ? true : await userOf(ownerSubject, ownerAdmin);
+    // Nobody's workspace, or one whose owner label names nobody (written under an older derivation), is an
+    // administrator's: that is the spec's "an unowned record counts as an administrator's".
+    const ownerRights = await rightsOf(owner ? await ownerUser(owner) : '', true);
     const asOwner = {
       names: owner ? [owner] : [],
-      // Nobody's workspace, or one whose owner label names nobody (written under an older derivation), is an
-      // administrator's: that is the spec's "an unowned record counts as an administrator's".
-      admin: ownerAdmin,
-      user:  ownerUserAccess,
+      admin: ownerRights.admin,
+      user:  ownerRights.user,
     };
     const { claims, why } = await proven(placement, proof);
     let asActor = asOwner;
@@ -579,16 +610,14 @@ export function callerClassFor({
     if (claims && claims.p && claims.p !== owner) {
       const actorOwner = String(claims.p);
       const actorUser = await ownerUser(actorOwner);
-      const actorSubject = { user: actorUser, groups: ['system:authenticated', 'system:cattle:authenticated'] };
-      const actorAdmin = actorUser === null ? null : actorUser === '' ? false : await adminOf(actorSubject);
-      const actorUserAccess = actorUser === null ? null : actorUser === '' ? false : await userOf(actorSubject, actorAdmin);
+      const actorRights = await rightsOf(actorUser);
       const rows = actorUser ? await userRows() : null;
       const actorRow = Array.isArray(rows) ? rows.find((u) => u?.metadata?.name === actorUser) : null;
 
       asActor = {
         names: [...new Set([...(actorUser ? callerClassNames({ username: actorUser, extra: { principalid: actorRow?.principalIds || [] } }) : []), actorOwner])],
-        admin: actorAdmin,
-        user:  actorUserAccess,
+        admin: actorRights.admin,
+        user:  actorRights.user,
       };
     }
 
@@ -672,6 +701,6 @@ export function callerClassFor({
   }
 
   return {
-    of, place, forget, ownerUser, adminOf, defaultsOf: defaultsFor, report,
+    of, place, forget, ownerUser, rightsOf, forgetRights, defaultsOf: defaultsFor, report,
   };
 }

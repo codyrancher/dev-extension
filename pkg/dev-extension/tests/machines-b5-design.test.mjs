@@ -60,7 +60,7 @@ test('a facts strip: every fact has its separator before it, and the one that wo
 });
 
 const Sheet = compile('ui/base/UiActionSheet.vue', {
-  depthOf: () => 0, openLayer: () => () => {}, pressBegan: () => false, UiBadge: stub('UiBadge'),
+  depthOf: () => 0, openLayer: () => () => {}, pressBegan: () => false, focusPath: () => [], focusBack() {}, keepTab() {}, CliMark: stub('CliMark'), UiBadge: stub('UiBadge'),
 });
 
 test('an action sheet draws a danger row in the error color, as a desktop menu does, and no other', async(t) => {
@@ -113,15 +113,16 @@ test('a block without a copy control keeps its own padding', async(t) => {
 test('a hover card is inset by the fourth step, the Rancher card\'s too (f)', async(t) => {
   const { placeMenu } = await import('../menu-place.mjs');
   const { openLayer, depthOf } = await import('../components/layers.ts');
+  const focus = await import('../components/focus.ts');
   const { aimAt, hoverOpen } = await import('../components/hover-open.ts');
   const UiPopover = compile('components/DevPopover.vue', {
-    placeMenu, depthOf, openLayer, hoverOpen, aimAt,
+    placeMenu, depthOf, openLayer, hoverOpen, aimAt, ...focus,
   });
   const Box = { name: 'Box', props: ['pad'], render() {
     return Vue.h('div', { 'data-stub': 'Box', 'data-pad': this.pad }, this.$slots.default?.());
   } };
   const Card = compile('components/HoverCard.vue', {
-    ...Object.fromEntries(['Row', 'Stack', 'UiIcon', 'UiLink', 'UiText'].map((n) => [n, stub(n)])), Box, UiPopover,
+    ...Object.fromEntries(['Row', 'Stack', 'UiIcon', 'UiLink', 'UiText'].map((n) => [n, stub(n)])), Box, UiPopover, NarrowMixin: { data: () => ({ narrow: false }) },
   });
   const anchor = document.createElement('button');
 

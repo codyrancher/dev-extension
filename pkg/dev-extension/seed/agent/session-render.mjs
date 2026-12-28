@@ -19,6 +19,7 @@
 // rather than a person's own pod in `dev-u-<id>`, and liveBuild, whether Workbench's live checkout is mounted here.
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const IF_BLOCK = /\{\{#if ([A-Za-z]\w*)\}\}((?:(?!\{\{#if )[\s\S])*?)(?:\{\{else\}\}((?:(?!\{\{#if )[\s\S])*?))?\{\{\/if\}\}/;
 
@@ -213,7 +214,8 @@ async function main(argv) {
   process.stdout.write(renderSessionTemplate(template, values));
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+// By real path, as hooks-cli.mjs: compared as written, /seed's symlink never matched and this printed nothing.
+if (fs.existsSync(process.argv[1] || '') && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
   main(process.argv.slice(2)).catch((e) => {
     process.stderr.write(`${ e?.message || e }\n`);
     process.exitCode = 1;

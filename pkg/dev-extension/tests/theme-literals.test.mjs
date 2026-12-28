@@ -14,15 +14,7 @@ import { fileURLToPath } from 'node:url';
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Where colors are defined, per theme. */
-const TOKEN_FILES = new Set(['design/tokens.css', 'design/code-tokens.css', 'design/studio.css', 'strata/strata.css']);
-
-/**
- * Literals that are not colors anybody sees: a mask's gradient is an alpha ramp, and `#000` in it means
- * "opaque", whatever the theme.
- */
-const ALLOWED = [
-  { file: 'design/mobile.css', text: 'linear-gradient(to right, #000 calc(100% - 28px), transparent)' },
-];
+const TOKEN_FILES = new Set(['design/tokens.css', 'design/code-tokens.css', 'strata/strata.css']);
 
 const LITERAL = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/gi;
 
@@ -33,11 +25,6 @@ function styles(rel, src) {
     : src;
 
   css = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
-  for (const { file, text } of ALLOWED) {
-    if (file === rel) {
-      css = css.split(text).join('');
-    }
-  }
 
   return css;
 }

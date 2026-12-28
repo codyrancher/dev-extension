@@ -41,12 +41,39 @@ import { allTools } from '../tools';
 import HookPromptHelp from '../components/hooks/HookPromptHelp.vue';
 import HookVersionsModal from '../components/hooks/HookVersionsModal.vue';
 import {
-  Page, Row, Section, Stack, UiBadge, UiButton, UiDialog, UiInput, UiLink,
+  Box, Page, Row, Section, Stack, UiBadge, UiButton, UiDialog, UiInput, UiLink,
   UiList, UiListRow, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
 } from '../ui';
 
 const UNSTABLE_TOOLTIP = 'It uses Workbench\'s own modules, which any release can change. If a release breaks it, the original shows and your inbox says so.';
 const STOCK_PATHS = Object.values(STOCK_ROUTES).map((r) => r.path);
+
+/** The page's sections, one a hook kind, in the order they are drawn. `described` rows show the hook's description too. */
+const SECTIONS = [
+  {
+    kind: 'nav', slug: 'nav', title: 'Navigation', what: 'Rename, hide, reorder, or add entries in your Workbench bar and menu.',
+  },
+  {
+    kind: 'page', slug: 'pages', title: 'Pages', none: 'No custom pages yet.',
+    what: 'Add a new Workbench page at a path you choose, or replace an existing page like My Work.',
+  },
+  {
+    kind: 'widget', slug: 'widgets', title: 'Widgets', none: 'No custom widgets yet.', described: true,
+    what: 'Add custom cards to your My Work page, arranged through your layout.',
+  },
+  {
+    kind: 'chat', slug: 'chat', title: 'Chat blocks', none: 'No chat blocks yet.', described: true,
+    what: 'Turn structured blocks from your agent into interactive cards, mock comparisons, or forms inside a conversation.',
+  },
+  {
+    kind: 'tool', slug: 'tools', title: 'Tools', none: 'No custom tools yet.',
+    what: 'Register a container image your agents can start on demand for one of your workspaces.',
+  },
+  {
+    kind: 'module', slug: 'modules', title: 'Shared code', none: 'No shared code yet.',
+    what: 'Share helper functions and reusable blocks across your other hooks.',
+  },
+];
 
 function formatShortDate(iso) {
   if (!iso) {
@@ -73,7 +100,7 @@ export default {
   },
 
   components: {
-    Page, Row, Section, Stack, UiBadge, UiButton, UiDialog, UiInput, UiLink,
+    Box, Page, Row, Section, Stack, UiBadge, UiButton, UiDialog, UiInput, UiLink,
     UiList, UiListRow, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
     HookPromptHelp, HookVersionsModal,
   },
@@ -90,6 +117,8 @@ export default {
       versionsHook:     null,
       confirmDelete:    null,
       deleting:         false,
+      deleteError:      '',
+      rowError:         { id: '', text: '' },
       unstableTooltip:  UNSTABLE_TOOLTIP,
       workbenchVersion: OUR_VERSION,
       repoInput:        '',
@@ -155,8 +184,21 @@ export default {
       return Array.isArray(this.hooksState.hooks) ? this.hooksState.hooks : [];
     },
 
-    navHooks() {
-      return this.sortRows(this.allHooks.filter((h) => h.kind === 'nav'));
+    /** What each section draws: its hooks, the failing ones first, and what each row says of its hook. */
+    sections() {
+      return SECTIONS.map((section) => {
+        const hooks = this.sortRows(this.allHooks.filter((h) => h.kind === section.kind));
+
+        return {
+          ...section,
+          canAdd:     section.kind !== 'tool' || this.canAddTools,
+          failing:    hooks.filter((h) => this.isHookFailing(h)).length,
+          overBudget: section.kind === 'chat' && this.chatBudgetNotice.warn,
+          rows:       hooks.map((hook) => ({
+            hook, badge: this.rowBadge(hook), failure: this.rowFailure(hook), collision: this.rowCollision(hook),
+          })),
+        };
+      }).filter((section) => section.canAdd || section.rows.length > 0);
     },
 
     toolsAccess() {
@@ -177,28 +219,8 @@ export default {
       return Array.isArray(list) && list.length > 0 ? list : [...DEFAULT_TOOL_IMAGES];
     },
 
-    pageHooks() {
-      return this.sortRows(this.allHooks.filter((h) => h.kind === 'page'));
-    },
-
-    widgetHooks() {
-      return this.sortRows(this.allHooks.filter((h) => h.kind === 'widget'));
-    },
-
-    chatHooks() {
-      return this.sortRows(this.allHooks.filter((h) => h.kind === 'chat'));
-    },
-
     chatBudgetNotice() {
       return chatContextBudgetNotice(this.hooksContext);
-    },
-
-    toolHooks() {
-      return this.sortRows(this.allHooks.filter((h) => h.kind === 'tool'));
-    },
-
-    moduleHooks() {
-      return this.sortRows(this.allHooks.filter((h) => h.kind === 'module'));
     },
 
     deleteDialogCopy() {
@@ -252,6 +274,8 @@ export default {
   },
 
   methods: {
+    formatShortDate,
+
     async loadHooksRepo() {
       try {
         const res = await readMyHooksRepo();
@@ -263,16 +287,13 @@ export default {
       }
     },
 
-    async onSaveHooksRepo() {
-      this.repoBusy = 'save';
+    /** One press on the repository: `work` answers the notice to say, and a refusal is shown in its place. */
+    async runRepo(kind, work) {
+      this.repoBusy = kind;
       this.repoError = '';
       this.repoNotice = '';
       try {
-        const res = await saveMyHooksRepo(this.repoInput.trim());
-
-        this.repoState = res || null;
-        this.repoInput = String(res?.repo || '');
-        this.repoNotice = this.repoInput ? `Saved ${ this.repoInput }.` : 'Cleared hooks repository.';
+        this.repoNotice = await work(this.repoInput.trim());
       } catch (e) {
         this.repoError = e?.message || String(e);
       } finally {
@@ -280,58 +301,43 @@ export default {
       }
     },
 
-    async onPushHooksRepo() {
-      const repo = this.repoInput.trim();
+    onSaveHooksRepo() {
+      return this.runRepo('save', async(repo) => {
+        const res = await saveMyHooksRepo(repo);
 
-      if (!repo) {
-        this.repoError = 'Enter a private GitHub repository (owner/name) first.';
+        this.repoState = res || null;
+        this.repoInput = String(res?.repo || '');
 
-        return;
-      }
-      this.repoBusy = 'push';
-      this.repoError = '';
-      this.repoNotice = '';
-      try {
+        return this.repoInput ? `Saved ${ this.repoInput }.` : 'Cleared hooks repository.';
+      });
+    },
+
+    onPushHooksRepo() {
+      return this.runRepo('push', async(repo) => {
         const res = await pushMyHooksRepo({ repo });
 
         this.repoState = res?.state || this.repoState;
         this.repoInput = String(res?.repo || repo);
-        this.repoNotice = res?.changed
+
+        return res?.changed
           ? `Pushed ${ res.hookCount } hook${ res.hookCount === 1 ? '' : 's' } to ${ res.repo } (${ String(res.commit || '').slice(0, 7) }).`
-          : `Already up to date with ${ res?.repo || repo }.`;
-      } catch (e) {
-        this.repoError = e?.message || String(e);
-      } finally {
-        this.repoBusy = '';
-      }
+          : `Already up to date with ${ this.repoInput }.`;
+      });
     },
 
-    async onPullHooksRepo() {
-      const repo = this.repoInput.trim();
-
-      if (!repo) {
-        this.repoError = 'Enter a private GitHub repository (owner/name) first.';
-
-        return;
-      }
-      this.repoBusy = 'pull';
-      this.repoError = '';
-      this.repoNotice = '';
-      try {
+    onPullHooksRepo() {
+      return this.runRepo('pull', async(repo) => {
         const res = await pullMyHooksRepo({ repo });
 
         this.repoState = res?.state || this.repoState;
         this.repoInput = String(res?.repo || repo);
+        await refreshMyHooks(true);
         const count = Array.isArray(res?.applied) ? res.applied.length : 0;
 
-        this.repoNotice = `Pulled ${ count } hook${ count === 1 ? '' : 's' } from ${ res?.repo || repo }.`;
-        await refreshMyHooks(true);
-      } catch (e) {
-        this.repoError = e?.message || String(e);
-      } finally {
-        this.repoBusy = '';
-      }
+        return `Pulled ${ count } hook${ count === 1 ? '' : 's' } from ${ this.repoInput }.`;
+      });
     },
+
     async refreshChatContext() {
       try {
         this.hooksContext = await getMyHooksContext();
@@ -347,13 +353,6 @@ export default {
       } catch (e) {
         this.promptError = e instanceof Error ? e.message : String(e);
       }
-    },
-
-    async runExamplePrompt(example) {
-      if (!example?.prompt) {
-        return;
-      }
-      await this.sendAgentPrompt(example.prompt, example.tag || `hooks-${ example.id || 'example' }`);
     },
 
     async askNewHook(kind = 'hook') {
@@ -376,7 +375,7 @@ export default {
     },
 
     chatSigilChip(hook) {
-      return chatHookSigilChip(hook?.sigil || hook?.id);
+      return hook.kind === 'chat' ? chatHookSigilChip(hook.sigil || hook.id) : '';
     },
 
     isHookFailing(hook) {
@@ -396,10 +395,6 @@ export default {
 
         return hookDisplayTitle(a).localeCompare(hookDisplayTitle(b));
       });
-    },
-
-    sectionFailCount(list) {
-      return list.filter((h) => this.isHookFailing(h)).length;
     },
 
     displayTitle(hook) {
@@ -596,10 +591,18 @@ export default {
     async onPageAction(id) {
       if (id === 'ask-agent') {
         await this.askNewHook('hook');
-      } else if (id === 'turn-on-tab') {
-        await toggleHooksInTab(true).catch(() => undefined);
-      } else if (id === 'turn-on-all') {
-        await turnHooksOnForEveryone().catch(() => undefined);
+
+        return;
+      }
+      this.promptError = '';
+      try {
+        if (id === 'turn-on-tab') {
+          await toggleHooksInTab(true);
+        } else if (id === 'turn-on-all') {
+          await turnHooksOnForEveryone();
+        }
+      } catch (e) {
+        this.promptError = `Hooks were not turned on: ${ e?.message || e }`;
       }
     },
 
@@ -644,14 +647,20 @@ export default {
         return;
       }
       if (id === 'delete') {
+        this.deleteError = '';
         this.confirmDelete = hook;
 
         return;
       }
       if (id === 'toggle') {
+        const on = hook.enabled === false;
+
         this.busyId = hook.id;
+        this.rowError = { id: '', text: '' };
         try {
-          await toggleSingleHook(hook.id, hook.enabled === false);
+          await toggleSingleHook(hook.id, on);
+        } catch (e) {
+          this.rowError = { id: hook.id, text: `Not turned ${ on ? 'on' : 'off' }: ${ e?.message || e }` };
         } finally {
           this.busyId = '';
         }
@@ -663,9 +672,12 @@ export default {
         return;
       }
       this.deleting = true;
+      this.deleteError = '';
       try {
         await deleteSingleHook(this.confirmDelete.id);
         this.confirmDelete = null;
+      } catch (e) {
+        this.deleteError = `Not deleted: ${ e?.message || e }`;
       } finally {
         this.deleting = false;
       }
@@ -800,440 +812,24 @@ export default {
 
       <template v-else>
         <Section
-          title="Navigation"
+          v-for="section in sections"
+          :key="section.kind"
+          :title="section.title"
           boxed
-          data-testid="dev-hooks-section-nav"
+          :data-testid="`dev-hooks-section-${ section.slug }`"
         >
-          <template #badges>
-            <HookPromptHelp
-              kind="nav"
-              mode="create"
-              testid="dev-hooks-help-nav"
-            />
-          </template>
           <template
-            v-if="sectionFailCount(navHooks) > 0"
-            #meta
+            v-if="section.canAdd"
+            #badges
           >
-            <UiBadge tone="error">
-              {{ sectionFailCount(navHooks) }} failing
-            </UiBadge>
-          </template>
-
-          <Stack gap="3">
-            <UiText
-              size="sm"
-              tone="muted"
-            >
-              Rename, hide, reorder, or add entries in your Workbench bar and menu.
-            </UiText>
-
-            <UiList v-if="navHooks.length > 0">
-            <UiListRow
-              v-for="hook in navHooks"
-              :key="hook.id"
-              :data-testid="`dev-hooks-row-${ hook.id }`"
-            >
-              <template #title>
-                <Row
-                  gap="2"
-                  align="center"
-                >
-                  <UiBadge :tone="rowBadge(hook).tone">
-                    {{ rowBadge(hook).label }}
-                  </UiBadge>
-                  <UiBadge
-                    v-if="hook.unstable"
-                    tone="attention"
-                    :title="unstableTooltip"
-                  >
-                    Unstable
-                  </UiBadge>
-                  <UiText weight="semibold">
-                    {{ displayTitle(hook) }}
-                  </UiText>
-                </Row>
-              </template>
-
-              <template #meta>
-                <UiText
-                  size="sm"
-                  tone="muted"
-                >
-                  {{ rowMeta(hook) }}
-                </UiText>
-              </template>
-
-              <template #actions>
-                <UiSplitButton
-                  variant="secondary"
-                  small
-                  fit
-                  :options="rowOptions(hook)"
-                  :disabled="busyId === hook.id"
-                  label="Edit with an agent"
-                  :testid="`dev-hooks-row-action-${ hook.id }`"
-                  @pick="(id) => onRowAction(hook, id)"
-                >
-                  Edit with an agent
-                </UiSplitButton>
-              </template>
-
-              <template
-                v-if="rowFailure(hook)"
-                #detail
-              >
-                <UiStatusLine :state="rowFailure(hook).state">
-                  {{ rowFailure(hook).text }}
-                  <template
-                    v-if="rowFailure(hook).quote"
-                    #quote
-                  >
-                    <UiQuote :mono="rowFailure(hook).mono !== false">
-                      {{ rowFailure(hook).quote }}
-                    </UiQuote>
-                  </template>
-                  <template
-                    v-if="rowFailure(hook).fix"
-                    #fix
-                  >
-                    {{ rowFailure(hook).fix }}
-                  </template>
-                </UiStatusLine>
-              </template>
-            </UiListRow>
-          </UiList>
-
-            <UiList v-else>
-              <UiListRow data-testid="dev-hooks-row-nav-default">
-                <template #title>
-                  <UiText weight="semibold">
-                    Bar and menu
-                  </UiText>
-                </template>
-                <template #meta>
-                  <UiText
-                    size="sm"
-                    tone="muted"
-                  >
-                    Workbench's original bar and menu
-                  </UiText>
-                </template>
-                <template #actions>
-                  <UiButton
-                    variant="secondary"
-                    small
-                    data-testid="dev-hooks-start-nav"
-                    @click="askNewHook('nav')"
-                  >
-                    Ask an agent
-                  </UiButton>
-                </template>
-              </UiListRow>
-            </UiList>
-          </Stack>
-        </Section>
-
-        <Section
-          title="Pages"
-          boxed
-          data-testid="dev-hooks-section-pages"
-        >
-          <template #badges>
             <HookPromptHelp
-              kind="page"
+              :kind="section.kind"
               mode="create"
-              testid="dev-hooks-help-page"
+              :testid="`dev-hooks-help-${ section.kind }`"
             />
           </template>
           <template
-            v-if="sectionFailCount(pageHooks) > 0"
-            #meta
-          >
-            <UiBadge tone="error">
-              {{ sectionFailCount(pageHooks) }} failing
-            </UiBadge>
-          </template>
-
-          <Stack gap="3">
-            <UiText
-              size="sm"
-              tone="muted"
-            >
-              Add a new Workbench page at a path you choose, or replace an existing page like My Work.
-            </UiText>
-
-            <UiList v-if="pageHooks.length > 0">
-            <UiListRow
-              v-for="hook in pageHooks"
-              :key="hook.id"
-              :data-testid="`dev-hooks-row-${ hook.id }`"
-            >
-              <template #title>
-                <Row
-                  gap="2"
-                  align="center"
-                >
-                  <UiBadge :tone="rowBadge(hook).tone">
-                    {{ rowBadge(hook).label }}
-                  </UiBadge>
-                  <UiBadge
-                    v-if="hook.unstable"
-                    tone="attention"
-                    :title="unstableTooltip"
-                  >
-                    Unstable
-                  </UiBadge>
-                  <UiText weight="semibold">
-                    {{ displayTitle(hook) }}
-                  </UiText>
-                </Row>
-              </template>
-
-              <template #meta>
-                <UiText
-                  size="sm"
-                  tone="muted"
-                >
-                  {{ rowMeta(hook) }}
-                </UiText>
-              </template>
-
-              <template #actions>
-                <UiSplitButton
-                  variant="secondary"
-                  small
-                  fit
-                  :pulse="Boolean(rowCollision(hook))"
-                  :options="rowOptions(hook)"
-                  :disabled="busyId === hook.id"
-                  label="Edit with an agent"
-                  :testid="`dev-hooks-row-action-${ hook.id }`"
-                  @pick="(id) => onRowAction(hook, id)"
-                >
-                  Edit with an agent
-                </UiSplitButton>
-              </template>
-
-              <template
-                v-if="rowFailure(hook) || rowCollision(hook)"
-                #detail
-              >
-                <Stack gap="2">
-                  <UiStatusLine
-                    v-if="rowCollision(hook)"
-                    state="info"
-                    :data-testid="`dev-hooks-collision-${ hook.id }`"
-                  >
-                    Workbench {{ workbenchVersion }} added its own page at /{{ rowCollision(hook).path }}. Yours is still shown.
-                  </UiStatusLine>
-                  <UiStatusLine
-                    v-if="rowFailure(hook)"
-                    :state="rowFailure(hook).state"
-                  >
-                    {{ rowFailure(hook).text }}
-                    <template
-                      v-if="rowFailure(hook).quote"
-                      #quote
-                    >
-                      <UiQuote :mono="rowFailure(hook).mono !== false">
-                        {{ rowFailure(hook).quote }}
-                      </UiQuote>
-                    </template>
-                    <template
-                      v-if="rowFailure(hook).fix"
-                      #fix
-                    >
-                      {{ rowFailure(hook).fix }}
-                    </template>
-                  </UiStatusLine>
-                </Stack>
-              </template>
-            </UiListRow>
-            </UiList>
-
-            <Row
-              v-else
-              gap="3"
-              align="center"
-              justify="between"
-              wrap
-              data-testid="dev-hooks-pages-empty"
-            >
-              <UiText
-                size="sm"
-                tone="muted"
-              >
-                No custom pages yet.
-              </UiText>
-              <UiButton
-                variant="secondary"
-                small
-                data-testid="dev-hooks-new-page"
-                @click="askNewHook('page')"
-              >
-                Ask an agent
-              </UiButton>
-            </Row>
-          </Stack>
-        </Section>
-
-        <Section
-          title="Widgets"
-          boxed
-          data-testid="dev-hooks-section-widgets"
-        >
-          <template #badges>
-            <HookPromptHelp
-              kind="widget"
-              mode="create"
-              testid="dev-hooks-help-widget"
-            />
-          </template>
-          <template
-            v-if="sectionFailCount(widgetHooks) > 0"
-            #meta
-          >
-            <UiBadge tone="error">
-              {{ sectionFailCount(widgetHooks) }} failing
-            </UiBadge>
-          </template>
-
-          <Stack gap="3">
-            <UiText
-              size="sm"
-              tone="muted"
-            >
-              Add custom cards to your My Work page, arranged through your layout.
-            </UiText>
-
-            <UiList v-if="widgetHooks.length > 0">
-              <UiListRow
-                v-for="hook in widgetHooks"
-                :key="hook.id"
-                :data-testid="`dev-hooks-row-${ hook.id }`"
-              >
-                <template #title>
-                  <Row
-                    gap="2"
-                    align="center"
-                    wrap
-                  >
-                    <UiBadge :tone="rowBadge(hook).tone">
-                      {{ rowBadge(hook).label }}
-                    </UiBadge>
-                    <UiBadge
-                      v-if="hook.unstable"
-                      tone="attention"
-                      :title="unstableTooltip"
-                    >
-                      Unstable
-                    </UiBadge>
-                    <UiText weight="semibold">
-                      {{ displayTitle(hook) }}
-                    </UiText>
-                  </Row>
-                </template>
-
-                <template #meta>
-                  <Stack gap="1">
-                    <UiText
-                      size="sm"
-                      tone="muted"
-                    >
-                      {{ rowMeta(hook) }}
-                    </UiText>
-                    <UiText
-                      v-if="hook.description"
-                      size="xs"
-                      tone="muted"
-                      truncate
-                    >
-                      {{ hook.description }}
-                    </UiText>
-                  </Stack>
-                </template>
-
-                <template #actions>
-                  <UiSplitButton
-                    variant="secondary"
-                    small
-                    fit
-                    :options="rowOptions(hook)"
-                    :disabled="busyId === hook.id"
-                    label="Edit with an agent"
-                    :testid="`dev-hooks-row-action-${ hook.id }`"
-                    @pick="(id) => onRowAction(hook, id)"
-                  >
-                    Edit with an agent
-                  </UiSplitButton>
-                </template>
-
-                <template
-                  v-if="rowFailure(hook)"
-                  #detail
-                >
-                  <UiStatusLine :state="rowFailure(hook).state">
-                    {{ rowFailure(hook).text }}
-                    <template
-                      v-if="rowFailure(hook).quote"
-                      #quote
-                    >
-                      <UiQuote :mono="rowFailure(hook).mono !== false">
-                        {{ rowFailure(hook).quote }}
-                      </UiQuote>
-                    </template>
-                    <template
-                      v-if="rowFailure(hook).fix"
-                      #fix
-                    >
-                      {{ rowFailure(hook).fix }}
-                    </template>
-                  </UiStatusLine>
-                </template>
-              </UiListRow>
-            </UiList>
-
-            <Row
-              v-else
-              gap="3"
-              align="center"
-              justify="between"
-              wrap
-              data-testid="dev-hooks-widgets-empty"
-            >
-              <UiText
-                size="sm"
-                tone="muted"
-              >
-                No custom widgets yet.
-              </UiText>
-              <UiButton
-                variant="secondary"
-                small
-                data-testid="dev-hooks-new-widget"
-                @click="askNewHook('widget')"
-              >
-                Ask an agent
-              </UiButton>
-            </Row>
-          </Stack>
-        </Section>
-
-        <Section
-          title="Chat blocks"
-          boxed
-          data-testid="dev-hooks-section-chat"
-        >
-          <template #badges>
-            <HookPromptHelp
-              kind="chat"
-              mode="create"
-              testid="dev-hooks-help-chat"
-            />
-          </template>
-          <template
-            v-if="sectionFailCount(chatHooks) > 0 || chatBudgetNotice.warn"
+            v-if="section.failing > 0 || section.overBudget"
             #meta
           >
             <Row
@@ -1241,13 +837,13 @@ export default {
               align="center"
             >
               <UiBadge
-                v-if="sectionFailCount(chatHooks) > 0"
+                v-if="section.failing > 0"
                 tone="error"
               >
-                {{ sectionFailCount(chatHooks) }} failing
+                {{ section.failing }} failing
               </UiBadge>
               <UiBadge
-                v-if="chatBudgetNotice.warn"
+                v-if="section.overBudget"
                 tone="attention"
                 data-testid="dev-hooks-chat-budget-badge"
               >
@@ -1261,12 +857,12 @@ export default {
               size="sm"
               tone="muted"
             >
-              Turn structured blocks from your agent into interactive cards, mock comparisons, or forms inside a conversation.
+              {{ section.what }}
             </UiText>
 
-            <UiList v-if="chatHooks.length > 0">
+            <UiList v-if="section.rows.length > 0">
               <UiListRow
-                v-for="hook in chatHooks"
+                v-for="{ hook, badge, failure, collision } in section.rows"
                 :key="hook.id"
                 :data-testid="`dev-hooks-row-${ hook.id }`"
               >
@@ -1276,8 +872,8 @@ export default {
                     align="center"
                     wrap
                   >
-                    <UiBadge :tone="rowBadge(hook).tone">
-                      {{ rowBadge(hook).label }}
+                    <UiBadge :tone="badge.tone">
+                      {{ badge.label }}
                     </UiBadge>
                     <UiBadge
                       v-if="hook.unstable"
@@ -1312,7 +908,7 @@ export default {
                       {{ rowMeta(hook) }}
                     </UiText>
                     <UiText
-                      v-if="hook.description"
+                      v-if="section.described && hook.description"
                       size="xs"
                       tone="muted"
                       truncate
@@ -1327,6 +923,7 @@ export default {
                     variant="secondary"
                     small
                     fit
+                    :pulse="Boolean(collision)"
                     :options="rowOptions(hook)"
                     :disabled="busyId === hook.id"
                     label="Edit with an agent"
@@ -1338,26 +935,73 @@ export default {
                 </template>
 
                 <template
-                  v-if="rowFailure(hook)"
+                  v-if="failure || collision || rowError.id === hook.id"
                   #detail
                 >
-                  <UiStatusLine :state="rowFailure(hook).state">
-                    {{ rowFailure(hook).text }}
-                    <template
-                      v-if="rowFailure(hook).quote"
-                      #quote
+                  <Stack gap="2">
+                    <UiStatusLine
+                      v-if="collision"
+                      state="info"
+                      :data-testid="`dev-hooks-collision-${ hook.id }`"
                     >
-                      <UiQuote :mono="rowFailure(hook).mono !== false">
-                        {{ rowFailure(hook).quote }}
-                      </UiQuote>
-                    </template>
-                    <template
-                      v-if="rowFailure(hook).fix"
-                      #fix
+                      Workbench {{ workbenchVersion }} added its own page at /{{ collision.path }}. Yours is still shown.
+                    </UiStatusLine>
+                    <UiStatusLine
+                      v-if="failure"
+                      :state="failure.state"
                     >
-                      {{ rowFailure(hook).fix }}
-                    </template>
-                  </UiStatusLine>
+                      {{ failure.text }}
+                      <template
+                        v-if="failure.quote"
+                        #quote
+                      >
+                        <UiQuote :mono="failure.mono !== false">
+                          {{ failure.quote }}
+                        </UiQuote>
+                      </template>
+                      <template
+                        v-if="failure.fix"
+                        #fix
+                      >
+                        {{ failure.fix }}
+                      </template>
+                    </UiStatusLine>
+                    <UiStatusLine
+                      v-if="rowError.id === hook.id"
+                      state="error"
+                      :data-testid="`dev-hooks-row-error-${ hook.id }`"
+                    >
+                      {{ rowError.text }}
+                    </UiStatusLine>
+                  </Stack>
+                </template>
+              </UiListRow>
+            </UiList>
+
+            <UiList v-else-if="section.kind === 'nav'">
+              <UiListRow data-testid="dev-hooks-row-nav-default">
+                <template #title>
+                  <UiText weight="semibold">
+                    Bar and menu
+                  </UiText>
+                </template>
+                <template #meta>
+                  <UiText
+                    size="sm"
+                    tone="muted"
+                  >
+                    Workbench's original bar and menu
+                  </UiText>
+                </template>
+                <template #actions>
+                  <UiButton
+                    variant="secondary"
+                    small
+                    data-testid="dev-hooks-start-nav"
+                    @click="askNewHook('nav')"
+                  >
+                    Ask an agent
+                  </UiButton>
                 </template>
               </UiListRow>
             </UiList>
@@ -1368,269 +1012,19 @@ export default {
               align="center"
               justify="between"
               wrap
-              data-testid="dev-hooks-chat-empty"
+              :data-testid="`dev-hooks-${ section.slug }-empty`"
             >
               <UiText
                 size="sm"
                 tone="muted"
               >
-                No chat blocks yet.
+                {{ section.none }}
               </UiText>
               <UiButton
                 variant="secondary"
                 small
-                data-testid="dev-hooks-new-chat"
-                @click="askNewHook('chat')"
-              >
-                Ask an agent
-              </UiButton>
-            </Row>
-          </Stack>
-        </Section>
-
-        <Section
-          v-if="canAddTools || toolHooks.length > 0"
-          title="Tools"
-          boxed
-          data-testid="dev-hooks-section-tools"
-        >
-          <template
-            v-if="canAddTools"
-            #badges
-          >
-            <HookPromptHelp
-              kind="tool"
-              mode="create"
-              testid="dev-hooks-help-tool"
-            />
-          </template>
-          <Stack gap="3">
-            <UiText
-              size="sm"
-              tone="muted"
-            >
-              Register a container image your agents can start on demand for one of your workspaces.
-            </UiText>
-
-            <UiList v-if="toolHooks.length > 0">
-            <UiListRow
-              v-for="hook in toolHooks"
-              :key="hook.id"
-              :data-testid="`dev-hooks-row-${ hook.id }`"
-            >
-              <template #title>
-                <Row
-                  gap="2"
-                  align="center"
-                >
-                  <UiBadge :tone="rowBadge(hook).tone">
-                    {{ rowBadge(hook).label }}
-                  </UiBadge>
-                  <UiText weight="semibold">
-                    {{ displayTitle(hook) }}
-                  </UiText>
-                </Row>
-              </template>
-
-              <template #meta>
-                <UiText
-                  size="sm"
-                  tone="muted"
-                >
-                  {{ rowMeta(hook) }}
-                </UiText>
-              </template>
-
-              <template #actions>
-                <UiSplitButton
-                  variant="secondary"
-                  small
-                  fit
-                  :options="rowOptions(hook)"
-                  :disabled="busyId === hook.id"
-                  label="Edit with an agent"
-                  :testid="`dev-hooks-row-action-${ hook.id }`"
-                  @pick="(id) => onRowAction(hook, id)"
-                >
-                  Edit with an agent
-                </UiSplitButton>
-              </template>
-
-              <template
-                v-if="rowFailure(hook)"
-                #detail
-              >
-                <UiStatusLine :state="rowFailure(hook).state">
-                  {{ rowFailure(hook).text }}
-                  <template
-                    v-if="rowFailure(hook).quote"
-                    #quote
-                  >
-                    <UiQuote :mono="rowFailure(hook).mono !== false">
-                      {{ rowFailure(hook).quote }}
-                    </UiQuote>
-                  </template>
-                  <template
-                    v-if="rowFailure(hook).fix"
-                    #fix
-                  >
-                    {{ rowFailure(hook).fix }}
-                  </template>
-                </UiStatusLine>
-              </template>
-            </UiListRow>
-            </UiList>
-
-            <Row
-              v-else
-              gap="3"
-              align="center"
-              justify="between"
-              wrap
-              data-testid="dev-hooks-tools-empty"
-            >
-              <UiText
-                size="sm"
-                tone="muted"
-              >
-                No custom tools yet.
-              </UiText>
-              <UiButton
-                variant="secondary"
-                small
-                data-testid="dev-hooks-new-tool"
-                @click="askNewHook('tool')"
-              >
-                Ask an agent
-              </UiButton>
-            </Row>
-          </Stack>
-        </Section>
-
-        <Section
-          title="Shared code"
-          boxed
-          data-testid="dev-hooks-section-modules"
-        >
-          <template #badges>
-            <HookPromptHelp
-              kind="module"
-              mode="create"
-              testid="dev-hooks-help-module"
-            />
-          </template>
-          <template
-            v-if="sectionFailCount(moduleHooks) > 0"
-            #meta
-          >
-            <UiBadge tone="error">
-              {{ sectionFailCount(moduleHooks) }} failing
-            </UiBadge>
-          </template>
-
-          <Stack gap="3">
-            <UiText
-              size="sm"
-              tone="muted"
-            >
-              Share helper functions and reusable blocks across your other hooks.
-            </UiText>
-
-            <UiList v-if="moduleHooks.length > 0">
-            <UiListRow
-              v-for="hook in moduleHooks"
-              :key="hook.id"
-              :data-testid="`dev-hooks-row-${ hook.id }`"
-            >
-              <template #title>
-                <Row
-                  gap="2"
-                  align="center"
-                >
-                  <UiBadge :tone="rowBadge(hook).tone">
-                    {{ rowBadge(hook).label }}
-                  </UiBadge>
-                  <UiBadge
-                    v-if="hook.unstable"
-                    tone="attention"
-                    :title="unstableTooltip"
-                  >
-                    Unstable
-                  </UiBadge>
-                  <UiText weight="semibold">
-                    {{ displayTitle(hook) }}
-                  </UiText>
-                </Row>
-              </template>
-
-              <template #meta>
-                <UiText
-                  size="sm"
-                  tone="muted"
-                >
-                  {{ rowMeta(hook) }}
-                </UiText>
-              </template>
-
-              <template #actions>
-                <UiSplitButton
-                  variant="secondary"
-                  small
-                  fit
-                  :options="rowOptions(hook)"
-                  :disabled="busyId === hook.id"
-                  label="Edit with an agent"
-                  :testid="`dev-hooks-row-action-${ hook.id }`"
-                  @pick="(id) => onRowAction(hook, id)"
-                >
-                  Edit with an agent
-                </UiSplitButton>
-              </template>
-
-              <template
-                v-if="rowFailure(hook)"
-                #detail
-              >
-                <UiStatusLine :state="rowFailure(hook).state">
-                  {{ rowFailure(hook).text }}
-                  <template
-                    v-if="rowFailure(hook).quote"
-                    #quote
-                  >
-                    <UiQuote :mono="rowFailure(hook).mono !== false">
-                      {{ rowFailure(hook).quote }}
-                    </UiQuote>
-                  </template>
-                  <template
-                    v-if="rowFailure(hook).fix"
-                    #fix
-                  >
-                    {{ rowFailure(hook).fix }}
-                  </template>
-                </UiStatusLine>
-              </template>
-            </UiListRow>
-            </UiList>
-
-            <Row
-              v-else
-              gap="3"
-              align="center"
-              justify="between"
-              wrap
-              data-testid="dev-hooks-modules-empty"
-            >
-              <UiText
-                size="sm"
-                tone="muted"
-              >
-                No shared code yet.
-              </UiText>
-              <UiButton
-                variant="secondary"
-                small
-                data-testid="dev-hooks-new-module"
-                @click="askNewHook('module')"
+                :data-testid="`dev-hooks-new-${ section.kind }`"
+                @click="askNewHook(section.kind)"
               >
                 Ask an agent
               </UiButton>
@@ -1756,6 +1150,7 @@ export default {
       :confirm-label="deleteDialogCopy.confirmLabel"
       danger
       :busy="deleting"
+      :error="deleteError"
       @confirm="confirmRemove"
       @cancel="confirmDelete = null"
     />

@@ -37,6 +37,7 @@ const ConversationTabbed = compile('components/tabbed/ConversationTabbed.vue', {
   findIndex:                          (list, test) => list.findIndex(test),
   ...await import('../tab-order.mjs'),
   ...await import('../tab-scroll.mjs'),
+  ...Object.fromEntries(['UiBadge', 'UiButton', 'UiMenu'].map((name) => [name, { render: () => null }])), // The tabs menu: tab-more.test.mjs's.
   ExtensionPoint:                     { TAB: 'Tab' },
   TabLocation:                        { OTHER: 'other' },
   getApplicableExtensionEnhancements: () => [],

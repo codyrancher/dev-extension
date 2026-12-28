@@ -81,12 +81,12 @@ function chatPane() {
   });
   const options = compile(file, { ...Object.fromEntries(names.map((n) => [n, Vue[n] || {}])), pressHold }, source);
   const template = descriptor.template.content;
-  const start = template.indexOf('<Row\n              v-if="m.key === newKey"');
+  const start = template.indexOf('<Row\n              v-if="divider"');
   const end = template.indexOf('</Row>', start) + '</Row>'.length;
 
   assert.ok(start >= 0 && template.slice(start, end).includes('data-testid="chat-new-divider"'), 'ChatPane draws the divider at newKey');
   const { code, errors } = compileTemplate({
-    source: `<div><template v-for="m in rendered" :key="m.key">${ template.slice(start, end) }<button :data-key="m.key">Continue</button></template></div>`,
+    source: `<div><template v-for="m in rendered" :key="m.key">${ template.slice(start, end).replace('"divider"', `"${ /\n\s+:divider="([^"]+)"/.exec(template)[1] }"`) }<button :data-key="m.key">Continue</button></template></div>`,
     filename: 'ChatPane.vue',
     id:       'new-divider',
     compilerOptions: { mode: 'function' },

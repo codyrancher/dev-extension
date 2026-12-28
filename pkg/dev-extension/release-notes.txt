@@ -1,3 +1,4 @@
+0.3.1070 2026-12-28 When this Rancher is nearly full, Workbench says so, puts new work in line and lets you pause a workspace to make room. Chats, notes, machines and updates have many fixes.
 0.3.1069 2026-12-28 Saved tokens are checked daily: Settings shows when each one expires, and the bell warns a week before, or at once when one stops working. Workspaces keep their Rancher sign-in.
 0.3.1068 2026-12-27 Workbench keeps answering when the machine is full: it reserves processor and memory for itself, and listing your chats no longer starts thousands of processes.
 0.3.1067 2026-12-27 Typing in a long chat no longer lags, and a working agent's words no longer freeze the page: only the message that changed is drawn again.

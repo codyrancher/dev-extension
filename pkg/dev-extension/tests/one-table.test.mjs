@@ -42,7 +42,7 @@ test('the pages that drew their own tables and fact lists use DevTable and Facts
     'components/home/WorkList.vue', 'components/home/WorkRow.vue',
   ];
   const facts = [
-    'components/WorkspaceShare.vue', 'components/WorkspacePreview.vue', 'components/WorkspaceTools.vue',
+    'components/WorkspaceShare.vue', 'components/WorkspacePreview.vue',
     'components/WorkspaceRail.vue', 'components/JiraTriage.vue', 'pages/Tools.vue',
     'components/automations/EventsTab.vue', 'components/automations/RunLog.vue', 'components/automations/SourcesTab.vue',
   ];

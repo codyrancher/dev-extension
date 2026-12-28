@@ -10,8 +10,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  STOCK_BAR_IDS,
-  STOCK_MENU_IDS,
   KEPT_MENU_IDS,
   buildStockBarEntries,
   buildStockMenuEntries,
@@ -19,13 +17,12 @@ import {
   resolveNavBar,
   resolveWorkbenchMenu,
   registerNavHook,
-  getRegisteredNavHook,
 } from '../hooks/nav-surface.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-test('N-5: STOCK_BAR_IDS, STOCK_MENU_IDS, and KEPT_MENU_IDS match spec.md §5.2 exactly', () => {
-  assert.deepEqual(STOCK_BAR_IDS, [
+test('N-5: the stock bar, the stock menu and the kept menu ids match spec.md §5.2 exactly', () => {
+  assert.deepEqual(buildStockBarEntries({}).map((e) => e.id), [
     'my-work',
     'workspaces',
     'notes',
@@ -34,7 +31,7 @@ test('N-5: STOCK_BAR_IDS, STOCK_MENU_IDS, and KEPT_MENU_IDS match spec.md §5.2 
     'releases',
     'settings',
   ]);
-  assert.deepEqual(STOCK_MENU_IDS, [
+  assert.deepEqual(buildStockMenuEntries({}).map((e) => e.id), [
     'home',
     'whats-new',
     'interrupt-duty',
@@ -43,15 +40,12 @@ test('N-5: STOCK_BAR_IDS, STOCK_MENU_IDS, and KEPT_MENU_IDS match spec.md §5.2 
     'back-to-rancher',
   ]);
   assert.deepEqual(KEPT_MENU_IDS, ['live', 'back-to-rancher']);
-  assert.ok(Object.isFrozen(STOCK_BAR_IDS));
-  assert.ok(Object.isFrozen(STOCK_MENU_IDS));
   assert.ok(Object.isFrozen(KEPT_MENU_IDS));
 });
 
-test('buildStockBarEntries emits exact STOCK_BAR_IDS order and preserves 0.3.923 visibility rules', () => {
+test('buildStockBarEntries preserves 0.3.923 visibility rules', () => {
   const allEntries = buildStockBarEntries({});
 
-  assert.deepEqual(allEntries.map((e) => e.id), [...STOCK_BAR_IDS]);
 
   // Desktop default (no releasePlanning setting, not narrow)
   const desktop = resolveNavBar({ narrow: false, record: true, workspaces: true, settings: {} });
@@ -82,10 +76,9 @@ test('buildStockBarEntries emits exact STOCK_BAR_IDS order and preserves 0.3.923
   assert.deepEqual(phoneNoRecord.map((e) => e.id), ['my-work', 'notes', 'automations', 'tools', 'settings']);
 });
 
-test('buildStockMenuEntries emits exact STOCK_MENU_IDS order, keeps "Live dev" unchanged, and gates admin/lab/whatsNew', () => {
+test('buildStockMenuEntries keeps "Live dev" unchanged, and gates admin/lab/whatsNew', () => {
   const all = buildStockMenuEntries({ admin: true, whatsNewShown: true, labShown: true, loginName: 'demo-user' });
 
-  assert.deepEqual(all.map((e) => e.id), [...STOCK_MENU_IDS]);
 
   const liveEntry = all.find((e) => e.id === 'live');
 
@@ -110,8 +103,6 @@ test('buildStockMenuEntries emits exact STOCK_MENU_IDS order, keeps "Live dev" u
 });
 
 test('registerNavHook extension point: zero-hook parity, transform, kept-entry & visibility guards, and error fallback', () => {
-  assert.equal(getRegisteredNavHook(), null);
-
   const ctx = { admin: true, whatsNewShown: false, labShown: false, loginName: 'demo-user' };
   const baselineMenu = resolveWorkbenchMenu(ctx);
   const baselineBar = resolveNavBar({ narrow: false, record: false, workspaces: true, settings: {} });
@@ -147,7 +138,6 @@ test('registerNavHook extension point: zero-hook parity, transform, kept-entry &
     unregister();
   }
 
-  assert.equal(getRegisteredNavHook(), null);
   assert.deepEqual(resolveWorkbenchMenu(ctx), baselineMenu, 'unregister restores exact zero-hook menu output');
   assert.deepEqual(resolveNavBar({ narrow: false, record: false, workspaces: true, settings: {} }), baselineBar, 'unregister restores exact zero-hook bar output');
 

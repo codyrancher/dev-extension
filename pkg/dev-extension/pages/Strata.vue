@@ -170,11 +170,25 @@ onMounted(async() => {
     const prefs = await readPrefs().catch(() => ({}));
 
     notesBackupPref.value = String(prefs?.notesBackup || '');
-    if (forced || !prefs?.notesBackup) {
+    if (forced || await backupWorthAsking()) {
       await openBackupPrompt();
     }
   }
 });
+
+/**
+ * Whether to open the sheet unasked: a note to back up, GitHub to back it up to, and nothing chosen yet. A first visit
+ * used to open it over an empty page, with "Keep on this Rancher only" its one button. Preferences that could not be
+ * read look like no choice, but dev-api, which has them, then has no answer for the backup either.
+ */
+async function backupWorthAsking() {
+  if (notesBackupPref.value || !notesStore.notes.length) {
+    return false;
+  }
+  const backup = strataBackupPreview(window.location.search, await api.getBackup().catch(() => null));
+
+  return !!backup?.login && strataBackupView(backup).mode === 'unset';
+}
 
 /**
  * The sheet's Save (`enable`, or the choice to keep the notes here), or its close (`closed`: asked again only when the
@@ -191,7 +205,10 @@ async function chooseNotesBackup(enable: boolean, closed = false) {
   backupBusy.value = true;
   backupError.value = '';
   try {
-    await patchPrefs([{ op: 'set', path: 'notesBackup', value: enable ? 'enabled' : 'disabled' }]).catch(() => {});
+    const saved = patchPrefs([{ op: 'set', path: 'notesBackup', value: enable ? 'enabled' : 'disabled' }]);
+
+    // A choice that was not kept is an error; a close that was not only means the sheet opens again another time.
+    await (closed ? saved.catch(() => {}) : saved);
     notesBackupPref.value = enable ? 'enabled' : 'disabled';
     if (enable) {
       const res = await api.backupNow(chosenBackupRepo.value);
@@ -236,7 +253,7 @@ function handleLabelClick(labelId: string) {
 <template>
   <Page
     :title="STRATA_STORE ? `Notes (${ STRATA_STORE } store)` : 'Notes'"
-    lede="Rich notes with note-level and line-level labels."
+    lede="Your notes. Label a whole note, or one line of it."
     fill
   >
     <template #actions>

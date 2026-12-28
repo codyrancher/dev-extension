@@ -168,7 +168,7 @@ test('an agent no record names gets the gate\'s 409 on a person\'s route, its po
   const before = await g.check({ caller: nobody('needed') }, 'GET', '/strata/notes');
 
   assert.equal(before.status, 409);
-  assert.equal(before.body.error, 'Workbench\'s update isn\'t finished, so it shows nobody\'s work yet. An administrator finishes it on any Workbench page.');
+  assert.equal(before.body.error, 'Workbench\'s data here is from before multi-user, and this version can\'t take it over yet. Nothing on this Rancher has been changed or deleted.');
   assert.equal((await g.check({ caller: nobody('setup') }, 'PUT', '/comment-style')).body.error, ROUTE_GUARD_UNFINISHED.setup);
   assert.equal((await g.check({ caller: nobody('needed') }, 'PATCH', `/prefs/${ A }`)).status, 409, 'before the object, so nothing is said of it');
   assert.equal(await g.check({ caller: nobody('needed') }, 'GET', '/agent-seed/skills'), null, 'class w is the pod\'s, whoever it is');

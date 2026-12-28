@@ -25,7 +25,7 @@ const body = (source, from, to) => source.slice(source.indexOf(from), source.ind
 
 test('an update rolls the agent pod after the services installer; a setup makes it at once', () => {
   const main = read('main.ts');
-  const agent = body(main, 'whenInstallAllowed(async() => {', 'ensureAgent().then(');
+  const agent = body(main, 'whenInstallAllowed(async() => {', 'await ensureAgent();');
 
   assert.match(agent, /if \(!\(await whenClusterChecked\(\)\)\) \{\s+return;\s+\}/);
   assert.match(agent, /if \(!setupRunning\(\)\) \{\s+await whenServicesInstalled\(AGENT_AFTER_SERVICES_MS\);\s+\}/, 'waits, outside a setup');
@@ -57,9 +57,9 @@ test('the tab that upgrades back to the release it runs runs its installers agai
   const say = body(read('release-install.ts'), 'async function sayLoaded(', '\nfunction lookAgainAt(');
   const rerun = say.indexOf('releaseInstallRerunDue(record, performance.timeOrigin)');
 
-  assert.ok(rerun > 0 && rerun < say.indexOf('loadedAt: new Date().toISOString()'), 'before loadedAt starts the ten minutes');
-  assert.match(say, /if \(!rerunsMade\.has\(rerun\) && releaseInstallRerunDue\(record, performance\.timeOrigin\)\) \{\s+rerunsMade\.add\(rerun\);/, 'once per install');
-  assert.match(say, /await import\('\.\/install-rerun'\)\.then\(\(\{ rerunInstallers \}\) => rerunInstallers\(\), \(\) => undefined\);/);
+  assert.ok(rerun > 0 && rerun < say.indexOf('await installersRan(again)') && say.indexOf('await installersRan(again)') < say.indexOf('ranAt: new Date().toISOString()'), 'before ranAt starts the ten minutes');
+  assert.match(say, /!rerunsMade\.has\(rerun\) && releaseInstallRerunDue\(record, performance\.timeOrigin\);[\s\S]*if \(again\) \{\s+rerunsMade\.add\(rerun\);/, 'once per install');
+  assert.match(body(read('release-install.ts'), 'async function installersRan(', '\n}\n'), /import\('\.\/install-rerun'\)\.then\(\(\{ rerunInstallers \}\) => rerunInstallers\(\)\)/);
   assert.match(read('install-rerun.ts'), /forgetReleasePin\(\);\s+await rerunInstall\(\)\.catch\(\(\) => undefined\);\s+await ensureAgent\(\)\.catch\(\(\) => undefined\);/, 'the pin read again, the services, then the agent');
   assert.match(read('install-state.ts'), /export async function rerunInstall\(\): Promise<void> \{\s+await retryHandler\?\.\(\);\s+\}/, 'no Retry setup extras');
 });

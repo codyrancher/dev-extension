@@ -133,8 +133,8 @@ export function vpnAllowLoopFor({
       const ips = vpnAllowIps(got);
       const key = JSON.stringify(ips);
 
-      if (force || key !== lastKey) {
-        await push(ips);
+      // A push the VPN pod did not take (false) is made again at the next look: it is often only just starting.
+      if ((force || key !== lastKey) && await push(ips) !== false) {
         lastKey = key;
         lastIps = ips;
         pushes += 1;

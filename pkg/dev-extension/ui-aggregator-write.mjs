@@ -53,12 +53,40 @@ export function uiAggDevApiAbsent(error) {
   return uiAggAbsent(error) && error?.[UI_AGG_ANSWERED_BY] !== 'dev-api';
 }
 
+/** How long a write is held between asks while the aggregator is away, before the person is told. */
+const UI_AGG_AWAY_PAUSES_MS = [1000, 2000, 4000];
+
+/**
+ * What to throw for a fallback that failed with `refused` after the aggregator answered `status`. A 503 is the
+ * aggregator away for a moment, and `unproven` is dev-api refusing, before it does anything, a caller only the
+ * aggregator can name: together they say come back shortly, not that this tab is old (`unproven`'s own words).
+ */
+function uiAggRefusal(status, refused) {
+  return status === 503 && refused?.unproven ? Object.assign(new Error('Workbench is restarting, so this could not be done. Try again in a moment.'), { status, away: true }) : refused;
+}
+
 /**
  * Try `viaAggregator()`, and `viaFallback()` only when that failed as `absent` says: `{ via, answer }`,
  * or what the path that answered threw. `note` hears each attempt's outcome as `{ action, name, path,
- * status, why, at }`, where `why` says why the fallback was taken.
+ * status, why, at }`, where `why` says why the fallback was taken. A write neither road took because the
+ * aggregator was away is held and sent again, since nothing was made.
  */
-async function uiAggTry({
+async function uiAggTry({ wait = (ms) => new Promise((done) => setTimeout(done, ms)), ...options }) {
+  for (const pause of UI_AGG_AWAY_PAUSES_MS) {
+    try {
+      return await uiAggTryOnce(options);
+    } catch (e) {
+      if (!e?.away) {
+        throw e;
+      }
+    }
+    await wait(pause);
+  }
+
+  return uiAggTryOnce(options);
+}
+
+async function uiAggTryOnce({
   action, name, viaAggregator, viaFallback, note = () => {}, now = () => Date.now(), absent = uiAggAbsent, fallbackPath = 'dev-api',
 }) {
   const at = () => new Date(now()).toISOString();
@@ -79,7 +107,11 @@ async function uiAggTry({
       action, name, path: fallbackPath, status, why: `ui-aggregator-api answered ${ status }: ${ String(e?.message || e) }`, at: at(),
     });
 
-    return { via: fallbackPath, answer: await viaFallback() };
+    try {
+      return { via: fallbackPath, answer: await viaFallback() };
+    } catch (refused) {
+      throw uiAggRefusal(status, refused);
+    }
   }
   note({
     action, name, path: 'ui-aggregator-api', status: 200, why: '', at: at(),
@@ -98,7 +130,7 @@ async function uiAggTry({
  *   action: string, name: string,
  *   viaAggregator: () => Promise<unknown>, viaFallback: () => Promise<unknown>,
  *   note?: (write: { action: string, name: string, path: 'ui-aggregator-api' | 'dev-api', status: number, why: string, at: string }) => void,
- *   now?: () => number,
+ *   now?: () => number, wait?: (ms: number) => Promise<unknown>,
  * }} options
  * @returns {Promise<'ui-aggregator-api' | 'dev-api'>}
  */
@@ -156,15 +188,13 @@ export function uiAggDevApiPlainUrl(url) {
  *   method: string, route: string,
  *   viaAggregator: () => Promise<any>, viaFallback: () => Promise<any>,
  *   note?: (write: { action: string, name: string, path: 'ui-aggregator-api' | 'dev-api', status: number, why: string, at: string }) => void,
- *   now?: () => number,
+ *   now?: () => number, wait?: (ms: number) => Promise<unknown>,
  * }} options
  * @returns {Promise<any>}
  */
-export async function uiAggDevApiWriteOr({
-  method, route, viaAggregator, viaFallback, note = () => {}, now = () => Date.now(),
-}) {
+export async function uiAggDevApiWriteOr({ method, route, ...options }) {
   return (await uiAggTry({
-    action: `${ method } ${ shapeOf(route) }`, name: route, viaAggregator, viaFallback, note, now, absent: uiAggDevApiAbsent,
+    ...options, action: `${ method } ${ shapeOf(route) }`, name: route, absent: uiAggDevApiAbsent,
   })).answer;
 }
 
@@ -217,7 +247,7 @@ export async function uiAggDevApiReadOr({
 }) {
   const resource = `GET ${ shapeOf(route) }`;
   const at = () => new Date(now()).toISOString();
-  const fallback = async(why) => {
+  const fallback = async(why, after = 0) => {
     try {
       const answer = await viaFallback();
 
@@ -235,7 +265,7 @@ export async function uiAggDevApiReadOr({
       note({
         resource, path: 'dev-api', status, why: `${ why }; then dev-api: ${ String(e?.message || e) }`, at: at(),
       });
-      throw e;
+      throw uiAggRefusal(after, e);
     }
   };
 
@@ -274,7 +304,7 @@ export async function uiAggDevApiReadOr({
       Object.assign(uiAggReadRoad, { state: 'absent', why });
     }
 
-    return fallback(why);
+    return fallback(why, status);
   }
 }
 

@@ -30,6 +30,7 @@
  * directly - see tests/issue-stage.test.mjs.
  */
 import { identityFromName } from './workspace-identity.mjs';
+import { FIX_ORDER } from './stage-derive.mjs';
 
 /**
  * What each column of the UI Project Board says about where the work is.
@@ -59,11 +60,8 @@ const BOARD_STAGES = {
   done:              'merged',
 };
 
-/** The fix pipeline, in order. The same keys dev-api stores and StageSteps draws. */
-export const FIX_STAGES = ['assess', 'code', 'draft', 'review', 'feedback', 'approved', 'merged'];
-
 /** Where a stage sits in the pipeline, or -1 for one this does not know. */
-export function stageIndex(stage, steps = FIX_STAGES) {
+export function stageIndex(stage, steps = FIX_ORDER) {
   return steps.indexOf(String(stage || ''));
 }
 
@@ -83,7 +81,7 @@ function goneFix(stages, number) {
  * has not started.
  */
 export function issueStage(issue, {
-  workspace = '', statuses = {}, stages = {}, steps = FIX_STAGES,
+  workspace = '', statuses = {}, stages = {}, steps = FIX_ORDER,
 } = {}) {
   const number = Number(issue?.number) || 0;
   const answer = (stage, round, source) => ({

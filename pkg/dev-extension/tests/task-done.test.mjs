@@ -33,7 +33,7 @@ test('read: only once the read mark was written (a click, Enter or Space, typing
 
 test('answered and replied: after the pane took it, never on a refused send or a choice that pressed nothing', () => {
   const chat = read('chat-conversation.ts');
-  const send = after(chat, '  async function send(): Promise<void> {', '  /** The pictures of a draft that has been sent');
+  const send = after(chat, '  async function send(', '  /** The pictures of a draft that has been sent');
   const choose = after(chat, '  async function choose(option', '  async function pressChoice(');
 
   assert.match(send, /await answerOther\(text\);[\s\S]{0,200}taskDone\(\{ conversation: paneId\.value, task: 'answered' \}\);/);
@@ -67,7 +67,7 @@ test('findings posted, replies sent, a review submitted, merged, marked ready, r
   assert.match(pr, /await mergePr\(number\.value, repo\.value\);\n\s+finished\('merged'\);/);
   // The pull request view: an approval, the findings posted and the checks re-run, each after its write; the replies
   // are sent by its tracker's FindingsSection, which says so itself (above).
-  assert.match(pr, /const r = await approveWithNothing\(number\.value, repo\.value\);\n\n\s+finished\('review-submitted'\);/);
+  assert.match(pr, /const r = await approveWithNothing\(number\.value, repo\.value, note\);\n\n\s+finished\('review-submitted'\);/);
   // "Ship it without comments" from the findings: the section says which task it finished, and the view passes it on.
   assert.match(read('components/review/FindingsSection.vue'), /this\.\$emit\('posted', notice, 'review-submitted'\);/);
   assert.match(pr, /function findingsPosted\(notice: string, task: 'findings-posted' \| 'review-submitted' = 'findings-posted'\) \{\n\s+toast\(notice\);\n\s+finished\(task\);/);

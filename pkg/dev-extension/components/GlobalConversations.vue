@@ -485,11 +485,11 @@ export default {
         const id = await forkAgentSession(session);
 
         await this.refresh();
-        const copy = this.sessions.find((s) => s.id === id);
-
-        if (copy) {
-          this.open(copy);
+        if (!this.sessions.some((s) => s.id === id)) {
+          // The list can be from before it: opened all the same, as a new one is.
+          this.sessions = [...this.sessions, { ...session, id, state: 'none' }];
         }
+        this.open(this.sessions.find((s) => s.id === id));
       } catch (e) {
         this.error = e?.message || String(e);
       } finally {
@@ -765,7 +765,6 @@ export default {
       :key="chatSession.id"
       :session="chatSession.id"
       :mode="chatSession.cli || ''"
-      :read-only="Boolean(chatSession.endedByShare)"
     />
   </ConversationModal>
 </template>

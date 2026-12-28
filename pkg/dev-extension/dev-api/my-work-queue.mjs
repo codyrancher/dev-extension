@@ -282,6 +282,9 @@ function myWorkLatestContexts(rollup) {
   return [...latest.values()].map((entry) => entry.context);
 }
 
+/** How a check run, or a status, that did not pass ended. STARTUP_FAILURE is a workflow file GitHub could not start. */
+const MY_WORK_FAILED = ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'STARTUP_FAILURE'];
+
 /**
  * `{state, failing, pending, total}` of a head commit's rollup, or null where GitHub has none. The
  * state is worked out from the deduplicated counts, not taken from the rollup, whose verdict lags
@@ -298,9 +301,10 @@ export function myWorkChecks(rollup) {
   for (const context of contexts) {
     const outcome = context.__typename === 'CheckRun' ? context.conclusion : context.state;
 
-    if (!outcome || outcome === 'PENDING') {
+    // ACTION_REQUIRED is a run that waits for somebody to approve it, so nothing has been checked yet.
+    if (!outcome || outcome === 'PENDING' || outcome === 'ACTION_REQUIRED') {
       pending += 1;
-    } else if (['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED'].includes(outcome)) {
+    } else if (MY_WORK_FAILED.includes(outcome)) {
       failing += 1;
     }
   }
@@ -315,7 +319,7 @@ export function myWorkRuns(rollup) {
   const runs = new Map();
 
   for (const context of myWorkLatestContexts(rollup)) {
-    const failed = context.__typename === 'CheckRun' && ['FAILURE', 'TIMED_OUT', 'CANCELLED', 'STARTUP_FAILURE'].includes(context.conclusion);
+    const failed = context.__typename === 'CheckRun' && MY_WORK_FAILED.includes(context.conclusion);
     const run = context.checkSuite?.workflowRun;
 
     if (failed && run?.databaseId) {

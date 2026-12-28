@@ -20,6 +20,7 @@ import {
 import {
   newSetup, addConversation, setupRequest, setupToStart, setupToConfirm, setupAdvance, setupFailed, setupDue, setupNoted, SETUP_STEPS,
 } from '../dev-api/workspace-setup.mjs';
+import { openCapacity } from './capacity-open.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const server = fs.readFileSync(path.join(here, '..', 'dev-api', 'server.mjs'), 'utf8');
@@ -152,7 +153,7 @@ function renderer(c, { gate = null } = {}) {
     informerSoon:     (fn, ms) => () => setTimeout(fn, ms),
     outboundCalls:    { count: () => {} },
     console:          { log: () => {}, error: () => {} },
-    wsSetup:          { locks: new Map() },
+    wsSetup:          { locks: new Map(), records: new Map() },
     INSTANCES,
     APPS,
     APPS_PLUS_PREFIX: 'apps-plus-',
@@ -232,6 +233,34 @@ test('the Secret wins over a copy left in spec.values, and an App value nobody g
   c.instances.set('preview-c', { ...preview('preview-c'), spec: { ...preview('preview-c').spec, app: 'needs' } });
   c.secret('dev-values-preview-c', { sourceToken: 't' });
   await assert.rejects(r.wsRenderBundle('preview-c', { why: 'setup', force: true }), /its App asks for other, which neither the App, the Installation nor its values Secret gives/);
+});
+
+test('the render check: one Installation whose Secret cannot be read holds back no other, and is asked about again', async() => {
+  const c = fakeCluster();
+  const read = c.k8s;
+  let down = true;
+
+  c.k8s = async(p, init) => {
+    if (down && p.endsWith('/dev-values-preview-e')) {
+      throw Object.assign(new Error('503'), { status: 503 });
+    }
+
+    return read(p, init);
+  };
+  const r = renderer(c);
+
+  c.apps.set('preview', PREVIEW_APP);
+  for (const name of ['preview-e', 'preview-f']) {
+    c.instances.set(name, preview(name));
+    c.secret(`dev-values-${ name }`, { sourceToken: name });
+  }
+  await r.renderCheck();
+  await sleep(150);
+  assert.match(content(c, 'preview-f'), /^token: preview-f$/m);
+  down = false;
+  // With nothing else said to have moved.
+  await sleep(500);
+  assert.match(content(c, 'preview-e'), /^token: preview-e$/m);
 });
 
 test('the render check: a waiting Installation is asked again, and its Secret appearing or changing renders it at the next check', async() => {
@@ -352,6 +381,7 @@ function setupRunner(c, r, name) {
   Object.assign(record, { step: SETUP_STEPS[0], state: 'working' });
   const deps = {
     wsSetup:           setup,
+    capacity:          openCapacity,
     setupDue,
     setupNoted,
     setupAdvance,

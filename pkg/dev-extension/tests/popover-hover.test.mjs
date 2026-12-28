@@ -9,11 +9,12 @@ import {
 } from './sfc-mount-rig.mjs';
 
 const { placeMenu } = await import('../menu-place.mjs');
-const { openLayer, depthOf } = await import('../components/layers.ts');
+const { openLayer, depthOf, dismissLayers } = await import('../components/layers.ts');
+const focus = await import('../components/focus.ts');
 const { aimAt, hoverOpen, onTheWay } = await import('../components/hover-open.ts');
 
 const Pop = compile('components/DevPopover.vue', {
-  placeMenu, depthOf, openLayer, hoverOpen, aimAt,
+  placeMenu, depthOf, openLayer, hoverOpen, aimAt, ...focus,
 });
 const { h, ref } = Vue;
 
@@ -552,4 +553,57 @@ test('the way to a card is the triangle to its near edge, on either side', () =>
   assert.equal(onTheWay(from, { x: 1300, y: 789 }, box), false, 'away from it');
   assert.equal(onTheWay({ x: 700, y: 789 }, { x: 790, y: 805 }, box), true, 'a card to the right');
   assert.equal(onTheWay({ x: 1000, y: 900 }, { x: 1000, y: 870 }, box), false, 'not beside it');
+});
+
+test('on a phone the list is a sheet that only a press opens, a row\'s card another over it, each closed on its own', async(t) => {
+  const events = [];
+  const phone = (props, trigger, rows) => h(Pop, { hover: true, sheet: true, ...props }, { trigger: ({ attrs }) => h('button', { ...attrs, id: trigger }), default: rows });
+  const shown = mount(() => phone({ role: 'group', 'aria-label': 'Ranchers', onToggle: (now) => events.push(now) }, 'item', () => [
+    h('button', { id: 'row-host' }, 'This Rancher'),
+    phone({ hover: 'cascade', role: 'dialog', 'aria-label': 'alpha' }, 'row-alpha', () => h('button', { id: 'copy' }, 'Copy')),
+  ]));
+  const at = (id) => document.getElementById(id);
+
+  t.after(() => shown.unmount());
+  pointer(at('item'), 'pointerenter');
+  at('item').focus();
+  await tick(1000);
+  assert.equal(list(), null, 'nor the pointer or the focus');
+
+  at('item').dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 1 }));
+  await flush();
+  assert.equal(document.activeElement.id, 'row-host', 'in it at once: it covers its control');
+  assert.equal(list().querySelector('.dev-popover__title').textContent.trim(), 'Ranchers');
+  at('row-alpha').click();
+  await flush();
+  assert.ok(card());
+  assert.equal(document.querySelectorAll('.dev-popover-scrim').length, 2);
+
+  [...document.querySelectorAll('.dev-popover-scrim')].at(-1).click();
+  await flush();
+  assert.deepEqual([card(), Boolean(list()), document.activeElement.id], [null, true, 'row-alpha']);
+  list().querySelector('[data-testid="dev-popover-cancel"]').click();
+  await flush();
+  await tick(1000);
+  assert.deepEqual([list(), document.activeElement.id, events], [null, 'item', [true, false]], 'and the focus on its control does not open it again');
+});
+
+test('☰, or a phone\'s Back out of the drawer it was opened from, shuts a hover panel: nothing else knows it is up', async() => {
+  const { $, events, unmount } = footer();
+
+  click($('item'));
+  await flush();
+  assert.ok(list());
+  assert.equal(dismissLayers(), 1);
+  await flush();
+  assert.equal(list(), null);
+  assert.deepEqual(events.slice(-2), [['close', 'menu'], ['toggle', false]]);
+  assert.equal(dismissLayers(), 0);
+  unmount();
+
+  // The drawer closing any way asks them all, and only as it closes.
+  const shell = read('pages/DevShell.vue');
+
+  assert.match(shell, /drawer\(open\) \{\n\s+this\.drawerMoved\(open\);/);
+  assert.match(shell, /drawerMoved\(open\) \{\n\s+if \(!open\) \{\n\s+this\.drawerEntry\?\.closed\(\);\n\s+dismissLayers\(\);\n\s+\}/);
 });

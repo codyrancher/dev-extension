@@ -13,6 +13,9 @@
 # `tmux new-session -A` attaches to what is there - exactly right for reopening a tab and
 # exactly wrong for asking for a new one.
 #
+# A session is named to tmux as `=mc-<id>`, and its pane as `=mc-<id>:`. Without the `=` tmux takes the one session whose
+# name begins with it: with `agent-1` closed, ending it ended `agent-12`.
+#
 # Run as the node user. A tmux server is per user and shell.sh starts every session as that
 # user, so `kill-session` run as root would report no such session; and everything written here
 # has to be writable by the pane that reads it.
@@ -386,7 +389,7 @@ case "$VERB" in
       listed "$id" || continue
 
       alive=no
-      tmux has-session -t "mc-$id" 2>/dev/null && alive=yes
+      tmux has-session -t "=mc-$id" 2>/dev/null && alive=yes
 
       # Closed for being idle, which is not the same as finished: see rest-idle.mjs.
       if [ "$alive" = no ] && [ -f "$SESSIONS/$id.resting" ]; then
@@ -471,7 +474,7 @@ case "$VERB" in
               [ $((now - sm)) -le 90 ] && sub_live=$((sub_live + 1))
             done
             if [ "$alive" = yes ]; then
-              tail_screen=$(tmux capture-pane -p -S -6 -t "mc-$id" 2>/dev/null || true)
+              tail_screen=$(tmux capture-pane -p -S -6 -t "=mc-$id:" 2>/dev/null || true)
               if printf '%s' "$tail_screen" | grep -Eq '([1-9][0-9]* (task|agent|subagent)\(s\)|\[[0-9]{2}:[0-9]{2}:[0-9]{2}\].*running)'; then
                 sub_mtime=$now
               fi
@@ -509,7 +512,7 @@ case "$VERB" in
         id=$(basename "$mark" .resting)
         [ -f "$SESSIONS/$id.state.json" ] && continue
         listed "$id" || continue
-        tmux has-session -t "mc-$id" 2>/dev/null && continue
+        tmux has-session -t "=mc-$id" 2>/dev/null && continue
         printf '%s\trest\t-1\t\n' "$id"
       done
     fi
@@ -588,14 +591,14 @@ case "$VERB" in
           # write it again after the pane is killed, and a reused id that kept it resumed the old
           # conversation - or ran fresh while the chat read the old, empty transcript (2026-11-26).
           # And which connection it started on (`<id>.connection`): the new one takes the cluster's choice.
-          rm -f "$QUEUE_DIR/$id" "$SESSIONS/$id.context.md" "$SESSIONS/$id.by" "$SESSIONS/$id.cost.json" "$SESSIONS/$id.launch" "$SESSIONS/$id.id" "$SESSIONS/$id.connection" "$SESSIONS/$id.followups" "$SESSIONS/$id.machine" "$SESSIONS/$id.machine-offset" 2>/dev/null || true
+          rm -f "$QUEUE_DIR/$id" "$QUEUE_DIR/.$id.said" "$SESSIONS/$id.context.md" "$SESSIONS/$id.by" "$SESSIONS/$id.cost.json" "$SESSIONS/$id.launch" "$SESSIONS/$id.id" "$SESSIONS/$id.connection" "$SESSIONS/$id.followups" "$SESSIONS/$id.machine" "$SESSIONS/$id.machine-offset" 2>/dev/null || true
 
           # And its pane: the record shell.sh starts it from, and a tmux session still holding it.
           # A pane asked for again after `end` writes its record back with no directory beside it,
           # and the next `new` that took the id then started the new conversation with the old one's
           # CLI - Claude chosen, Antigravity started (2026-11-30). Its Antigravity state goes too,
           # or the chat draws the old model and takes the old turn as the new one's.
-          tmux kill-session -t "mc-$id" 2>/dev/null || true
+          tmux kill-session -t "=mc-$id" 2>/dev/null || true
           rm -f "$(dirname "$SESSIONS")/.panes/$id" "$SESSIONS/$id.agy.json" "$SESSIONS/$id.agy-turn.json" 2>/dev/null || true
 
           printf '%s\n' "$id"
@@ -618,9 +621,9 @@ case "$VERB" in
     [ -n "$ID" ] || { echo "rest needs a session id" >&2; exit 2; }
     [ -d "$SESSIONS/$ID" ] || { echo "There is no conversation $ID in the agent pod." >&2; exit 1; }
 
-    if tmux has-session -t "mc-$ID" 2>/dev/null; then
+    if tmux has-session -t "=mc-$ID" 2>/dev/null; then
       date -u +%Y-%m-%dT%H:%M:%SZ > "$SESSIONS/$ID.resting"
-      tmux kill-session -t "mc-$ID" 2>/dev/null || true
+      tmux kill-session -t "=mc-$ID" 2>/dev/null || true
     fi
     echo ok
     ;;
@@ -628,7 +631,7 @@ case "$VERB" in
   end)
     [ -n "$ID" ] || { echo "end needs a session id" >&2; exit 2; }
 
-    tmux kill-session -t "mc-$ID" 2>/dev/null || true
+    tmux kill-session -t "=mc-$ID" 2>/dev/null || true
 
     # And the pane's record, or boot.sh would bring it back after the next restart.
     rm -f "$(dirname "$SESSIONS")/.panes/$ID"
@@ -638,7 +641,7 @@ case "$VERB" in
     rm -rf "$SESSIONS/$ID"
 
     # And anything still waiting to be said to it, which any open page would otherwise start.
-    rm -f "$(dirname "$SESSIONS")/.queue/$ID"
+    rm -f "$QUEUE_DIR/$ID" "$QUEUE_DIR/.$ID.said"
     rm -f "$SESSIONS/$ID.resting" "$SESSIONS/$ID.launch" "$SESSIONS/$ID.followups"
 
     # Its screenshots. They are its own by where they are (`.images/<id>/`), so this is all of
@@ -805,6 +808,9 @@ case "$VERB" in
     # never in one it deletes unread. The message comes on stdin, because it can be tens of
     # kilobytes and an argument is no place for that; the whole queue goes back on stdout, so the
     # caller knows what will be said if it ends up typing it in instead.
+    #
+    # `queue <id> <message id>` takes that message once, while it waits and after the pane took it: a
+    # sender whose answer was lost asks again.
     [ -n "$ID" ] || { echo "queue needs a session id" >&2; exit 2; }
     [ -d "$SESSIONS/$ID" ] || { echo "there is no conversation called $ID" >&2; exit 1; }
 
@@ -825,12 +831,32 @@ case "$VERB" in
       exit 1
     fi
 
-    if [ -s "$QUEUE_DIR/$ID" ]; then
-      printf '\n\n%s\n\n' "$QUEUE_SEPARATOR" >> "$QUEUE_DIR/$ID"
+    if [ -z "${3:-}" ] || ! grep -qxF -- "$3" "$QUEUE_DIR/.$ID.said" 2>/dev/null; then
+      if [ -s "$QUEUE_DIR/$ID" ]; then
+        printf '\n\n%s\n\n' "$QUEUE_SEPARATOR" >> "$QUEUE_DIR/$ID"
+      fi
+      cat "$in" >> "$QUEUE_DIR/$ID"
+      [ -z "${3:-}" ] || printf '%s\n' "$3" >> "$QUEUE_DIR/.$ID.said"
     fi
-    cat "$in" >> "$QUEUE_DIR/$ID"
     rm -f "$in"
-    cat "$QUEUE_DIR/$ID"
+    cat "$QUEUE_DIR/$ID" 2>/dev/null || true
+    ;;
+  said)
+    # Whether `queue` has had this message: yes or no.
+    [ -n "$ID" ] && [ -n "${3:-}" ] || { echo "said needs a session id and a message id" >&2; exit 2; }
+
+    if [ -d "$QUEUE_DIR" ]; then
+      exec 9<"$QUEUE_DIR"
+      if command -v flock >/dev/null 2>&1 && ! flock -w 10 9; then
+        echo "the queue stayed locked for ten seconds" >&2
+        exit 1
+      fi
+    fi
+    if grep -qxF -- "$3" "$QUEUE_DIR/.$ID.said" 2>/dev/null; then
+      echo yes
+    else
+      echo no
+    fi
     ;;
 
   unqueue)
@@ -934,9 +960,9 @@ case "$VERB" in
     # printed is that process's children, and the caller looks for claude or agy among them.
     [ -n "$ID" ] || { echo "pane needs a session id" >&2; exit 2; }
 
-    if tmux has-session -t "mc-$ID" 2>/dev/null; then
+    if tmux has-session -t "=mc-$ID" 2>/dev/null; then
       echo alive
-      pid=$(tmux display-message -p -t "mc-$ID" '#{pane_pid}' 2>/dev/null || true)
+      pid=$(tmux display-message -p -t "=mc-$ID:" '#{pane_pid}' 2>/dev/null || true)
       if [ -n "$pid" ]; then
         ps -o comm= --ppid "$pid" 2>/dev/null | sed 's/^/child /' || true
       fi
@@ -961,8 +987,8 @@ case "$VERB" in
     [ "$COUNT" -ge 4 ] || COUNT=4
     [ "$COUNT" -le 400 ] || COUNT=400
 
-    if tmux has-session -t "mc-$ID" 2>/dev/null; then
-      tmux capture-pane -p -S "-$COUNT" -t "mc-$ID" 2>/dev/null | tr -cd '\11\12\15\40-\176' | sed -e 's/[[:space:]]*$//' | grep -v '^$' | tail -n "$COUNT"
+    if tmux has-session -t "=mc-$ID" 2>/dev/null; then
+      tmux capture-pane -p -S "-$COUNT" -t "=mc-$ID:" 2>/dev/null | tr -cd '\11\12\15\40-\176' | sed -e 's/[[:space:]]*$//' | grep -v '^$' | tail -n "$COUNT"
       echo @@END
     else
       echo @@NOPANE

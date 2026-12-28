@@ -7,11 +7,12 @@ import assert from 'node:assert/strict';
 import {
   Vue, compile, mount, flush, click, key, read, stub,
 } from './sfc-mount-rig.mjs';
+import { workspacesRoom } from './room-rig.mjs';
 import * as words from '../machine-words.mjs';
 import * as ssh from '../ssh-command.mjs';
 import { machinePathKept } from '../machine-paths.mjs';
 import { footerStatus, machineRow } from '../footer-status.mjs';
-import { CREATE_WORKSPACE_PROMPT, makePrompt } from '../make-prompts.mjs';
+import { CREATE_WORKSPACE_PROMPT } from '../make-prompts.mjs';
 import * as workspaceFilter from '../workspace-filter.mjs';
 import * as inventory from '../workspace-inventory.mjs';
 import { meRecordKeeps } from '../me-record.mjs';
@@ -286,8 +287,8 @@ test('a machine workspace is a row of Mine: its machine and folder, the machine\
 const SplitButton = {
   name:         'UiSplitButton',
   inheritAttrs: false,
-  props:        ['options', 'value', 'menu', 'label', 'title', 'faceDisabled', 'busy', 'variant', 'block', 'moreSheet', 'testid', 'small', 'moreLabel', 'fit'],
-  emits:        ['pick', 'more'],
+  props:        ['options', 'value', 'menu', 'label', 'title', 'faceDisabled', 'busy', 'variant', 'block', 'testid', 'small', 'moreLabel', 'fit'],
+  emits:        ['pick'],
   render() {
     return Vue.h('div', {
       'data-stub': 'UiSplitButton', 'data-testid': this.testid, 'data-face': this.options?.[0]?.id, 'data-busy': String(!!this.busy), 'data-face-disabled': String(!!this.faceDisabled), 'data-title': this.title || '', 'data-variant': this.variant, 'data-block': String(!!this.block),
@@ -296,7 +297,6 @@ const SplitButton = {
       ...(this.menu || []).map((row) => Vue.h('button', {
         'data-row': row.id, 'data-caption': row.caption || '', 'data-disabled': String(!!row.disabled), 'data-description': row.description || '', onClick: () => this.$emit('pick', row.id),
       }, row.label || row.caption || '')),
-      Vue.h('button', { 'data-role': 'more', onClick: () => this.$emit('more') }),
     ]);
   },
 };
@@ -355,7 +355,6 @@ const UI = {
   ...ui(['UiIconButton'], 'button'),
   ...ui(['UiText', 'UiCode', 'UiSpinner'], 'span'),
   UiNavItem:      stub('UiNavItem', { tag: 'a', slots: ['name', 'detail'] }),
-  UiActionSheet:  stub('UiActionSheet'),
   UiSplitButton:  SplitButton,
   UiFacts:        Facts,
   UiSecretInput:  SecretInput,
@@ -668,9 +667,6 @@ test('the sheet: what a machine is and is for, the card\'s parts, and a primary 
   t.after(() => p.unmount());
   await flush();
   assert.equal(p.face().dataset.block, 'true', 'full width at the bottom on a phone');
-  click(p.face().querySelector('[data-role="more"]'));
-  await flush();
-  assert.ok(p.q('[data-stub="UiActionSheet"]'), 'its caret as an action sheet');
 });
 
 test('the sheet takes a new password: Check and save waits for one, a refusal empties the field, a sign-in closes it', async(t) => {
@@ -1520,7 +1516,7 @@ function workspacesPage({ start = null, answer = true, removedAnswer = { removed
     watched: {}, stops: [], prompts: [], nudged: [], asked: [], removed: [], pushed: [], notices: [],
   };
   const deps = {
-    ...Object.fromEntries(['Box', 'Row', 'Stack', 'UiActionSheet', 'UiBanner', 'UiChip', 'UiDialog', 'UiDot', 'UiEmptyState', 'UiHeading', 'UiInput', 'UiLink', 'UiRowTable', 'UiSkeleton', 'UiTabBar', 'UiText'].map((n) => [n, stub(n)])),
+    ...Object.fromEntries(['Box', 'Row', 'Stack', 'UiBanner', 'UiChip', 'UiDialog', 'UiDot', 'UiEmptyState', 'UiHeading', 'UiInput', 'UiLink', 'UiRowTable', 'UiSkeleton', 'UiTabBar', 'UiText', 'TitleWords'].map((n) => [n, stub(n)])),
     Page:                 stub('Page', { slots: ['actions'] }),
     UiButton:             stub('UiButton', { tag: 'button' }),
     UiSplitButton:        SplitButton,
@@ -1551,8 +1547,6 @@ function workspacesPage({ start = null, answer = true, removedAnswer = { removed
     WorkspacesFilterBar:  stub('WorkspacesFilterBar'),
     ...workspaceFilter,
     CREATE_WORKSPACE_PROMPT,
-    refreshPromptFacts:   async() => {},
-    headingPromptNow:     (kind) => makePrompt(kind, { defaultRepo: 'example/app' }),
     promptAgentWith:      (...args) => {
       calls.prompts.push(args);
 
@@ -1560,6 +1554,7 @@ function workspacesPage({ start = null, answer = true, removedAnswer = { removed
     },
     NarrowMixin:          { data: () => ({ narrow: false }) },
     subscribeNow:         () => () => {},
+    everyWhileShown:      () => () => {},
     listAllWorkspaces:    async() => [],
     listWorkspacesAll:    async() => [],
     listSharedWorkspaces: async() => [],
@@ -1567,7 +1562,7 @@ function workspacesPage({ start = null, answer = true, removedAnswer = { removed
     takeRegistrar:        () => null,
     registrarState:       {},
     deleteWorkspace:      async() => {},
-    setWorkspaceRunning:  async() => {},
+    ...workspacesRoom(),
     meNow:                { record: null },
     readMe:               async() => null,
     installState:         { admin: false },
@@ -1660,8 +1655,8 @@ test('the page reads the machines on their own topic; Create workspace is a spli
   assert.deepEqual([button.dataset.stub, button.dataset.face, button.dataset.variant], ['UiSplitButton', 'create', 'primary'], 'Create workspace is still its face');
   assert.deepEqual([...button.querySelectorAll('[data-row]')].map((el) => [el.dataset.row, el.dataset.caption, el.textContent, el.dataset.disabled, el.dataset.description]), [
     ['on-a-machine', 'On a machine', 'On a machine', 'false', ''],
-    ['machine:k3x9q2m7ab', '', 'Create workspace on home', 'false', ''],
-    ['machine:lab0000001', '', 'Create workspace on lab', 'true', 'lab is not connected'],
+    ['machine:k3x9q2m7ab', '', 'home', 'false', ''],
+    ['machine:lab0000001', '', 'lab', 'true', 'lab is not connected'],
   ]);
   click(button.querySelector('[data-row="machine:lab0000001"]'));
   click(button.querySelector('[data-row="on-a-machine"]'));
@@ -1841,7 +1836,7 @@ test('a removal that left chats hands dev-api\'s answer to the shell\'s notice, 
   assert.deepEqual(declined.calls.notices, [], 'a no hands nothing up');
 });
 
-test('a no removes nothing; a failed remove says why; a phone\'s sheets are found by key, Create workspace\'s with its caption', async(t) => {
+test('a no removes nothing; a failed remove says why', async(t) => {
   const no = workspacesPage({ answer: false });
 
   t.after(() => no.unmount());
@@ -1858,16 +1853,6 @@ test('a no removes nothing; a failed remove says why; a phone\'s sheets are foun
   await flush();
   await failed.vm().removeMachineWorkspace(failed.vm().mineRows[0]);
   assert.equal(failed.vm().error, 'Could not remove home-server: agents-api did not answer');
-  const vm = no.vm();
-
-  vm.sheetFor = 'machine:home-server';
-  assert.equal(vm.sheetRow.key, 'machine:home-server');
-  vm.sheetFor = 'create';
-  assert.deepEqual(vm.sheetRow.actions.map((a) => [a.id, a.caption || '']), [['machine:k3x9q2m7ab', 'On a machine']], 'the group named on its first row');
-  assert.equal(vm.sheetRow.title, 'Create workspace');
-  await vm.pick(vm.sheetRow, 'machine:k3x9q2m7ab');
-  assert.equal(vm.folderMachine?.id, 'k3x9q2m7ab', 'and its rows open a folder as the caret\'s do');
-  assert.equal(vm.sheetFor, '', 'the sheet goes');
 });
 
 // ── The primitives it widened ────────────────────────────────────────────────────────────────────────────────────
@@ -1897,15 +1882,16 @@ test('UiRadioGroup draws a choice\'s description under its label, and a choice w
 test('HoverCard draws its foot last, right-aligned, only when it is given one; DevDialog its note under the message', async(t) => {
   const { placeMenu } = await import('../menu-place.mjs');
   const { openLayer, depthOf } = await import('../components/layers.ts');
+  const focus = await import('../components/focus.ts');
   const { aimAt, hoverOpen } = await import('../components/hover-open.ts');
   const UiPopover = compile('components/DevPopover.vue', {
-    placeMenu, depthOf, openLayer, hoverOpen, aimAt,
+    placeMenu, depthOf, openLayer, hoverOpen, aimAt, ...focus,
   });
   const Row = { name: 'Row', props: ['justify'], render() {
     return Vue.h('div', { 'data-stub': 'Row', 'data-justify': this.justify || '' }, this.$slots.default?.());
   } };
   const Card = compile('components/HoverCard.vue', {
-    ...Object.fromEntries(['Box', 'Stack', 'UiIcon', 'UiLink', 'UiText'].map((n) => [n, stub(n)])), Row, UiPopover,
+    ...Object.fromEntries(['Box', 'Stack', 'UiIcon', 'UiLink', 'UiText'].map((n) => [n, stub(n)])), Row, UiPopover, NarrowMixin: { data: () => ({ narrow: false }) },
   });
   const anchor = document.createElement('button');
 
@@ -1988,5 +1974,5 @@ test('the card, the sheet and the confirmations are drawn with the ui primitives
   const workspaces = read('pages/WorkspacesPage.vue');
 
   assert.match(workspaces, /<UiText\n\s+v-else-if="row\.where"\n\s+size="xs"\n\s+tone="muted"\n\s+:data-testid="`dev-workspaces-where-\$\{ row\.name \}`"\n\s+>\n\s+\{\{ row\.where \}\}/);
-  assert.match(workspaces, /:block="narrow"\n\s+:more-sheet="narrow"\n\s+testid="dev-workspaces-create"\n\s+@pick="createPicked"\n\s+@more="sheetFor = 'create'"/, 'a phone\'s caret is a sheet, the button full width');
+  assert.match(workspaces, /:block="narrow"\n\s+testid="dev-workspaces-create"\n\s+@pick="createPicked"/, 'on a phone the button is full width; its caret is a sheet by itself (SMenu)');
 });

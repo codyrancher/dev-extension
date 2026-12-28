@@ -98,7 +98,8 @@ interface Lines { path: string; line: number; startLine: number | null; side: st
 
 /**
  * Said in this view rather than as a Rancher growl (the notification rules): an error stays where the change is drawn,
- * in its error line, until the next read; what went somewhere else ("Sent to ...") is a toast with role=status.
+ * in its error line, until it is closed or the next thing goes through; what went somewhere else ("Sent to ...") is a
+ * toast with role=status. A read that fails says so in `missing`, which the next one that works clears.
  */
 const sentNotice = ref('');
 
@@ -108,6 +109,7 @@ function toast(message: string, kind: 'success' | 'error' = 'success') {
 
     return;
   }
+  error.value = '';
   sentNotice.value = message;
 }
 
@@ -153,16 +155,26 @@ const range = computed(() => rangeOptions({
 const fromLabel = computed(() => rangeLabel(range.value.from, fromId.value, shortSha(fromId.value)));
 const toLabel = computed(() => rangeLabel(range.value.to, toId.value, shortSha(toId.value)));
 
+/** The range a read is of: an answer for one the reader has since left is dropped, and theirs has its own read. */
+const rangeKey = computed(() => `${ baseSel.value }|${ headSel.value }`);
 /** The last answer drawn, so a poll that finds nothing new redraws nothing. */
 let lastRead = '';
 
 async function readChanges() {
+  const asked = rangeKey.value;
   let out = '';
+  let failed = '';
 
   try {
     out = await readInWorkspace(props.workspace.name, changeScript({ dir: dir.value, base: baseSel.value, head: headSel.value }));
   } catch (e: Json) {
-    missing.value = e?.message || String(e);
+    failed = e?.message || String(e);
+  }
+  if (asked !== rangeKey.value) {
+    return;
+  }
+  if (failed) {
+    missing.value = failed;
 
     return;
   }
@@ -198,7 +210,7 @@ async function readChanges() {
     toId.value = WORKING_TREE;
   }
 
-  const read = `${ baseSel.value }|${ headSel.value }|${ change.diffText }`;
+  const read = `${ rangeKey.value }|${ change.diffText }`;
 
   if (read === lastRead) {
     return;
@@ -237,13 +249,17 @@ async function fetchHistory() {
 }
 
 async function refresh() {
+  const asked = rangeKey.value;
+
   try {
     await Promise.all([readChanges(), loadConversations()]);
-    error.value = '';
   } catch (e: Json) {
-    error.value = e?.message || String(e);
+    missing.value = e?.message || String(e);
   } finally {
-    loading.value = false;
+    // An older range's read ending is not this one's.
+    if (asked === rangeKey.value) {
+      loading.value = false;
+    }
   }
 }
 
@@ -264,7 +280,7 @@ const totals = computed(() => ({
 // ── Each file's rows ──
 
 /** Files read for the lines between hunks, by path. */
-const contents = reactive(new Map<string, string[] | null>());
+const contents = reactive(new Map<string, string[]>());
 /** How much of each gap between hunks has been opened, by its id (diff-gaps.mjs); Infinity is all of it. */
 const expanded = reactive(new Map<string, number>());
 const collapsed = reactive(new Set<string>());
@@ -1040,9 +1056,17 @@ async function expandGap(view: FileView, index: number, how: 'more' | 'all' = 'm
   if (!row?.gapId) {
     return;
   }
-  if (!Array.isArray(contents.get(view.file.path))) {
+  if (!contents.get(view.file.path)) {
+    const asked = rangeKey.value;
+
     try {
-      contents.set(view.file.path, (await readFile(view.file.path)).split('\n'));
+      const text = await readFile(view.file.path);
+
+      // The range or the file moved on while it was read: these lines are not the ones on show now.
+      if (asked !== rangeKey.value || viewOf(view.file.path)?.file.patch !== view.file.patch) {
+        return;
+      }
+      contents.set(view.file.path, text.split('\n'));
     } catch (e: Json) {
       toast(e?.message || String(e), 'error');
 
@@ -1243,25 +1267,30 @@ function onKey(event: KeyboardEvent): boolean {
 
 let closeLayer: () => void = () => {};
 let stopBeat: (() => void) | null = null;
-
-async function resolveRepo() {
-  repo.value = await workspaceRepo(store, props.workspace);
-}
+/** Closed while `onMounted` was still reading: nothing may start for a view that is gone. */
+let gone = false;
 
 onMounted(async() => {
   // After the dialog round this has put itself on the pile, so this is above it: its Escape is
   // asked here first.
   await nextTick();
+  if (gone) {
+    return;
+  }
   closeLayer = openLayer({ onKey });
   // A reload does not unmount this, so the view is written as the page goes.
   window.addEventListener('pagehide', saveView);
-  await resolveRepo();
+  repo.value = await workspaceRepo(store, props.workspace);
   await refresh();
+  if (gone) {
+    return;
+  }
   stopBeat = everyWhileShown(() => refresh(), REFRESH_MS);
   nextTick(updateActive);
 });
 
 onBeforeUnmount(() => {
+  gone = true;
   stopBeat?.();
   closeLayer();
   window.removeEventListener('pagehide', saveView);
@@ -1493,6 +1522,8 @@ defineExpose({ refresh });
           v-if="error"
           color="error"
           :label="error"
+          :closable="true"
+          @close="error = ''"
         />
         <!-- What the diff is waiting on, said in place as a line rather than an info banner (the notification rules). -->
         <UiText

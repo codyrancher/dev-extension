@@ -32,6 +32,8 @@ import { hasActiveChatHooks } from '../hooks/loader';
 import { readLook } from '../look';
 import { alike, heldBadge, queuedTitle, toolGroup, updateWords } from '../chat-state.mjs';
 import { startHeldOf, releaseStart } from '../start-holds.mjs';
+import { room, roomAct } from '../room';
+import { ROOM_RUN_TAKEN_OUT, roomChatAction, roomChatWords } from '../room-words.mjs';
 import { conversationLaunch } from '../conversations';
 import { thoughtPreview } from '../chat-format.mjs';
 import { useImageFont } from '../draft-images.mjs';
@@ -39,6 +41,7 @@ import { AGY_MODES } from '../agy-model.mjs';
 import { readDraft } from '../page-memory.mjs';
 import { takeConversationAsk, onConversationFocus, focusUnlessBusy } from '../chat-focus';
 import { announce, scrollHeld } from '../design/attention';
+import { openSuggestions } from './layers';
 import { askTop, followsGrowth } from '../chat-ask-pin.mjs';
 import PodFileViewer from './PodFileViewer.vue';
 import DevDialog from './DevDialog.vue';
@@ -53,6 +56,7 @@ import SubagentPanel from './chat/SubagentPanel.vue';
 import SubagentLaunch from './chat/SubagentLaunch.vue';
 import SubagentAnnouncer from './chat/SubagentAnnouncer.vue';
 import CredentialWait from './chat/CredentialWait.vue';
+import ChatToolRow from './chat/ChatToolRow.vue';
 import ToolTime from './chat/ToolTime.vue';
 import TurnTime from './chat/TurnTime.vue';
 import { credentialWaitsOf } from '../chat-transcript.mjs';
@@ -72,20 +76,20 @@ import { continueAfterInterrupted, interruptedLine } from '../chat-interrupted.m
 import { pressHold } from '../chat-press-hold.mjs';
 
 /**
- * How many earlier pages (a quarter of a megabyte each) one press of the "mine" buttons reads looking
+ * How many earlier pages (a quarter of a megabyte each) one press of the "My messages" buttons reads looking
  * for a message of yours: six megabytes past the last one held, where a review's last prompt was under
  * two megabytes back (2026-11-18).
  */
 const MINE_SEEK_PAGES = 24;
 
 /** One turn of the transcript: what it is handed, as a component, so that what it reads draws it alone. */
-const OneTurn = (_props, { slots }) => slots.default();
+const OneTurn = (props, { slots }) => slots.default(props);
 
 export default {
   name: 'ChatPane',
 
   components: {
-    OneTurn, Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, UiWorking, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, ChatAskRecord, ChatHookBlock, ChatHookModalHost, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait, ToolTime, TurnTime
+    OneTurn, Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, UiWorking, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, ChatAskRecord, ChatHookBlock, ChatHookModalHost, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait, ChatToolRow, ToolTime, TurnTime
   },
 
   mixins: [ask],
@@ -109,8 +113,6 @@ export default {
     mode:      { type: String, default: '' },
     /** `acp` or `stream-json` when the host knows the conversation is structured, so the chat never starts on tmux. */
     adapter:   { type: String, default: '' },
-    /** A viewer of someone else's conversation: told it rests, not that a message wakes it (ST-4v), and never warming it. */
-    viewer:    { type: Boolean, default: false },
     command:   { type: Array, default: null },
     findPod:   { type: Function, default: null },
     namespace: { type: String, required: true },
@@ -120,7 +122,7 @@ export default {
     label:     { type: String, default: 'the agent' },
   },
 
-  emits: ['state', 'view', 'adapter'],
+  emits: ['state', 'view', 'adapter', 'reader'],
 
   /**
    * The conversation, and the two things this file renames on the way out.
@@ -150,6 +152,9 @@ export default {
     watch(conversation.adapterMode, (m) => {
       emit('adapter', m || 'tmux');
     }, { immediate: true });
+
+    // Somebody who only reads has no terminal to switch to: it takes keys, and dev-api refuses theirs.
+    watch(conversation.typedBy, (who) => emit('reader', !!who), { immediate: true });
 
     const hookModal = ref(null);
     let resolveHookModal = null;
@@ -218,16 +223,6 @@ export default {
       rendered:        conversation.turns,
       pickCommandText: conversation.pickCommand,
 
-      /**
-       * Open one of claude's own managers, and go to the terminal, because that is where it is.
-       *
-       * `/permissions`, `/mcp`, `/memory` and the rest are full-screen pickers - keyboard-driven
-       * terminal UIs, not prompts with options in them. Opening one from the chat drew nothing,
-       * and since Escape is only offered while claude is working there was no way back either:
-       * every message typed afterwards went into the picker instead of the conversation. The
-       * terminal can drive them perfectly well, and switching to it is what somebody wanted when
-       * they pressed the button. The chat is one keypress away again afterwards.
-       */
       /** The conversation GitHub stopped for carries on once the token is replaced: told so, in its own words. */
       credentialReplaced(service) {
         if (service === 'github' && !conversation.draft.value.trim()) {
@@ -240,6 +235,16 @@ export default {
         continueAfterInterrupted(conversation);
       },
 
+      /**
+       * Open one of claude's own managers, and go to the terminal, because that is where it is.
+       *
+       * `/permissions`, `/mcp`, `/memory` and the rest are full-screen pickers - keyboard-driven
+       * terminal UIs, not prompts with options in them. Opening one from the chat drew nothing,
+       * and since Escape is only offered while claude is working there was no way back either:
+       * every message typed afterwards went into the picker instead of the conversation. The
+       * terminal can drive them perfectly well, and switching to it is what somebody wanted when
+       * they pressed the button. The chat is one keypress away again afterwards.
+       */
       async openManager(name) {
         // A structured chat offers no manager (its Customize rows are hidden): the terminal is never opened for one.
         if (conversation.structured.value) {
@@ -254,6 +259,7 @@ export default {
 
   data() {
     return {
+      // What is open, each written one key at a time: a turn reads its own, so a press draws that turn and no other.
       openTools:      {},
       openThoughts:   {},
       /** Which messages' Commands rows are open, by message key; the rest follow `look.commands`. */
@@ -276,7 +282,7 @@ export default {
       pathError:      null,
       /** Where the "New" divider was as a press began, kept until it is over (holdNewLine); null when none is down. */
       newHeld:        null,
-      /** What the "mine" buttons found (or did not), beside them, for a few seconds. */
+      /** What the "My messages" buttons found (or did not), beside them, for a few seconds. */
       mineNote:       '',
       mineNoteTimer:  null,
       hydrating:      false,
@@ -284,7 +290,7 @@ export default {
       /** The open card has been on screen once: the status row's disc stops pulsing for it. */
       askSeen:        false,
       mineIndex:      -1,
-      /** A "mine" button is reading earlier pages for a message of yours. */
+      /** A "My messages" button is reading earlier pages for a message of yours. */
       seekingMine:    false,
       /** Whether the background work panel is open, and how tall it may be. */
       panelOpen:      false,
@@ -304,6 +310,8 @@ export default {
       panelId:        `subagent-panel-${ Math.random().toString(36).slice(2, 9) }`,
       slashIndex:     0,
       slashDismissed: false,
+      /** Start now, asked for from the row of a conversation in line. */
+      lineBusy: false,
       /** The skill a marked name was clicked on, and what has been read about each. */
       details:        null,
       detailsCache:   {},
@@ -388,12 +396,6 @@ export default {
       return this.cli !== 'agy';
     },
 
-    /**
-     * What the conversation's state says that is neither a dialog nor a phase: a usage limit (and
-     * when it carries on by itself), news the CLI sent as a Notification ("Usage limit reset —
-     * Claude is continuing your task"), an agy error or queue, the context left. A line above the composer, because it
-     * is about what happens next, not about what was said. An update waiting for a restart is a line of its own.
-     */
     /** What each message was refused for want of, by its key: what the agent said and what its tools answered. */
     credentialWaitsByKey(_, before) {
       const out = {};
@@ -458,14 +460,14 @@ export default {
     showName() {
       return showLabel(this.subagents, this.stripOpen);
     },
-    /** Whether the status row's left has anything to say; without, the cost and the controls hold the row alone. */
     /** A card open for this person to answer: a viewer's row keeps to the work word, since it is not theirs to answer. */
     asksYou() {
-      return !!this.pane.dialog && !this.viewer;
+      return !!this.pane.dialog && !this.typedBy;
     },
 
+    /** Whether the status row's left has anything to say; without, the cost and the controls hold the row alone. */
     statusLeft() {
-      return !!((this.view === 'main' && (this.anyWorking || this.asksYou || this.machineWaiting)) || (this.signedOut && this.isClaude) || this.pasting || this.reconnecting || this.connecting || this.restingShown || this.goneShown);
+      return !!((this.view === 'main' && (this.anyWorking || this.asksYou || this.machineWaiting)) || (this.signedOut && this.isClaude) || this.pasting || this.reconnecting || this.connecting || this.restingShown || this.goneShown || this.lineWords || this.wakeWords);
     },
     /** The socket's one word (ST-1 to ST-3): connecting at first, reconnecting after a drop, and still connecting past 10 s. */
     connectionWords() {
@@ -484,16 +486,28 @@ export default {
         return 'Antigravity could not reopen this conversation.';
       }
       if (this.warmFailed) {
-        return `${ this.agentName } did not start. Sending a message tries again.`;
+        return `${ this.agentName } did not start.${ this.typedBy ? '' : ' Sending a message tries again.' }`;
       }
 
-      return `${ this.agentName } is not running. Sending a message starts it.`;
+      return `${ this.agentName } is not running.${ this.typedBy ? '' : ' Sending a message starts it.' }`;
     },
     /** A fork whose pane start met the hold on restarts (start-holds.mjs): when it starts (UP-4), until it does. */
     startsLaterWords() {
       const held = startHeldOf(this.session);
 
       return held ? updateWords('start', held) : '';
+    },
+    /** A new conversation in line for room (chat-line.ts): its place and what its message does, or how it left the line. */
+    lineWords() {
+      if (this.chatLine) {
+        return roomChatWords(this.chatLine);
+      }
+
+      return this.chatOut ? (this.chatOut.why || ROOM_RUN_TAKEN_OUT) : '';
+    },
+    /** What can be done about its place: none for somebody whose conversation it is not. */
+    lineAction() {
+      return this.chatLine && !this.typedBy ? roomChatAction(this.chatLine, room.capacity) : null;
     },
     /** Made by this tab a moment ago: there is nothing to read yet, so the chat does not say it is reading. */
     madeHere() {
@@ -513,7 +527,7 @@ export default {
         return this.goneWords;
       }
 
-      return this.viewer ? `${ this.agentName } is resting.` : '';
+      return this.typedBy ? `${ this.agentName } is resting.` : '';
     },
     /** "Not running", but not before a poll and CLI have settled or between a restart's stop and its start. */
     goneShown() {
@@ -529,6 +543,12 @@ export default {
       return r ? [STATE_WORD[r.state], rowElapsed(r, Date.now()), costText(r)].filter(Boolean).join(' · ') : '';
     },
 
+    /**
+     * What the conversation's state says that is neither a dialog nor a phase: a usage limit (and
+     * when it carries on by itself), news the CLI sent as a Notification ("Usage limit reset —
+     * Claude is continuing your task"), an agy error or queue, the context left. A line above the composer, because it
+     * is about what happens next, not about what was said. An update waiting for a restart is a line of its own.
+     */
     statusLine() {
       const s = this.state || {};
 
@@ -537,7 +557,8 @@ export default {
           ? `${ s.limit.message || 'Usage limit reached' } · ${ this.agentName } continues automatically at ${ s.limit.resumeAt }`
           : `${ s.limit.message || 'Usage limit reached' }`;
       }
-      if (s.error && s.phase !== 'working') {
+      // Said once: a structured chat's is the red line over the composer already, beside what mends it.
+      if (s.error && s.phase !== 'working' && s.error !== this.error) {
         return s.error;
       }
       if (s.notice?.message) {
@@ -554,6 +575,11 @@ export default {
     /** The menu is open while a name is still being typed and there is something to offer. */
     slashOpen() {
       return !!this.slashSpot && !this.slashDismissed && this.slashMatches.length > 0;
+    },
+
+    /** The menu is up over the box being typed in: Escape is its own, before a dialog round the chat. */
+    slashListens() {
+      return this.slashOpen && this.focused;
     },
 
     /** The Customize section of the command menu: this CLI's own pickers, by slash command. */
@@ -592,6 +618,13 @@ export default {
       }
     },
 
+    slashListens(up) {
+      this.closeSlash?.();
+      this.closeSlash = up ? openSuggestions(() => {
+        this.slashDismissed = true;
+      }) : null;
+    },
+
     // A new name being typed starts the menu at the top again, and un-dismisses it: Escape
     // hides the menu for the command being typed, not for the rest of the session.
     //
@@ -604,7 +637,7 @@ export default {
         this.slashDismissed = false;
       }
       this.$nextTick(() => {
-        this.autoGrow();
+        this.autoGrow(now.startsWith(before));
         this.scrollSlashSelected();
       });
     },
@@ -664,7 +697,7 @@ export default {
       if (!now || before) {
         return;
       }
-      if (!this.viewer) {
+      if (!this.typedBy) {
         this.askSeen = false;
         announce(`${ this.agentName } is waiting for your answer.`, this.$el);
       }
@@ -768,12 +801,27 @@ export default {
     this.logObserver?.disconnect();
     this.askObserver?.disconnect();
     this.stopFocus?.();
+    this.closeSlash?.();
     this.$el?.removeEventListener?.('keydown', this.onEscape);
     document.removeEventListener('focusin', this.noteCardFocus, true);
     this.stopPressHold?.();
   },
 
   methods: {
+    /** The one link after a conversation's place in line: start it now, or see what could be paused to make room. */
+    async actOnLine() {
+      const line = this.chatLine;
+
+      this.lineBusy = true;
+      try {
+        await roomAct(this.lineAction.id, line, (question) => this.askText(question));
+      } catch (e) {
+        this.error = e?.message || String(e);
+      } finally {
+        this.lineBusy = false;
+      }
+    },
+
     /** A press began: the divider stays where it is, though the press marks the conversation read under it. */
     holdNewLine() {
       this.newHeld = this.firstNewKey;
@@ -786,7 +834,8 @@ export default {
 
     /** The line under a turn its CLI ended by itself, or null: InlineChat's ChatTurn says it by the same rule. */
     interruptedOf(m) {
-      return interruptedLine(m, { latest: this.isLatestTurn(m), working: this.working, reconnecting: this.reconnecting });
+      // Asked only for a turn that ended so: any other would be drawn again each time the work starts or stops.
+      return !m.interrupted ? null : interruptedLine(m, { latest: this.isLatestTurn(m), working: this.working, reconnecting: this.reconnecting });
     },
 
     /**
@@ -1100,13 +1149,6 @@ export default {
       this.askEl()?.querySelector?.('button, [role="radio"], input, textarea')?.focus?.({ preventScroll: true });
     },
 
-    /** A click or tap into the box: the owner's starts a resting chat's agent (CC-4); a viewer's never does. */
-    onBoxPress() {
-      if (!this.viewer) {
-        this.composerPress();
-      }
-    },
-
     onBoxFocus() {
       this.focused = true;
       if (this.caretToEnd) {
@@ -1223,7 +1265,7 @@ export default {
     },
 
     toggleSummary(key) {
-      this.openSummaries = { ...this.openSummaries, [key]: !this.openSummaries[key] };
+      this.openSummaries[key] = !this.openSummaries[key];
     },
 
     /** A structured message's badge: the same words, tone and hover as the automations log's (ChatTurn). */
@@ -1232,15 +1274,15 @@ export default {
     },
 
     toggleTool(id) {
-      this.openTools = { ...this.openTools, [id]: !this.toolOpen(id) };
+      this.openTools[id] = !this.toolOpen(id);
     },
 
     toolOpen(id) {
-      return id in this.openTools ? this.openTools[id] : this.look.toolIo;
+      return id in this.openTools ? this.openTools[id] : !!this.look.toolIo;
     },
 
     toggleThought(key) {
-      this.openThoughts = { ...this.openThoughts, [key]: !this.thoughtOpen(key) };
+      this.openThoughts[key] = !this.thoughtOpen(key);
     },
 
     thoughtOpen(key) {
@@ -1264,14 +1306,14 @@ export default {
     queuedTitle,
 
     toggleGroup(key) {
-      this.openGroups = { ...this.openGroups, [key]: !this.groupOpen(key) };
+      this.openGroups[key] = !this.groupOpen(key);
     },
 
     groupOpen(key) {
       return key in this.openGroups ? this.openGroups[key] : !!this.look.commands;
     },
 
-    /** A word beside the "mine" buttons about what they found: not an error, so it goes again by itself. */
+    /** A word beside the "My messages" buttons about what they found: not an error, so it goes again by itself. */
     sayMine(text) {
       this.mineNote = text;
       clearTimeout(this.mineNoteTimer);
@@ -1288,12 +1330,13 @@ export default {
      * Height to `auto` first, or scrollHeight only ever reports the height it already has and
      * the box grows and never shrinks. Driven by a watcher on the draft rather than by the
      * input handler, so a message put in from somewhere else - a queued prompt, a paste, the
-     * box being cleared after a send - sizes it too.
+     * box being cleared after a send - sizes it too. `added` says words only came at the end, which
+     * never makes it smaller: while they fit, nothing is laid out again for a letter.
      */
-    autoGrow() {
+    autoGrow(added = false) {
       const el = this.boxEl();
 
-      if (!el?.style) {
+      if (!el?.style || (added && el.scrollHeight <= el.clientHeight)) {
         return;
       }
       el.style.height = 'auto';
@@ -1413,12 +1456,6 @@ export default {
 
           return;
         }
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          this.slashDismissed = true;
-
-          return;
-        }
       }
 
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -1507,7 +1544,9 @@ export default {
         return;
       }
       event.preventDefault();
-      dropped.forEach((one) => this.attachImage(one));
+      if (!this.typedBy) {
+        dropped.forEach((one) => this.attachImage(one));
+      }
     },
 
     /** Thumbnails for every media placeholder the log has not filled in yet, one after another. */
@@ -1517,7 +1556,8 @@ export default {
       if (this.hydrating || !logNode) {
         return;
       }
-      const waiting = [...logNode.querySelectorAll('.mc-chat__media:not([data-done])')];
+      // The browser keeps this list as the log changes: a search of a long log for each letter typed was not free.
+      const waiting = [...logNode.getElementsByClassName('mc-chat__media')].filter((el) => !el.dataset.done);
 
       if (!waiting.length) {
         return;
@@ -1536,9 +1576,7 @@ export default {
       }
       // Thumbnails change the height; stay at the bottom if that is where the person was.
       this.scrollToEnd();
-      if (this.logEl()?.querySelector('.mc-chat__media:not([data-done])')) {
-        this.hydrate();
-      }
+      this.hydrate();
     },
 
     /** A click on a path or a thumbnail: the viewer, or a word about a file that is not there. A page link: that page. */
@@ -1693,7 +1731,7 @@ export default {
             tone="muted"
           >
             <!-- A structured chat has a first state, not a pane to wake or a transcript file to wait for. -->
-            <template v-if="!attached && !polledAt && !(structured && madeHere)">
+            <template v-if="!attached && !polledAt && !(structured && madeHere) && !lineWords">
               Reading this conversation…
             </template>
             <template v-else-if="!attached && !structured">
@@ -1707,17 +1745,21 @@ export default {
             </template>
           </UiText>
           <!--
-            Each turn in a component of its own, handed nothing but the turn: `turns` keeps the ones that did not change, and
-            what else a turn reads it follows by itself. A step of a working agent draws its own turn, not two hundred.
+            Each turn in a component of its own, handed the turn and whether what is new starts at it: `turns` keeps the
+            ones that did not change, and what else a turn reads it follows by itself. A step of a working agent draws its
+            own turn, not two hundred, and so does a press that marks the conversation read.
           -->
           <OneTurn
             v-for="m in rendered"
             :key="m.key"
-            v-memo="[m]"
+            v-slot="{ divider, first }"
+            v-memo="[m, m.key === newKey, m.key === firstNewKey]"
+            :divider="m.key === newKey"
+            :first="m.key === firstNewKey"
           >
             <!-- What the person has not seen of a discussion starts here: a 1px accent rule and "New". -->
             <Row
-              v-if="m.key === newKey"
+              v-if="divider"
               gap="3"
               align="center"
               data-testid="chat-new-divider"
@@ -1810,7 +1852,7 @@ export default {
                 compact
                 :data-turn-role="m.role"
                 :data-turn-key="m.key"
-                :data-turn-new="m.key === firstNewKey ? 'first' : null"
+                :data-turn-new="first ? 'first' : null"
                 data-copy-scope
               >
                 <Stack gap="2">
@@ -2098,135 +2140,15 @@ export default {
                           <ToolTime v-if="!groupOpen(b.key)" :at="g.latest" last />
                         </template>
                         <Stack gap="1">
-                          <template
+                          <ChatToolRow
                             v-for="t in b.rows"
                             :key="t.id"
-                          >
-                            <UiDisclosure
-                              :open="toolOpen(t.id)"
-                              :tone="t.resultIsError ? 'error' : t.result === undefined && !t.ended ? 'accent' : 'default'"
-                              @toggle="toggleTool(t.id)"
-                            >
-                              <template #summary>
-                                <UiWorking
-                                  v-if="t.result === undefined && !t.ended"
-                                  size="sm"
-                                  data-testid="chat-tool-running"
-                                />
-                                <UiText
-                                  size="xs"
-                                  weight="semibold"
-                                  mono
-                                  nowrap
-                                  :tone="t.resultIsError ? 'error' : 'default'"
-                                >
-                                  {{ t.label || t.name }}
-                                </UiText>
-                                <UiRichText
-                                  inline
-                                  :html="t.summaryHtml"
-                                />
-                                <template v-if="t.decided && t.decided.word">
-                                  <UiIcon
-                                    v-if="t.decided.check"
-                                    name="icon-checkmark"
-                                    size="xs"
-                                    :tone="t.decided.tone"
-                                  />
-                                  <UiText
-                                    size="xs"
-                                    :tone="t.decided.tone"
-                                    nowrap
-                                    data-testid="chat-tool-decided"
-                                  >
-                                    {{ t.decided.word }}
-                                  </UiText>
-                                </template>
-                                <!-- Its turn ended without its result, which nothing will bring now: how it ended, as the mark (callEnded). -->
-                                <UiText
-                                  v-if="t.ended"
-                                  size="xs"
-                                  tone="idle"
-                                  nowrap
-                                  data-testid="chat-tool-ended"
-                                >
-                                  {{ t.ended.word }}
-                                </UiText>
-                                <ToolTime :at="t.at" />
-                              </template>
-                              <Stack gap="1">
-                                <UiText
-                                  size="xs"
-                                  tone="muted"
-                                  weight="semibold"
-                                >
-                                  IN
-                                </UiText>
-                                <UiCode
-                                  block
-                                  wrap
-                                  max-height="320px"
-                                >
-                                  {{ JSON.stringify(t.input, null, 2) }}
-                                </UiCode>
-                                <UiText
-                                  v-if="t.result !== undefined || t.ended"
-                                  size="xs"
-                                  tone="muted"
-                                  weight="semibold"
-                                >
-                                  OUT
-                                </UiText>
-                                <UiCode
-                                  v-if="t.result !== undefined"
-                                  block
-                                  wrap
-                                  max-height="320px"
-                                  :copy="t.result"
-                                  copy-label="Copy output"
-                                >
-                                  {{ t.result.slice(0, 6000) }}{{ t.result.length > 6000 ? '\n…' : '' }}
-                                </UiCode>
-                                <UiText
-                                  v-else-if="t.ended"
-                                  size="xs"
-                                  tone="muted"
-                                  data-testid="chat-tool-nothing"
-                                >
-                                  Nothing came back.
-                                </UiText>
-                              </Stack>
-                            </UiDisclosure>
-                            <UiText
-                              v-if="t.decided && t.decided.label"
-                              size="xs"
-                              tone="muted"
-                            >
-                              {{ t.decided.label }}
-                            </UiText>
-                            <UiText
-                              v-for="line in (t.decided ? t.decided.lines : [])"
-                              :key="line"
-                              size="sm"
-                              :tone="/^You said:/.test(line) ? 'default' : 'muted'"
-                            >
-                              {{ line }}
-                            </UiText>
-                            <Row
-                              v-if="t.images && t.images.length"
-                              gap="2"
-                              wrap
-                            >
-                              <UiImage
-                                v-for="(image, i) in t.images"
-                                :key="i"
-                                :src="image"
-                                alt="image the tool returned"
-                                width="160px"
-                                @click="viewerData = image"
-                              />
-                            </Row>
-                          </template>
+                            :call="t"
+                            :open="toolOpen(t.id)"
+                            drawer
+                            @toggle="toggleTool(t.id)"
+                            @view="viewerData = $event"
+                          />
                         </Stack>
                       </UiDisclosure>
                       <Row
@@ -2247,135 +2169,15 @@ export default {
                         v-if="!g.grouped"
                         gap="1"
                       >
-                        <template
+                        <ChatToolRow
                           v-for="t in b.rows"
                           :key="t.id"
-                        >
-                          <UiDisclosure
-                            :open="toolOpen(t.id)"
-                            :tone="t.resultIsError ? 'error' : t.result === undefined && !t.ended ? 'accent' : 'default'"
-                            @toggle="toggleTool(t.id)"
-                          >
-                            <template #summary>
-                              <UiWorking
-                                v-if="t.result === undefined && !t.ended"
-                                size="sm"
-                                data-testid="chat-tool-running"
-                              />
-                              <UiText
-                                size="xs"
-                                weight="semibold"
-                                mono
-                                nowrap
-                                :tone="t.resultIsError ? 'error' : 'default'"
-                              >
-                                {{ t.label || t.name }}
-                              </UiText>
-                              <UiRichText
-                                inline
-                                :html="t.summaryHtml"
-                              />
-                              <template v-if="t.decided && t.decided.word">
-                                <UiIcon
-                                  v-if="t.decided.check"
-                                  name="icon-checkmark"
-                                  size="xs"
-                                  :tone="t.decided.tone"
-                                />
-                                <UiText
-                                  size="xs"
-                                  :tone="t.decided.tone"
-                                  nowrap
-                                  data-testid="chat-tool-decided"
-                                >
-                                  {{ t.decided.word }}
-                                </UiText>
-                              </template>
-                              <!-- Its turn ended without its result, which nothing will bring now: how it ended, as the mark (callEnded). -->
-                              <UiText
-                                v-if="t.ended"
-                                size="xs"
-                                tone="idle"
-                                nowrap
-                                data-testid="chat-tool-ended"
-                              >
-                                {{ t.ended.word }}
-                              </UiText>
-                              <ToolTime :at="t.at" />
-                            </template>
-                            <Stack gap="1">
-                              <UiText
-                                size="xs"
-                                tone="muted"
-                                weight="semibold"
-                              >
-                                IN
-                              </UiText>
-                              <UiCode
-                                block
-                                wrap
-                                max-height="320px"
-                              >
-                                {{ JSON.stringify(t.input, null, 2) }}
-                              </UiCode>
-                              <UiText
-                                v-if="t.result !== undefined || t.ended"
-                                size="xs"
-                                tone="muted"
-                                weight="semibold"
-                              >
-                                OUT
-                              </UiText>
-                              <UiCode
-                                v-if="t.result !== undefined"
-                                block
-                                wrap
-                                max-height="320px"
-                                :copy="t.result"
-                                copy-label="Copy output"
-                              >
-                                {{ t.result.slice(0, 6000) }}{{ t.result.length > 6000 ? '\n…' : '' }}
-                              </UiCode>
-                              <UiText
-                                v-else-if="t.ended"
-                                size="xs"
-                                tone="muted"
-                                data-testid="chat-tool-nothing"
-                              >
-                                Nothing came back.
-                              </UiText>
-                            </Stack>
-                          </UiDisclosure>
-                          <UiText
-                            v-if="t.decided && t.decided.label"
-                            size="xs"
-                            tone="muted"
-                          >
-                            {{ t.decided.label }}
-                          </UiText>
-                          <UiText
-                            v-for="line in (t.decided ? t.decided.lines : [])"
-                            :key="line"
-                            size="sm"
-                            :tone="/^You said:/.test(line) ? 'default' : 'muted'"
-                          >
-                            {{ line }}
-                          </UiText>
-                          <Row
-                            v-if="t.images && t.images.length"
-                            gap="2"
-                            wrap
-                          >
-                            <UiImage
-                              v-for="(image, i) in t.images"
-                              :key="i"
-                              :src="image"
-                              alt="image the tool returned"
-                              width="160px"
-                              @click="viewerData = image"
-                            />
-                          </Row>
-                        </template>
+                          :call="t"
+                          :open="toolOpen(t.id)"
+                          drawer
+                          @toggle="toggleTool(t.id)"
+                          @view="viewerData = $event"
+                        />
                       </Stack>
                     </Stack>
                     <ChatAskRecord
@@ -2398,6 +2200,7 @@ export default {
                     <ChatQuestion
                       :dialog="pane.dialog"
                       :agent="agentName"
+                      :waits-on="typedBy"
                       @choose="choose"
                       @next="nextQuestion"
                       @code="(text) => { code = text; submitCode(); }"
@@ -2461,7 +2264,7 @@ export default {
                       {{ interruptedOf(m).words }}
                     </UiText>
                     <UiButton
-                      v-if="interruptedOf(m).canContinue"
+                      v-if="interruptedOf(m).canContinue && !typedBy"
                       variant="link"
                       size="small"
                       data-testid="chat-continue-interrupted"
@@ -2544,7 +2347,7 @@ export default {
                       small
                       :options="[{ id: 'again', label: 'Send again' }]"
                       value="again"
-                      :menu="[{ id: 'remove', label: 'Remove' }]"
+                      :menu="m.lined ? [] : [{ id: 'remove', label: 'Remove' }]"
                       label="Send again"
                       testid="chat-turn-resend"
                       @pick="(id) => (id === 'remove' ? discard(m) : resend(m))"
@@ -2584,7 +2387,7 @@ export default {
             </Row>
             <!-- A credential this message was refused for, with a way to connect it: the inbox item's copy in place. -->
             <CredentialWait
-              v-for="w in (credentialWaitsByKey[m.key] || [])"
+              v-for="w in (typedBy ? [] : credentialWaitsByKey[m.key] || [])"
               :key="`wait-${ m.key }-${ w.service }`"
               :wait="w"
               :latest="m.key === lastTurnKey"
@@ -2629,6 +2432,7 @@ export default {
             <ChatQuestion
               :dialog="pane.dialog"
               :agent="agentName"
+              :waits-on="typedBy"
               @choose="choose"
               @next="nextQuestion"
               @code="(text) => { code = text; submitCode(); }"
@@ -2684,7 +2488,7 @@ export default {
       <Box
         pad="2"
         pad-inline="4"
-        :tone="state.limit || state.error ? 'warning' : 'subtle'"
+        :tone="state.limit || statusLine === state.error ? 'warning' : 'subtle'"
         bordered
         radius="ctl"
         data-testid="chat-status-line"
@@ -2757,7 +2561,7 @@ export default {
               </UiText>
             </Row>
             <Row
-              v-if="updateNotice.action"
+              v-if="updateNotice.action && !typedBy"
               fill
               justify="end"
             >
@@ -2819,7 +2623,7 @@ export default {
     >
       <!--
         One line at every width: the left takes what the controls leave, and its words truncate before Show
-        moves. A sentence - what a press did not do, reads that keep failing, what the "mine" buttons found - is
+        moves. A sentence - what a press did not do, reads that keep failing, what the "My messages" buttons found - is
         a note on a row of its own under the controls (StatusBar), read whole: beside them on a phone it was a
         column of one or two words a line (2026-12-03).
       -->
@@ -2874,7 +2678,7 @@ export default {
               @press="toggleStrip"
             />
             <UiButton
-              v-if="view === 'main' && working && !machineWaiting"
+              v-if="view === 'main' && working && !machineWaiting && !typedBy"
               variant="link"
               size="xs"
               :busy="stopping"
@@ -2910,7 +2714,7 @@ export default {
             </Row>
             <!-- What is left of the line: its words truncate here, with the whole of them in their title. -->
             <Box
-              v-if="(signedOut && isClaude) || pasting || reconnecting || connecting || restingShown || goneShown"
+              v-if="(signedOut && isClaude) || pasting || reconnecting || connecting || restingShown || goneShown || lineWords || wakeWords"
               fill
             >
               <Row
@@ -2941,6 +2745,27 @@ export default {
                   >
                     {{ pasting }}
                   </UiText>
+                  <!-- In line for room, or out of it without having started; its workspace starting for a message. -->
+                  <Row
+                    v-else-if="lineWords || wakeWords"
+                    gap="2"
+                    align="center"
+                    :data-testid="chatLine ? 'chat-in-line' : (lineWords ? 'chat-out-of-line' : 'chat-workspace-starts')"
+                  >
+                    <UiDot
+                      v-if="!chatOut"
+                      tone="waiting"
+                      size="sm"
+                    />
+                    <UiText
+                      size="sm"
+                      :tone="chatOut ? 'muted' : 'waiting'"
+                      truncate
+                      :title="lineWords || wakeWords"
+                    >
+                      {{ lineWords || wakeWords }}
+                    </UiText>
+                  </Row>
                   <!-- The disc and the word in one token (waiting), still: nothing here is unseen. -->
                   <Row
                     v-else-if="reconnecting || connecting"
@@ -3029,9 +2854,19 @@ export default {
                     {{ agentName }} is not running.
                   </UiText>
                 </Row>
+                <UiButton
+                  v-if="lineAction && !pasting && !(signedOut && isClaude)"
+                  variant="link"
+                  size="xs"
+                  :busy="lineBusy"
+                  data-testid="chat-line-action"
+                  @click="actOnLine"
+                >
+                  {{ lineAction.label }}
+                </UiButton>
                 <!-- The sign-in sheet (agent-signin.ts), for a Claude Code that says it is not signed in. -->
                 <UiButton
-                  v-if="signedOut && isClaude"
+                  v-if="signedOut && isClaude && !typedBy"
                   variant="link"
                   size="xs"
                   data-testid="chat-signin"
@@ -3056,7 +2891,7 @@ export default {
             gap="1"
             align="center"
           >
-            <template v-if="coarse">
+            <template v-if="coarse && focused">
               <UiChip
                 size="xs"
                 title="Move the cursor left"
@@ -3074,21 +2909,30 @@ export default {
                 &#8594;
               </UiChip>
             </template>
+            <UiText
+              size="xs"
+              tone="muted"
+              nowrap
+            >
+              My messages
+            </UiText>
             <UiChip
               size="xs"
               :title="seekingMine ? 'Reading earlier for a message of yours…' : 'Your previous message'"
+              aria-label="Your previous message"
               :disabled="seekingMine"
               @click="stepMine(-1)"
             >
-              &#8593; mine
+              &#8593;
             </UiChip>
             <UiChip
               size="xs"
               title="Your next message"
+              aria-label="Your next message"
               :disabled="seekingMine"
               @click="stepMine(1)"
             >
-              &#8595; mine
+              &#8595;
             </UiChip>
             <UiChip
               v-if="!atBottom"
@@ -3104,7 +2948,7 @@ export default {
         <!--
           The notes, under the controls: what a press did not do (in red, until the next good read or the next try),
           that reads have kept failing (chat-quiet.mjs: quiet, and only once they have failed for 20 s with none
-          getting through; the next good read takes it away), and what the "mine" buttons found.
+          getting through; the next good read takes it away), and what the "My messages" buttons found.
         -->
         <template
           v-if="error || stale || notice || mineNote || heldNote || answering"
@@ -3209,7 +3053,7 @@ export default {
     </Box>
 
     <Box
-      v-if="takenOver"
+      v-if="takenOver && !typedBy"
       gutter="transcript"
       pad="1"
       compact
@@ -3307,8 +3151,24 @@ export default {
       </Box>
     </Box>
 
-
+    <!-- Somebody else's conversation, or one that ended with this person's share: whose it is, where the box would be. -->
+    <Box
+      v-if="typedBy"
+      gutter="transcript"
+      inset-bottom
+      compact
+    >
+      <UiText
+        as="p"
+        size="sm"
+        tone="muted"
+        data-testid="chat-reader-line"
+      >
+        {{ typedBy === 'nobody' ? 'This conversation ended. You can still read it.' : `Only ${ typedBy } can type here.` }}
+      </UiText>
+    </Box>
     <slot
+      v-else
       name="composer"
       :draft="draft"
       :can-send="canSend"
@@ -3586,7 +3446,7 @@ export default {
                 @scroll="syncGhost"
                 @focus="onBoxFocus"
                 @blur="focused = false; composerFocus(false)"
-                @pointerdown="onBoxPress"
+                @pointerdown="composerPress"
               />
             </Box>
             <Box pad-inline="4">

@@ -16,11 +16,13 @@ import { patchPrefs } from '../prefs';
 import { actionForBug, TRIAGE_ACTIONS } from '../jira';
 import { ANSWER_FEEDBACK_TEMPLATE } from '../review-prompt.mjs';
 import { docsWorkPressPrompt, docsWorkName } from '../docs-work.mjs';
+import { roomToolNotice } from '../room-words.mjs';
 import { homeStore, homeRepo, noteWorkspace } from './home-data';
-import { credentialOf, editedPrompt } from './run-action';
+import { editedPrompt, startFailure } from './run-action';
 import { editedTemplate } from '../action-registry.mjs';
 import { actionsDoc } from '../actions-store';
 import { skillsGateCheck } from '../skills-gate';
+import type { RoomLine } from '../room';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -34,6 +36,8 @@ export interface NextUpResult {
   /** Where a start runs, for "Started in … · working" and the toast's Open it. */
   workspace?: string;
   conversation?: string;
+  /** It waits in line and starts by itself (room.ts): the card says its place, and nothing opens. */
+  line?: RoomLine | null;
 }
 
 const subject = (item: Json) => (item.number ? `#${ item.number }` : (item.data?.bug?.key || item.title || 'it'));
@@ -137,15 +141,18 @@ async function workspacePlanOf(item: Json): Promise<WorkspacePlan> {
   };
 }
 
-/** A planned workspace made (dev-api answers the name it is under), and on the card's row at once. */
-async function makeWorkspace(item: Json, plan: WorkspacePlan): Promise<string> {
-  const name = await ensureWorkspace(homeStore(), plan.name, plan.title, plan.repo, true, plan.context, plan.more);
-
-  noteWorkspace({
-    name, repo: plan.repo, identity: plan.identity, createdAt: new Date().toISOString(), state: 'creating', title: plan.noted ?? (item.title || ''),
+/** A planned workspace made (dev-api answers the name it is under, and `line` while it waits), and on the card's row at once. */
+async function makeWorkspace(item: Json, plan: WorkspacePlan): Promise<{ name: string; line: RoomLine | null }> {
+  let line: RoomLine | null = null;
+  const name = await ensureWorkspace(homeStore(), plan.name, plan.title, plan.repo, true, plan.context, plan.more, (answer) => {
+    line = answer.line || null;
   });
 
-  return name;
+  noteWorkspace({
+    name, repo: plan.repo, identity: plan.identity, createdAt: new Date().toISOString(), state: line ? 'in-line' : 'creating', title: plan.noted ?? (item.title || ''),
+  });
+
+  return { name, line };
 }
 
 /** The workspace a card's start runs in: the card's, or one made for it (workspacePlanOf). */
@@ -154,7 +161,7 @@ async function workspaceFor(item: Json): Promise<string> {
     return item.workspace;
   }
 
-  return makeWorkspace(item, await workspacePlanOf(item));
+  return (await makeWorkspace(item, await workspacePlanOf(item))).name;
 }
 
 /**
@@ -188,28 +195,34 @@ export async function makeNextUpWorkspace(item: Json, press: Event | null, onNam
       return { ok: false, error: `Workbench made no workspace for #${ item.number }: GitHub did not say it is your pull request, or its branch could not be read. Try again in a moment.` };
     }
     onName(plan.name);
-    const workspace = await makeWorkspace(item, plan);
+    const { name: workspace, line } = await makeWorkspace(item, plan);
 
-    return { ok: true, workspace, message: `Workspace ${ workspace } is being made, with no agent started.` };
+    return {
+      ok: true, workspace, ...(line ? { line } : {}), message: line ? roomToolNotice(line.what, line) : `Workspace ${ workspace } is being made, with no agent started.`,
+    };
   } catch (e) {
-    // The Rancher picker closed without a choice: nothing was made, and nothing went wrong.
-    if ((e as Error)?.name === 'RancherPickCancelled') {
-      return { ok: false, cancelled: true };
-    }
-    const error = (e as Error)?.message || String(e);
-
-    return { ok: false, error, credential: credentialOf(error) };
+    return startFailure(e);
   }
+}
+
+/** What a start came to: where it runs, or its place in line. `what` is what was started, for the words. */
+function startedIn(started: Json, what: string): NextUpResult {
+  const line: RoomLine | null = started?.line || null;
+
+  return {
+    ok: true, workspace: started?.workspace || '', conversation: started?.conversation?.id || '', ...(line ? { line } : {}), message: line ? roomToolNotice(line.what || what, line) : `${ what }: started in ${ started?.workspace }.`,
+  };
 }
 
 /** A skill started in a workspace's own new conversation, which the page then shows over My Work. */
 async function startSkill(item: Json, title: string, prompt: string): Promise<NextUpResult> {
   const workspace = await workspaceFor(item);
-  const conversation = await startDiscussion(workspace, title, '', { label: 'my-work-next-up' }, prompt);
+  let line: RoomLine | null = null;
+  const conversation = await startDiscussion(workspace, title, '', { label: 'my-work-next-up' }, prompt, (answer) => {
+    line = answer.line || null;
+  });
 
-  return {
-    ok: true, workspace, conversation: conversation?.id || '', message: `${ title }: started in ${ workspace }.`,
-  };
+  return startedIn({ workspace, conversation, line }, title);
 }
 
 /**
@@ -291,13 +304,9 @@ export async function startNextUp(id: string, item: Json, press: Event | null, v
       return { ok: false, error: `Nothing here starts "${ id }".` };
     }
 
-    return {
-      ok: true, workspace: started?.workspace || '', conversation: started?.conversation?.id || '', message: `${ started?.label || ACTIONS[id as keyof typeof ACTIONS]?.label || 'Started' } ${ subject(item) }: started in ${ started?.workspace }.`,
-    };
+    return startedIn(started, `${ started?.label || ACTIONS[id as keyof typeof ACTIONS]?.label || 'Started' } ${ subject(item) }`);
   } catch (e) {
-    const error = (e as Error)?.message || String(e);
-
-    return { ok: false, error, credential: credentialOf(error, id === 'jira-triage' ? 'jira' : 'github') };
+    return startFailure(e, id === 'jira-triage' ? 'jira' : 'github');
   }
 }
 
@@ -318,9 +327,7 @@ export async function startNextUpPrompt(item: Json, sent: { title: string; text:
   try {
     return await startSkill(item, sent.title, sent.text);
   } catch (e) {
-    const error = (e as Error)?.message || String(e);
-
-    return { ok: false, error, credential: credentialOf(error) };
+    return startFailure(e);
   }
 }
 

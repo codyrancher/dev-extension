@@ -11,7 +11,6 @@ import {
 } from './github-scopes.mjs';
 import { claudeConnectionLine, claudeConnectionStateText, CLAUDE_CONNECTION_FAILED } from './claude-connection.mjs';
 import { SHARED_BROWSER_USE } from './browser-session.mjs';
-import { agoFullUnits } from './time-format.mjs';
 
 /**
  * Each ask says two things (the person, 2026-11-30): `what` the credential is, in one plain line, and `why`, one or
@@ -912,11 +911,6 @@ export function connectionEmptyLine(field) {
   return `Paste the ${ noun } first.`;
 }
 
-/** Relative under a day, a date after: "Checked 3 hours ago", "Checked Nov 26". */
-export function connectionAgo(at, now = Date.now()) {
-  return agoFullUnits(at, now, { afterDay: (t, ref) => connectionDate(t, ref) });
-}
-
 /** How often the saved credentials are checked again in the background (section 7): once a day. */
 export const CONNECTION_CHECK_EVERY_MS = 24 * 60 * 60_000;
 
@@ -938,6 +932,13 @@ export function connectionDaysLeft(at, now = Date.now()) {
   }
 
   return Math.ceil((t - now) / 86_400_000);
+}
+
+/** The face of a row that could not be read. */
+const CONNECTION_READ_AGAIN = { id: 'read-again', label: 'Try again' };
+
+function connectionUnreadText(unread) {
+  return unread === 'checking' ? 'Checking…' : 'Could not be checked';
 }
 
 /** A date as a date field gives it ("2027-03-01"), as the time it is kept as, that day's end; '' for none. */
@@ -1004,12 +1005,14 @@ export function connectionKnown(id, meta = {}, end = null) {
  *   meta      what DEV_CONNECTIONS holds for it: { identity, hint, scopes, checkedAt, expiresAt }
  *   problem   a sentence when its last check failed ("GitHub did not accept this token."), else ''
  *   extra     items specific to it, after the expiry ("Commits as …", a host)
+ *   unread    `checking` or `failed` while it is not known whether it is set: the row says so, never "Not connected"
+ *   words     a saved VPN's status in Tools' words, while it is not up
  *
- * `{ id, name, use, status, statusText, tone, line, face, caret }`, status connected, expiring, attention or
+ * `{ id, name, use, status, statusText, tone, line, face, caret }`, status connected, expiring, attention, unread or
  * not-connected; `caret` rows are `{ id, label }` with `{ divider: true }` between groups.
  */
 export function connectionRow(id, {
-  set = false, meta = {}, problem = '', extra = [], admin = false, settings = {}, now = Date.now(),
+  set = false, meta = {}, problem = '', extra = [], unread = '', words = '', settings = {}, now = Date.now(),
 } = {}) {
   const def = connectionOf(id, { settings });
 
@@ -1021,7 +1024,7 @@ export function connectionRow(id, {
   // Connected is said only of what a check has passed (the PM's grade, #16): a value saved and never checked is
   // "Saved, not checked yet", in the neutral tone, with no identity and no "Checked".
   const checked = !!meta?.checkedAt;
-  let status = 'not-connected';
+  let status = unread ? 'unread' : 'not-connected';
 
   if (set) {
     status = problem ? 'attention' : (!checked ? 'saved' : (expiring ? 'expiring' : 'connected'));
@@ -1029,14 +1032,14 @@ export function connectionRow(id, {
   const ends = meta?.expiresAt ? `${ days <= 0 ? 'Expired' : 'Expires' } ${ connectionDate(meta.expiresAt, now) }` : '';
   const statusText = {
     // The VPN is checked by connecting it, so a profile that is not connected says that.
-    connected: 'Connected', saved: id === 'vpn' ? 'Saved, not connected' : 'Saved, not checked yet', expiring: ends, attention: 'Needs attention', 'not-connected': id === 'agent' ? 'Not signed in' : 'Not connected',
+    unread: connectionUnreadText(unread), connected: 'Connected', saved: id === 'vpn' ? words || 'Saved, not connected' : 'Saved, not checked yet', expiring: ends, attention: 'Needs attention', 'not-connected': id === 'agent' ? 'Not signed in' : 'Not connected',
   }[status];
   const tone = {
-    connected: 'done', saved: 'secondary', expiring: 'attention', attention: 'attention', 'not-connected': 'secondary',
+    unread: 'secondary', connected: 'done', saved: 'secondary', expiring: 'attention', attention: 'attention', 'not-connected': 'secondary',
   }[status];
   const line = [];
 
-  if (status !== 'not-connected') {
+  if (set) {
     if (status === 'attention') {
       line.push(problem);
     }
@@ -1054,13 +1057,21 @@ export function connectionRow(id, {
   const sourceHost = connectionHostOf(revokeUrl) || def.host || '';
   const sourceLabel = sourceHost || def.provider || '';
   const canView = set && ['github', 'jira', 'confluence', 'figma', 'vpn', 'aws', 'registry'].includes(id);
-  const extras = connectionExtras(id, { set, admin });
+  const extras = connectionExtras(id, { set });
   let face;
   let caret;
 
-  if (status === 'not-connected') {
+  if (unread && !set) {
+    // The agent's sign-in works while its state can't be read, and a person new here needs it.
+    face = unread === 'checking' ? null : (id === 'agent' ? { id: 'connect', label: 'Sign in' } : CONNECTION_READ_AGAIN);
+    caret = [];
+  } else if (!set) {
     face = { id: 'connect', label: id === 'agent' ? 'Sign in' : 'Connect' };
     caret = [];
+  } else if (id === 'vpn' && status === 'saved') {
+    // Saved and not up: the login is what it wants, as on Tools' card.
+    face = { id: 'login', label: 'Log in' };
+    caret = [{ id: 'edit', label: 'Edit' }, { id: 'remove', label: 'Remove' }, ...revoke];
   } else {
     face = { id: 'edit', label: 'Edit' };
     caret = [{ id: 'check', label: 'Check now' }, { id: 'remove', label: 'Remove' }, ...revoke];
@@ -1070,7 +1081,7 @@ export function connectionRow(id, {
       face = { id: 'open-provider', label: `Open ${ def.provider }` };
     }
   }
-  if (extras.length && status !== 'not-connected') {
+  if (extras.length && set && face.id !== 'login') {
     caret = [...caret, { id: 'divider-extras', divider: true }, ...extras];
   }
 
@@ -1130,30 +1141,23 @@ export const CONNECTION_AGENT_ONLY = ['agent', 'browser'];
 export const CONNECTION_ADMIN_ONLY = ['vpn'];
 
 /**
- * Legacy export kept empty in phase 4: browser moved to CONNECTION_AGENT_ONLY and VPN to CONNECTION_ADMIN_ONLY.
- */
-export const CONNECTION_ADOPTED_ONLY = [];
-
-/**
  * Settings → Connections' groups, from a `{ <id>: state }` map:
  *   - `yours`, `fold`, `shared` kept for compatibility with existing callers/tests
  *   - `services`: grouped by source/service (`GitHub`, `Coding agent`, `Figma`, `AWS`), with any unconnected personal
  *     connections folded under `Not connected yet (N)`, and `SUSE lab` (CONNECTION_SUSE_LAB, connected or not) last
  *     while `lab` is on; `lab` is that group's rows. The SUSE lab rows are never in `yours` or `fold`.
  *   - `agentOwn`: whether the person has an agent of their own (setup-status.ts); anything but true leaves out
- *     CONNECTION_AGENT_ONLY, null (not known yet) included, so they never flash in and out.
- *   - `adopted`: whether that agent is the adopted one (setup-status.ts); anything but true leaves out
- *     CONNECTION_ADOPTED_ONLY, the same way.
+ *     CONNECTION_AGENT_ONLY, null (not known yet) included, so they never flash in and out; while null, one whose read
+ *     failed is drawn, since a connection that is there does not go because Workbench's API is away.
  */
 export function connectionGroups(states = {}, {
-  admin = false, settings = {}, now = Date.now(), lab = true, agentOwn = true, adopted = true,
+  admin = false, settings = {}, now = Date.now(), lab = true, agentOwn = true,
 } = {}) {
   const absent = [
-    ...(agentOwn === true ? [] : CONNECTION_AGENT_ONLY),
+    ...(agentOwn === true ? [] : CONNECTION_AGENT_ONLY.filter((id) => agentOwn === false || states[id]?.unread !== 'failed')),
     ...(admin === true ? [] : CONNECTION_ADMIN_ONLY),
-    ...(adopted === true ? [] : CONNECTION_ADOPTED_ONLY),
   ];
-  const all = CONNECTION_ORDER.filter((id) => !absent.includes(id)).map((id) => connectionRow(id, { ...(states[id] || {}), admin, settings, now })).filter(Boolean);
+  const all = CONNECTION_ORDER.filter((id) => !absent.includes(id)).map((id) => connectionRow(id, { ...(states[id] || {}), settings, now })).filter(Boolean);
   // The SUSE lab connections are in their own group, connected or not, and nowhere at all while it is off (C7).
   const labRows = lab ? all.filter((r) => CONNECTION_SUSE_LAB.includes(r.id)) : [];
   const rows = all.filter((r) => !CONNECTION_SUSE_LAB.includes(r.id));
@@ -1173,7 +1177,7 @@ export function connectionGroups(states = {}, {
   const shared = ['browser', 'rancher-oauth']
     .filter((id) => !!states[id] && !absent.includes(id))
     .map((id) => connectionSharedRow(id, {
-      ...(states[id] || {}), admin, settings, now,
+      ...(states[id] || {}), settings, now,
     }))
     .filter(Boolean);
 
@@ -1235,7 +1239,7 @@ export function connectionCertEmailOutcome(email = '') {
  * a username and password typed for a browser that is not there yet can only fail (lap 4's N1).
  */
 export function connectionSharedRow(id, {
-  set = false, meta = {}, settings = {}, admin = false, setup = null,
+  set = false, meta = {}, settings = {}, setup = null, unread = '',
 } = {}) {
   const def = CONNECTIONS[id];
 
@@ -1262,6 +1266,11 @@ export function connectionSharedRow(id, {
       sourceLabel: 'github.com',
       canView:     false,
       fields:      [],
+    };
+  }
+  if (unread && !set) {
+    return {
+      id, name: def.name, status: 'unread', statusText: connectionUnreadText(unread), tone: 'secondary', line: [], face: CONNECTION_READ_AGAIN, caret: [], use, sourceUrl: def.revoke?.url || '', sourceLabel: 'github.com', canView: false, fields: [],
     };
   }
   if (id === 'browser') {
@@ -1324,14 +1333,6 @@ export function connectionSharedRow(id, {
 
 /** The Remove confirmation's parts (section 8.1, split as the design's 3.4 draws it). */
 export function connectionRemoveText(id, ctx = {}) {
-  if (id === 'made-token') {
-    const name = String(ctx.token?.name || '');
-    const what = /^Workspace /.test(name) ? `The workspace ${ name.slice('Workspace '.length) }` : (/^Share of /.test(name) ? `The ${ name.toLowerCase() }` : 'The agent drawer');
-
-    return {
-      title: 'Revoke this token?', stops: `${ what } loses its access to this Rancher until you open it again.`, revoke: null, face: 'Revoke', done: 'Revoked.',
-    };
-  }
   const def = connectionOf(id, ctx);
 
   if (!def) {
@@ -1352,48 +1353,6 @@ export function connectionRemoveText(id, ctx = {}) {
     face:   'Remove',
     done:   `Removed. Revoke it at ${ def.provider } to finish.`,
   };
-}
-
-/**
- * The tokens Dev minted on the person's behalf (section 3.15), from `/v3/tokens`'s items: the agent drawer's,
- * one per workspace, one per share. Anything else the person made themselves is not listed.
- */
-export function connectionMadeTokens(items = [], me = '', now = Date.now()) {
-  const out = [];
-
-  for (const t of Array.isArray(items) ? items : []) {
-    if (!t?.id || (me && t.userId && t.userId !== me) || t.expired || t.enabled === false) {
-      continue;
-    }
-    const d = String(t.description || '');
-    let name = '';
-    let uses = '';
-
-    if (d === 'Extension Studio agent terminal') {
-      name = 'Agent drawer';
-      uses = 'Used by the agent drawer';
-    } else if (/^dev workspace /.test(d)) {
-      name = `Workspace ${ d.slice('dev workspace '.length) }`;
-      uses = 'Used by this workspace only';
-    } else if (/^share [^:]+:/.test(d)) {
-      name = `Share of ${ d.slice('share '.length).split(':')[0] }`;
-      uses = 'Used by this share only';
-    } else {
-      continue;
-    }
-    const ends = Date.parse(t.expiresAt || '') || 0;
-    const left = ends ? ends - now : 0;
-    let endText = 'No end date';
-
-    if (ends) {
-      endText = left < 86_400_000 ? `Ends in ${ Math.max(1, Math.round(left / 3_600_000)) } hour${ Math.round(left / 3_600_000) === 1 ? '' : 's' }` : `Ends ${ connectionDate(ends, now) }`;
-    }
-    out.push({
-      id: t.id, name, endText, line: ['Rancher token', uses, t.created ? `Made ${ connectionDate(t.created, now) }` : ''].filter(Boolean),
-    });
-  }
-
-  return out;
 }
 
 /** Parse the metadata key; an unreadable one is empty, never a failure. */

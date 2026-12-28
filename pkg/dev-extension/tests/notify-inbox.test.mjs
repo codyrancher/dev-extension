@@ -112,7 +112,7 @@ test('with nothing to do but news unread, the bell shows a neutral count of it, 
   const badge = bell.slice(bell.indexOf('    badge() {'), bell.indexOf('    label() {'));
   const label = bell.slice(bell.indexOf('    label() {'), bell.indexOf('\n  },\n', bell.indexOf('    label() {')));
   const run = (body, name, ctx) => new Function('ctx', `return (function () {${ body.slice(body.indexOf('{') + 1, body.lastIndexOf('}')) }}).call(ctx);`)(ctx);
-  const ctx = (v) => ({ inbox: { ready: true }, view: v });
+  const ctx = (v, hooks = 0) => ({ inbox: { ready: true }, view: v, hookAdminFyiCount: hooks });
   const badgeBody = badge.slice(0, badge.indexOf('    /** Red'));
   const toneBody = badge.slice(badge.indexOf('    badgeTone() {'));
 
@@ -127,6 +127,7 @@ test('with nothing to do but news unread, the bell shows a neutral count of it, 
   assert.equal(run(badgeBody, 'badge', { inbox: { ready: false }, view: busy }), 0, 'nothing before the marks are read');
   assert.equal(run(badgeBody, 'badge', ctx({ ...busy, badge: 120 })), '99+', 'counts over 99 (criterion 61)');
   assert.equal(run(label, 'label', ctx(inboxView(news, read, NOW))), 'Notifications, nothing new', 'criterion 64');
+  assert.equal(run(label, 'label', ctx(inboxView(news, read, NOW), 1)), 'Notifications, 1 for your information', 'a notice about hooks is in the number, and so in the words');
   assert.match(readFile('ui/base/UiIconButton.vue'), /&--neutral   \{ background: var\(--dev-badge-neutral-bg\); color: var\(--dev-badge-neutral-text\); \}/);
   assert.equal((readFile('design/tokens.css').match(/--dev-badge-neutral-bg:/g) || []).length, 2, 'both themes');
 });
@@ -466,8 +467,7 @@ test('interrupt duty: a switch in the Dev menu, an indicator between the switche
 
   assert.match(pill, /height:\s+28px;/);
   assert.match(pill, /height:\s+44px;/, 'a 44px target');
-  assert.match(pill, /@media \(max-width: 760px\) \{\n\s+&--compact \{ @include icon-only; \}/);
-  assert.match(pill, /shortLabel \? 'ui-bar-pill--short' : 'ui-bar-pill--compact'/);
+  assert.match(pill, /@media \(max-width: 760px\) \{\n\s+width: +44px;[\s\S]*?&__label \{\n\s+position: +absolute;/, 'on a phone the icon alone, its label kept unseen');
   const tokens = read('design/tokens.css');
 
   for (const [name, light, dark] of [['bg', '#ebeef6', '#363d4c'], ['border', '#aebcdc', '#5a6c8c'], ['ink', '#3458a8', '#9bbffd']]) {
@@ -486,10 +486,10 @@ test('interrupt duty: a switch in the Dev menu, an indicator between the switche
 test('a phone sheet has a scrim that closes it on a tap, a grabber that closes it on a swipe down, and 18px top corners', () => {
   const pop = read('components/DevPopover.vue');
 
-  assert.match(pop, /<div\n\s+v-if="open && sheet"\n\s+ref="scrim"\n\s+class="dev-popover-scrim"[\s\S]*?@click="\$emit\('close', 'scrim'\)"/);
+  assert.match(pop, /<div\n\s+v-if="isOpen && sheet"\n\s+ref="scrim"\n\s+class="dev-popover-scrim"[\s\S]*?@click="shut\('scrim'\)"/);
   assert.match(pop, /this\.\$refs\.scrim\?\.contains\(node\)/, 'a press on the scrim is not "outside": the click closes it, and nothing underneath gets the click');
   assert.match(pop, /class="dev-popover__grabber"\n\s+aria-hidden="true"\n\s+@pointerdown="dragStart"/);
-  assert.match(pop, /if \(this\.dragY > 64\) \{\n\s+this\.\$emit\('close', 'swipe'\);/);
+  assert.match(pop, /if \(this\.dragY > 64\) \{\n\s+this\.shut\('swipe'\);/);
   assert.match(pop, /border-radius: var\(--r-lg\) var\(--r-lg\) 0 0;/);
   assert.match(read('design/tokens.css'), /--r-lg: {3}18px;/);
   // The sheet's title at 15/20 semibold: UiHeading level 3 on the type tokens.
@@ -511,7 +511,8 @@ test('Get set up is one card, Connect GitHub or Replace token, with nothing else
   const widget = read('components/home/widgets/SetupWidget.vue');
 
   assert.match(widget, /data-testid="home-setup-github-card"/);
-  assert.match(widget, /githubStep\.state === 'failed' \? 'GitHub is disconnected' : 'Connect GitHub'/);
+  assert.match(widget, /v-if="githubStep\.state === 'failed'">\n\s+<UiHeading :level="3">\n\s+GitHub is disconnected/);
+  assert.equal((widget.match(/<UiHeading/g) || []).length, 1, 'not connected yet, the card\'s title and its button say Connect GitHub: no third time');
   // What works before GitHub, and what GitHub adds (the coordinator's wording after P2's final cold reader).
   assert.match(widget, /Workbench works now: open <UiLink\s+:to="toolsLink"\s+data-testid="home-setup-tools"\s+>Tools<\/UiLink> and <UiLink\s+:to="notesLink"\s+data-testid="home-setup-notes"\s+>Notes<\/UiLink> \{\{ narrow \? 'from the ☰ menu' : 'from the bar at the top' \}\}\. Connect GitHub to see your pull requests and issues\./);
   // Where they are, which was "the side menu" Workbench does not have (the fresh-install test, C5).

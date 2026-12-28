@@ -46,6 +46,7 @@ export const CHAT_SOCKET_COMMANDS = [
   'handoff_to_adapter',
   'set_adapter',
   'warm',
+  'joins_turns',
 ];
 /** Server-to-client canonical frames emitted by ProviderAdapter-backed conversations. */
 export const CHAT_SOCKET_ADAPTER_FRAMES = ['adapter_state', 'adapter_event', 'adapter_ack'];
@@ -154,6 +155,7 @@ export function chatSocketMessage(text) {
     const cmdId = typeof rawId === 'string' && rawId.length <= 120 ? rawId : '';
     const base = cmdId ? { cmd, cmdId } : { cmd };
 
+    // `messageId`: the page's own name for the message, the same when it sends it again, so it is taken once.
     if (cmd === 'send_turn') {
       if (typeof said.text !== 'string' || !said.text.trim()) {
         return null;
@@ -162,9 +164,13 @@ export function chatSocketMessage(text) {
         return null;
       }
 
-      return { ...base, text: said.text, attachments: said.attachments || [] };
+      const { messageId } = said;
+      const named = typeof messageId === 'string' && messageId && messageId.length <= 120 ? { messageId } : {};
+
+      return { ...base, ...named, text: said.text, attachments: said.attachments || [] };
     }
-    if (cmd === 'interrupt' || cmd === 'handoff_to_tmux') {
+    // `joins_turns`: this page can be sent only the turns that changed, and joins them to those it has.
+    if (cmd === 'interrupt' || cmd === 'handoff_to_tmux' || cmd === 'joins_turns') {
       return base;
     }
     // Start a resting chat's agent with no turn (chats P1, CC-4): nothing but its id.

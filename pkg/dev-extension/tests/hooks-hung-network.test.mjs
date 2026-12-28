@@ -37,7 +37,7 @@ const runtimeImport = `import(${ JSON.stringify(pathToFileURL(path.join(dir, 'ru
 let gated = fs.readFileSync(path.join(dir, 'loader.ts'), 'utf8');
 
 gated = swap(gated, runtimeImport, `(globalThis as any).__chunks.runtime.then(() => ${ runtimeImport })`);
-gated = swap(gated, 'const uiMod = ({} as Record<string, unknown>);', 'const uiMod = await (globalThis as any).__chunks.ui.then(() => ({} as Record<string, unknown>));');
+gated = swap(gated, 'const ui = {};', 'const ui = await (globalThis as any).__chunks.ui.then(() => ({} as Record<string, unknown>));');
 fs.writeFileSync(path.join(dir, 'gated.ts'), gated);
 
 /** Holds both chunks on the network until the test opens each. */

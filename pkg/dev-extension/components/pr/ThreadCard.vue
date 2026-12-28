@@ -24,7 +24,7 @@ import {
   computed, nextTick, reactive, ref
 } from 'vue';
 import {
-  Box, Card, Divider, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiIcon, UiIconButton, UiLink, UiMenu, UiRichText, UiText, UiTextarea
+  Box, Card, Divider, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiIcon, UiIconButton, UiLink, UiRichText, UiText, UiTextarea
 } from '../../ui';
 import { UiPath } from '../../ui/code';
 import CodeView from '../code/CodeView.vue';
@@ -297,12 +297,14 @@ const moreAbove = ref<Json[]>([]);
 const moreBelow = ref<Json[]>([]);
 const rows = computed(() => [...moreAbove.value, ...(c.value.rows || []), ...moreBelow.value]);
 
-/** More of the file around the hunk, read from the PR's head and put above or below the rows it already has. */
+/** More of the file around the hunk, read from the PR's head and put above or below the rows it already has; one read at a time. */
+let extending = false;
+
 async function extend(where: 'up' | 'down') {
   const had = where === 'up' ? moreAbove.value.length : moreBelow.value.length;
   const numbered = (c.value.rows || []).filter((r: Json) => r.newN);
 
-  if (!numbered.length || !c.value.headSha || !c.value.path) {
+  if (extending || !numbered.length || !c.value.headSha || !c.value.path) {
     return;
   }
   const first = numbered[0].newN - had;
@@ -313,6 +315,7 @@ async function extend(where: 'up' | 'down') {
   if (to < from) {
     return;
   }
+  extending = true;
   try {
     const text = await prFile(props.pr, c.value.path, c.value.headSha, props.repo);
     const extra = contextRows(c.value.path, text, from, to);
@@ -324,6 +327,8 @@ async function extend(where: 'up' | 'down') {
     }
   } catch (e: Json) {
     emit('error', `More of ${ c.value.path } could not be read: ${ e?.message || e }`);
+  } finally {
+    extending = false;
   }
 }
 
@@ -392,11 +397,12 @@ async function sendReply() {
   if (!body || replySending.value) {
     return;
   }
-  if (!await requireSetup(['github'], 'A reply is posted on GitHub as you.')) {
-    return;
-  }
+  // Before the setup check, which may take a read: a second press meanwhile would post the reply twice.
   replySending.value = true;
   try {
+    if (!await requireSetup(['github'], 'A reply is posted on GitHub as you.')) {
+      return;
+    }
     if (c.value.where === 'discussion') {
       await commentOnPr(props.pr, body, props.repo);
     } else {
@@ -909,7 +915,7 @@ defineExpose({ quoteReply });
                     @click="quoteReply(t)"
                   >
                     <UiIcon
-                      name="icon-chat"
+                      name="icon-comment"
                       size="xs"
                     />
                     Quote
@@ -1022,25 +1028,15 @@ defineExpose({ quoteReply });
                       data-testid="dev-draft-discuss"
                       @click="pressDiscuss(msgKey(t))"
                     />
-                    <UiMenu
-                      :items="[{ id: 'discard', label: 'Discard draft', icon: 'icon-delete', danger: true, testid: 'dev-draft-discard' }]"
-                      align="left"
-                      @select="(id) => id === 'discard' && dropDraft(t)"
+                    <UiButton
+                      :size="narrow ? 'large' : 'small'"
+                      variant="secondary"
+                      :disabled="msgBusy === t.id"
+                      data-testid="dev-draft-discard"
+                      @click="dropDraft(t)"
                     >
-                      <template #toggle="{ open: menuOpen, toggle }">
-                        <UiIconButton
-                          icon="icon-actions"
-                          :size="narrow ? 'bar' : 'md'"
-                          tone="default"
-                          aria-label="More for this draft"
-                          :aria-expanded="menuOpen ? 'true' : 'false'"
-                          aria-haspopup="menu"
-                          :disabled="msgBusy === t.id"
-                          data-testid="dev-draft-more"
-                          @click="toggle"
-                        />
-                      </template>
-                    </UiMenu>
+                      Discard draft
+                    </UiButton>
                   </Row>
                 </Stack>
                 <!-- A gone draft: nothing to mark or send it into, so Discard is its one action, and it asks first. -->

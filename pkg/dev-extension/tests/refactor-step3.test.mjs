@@ -12,7 +12,7 @@ const source = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
 const server = source('dev-api/server.mjs');
 
 /** dev-api's keepRegistrar and registrarAnswer, against a fake ConfigMap and hub. */
-function registrar(stored = null) {
+function registrar(stored = null, fails = []) {
   const writes = [];
   const pushes = [];
   let cm = stored;
@@ -28,6 +28,9 @@ function registrar(stored = null) {
       'dev-workspaces',
       async() => cm,
       async(name, key, doc) => {
+        if (fails.length) {
+          throw fails.shift();
+        }
         cm = doc;
         writes.push(doc);
       },
@@ -60,6 +63,17 @@ test('the same list again is not a write and not a push; a changed one is both, 
   assert.equal(r.pushes.length, 2);
   assert.equal((await r.registrarAnswer()).rev, first.rev + 1);
   assert.ok(r.writes[1].at && r.writes[1].changedAt, 'the ConfigMap keeps `at` for pages of an older version');
+});
+
+test('a list whose write failed is pushed all the same, and written at the next look', async() => {
+  const r = registrar(null, [new Error('timed out')]);
+  const a = [{ name: 'lte-pr-1', state: 'running' }];
+
+  await assert.rejects(r.keepRegistrar(a), /timed out/);
+  assert.deepEqual(r.pushes, ['/registrar'], 'the pages have it');
+  await r.keepRegistrar(a);
+  await r.keepRegistrar(a);
+  assert.deepEqual([r.writes.length, r.pushes.length], [1, 1], 'written once it can be, and said once');
 });
 
 test('after a restart, a ConfigMap that already says the same list is adopted, not rewritten', async() => {

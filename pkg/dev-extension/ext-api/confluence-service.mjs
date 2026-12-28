@@ -13,8 +13,8 @@
 //
 // A factory, so the tests run it against a fake Confluence. Inlined into server.mjs, so its
 // top-level names start with `confluence`/`CONFLUENCE`.
-import { failure } from './github-service.mjs';
-import { atlassianToken, atlassianRestPath } from './atlassian.mjs';
+import { failure, personToken } from './github-service.mjs';
+import { atlassianRestPath } from './atlassian.mjs';
 import { searchCql, searchLimit, searchResult, pageAnswer } from './confluence.mjs';
 import { devSettingsMissing } from '../dev-settings.mjs';
 
@@ -39,8 +39,8 @@ export function confluenceService({
     return base;
   }
 
-  const confluenceTokens = atlassianToken({
-    key: 'CONFLUENCE_TOKEN', store, asking,
+  const confluenceTokens = personToken({
+    key: 'CONFLUENCE_TOKEN', store, asking, none: () => failure(400, 'No Confluence token. Connect Confluence when Workbench asks for it.'),
   });
 
   /**
@@ -50,15 +50,10 @@ export function confluenceService({
   async function confluenceGet(pathAndQuery) {
     const base = confluenceBaseNow();
     const apiPath = atlassianRestPath(pathAndQuery, base, 'Only Confluence REST paths can be proxied.');
-    const token = await confluenceTokens.token();
-
-    if (!token) {
-      throw failure(400, 'No Confluence token. Connect Confluence when Workbench asks for it.');
-    }
-    const answer = await fetch(`${ base }${ apiPath }`, {
+    const answer = await confluenceTokens.call((token) => fetch(`${ base }${ apiPath }`, {
       headers: { authorization: `Bearer ${ token }`, accept: 'application/json' },
       signal:  AbortSignal.timeout(60_000),
-    });
+    }));
 
     if (!answer.ok) {
       throw failure(answer.status, `Confluence answered ${ answer.status }: ${ (await answer.text()).slice(0, 300) }`);

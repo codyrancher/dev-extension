@@ -222,6 +222,9 @@ export function isNever(path: string): boolean {
   return NEVER.some((pattern) => pattern.test(path));
 }
 
+/** The fields that may be offered at all. A value of several lines cannot stand where a one-line placeholder does. */
+const offered = (manifest: any): Field[] => leafFields(manifest).filter((field) => !isNever(field.path) && !field.value.includes('\n'));
+
 /**
  * What to show before anybody searches: what is already a parameter, then the suggestions.
  *
@@ -229,7 +232,7 @@ export function isNever(path: string): boolean {
  * list that hid their choice below a suggestion would be a list they had to search to audit.
  */
 export function suggestedFields(manifest: any): Field[] {
-  const all = leafFields(manifest).filter((field) => !isNever(field.path));
+  const all = offered(manifest);
   const chosen = all.filter((field) => field.parameter);
   const rest = all.filter((field) => !field.parameter);
   const suggested: Field[] = [];
@@ -253,8 +256,7 @@ export function searchFields(manifest: any, query: string): Field[] {
     return [];
   }
 
-  return leafFields(manifest)
-    .filter((field) => !isNever(field.path))
+  return offered(manifest)
     .filter((field) => field.path.toLowerCase().includes(needle) || field.value.toLowerCase().includes(needle))
     .slice(0, 40);
 }
@@ -268,7 +270,8 @@ export function searchFields(manifest: any, query: string): Field[] {
  * needs a suffix because the first one took the name.
  */
 export function parameterNameFor(path: string, taken: Iterable<string>): string {
-  const parts = path.split('.').filter((part) => !/^\d+$/.test(part));
+  // A label's key has a slash in it (`example.com/name`), which a placeholder's name may not.
+  const parts = path.split(/[./]/).filter((part) => !/^\d+$/.test(part));
   const base = parts[parts.length - 1] || 'value';
   const used = new Set(taken);
 
@@ -283,8 +286,15 @@ export function parameterNameFor(path: string, taken: Iterable<string>): string 
   }
 }
 
+/** Where Kubernetes takes text and nothing else, so `8080` in an environment variable stays text. */
+export const TEXT = /(^|\.)env\.\d+\.value$|^(data|stringData)\.|(^|\.)(labels|annotations|matchLabels|nodeSelector)\.|(^|\.)(args|command)\.\d+$/;
+
 /** A default comes back as a string; a number that was a number should go back as one. */
-function coerce(value: string): unknown {
+function coerce(path: string, value: string): unknown {
+  if (TEXT.test(path)) {
+    return value;
+  }
+
   if (/^-?\d+$/.test(value)) {
     return Number(value);
   }
@@ -322,7 +332,7 @@ export function applyToggle(
     const name = placeholder[1];
     const previous = nextValues[name];
 
-    writeAt(manifest, path, previous === undefined ? '' : coerce(String(previous)));
+    writeAt(manifest, path, previous === undefined ? '' : coerce(path, String(previous)));
     delete nextValues[name];
     delete nextLabels[name];
   } else {
@@ -343,14 +353,30 @@ export function parameterAt(manifest: any, path: string): string | null {
   return match ? match[1] : null;
 }
 
+/** The keys a path goes through, looked for in the manifest because a key can hold dots itself (`data.index.html`). */
+function keysOf(node: any, path: string): string[] | null {
+  for (const key of node && typeof node === 'object' ? Object.keys(node) : []) {
+    if (key === path) {
+      return [key];
+    }
+    const rest = path.startsWith(`${ key }.`) ? keysOf(node[key], path.slice(key.length + 1)) : null;
+
+    if (rest) {
+      return [key, ...rest];
+    }
+  }
+
+  return null;
+}
+
 /** Read the scalar at a path. */
 export function readAt(manifest: any, path: string): any {
-  return path.split('.').reduce((node, key) => (node === undefined || node === null ? node : node[key]), manifest);
+  return (keysOf(manifest, path) || path.split('.')).reduce((node, key) => (node === undefined || node === null ? node : node[key]), manifest);
 }
 
 /** Write a scalar at a path, in place. */
 export function writeAt(manifest: any, path: string, value: unknown): void {
-  const parts = path.split('.');
+  const parts = keysOf(manifest, path) || path.split('.');
   const last = parts.pop() as string;
   const holder = parts.reduce((node, key) => node?.[key], manifest);
 

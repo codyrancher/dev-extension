@@ -8,8 +8,9 @@ import { LabeledInput } from '@components/Form/LabeledInput';
 import ScriptEditor from '../components/ScriptEditor.vue';
 import EventOutcomes from '../components/automations/EventOutcomes.vue';
 import {
-  Box, Card, Divider, Grid, Page, Row, Section, Stack, UiBanner, UiButton, UiCheckbox, UiChip, UiCode, UiDot, UiIcon, UiLink, UiModal, UiText, UiTextarea
+  Box, Card, Divider, Grid, Page, Row, Section, Stack, StickyBar, UiButton, UiCheckbox, UiChip, UiCode, UiDot, UiEmptyState, UiIcon, UiLink, UiModal, UiSkeleton, UiSplitButton, UiText, UiTextarea
 } from '../ui';
+import { NarrowMixin } from '../design/narrow';
 import {
   getAgent, saveAgent, validName, cronValid, CRON_PRESETS, triggersOf, compileFilter, filterError, PROMPT_KEYS
 } from '../agent-defs';
@@ -113,8 +114,10 @@ export default {
   name: 'AutomationEdit',
 
   components: {
-    AsyncButton, Box, Card, Divider, EventOutcomes, Grid, LabeledInput, LabeledSelect, Page, Row, ScriptEditor, Section, Stack, UiBanner, UiButton, UiCheckbox, UiChip, UiCode, UiDot, UiIcon, UiLink, UiModal, UiText, UiTextarea
+    AsyncButton, Box, Card, Divider, EventOutcomes, Grid, LabeledInput, LabeledSelect, Page, Row, ScriptEditor, Section, Stack, StickyBar, UiButton, UiCheckbox, UiChip, UiCode, UiDot, UiEmptyState, UiIcon, UiLink, UiModal, UiSkeleton, UiSplitButton, UiText, UiTextarea
   },
+
+  mixins: [NarrowMixin],
 
   data() {
     return {
@@ -140,13 +143,14 @@ export default {
       on:       {
         cron: false, api: false, resource: false, event: false
       },
+      /** Triggers its definition has that this form has no place for: another of a kind, or a kind it does not know. */
+      more:     [],
       /** The event trigger: names as typed, comma-separated, and the constraints. */
       evt:      {
         source: 'github', names: 'pr.*', repos: '', authors: '', condition: '!p.self'
       },
       /** What trying the constraints against recorded events found, or null. */
       triedEvents: null,
-      trying:   false,
       SCRIPT_EXAMPLE,
       SCRIPT_TIMEOUT_MAX_S,
       tz:       Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
@@ -158,6 +162,9 @@ export default {
       tried:    null,
       PROMPT_KEYS,
       editing:  false,
+      /** The automation the address names: '' once it is in the form, `reading`, `unread`, or `missing`. */
+      asked:    this.$route.params.name ? 'reading' : '',
+      saving:   false,
       /** The template a new automation was started from; '' for a blank one. */
       startedFrom: '',
       error:    '',
@@ -349,6 +356,11 @@ export default {
       return '';
     },
 
+    /** The triggers kept as they are: another of a kind goes with its kind, when that is unticked. */
+    kept() {
+      return this.more.filter((t) => this.on[t.type] !== false);
+    },
+
     /** The definition as the form has it now, for trying and for saving. */
     draft() {
       const triggers = [{ type: 'manual' }];
@@ -376,6 +388,8 @@ export default {
         });
       }
 
+      triggers.push(...this.kept);
+
       return {
         ...JSON.parse(JSON.stringify(this.def)),
         name:       this.def.name.trim().toLowerCase(),
@@ -397,8 +411,6 @@ export default {
   },
 
   async fetch() {
-    const name = this.$route.params.name;
-
     listSkills().then(({ skills }) => {
       this.skillNames = skills.map((s) => s.name).sort();
     }).catch(() => {});
@@ -413,41 +425,71 @@ export default {
       this.workspaceRepos = [...new Set((doc?.workspaces || []).map((w) => w.repo || 'rancher/dashboard'))];
     }).catch(() => {});
 
-    if (name) {
-      const found = await getAgent(name).catch(() => null);
-
-      if (found) {
-        this.def = {
-          name:        found.name,
-          description: found.description || '',
-          action:      found.action === 'script' ? 'script' : 'agent',
-          prompt:      found.prompt || '',
-          script:      found.script || '',
-          timeoutSec:  found.timeoutSec || SCRIPT_TIMEOUT_S,
-          enabled:     found.enabled !== false,
-        };
-        for (const t of triggersOf(found)) {
-          if (t.type === 'cron') {
-            this.on.cron = true;
-            this.cron = t.cron || this.cron;
-          } else if (t.type === 'api') {
-            this.on.api = true;
-          } else if (t.type === 'resource') {
-            this.on.resource = true;
-            this.resource = { ...this.resource, ...(t.resource || {}) };
-          } else if (t.type === 'event') {
-            this.on.event = true;
-            this.evt = {
-              source: t.event?.source || '', names: (t.event?.names || []).join(', '), repos: (t.event?.repos || []).join(', '), authors: (t.event?.authors || []).join(', '), condition: t.event?.condition || '',
-            };
-          }
-        }
-        this.editing = true;
-      }
-    }
+    await this.read();
   },
 
   methods: {
+    /** The automation the address names, into the form. A blank form in its place would be saved over it. */
+    async read() {
+      const { name } = this.$route.params;
+
+      if (!name) {
+        return;
+      }
+      this.asked = 'reading';
+      try {
+        const found = await getAgent(name);
+
+        if (!found) {
+          this.asked = 'missing';
+
+          return;
+        }
+        this.fill(found);
+        this.editing = true;
+        this.asked = '';
+      } catch {
+        this.asked = 'unread';
+      }
+    },
+
+    fill(found) {
+      this.def = {
+        name:        found.name,
+        description: found.description || '',
+        action:      found.action === 'script' ? 'script' : 'agent',
+        prompt:      found.prompt || '',
+        script:      found.script || '',
+        timeoutSec:  found.timeoutSec || SCRIPT_TIMEOUT_S,
+        enabled:     found.enabled !== false,
+      };
+      this.more = [];
+      this.on = { ...this.$options.data.call(this).on };
+      for (const t of triggersOf(found)) {
+        if (t.type === 'manual') {
+          continue;
+        }
+        if (this.on[t.type] !== false) {
+          this.more.push(t);
+        } else if (t.type === 'cron') {
+          this.on.cron = true;
+          this.cron = t.cron || this.cron;
+          // Its own zone, not this browser's: 09:00 stays the same hour when it is edited from somewhere else.
+          this.tz = found.tz || 'UTC';
+        } else if (t.type === 'api') {
+          this.on.api = true;
+        } else if (t.type === 'resource') {
+          this.on.resource = true;
+          this.resource = { ...this.resource, ...(t.resource || {}) };
+        } else if (t.type === 'event') {
+          this.on.event = true;
+          this.evt = {
+            source: t.event?.source || '', names: (t.event?.names || []).join(', '), repos: (t.event?.repos || []).join(', '), authors: (t.event?.authors || []).join(', '), condition: t.event?.condition || '',
+          };
+        }
+      }
+    },
+
     /**
      * Start a new automation from a template, or from nothing: what it is, what it does and what
      * sets it off, all from the template, over a blank form - so switching from one to another
@@ -555,7 +597,6 @@ export default {
      * it stands - nothing is saved, and nothing runs.
      */
     async tryEvents() {
-      this.trying = true;
       try {
         const { events, me } = await recentEvents(300);
         const found = tryDefinition({ ...this.draft, triggers: this.draft.triggers.filter((t) => t.type === 'event') }, events, me);
@@ -570,26 +611,26 @@ export default {
         };
       } catch (e) {
         this.triedEvents = { error: e.message || String(e) };
-      } finally {
-        this.trying = false;
       }
     },
 
-    async save(done) {
-      this.error = '';
-      if (this.problems.length) {
-        this.error = this.problems.join(' ');
-        done(false);
-
+    async save() {
+      this.error = this.problems.join(' ');
+      if (this.error) {
         return;
       }
+      this.saving = true;
       try {
+        // Saving writes over whatever has the name.
+        if (!this.editing && await getAgent(this.draft.name)) {
+          throw new Error(`there is an automation called ${ this.draft.name } already.`);
+        }
         await saveAgent(this.draft);
-        done(true);
         this.$router.push(this.backTo);
       } catch (e) {
-        this.error = e.message || String(e);
-        done(false);
+        this.error = `Not saved: ${ e.message || e }`;
+      } finally {
+        this.saving = false;
       }
     },
   },
@@ -598,16 +639,61 @@ export default {
 
 <template>
   <Page
-    :title="editing ? `Edit ${ def.name }` : 'New automation'"
-    lede="Configure what this automation runs and which events or schedules trigger it."
+    :title="$route.params.name ? `Edit ${ $route.params.name }` : 'New automation'"
+    lede="What it does, and what sets it off."
   >
-    <UiBanner
-      v-if="error"
-      color="error"
-      :label="error"
-    />
+    <UiLink
+      :to="backTo"
+      data-testid="automation-back"
+    >
+      <Row gap="2">
+        <UiIcon
+          name="icon-chevron-left"
+          size="sm"
+        />
+        <UiText tone="accent">
+          Automations
+        </UiText>
+      </Row>
+    </UiLink>
 
-    <Stack gap="4">
+    <Stack
+      v-if="asked === 'reading'"
+      gap="4"
+      aria-busy="true"
+      data-testid="automation-reading"
+    >
+      <Section
+        v-for="title in ['What it is', 'What it does', 'What sets it off']"
+        :key="title"
+        boxed
+        :title="title"
+      >
+        <UiSkeleton width="62%" />
+      </Section>
+    </Stack>
+    <UiEmptyState
+      v-else-if="asked"
+      state="error"
+      :title="asked === 'missing' ? `There is no automation called ${ $route.params.name }.` : 'This automation could not be read.'"
+      data-testid="automation-unread"
+    >
+      <template
+        v-if="asked === 'unread'"
+        #actions
+      >
+        <UiButton
+          variant="secondary"
+          @click="read"
+        >
+          Try again
+        </UiButton>
+      </template>
+    </UiEmptyState>
+    <Stack
+      v-else
+      gap="4"
+    >
       <Section
         boxed
         title="What it is"
@@ -1114,7 +1200,7 @@ p.labels.includes('QA/manual-test')</UiCode>
                 size="sm"
                 tone="muted"
               >
-                Which of them - a JavaScript expression over <UiCode>resource</UiCode> (or <UiCode>r</UiCode>) and <UiCode>event</UiCode>. Empty means all of them, for example <UiCode>r.spec.displayName === 'prod'</UiCode>.
+                Which ones, as a JavaScript expression like <UiCode>r.spec.displayName === 'prod'</UiCode>: <UiCode>r</UiCode> is the resource and <UiCode>event</UiCode> what happened to it. Leave it empty for all of them.
               </UiText>
               <ScriptEditor
                 v-model:value="resource.filter"
@@ -1173,36 +1259,54 @@ p.labels.includes('QA/manual-test')</UiCode>
                 size="sm"
                 tone="muted"
               >
-                Watched by the in-cluster API, live, whether or not a dashboard is open; the filter reads the resource as Kubernetes returns it. Nothing fires the first time a type is looked at: that pass records what is already there, and after a restart what changed in between still fires. Each change that fires is in the Events log. The prompt can carry <template
+                It runs on changes from now on, not on what is there already, and at most three times in twenty seconds. The prompt can say what changed: <template
                   v-for="(k, idx) in PROMPT_KEYS"
                   :key="k"
-                ><UiCode>{{ placeholder(k) }}</UiCode><template v-if="idx < PROMPT_KEYS.length - 1">&nbsp;</template></template>, filled with what changed. At most three runs start in any twenty seconds.
+                ><UiCode>{{ placeholder(k) }}</UiCode><template v-if="idx < PROMPT_KEYS.length - 1">&nbsp;</template></template>
               </UiText>
             </Stack>
           </Box>
         </Stack>
+        <UiText
+          v-if="kept.length"
+          as="p"
+          size="sm"
+          tone="muted"
+          data-testid="automation-more-triggers"
+        >
+          It has {{ kept.length === 1 ? 'one more trigger' : `${ kept.length } more triggers` }} this form can't show. Saving keeps {{ kept.length === 1 ? 'it' : 'them' }}.
+        </UiText>
       </Section>
 
       <!-- Held at the foot of the page's scrolling frame, so Save is in reach from anywhere in a long form. -->
-      <Divider />
-      <Row
-        gap="3"
-        justify="end"
-      >
-        <UiButton
-          variant="tertiary"
-          @click="$router.push(backTo)"
+      <StickyBar edge="bottom">
+        <Row
+          gap="3"
+          align="center"
+          justify="end"
+          wrap
         >
-          Cancel
-        </UiButton>
-        <AsyncButton
-          mode="edit"
-          :action-label="editing ? 'Save' : 'Create'"
-          waiting-label="Saving"
-          success-label="Saved"
-          @click="save"
-        />
-      </Row>
+          <UiText
+            v-if="error"
+            size="sm"
+            tone="error"
+            role="alert"
+            data-testid="automation-save-error"
+          >
+            {{ error }}
+          </UiText>
+          <UiSplitButton
+            variant="primary"
+            :block="narrow"
+            :busy="saving"
+            :options="[{ id: 'save', label: editing ? 'Save' : 'Create' }]"
+            testid="automation-save"
+            @pick="save"
+          >
+            {{ editing ? 'Save' : 'Create' }}
+          </UiSplitButton>
+        </Row>
+      </StickyBar>
     </Stack>
 
     <UiModal

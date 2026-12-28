@@ -1005,12 +1005,10 @@ test('a phone: the tabs are rows, New is a row, the action is in a bar at the bo
 
   assert.equal(action.dataset.block, '1');
   assert.equal(action.querySelector('[data-face]').textContent, 'Check again');
-  click(action.querySelector('[data-more]'));
+  // The caret's rows, which the split button draws as an action sheet here (SMenu).
+  assert.deepEqual([...action.querySelectorAll('[data-row]')].map((n) => n.textContent), ['Open home', 'Remove the workspace…']);
+  click(action.querySelector('[data-row="open"]'));
   await flush();
-  assert.deepEqual(p.$$('[data-stub="UiActionSheet"] [data-item]').map((n) => n.textContent), ['Open home', 'Remove the workspace…'], 'the caret is an action sheet');
-  click(p.$('[data-stub="UiActionSheet"] [data-item="open"]'));
-  await flush();
-  assert.equal(p.$('[data-stub="UiActionSheet"]'), null);
   assert.ok(p.$('[data-stub="MachineCard"]'));
   p.calls.cards.at(-1).$emit('close');
   assert.equal(p.$$('[data-stub="MachineTerminal"]').length, 0, 'nothing attached until a row is opened');

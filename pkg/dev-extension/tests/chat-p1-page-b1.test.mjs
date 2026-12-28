@@ -236,5 +236,5 @@ test('the send\'s road is chosen by isStructuredConversation, after the road is 
   const send = chatSource.slice(chatSource.indexOf('  async function send('), chatSource.indexOf('\n  }\n', chatSource.indexOf('  async function send(')));
 
   assert.ok(send.indexOf('await roadKnown();') >= 0 && send.indexOf('await roadKnown();') < send.indexOf('const onSocket ='), 'the road is waited for before it is chosen');
-  assert.match(send, /const onSocket = typeof isStructuredConversation === 'function' && isStructuredConversation\(\);/);
+  assert.match(send, /const onSocket = inLine \|\| \(typeof isStructuredConversation === 'function' && isStructuredConversation\(\)\);/);
 });

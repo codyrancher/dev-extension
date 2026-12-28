@@ -187,7 +187,7 @@ test('QH2: a card arriving at the bottom is followed into view; read back, the l
   // A viewer is not told it waits for them, and their row has no word to stop pulsing.
   const viewer = drawer(1800, 1200, true);
 
-  viewer.viewer = true;
+  viewer.typedBy = 'Fake';
   cardIn(viewer, 300, 600);
   asked.call(viewer, card, null);
   assert.deepEqual([said.length, viewer.askSeen, viewer.el.scrollTop], [3, true, 1800], 'not said; still followed');
@@ -215,9 +215,9 @@ test('QH2: with a card open, the status row says so in the work word\'s place, a
   const asksYou = option('asksYou() {')();
   const open = { dialog: { type: 'question' } };
 
-  assert.equal(asksYou.call({ pane: open, viewer: false }), true);
-  assert.equal(asksYou.call({ pane: open, viewer: true }), false, 'a viewer of someone else\'s conversation is not asked');
-  assert.equal(asksYou.call({ pane: { dialog: null }, viewer: false }), false);
+  assert.equal(asksYou.call({ pane: open, typedBy: '' }), true);
+  assert.equal(asksYou.call({ pane: open, typedBy: 'Fake' }), false, 'a viewer of someone else\'s conversation is not asked');
+  assert.equal(asksYou.call({ pane: { dialog: null }, typedBy: '' }), false);
   assert.equal(left.call({ view: 'main', anyWorking: false, asksYou: true }), true, 'the row is drawn for a card alone');
   assert.equal(left.call({ view: 'main', anyWorking: false, asksYou: false }), false);
   assert.equal(left.call({ view: 'sub-1', anyWorking: false, asksYou: true }), false, 'not in a subagent\'s transcript');
@@ -302,23 +302,15 @@ test('QH2: the disc pulses until the card has been in the log\'s view once', () 
 
 /* ── InlineChat ───────────────────────────────────────────────────────────────────────────────────────────────── */
 
-test('QH1: the inline chat draws its card in its history, and above its box only when it has no history', () => {
+test('QH1: the inline chat draws one card, in its history', () => {
   const root = ast('components/chat/InlineChat.vue');
   const [turns] = byTag(root, 'ChatTurns');
   const cards = byTag(root, 'ChatQuestion');
 
   assert.equal(bound(turns.node, 'asking'), '!!pane.dialog');
-  assert.equal(cards.length, 2);
-  const inside = cards.filter((c) => c.under.includes(turns.node));
-  const outside = cards.filter((c) => !c.under.includes(turns.node));
-
-  assert.equal(inside.length, 1);
-  assert.equal(slotOf(inside[0].under.at(-1)), 'ask', 'in ChatTurns\' ask slot');
-  assert.equal(vIf(outside[0].node), 'pane.dialog && compact', 'never two cards: the history\'s, or the compact chat\'s alone');
-  // The history and the compact card are each other's opposites.
-  const history = outside[0].under.at(-1);
-
-  assert.equal(vIf(kids(history).find((k) => byTag(k, 'ChatTurns').length)), '!compact');
+  assert.equal(cards.length, 1);
+  assert.ok(cards[0].under.includes(turns.node));
+  assert.equal(slotOf(cards[0].under.at(-1)), 'ask', 'in ChatTurns\' ask slot');
 });
 
 /* ── ChatQuestion ─────────────────────────────────────────────────────────────────────────────────────────────── */
@@ -351,7 +343,7 @@ function primitive(name) {
       const attrs = { 'data-ui': name };
 
       for (const [key, value] of Object.entries(this.$attrs)) {
-        if (/^(data-|aria-|on[A-Z]|title$)/.test(key)) {
+        if (/^(data-|aria-|on[A-Z]|(title|disabled|solid)$)/.test(key)) {
           attrs[key] = value;
         }
       }
@@ -606,14 +598,14 @@ const ChatQuestion = setupComponent('components/chat/ChatQuestion.vue', (from) =
 });
 
 /** A card drawn for `dialog`: what is in its held row, and what is drawn outside it, by test id or primitive. */
-function heldRow(dialog) {
+function heldRow(dialog, waitsOn = '') {
   const host = document.createElement('div');
-  const app = createApp({ render: () => h(ChatQuestion, { dialog, agent: 'Claude' }) });
+  const app = createApp({ render: () => h(ChatQuestion, { dialog, agent: 'Claude', waitsOn }) });
 
   app.mount(host);
   const bar = host.querySelector('[data-testid="chat-dialog-answers"]');
   const ids = (root, not) => [...root.querySelectorAll('[data-testid]')].filter((n) => !not || !not.contains(n)).map((n) => n.dataset.testid);
-  const out = { bar: bar ? { ui: bar.dataset.ui, ids: ids(bar), text: bar.textContent.replace(/\s+/g, ' ').trim() } : null, outside: ids(host, bar) };
+  const out = { bar: bar ? { ui: bar.dataset.ui, ids: ids(bar), text: bar.textContent.replace(/\s+/g, ' ').trim() } : null, outside: ids(host, bar), text: host.textContent, open: host.querySelectorAll('[data-testid="chat-dialog-option"]:not([disabled="true"])').length };
 
   app.unmount();
 
@@ -632,6 +624,27 @@ test('a permission\'s answers and its No box are held in one bottom bar; the com
   assert.ok(!held.outside.includes('chat-dialog-option') && !held.outside.includes('chat-dialog-field'), 'no answer outside it');
 });
 
+test('the press that lets the agent go on is the filled one, never the refusal; an answer of one\'s own is sent with Answer', () => {
+  const filled = (dialog) => {
+    const host = document.createElement('div');
+    const app = createApp({ render: () => h(ChatQuestion, { dialog: { kind: 'options', prompt: 'Go?', ...dialog }, agent: 'Claude' }) });
+
+    app.mount(host);
+    const said = [...host.querySelectorAll('[data-testid="chat-dialog-answers"] button, [data-testid="chat-dialog-answers"] [data-testid]')]
+      .map((n) => `${ n.lastElementChild ? n.lastElementChild.textContent.trim() : n.textContent.trim() }${ n.getAttribute('solid') === 'true' ? ' (filled)' : '' }`);
+
+    app.unmount();
+
+    return said;
+  };
+  const deny = (label) => OPTION('deny', label, { input: true, action: 'deny' });
+
+  assert.deepEqual(filled({ type: 'permission', options: [OPTION('allow', 'Allow'), OPTION('always', 'Always allow'), deny('Deny')] }), ['Allow (filled)', 'Always allow', 'Deny']);
+  assert.deepEqual(filled({ type: 'plan', options: [OPTION('allow', 'Approve'), deny('No, keep planning')] }), ['Approve (filled)', 'No, keep planning']);
+  assert.deepEqual(filled({ type: 'permission', options: [OPTION('n', 'Deny'), OPTION('y', 'Allow')] }), ['Deny', 'Allow'], 'a refusal first is not filled');
+  assert.deepEqual(filled({ type: 'question', options: [OPTION('1', 'One', { description: 'a' }), OPTION('other', 'Other', { input: true, action: 'other' })] }), ['Answer (filled)']);
+});
+
 test('a question\'s rows are what is asked, so they are not held; its Next and its own-answer box are', () => {
   const held = heldRow({
     type: 'question', kind: 'options', prompt: 'Which?', next: 'Submit', press: 'toggle',
@@ -642,6 +655,18 @@ test('a question\'s rows are what is asked, so they are not held; its Next and i
   assert.deepEqual(held.outside.filter((id) => id === 'chat-dialog-option'), ['chat-dialog-option', 'chat-dialog-option'], 'the rows, above');
   // A single pick with nothing but its rows: no empty bar.
   assert.equal(heldRow({ type: 'question', kind: 'options', prompt: 'Which?', options: [OPTION('1', 'One'), OPTION('2', 'Two')] }).bar, null);
+});
+
+test('somebody else\'s question is shown to who only reads it, with whom it waits on and nothing to press', () => {
+  const ask = {
+    type: 'question', kind: 'options', prompt: 'Which?', next: 'Submit', press: 'toggle', reply: 'other',
+    options: [OPTION('1', 'One'), OPTION('2', 'Two'), OPTION('3', 'Type something', { input: true, action: 'other' })],
+  };
+  const [mine, theirs] = [heldRow(ask), heldRow(ask, 'Fake')];
+
+  assert.deepEqual([mine.open, theirs.open, theirs.bar], [2, 0, null]);
+  assert.match(theirs.text, /Which\?.*One.*Two.*Waiting for Fake to answer\./s);
+  assert.doesNotMatch(theirs.text, /type below/);
 });
 
 test('a picker\'s Escape, the terminal\'s word, and a preview\'s place', () => {

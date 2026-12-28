@@ -6,7 +6,7 @@
 // - LH3.3: Lazy /hooks/:id route chunk (`hooks-editor`) before `:hookPath(.*)*` (R-1), HookEditPage
 //   (`UiCodeEditor`, 500 ms debounced unsaved preview W-8, `savedBy: 'editor'`, conflict banner, leave dialog).
 // - LH3.4: `hooks/nav-yaml.mjs` + `HookNavEditor.vue` + `HookNavAddModal.vue` + `hooks/runtime.ts`
-//   YAML `nav` execution (N-7 unmentioned stock entries appended, KEPT_MENU_IDS guard, code-to-list).
+//   YAML `nav` execution (N-7 unmentioned stock entries appended, KEPT_MENU_IDS guard).
 // - LH3.5: "Edit" primary face on HookFailureBar & HooksMenu (H2/H4 -> /hooks/:id), U-5 Inbox notices
 //   (single + grouped >= 3, INBOX_GROUPS order), and all 3 Phase 2 polish items (`compactNarrow`,
 //   `icon-tone="error"`, `document.title` P-10).
@@ -19,10 +19,8 @@ import { fileURLToPath } from 'node:url';
 import {
   isNavYaml,
   parseNavYaml,
-  serializeNavYaml,
   applyNavList,
   createNavYamlTransform,
-  buildNavListFromRendered,
 } from '../hooks/nav-yaml.mjs';
 import {
   KEPT_MENU_IDS,
@@ -37,7 +35,6 @@ import {
   formatHookSavedBy,
   hookDeleteCopy,
   hookVersionDiffText,
-  hookStarterTemplate,
   hookUpgradeInboxItems,
 } from '../hooks/ui-state.mjs';
 import { evaluateNavHook } from '../hooks/runtime.ts';
@@ -54,18 +51,10 @@ test('LH3.2: HooksPage renders Navigation, Pages, Tools, Shared code sections, e
   const tpl = src.slice(src.indexOf('<template>'));
 
   assert.doesNotMatch(src, /<style\b/i, 'HooksPage must have zero <style> blocks');
-  assert.match(tpl, /title="Navigation"/);
-  assert.match(tpl, /title="Pages"/);
-  assert.match(tpl, /title="Chat blocks"/);
-  assert.match(tpl, /title="Tools"/);
-  assert.match(tpl, /title="Shared code"/);
-  assert.doesNotMatch(tpl, /title="Example prompts"/);
-
-  // Per-kind sections with inline empty-state "Ask an agent" actions
-  assert.match(tpl, /data-testid="dev-hooks-pages-empty"/);
-  assert.match(tpl, /data-testid="dev-hooks-chat-empty"/);
-  assert.match(tpl, /data-testid="dev-hooks-tools-empty"/);
-  assert.match(tpl, /data-testid="dev-hooks-modules-empty"/);
+  for (const title of ['Navigation', 'Pages', 'Widgets', 'Chat blocks', 'Tools', 'Shared code']) {
+    assert.ok(src.includes(`title: '${ title }'`), `a ${ title } section`);
+  }
+  assert.doesNotMatch(src, /Example prompts/);
 
   // UiSplitButton default slot + @pick, UiListRow named slots
   assert.doesNotMatch(src, /<UiSplitButton[^>]*\/>/);
@@ -77,7 +66,7 @@ test('LH3.2: HooksPage renders Navigation, Pages, Tools, Shared code sections, e
   assert.match(tpl, /#detail/);
 
   // P-7 collision notice copy
-  assert.match(tpl, /added its own page at \/\{\{ rowCollision\(hook\)\.path \}\}\. Yours is still shown\./);
+  assert.match(tpl, /added its own page at \/\{\{ collision\.path \}\}\. Yours is still shown\./);
 
   // Zero Cancel button (N4)
   assert.doesNotMatch(tpl, />\s*Cancel\s*</);
@@ -103,18 +92,6 @@ test('LH3.2: detectStockCollision (P-7) flags originally-new page hooks that now
     detectStockCollision({ id: 'nav', kind: 'nav', originallyNew: true }, stock),
     null,
   );
-});
-
-test('LH3.2: W-10 starter templates distinguish parts vs unstable stock copy', () => {
-  // W-10 starter templates
-  const partsTpl = hookStarterTemplate({ kind: 'page', id: 'my-work', title: 'My Work', path: 'my-work', replaces: true, startFrom: 'parts' });
-
-  assert.match(partsTpl, /@workbench\/hooks/);
-  assert.doesNotMatch(partsTpl, /@workbench\/hooks\/unstable\//, 'parts template is NOT unstable');
-
-  const copyTpl = hookStarterTemplate({ kind: 'page', id: 'my-work', title: 'My Work', path: 'my-work', replaces: true, startFrom: 'stock-copy' });
-
-  assert.match(copyTpl, /@workbench\/hooks\/unstable\//, 'stock-copy template is marked unstable');
 });
 
 test('LH3.2: HookVersionsModal shows savedBy, inline diff, Restore action, and zero Cancel button (N4)', () => {
@@ -176,7 +153,7 @@ test('LH3.3 (R-1): HooksPage and DevShell never import UiCodeEditor or browser h
 
 // ── LH3.4: nav YAML list editor & runtime execution (N-7) ───────────────────────────────────────
 
-test('LH3.4 (N-7): nav-yaml parses, serializes, appends unmentioned stock entries, and guards KEPT_MENU_IDS', () => {
+test('LH3.4 (N-7): nav-yaml parses, appends unmentioned stock entries, and guards KEPT_MENU_IDS', () => {
   const yaml = [
     'kind: nav',
     'apiVersion: 1',
@@ -203,13 +180,6 @@ test('LH3.4 (N-7): nav-yaml parses, serializes, appends unmentioned stock entrie
   assert.equal(parsed.ok, true);
   assert.equal(parsed.bar.length, 4);
   assert.equal(parsed.menu.length, 1);
-
-  // Round-trip serialization
-  const roundTripped = parseNavYaml(serializeNavYaml({ apiVersion: 1, bar: parsed.bar, menu: parsed.menu }));
-
-  assert.equal(roundTripped.ok, true);
-  assert.equal(roundTripped.bar[1].label, 'Notebook');
-  assert.equal(roundTripped.bar[3].to, 'reports');
 
   // N-7: applyNavList puts listed entries first, hides releases, adds reports, and appends unmentioned stock entries (e.g. a future stock entry)
   const stockBar = [
@@ -249,15 +219,6 @@ test('LH3.4 (N-7): nav-yaml parses, serializes, appends unmentioned stock entrie
   assert.equal(menuOut.some((e) => e.id === 'hooks'), false);
   assert.ok(menuOut.some((e) => e.id === 'live'));
   assert.ok(menuOut.some((e) => e.id === 'back-to-rancher'));
-
-  // Code-to-list conversion
-  const stockMenu = buildStockMenuEntries({ admin: true, whatsNewShown: true, labShown: false, loginName: 'demo' });
-  const model = buildNavListFromRendered(stockBar, renderedBar, stockMenu, menuOut);
-
-  assert.ok(model.bar.some((e) => e.id === 'releases' && e.hidden === true));
-  assert.ok(model.bar.some((e) => e.id === 'reports' && e.to === 'reports'));
-  assert.ok(model.menu.some((e) => e.id === 'whats-new' && e.hidden === true));
-  assert.equal(model.menu.some((e) => KEPT_MENU_IDS.includes(e.id) && e.hidden), false);
 });
 
 // ── LH3.5: HookFailureBar agent prompt, U-5 Inbox notices, and polish items ─────────────────────

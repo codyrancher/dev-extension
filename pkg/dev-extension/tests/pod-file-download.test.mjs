@@ -11,7 +11,8 @@ const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const viewer = fs.readFileSync(path.join(PKG, 'components/PodFileViewer.vue'), 'utf8');
 
 test('the bytes read are kept, and Download saves them under the file\'s name', () => {
-  assert.match(viewer, /const base64 = await readPodFileBase64\(this\.target, this\.current\);\n\n\s+this\.base64 = base64;/);
+  assert.match(viewer, /const base64 = await readPodFileBase64\(this\.target, this\.current\);/);
+  assert.match(viewer, /this\.base64 = base64;/);
   assert.match(viewer, /this\.text = '';\n\s+this\.dataUrl = '';\n\s+this\.base64 = '';/, 'a file opened after another starts empty');
   const download = viewer.slice(viewer.indexOf('    download() {'), viewer.indexOf('    setMode(mode) {'));
 

@@ -19,7 +19,7 @@ function cut(text, head, end) {
 }
 
 /** The rail's watcher and the methods it and the mounts use, run against a page given as `this`. */
-function railPage({ viewer = false } = {}) {
+function railPage({ viewer = false, inLine = () => false } = {}) {
   const members = [
     cut(rail, '    conversations(list) {', '\n    },\n'),
     cut(rail, '    clearRecentLive(id) {', '\n    },\n'),
@@ -27,7 +27,7 @@ function railPage({ viewer = false } = {}) {
     cut(rail, '    chatMounted(c) {', '\n    },\n'),
   ].map((m) => m.trim().replace(/,$/, '')).join(',\n');
   const grace = /const REATTACH_GRACE_MS = ([\d_]+);/.exec(rail)[1];
-  const methods = new Function(`const REATTACH_GRACE_MS = ${ grace }; return ({ ${ members } });`)();
+  const methods = new Function('chatInLine', `const REATTACH_GRACE_MS = ${ grace }; return ({ ${ members } });`)(inLine);
   const page = {
     recentLive: {}, keptChats: {}, resting: {}, stopping: '', isViewer: viewer, ...methods,
   };
@@ -46,6 +46,11 @@ function restsOnItsOwn(page, extra = {}) {
   page.see([row(extra)]);
   page.see([row({ ...extra, alive: false })]);
 }
+
+test('a new conversation in line is drawn, to be typed in, and is not offered as one to open', () => {
+  assert.equal(railPage({ inLine: (id) => id === 'p-fake-1' }).chatMounted(row({ alive: false })), true);
+  assert.equal(railPage().chatMounted(row({ alive: false })), false);
+});
 
 test('an owner\'s structured chat that goes from running to resting stays mounted past 8 s', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

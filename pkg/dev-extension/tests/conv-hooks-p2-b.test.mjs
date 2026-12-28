@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { HOOK_EXAMPLE_PROMPTS, HOOK_PROMPT_KINDS, hookPromptHelp } from '../hooks/prompt-help.mjs';
+import { HOOK_PROMPT_KINDS, hookPromptHelp } from '../hooks/prompt-help.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(here, '..');
@@ -22,16 +22,12 @@ test('P2-B: HooksPage is agent-first with example prompts, Chat blocks section, 
 
   assert.match(tpl, /add a tool, or add a chat block/);
   assert.doesNotMatch(tpl, /data-testid="dev-hooks-example-prompts"/);
-  assert.match(tpl, /data-testid="dev-hooks-section-chat"/);
-  assert.ok(tpl.indexOf('title="Pages"') < tpl.indexOf('title="Chat blocks"'), 'Chat blocks appears after Pages');
-  assert.ok(tpl.indexOf('title="Chat blocks"') < tpl.indexOf('title="Tools"'), 'Chat blocks appears before Tools');
-
-  assert.match(tpl, /<HookPromptHelp[\s\S]*?kind="chat"[\s\S]*?mode="create"/);
+  // What each section draws is hooks-page-render.test.mjs's.
+  assert.match(tpl, /<HookPromptHelp[\s\S]*?:kind="section\.kind"[\s\S]*?mode="create"/);
   assert.match(tpl, /data-testid="dev-hooks-chat-budget-badge"/);
   assert.match(tpl, /data-testid="dev-hooks-chat-budget-notice"/);
   assert.match(tpl, /Context over budget/);
   assert.match(tpl, /chatSigilChip\(hook\)/);
-  assert.match(tpl, /data-testid="dev-hooks-chat-empty"/);
   assert.match(tpl, /Edit with an agent/);
 
   for (const token of [
@@ -65,9 +61,8 @@ test('P2-B: PersonSheet displays chat hooks as metadata-only (S-6) with Chat blo
   }
 });
 
-test('P2-B: prompt-help supports kind="chat" and exposes HOOK_EXAMPLE_PROMPTS including mock-review', () => {
+test('P2-B: prompt-help supports kind="chat"', () => {
   assert.ok(HOOK_PROMPT_KINDS.includes('chat'), 'HOOK_PROMPT_KINDS includes chat');
-  assert.ok(HOOK_EXAMPLE_PROMPTS.some((p) => p.id === 'mock-review'), 'HOOK_EXAMPLE_PROMPTS includes mock-review');
 
   const create = hookPromptHelp({ kind: 'chat', mode: 'create' });
 

@@ -1,0 +1,224 @@
+// The reading and the governor, against a made-up cluster: what it slows, what it gives back, and what it never touches.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { capacityOursAt, capacityProc, CAPACITY_MANAGER } from '../dev-api/capacity.mjs';
+import { ANN, DANA, rig, who } from './capacity-rig.mjs';
+
+const used = (world) => world.pods.reduce((sum, p) => sum + p.useNow(), 0);
+const limits = (world) => Object.fromEntries(world.pods.map((p) => [p.namespace, p.object.spec.containers[0].resources.limits?.cpu]));
+
+async function eight(options) {
+  const world = rig(options);
+  const dev = world.process();
+
+  for (let i = 1; i <= 8; i++) {
+    world.pod(`lte-w${ i }`, 4);
+  }
+  await world.run(dev, 180_000);
+
+  return { world, dev };
+}
+
+test('eight busy workspaces are held under the machine less its reserve, at most a write in 30 s for each', async() => {
+  const { world, dev } = await eight();
+
+  assert.ok(used(world) <= 10.5, `${ used(world) }`);
+  assert.ok(used(world) >= 9, `${ used(world) }`);
+  assert.ok(world.patches.every((p) => p.type === 'application/strategic-merge-patch+json'));
+  for (const p of world.pods) {
+    const at = world.patches.filter((x) => x.namespace === p.namespace).map((x) => x.at);
+
+    assert.ok(at.every((t, i) => !i || t - at[i - 1] >= 30_000), `${ p.namespace }: ${ at }`);
+  }
+  const count = world.patches.length;
+
+  await world.run(dev, 600_000);
+  assert.equal(world.patches.length, count, 'and it does not swing');
+  assert.equal(dev.capacity.health().state, 'ready');
+  assert.match(dev.capacity.health().detail, /^8 slowed/);
+  assert.match(dev.capacity.slowedNote('lte-w1'), /slower for now/);
+});
+
+test('quiet: every workspace has its limit back within two minutes, also when dev-api restarted in between', async() => {
+  for (const restart of [false, true]) {
+    const { world, dev } = await eight();
+    let at = dev;
+
+    assert.ok(Object.values(limits(world)).every((l) => l !== '4'));
+    world.pods.forEach((p) => {
+      p.wants = 0.05;
+    });
+    if (restart) {
+      dev.holder = false;
+      at = world.process();
+    }
+    await world.run(at, 120_000);
+    assert.ok(world.pods.every((p) => p.limitNow() === 4), `${ restart }: ${ JSON.stringify(limits(world)) }`);
+    assert.equal(at.capacity.slowedNote('lte-w1'), '');
+    assert.equal(at.capacity.health().detail, '');
+  }
+});
+
+test('it never touches a pod that is not Workbench\'s, one without a guarantee, a frozen one, or somebody else\'s limit', async() => {
+  const world = rig();
+  const dev = world.process();
+
+  for (let i = 1; i <= 5; i++) {
+    world.pod(`lte-w${ i }`, 4);
+  }
+  world.pod('lte-w1', 2, { name: 'my-web-server-1', labels: false });
+  world.pod('lte-best', 3, { qosClass: 'BestEffort', limit: '' });
+  world.pod('lte-frozen', 0);
+  const theirs = world.pod('lte-theirs', 4);
+
+  world.setLimit(theirs, '3', 'kubectl');
+  await world.run(dev, 300_000);
+  assert.ok(world.patches.length > 0);
+  assert.deepEqual([...new Set(world.patches.map((p) => p.namespace))].sort(), ['dev-lte-w1', 'dev-lte-w2', 'dev-lte-w3', 'dev-lte-w4', 'dev-lte-w5']);
+  assert.equal(theirs.limitNow(), 3);
+});
+
+test('a write refused in one namespace does not stop the others, and is not asked again at every look', async() => {
+  const world = rig();
+  const dev = world.process();
+
+  for (let i = 1; i <= 6; i++) {
+    world.pod(`lte-w${ i }`, 4);
+  }
+  let asked = 0;
+
+  world.deny = (namespace) => {
+    asked += namespace === 'dev-lte-w1' ? 1 : 0;
+
+    return namespace === 'dev-lte-w1';
+  };
+  await world.run(dev, 120_000);
+  assert.deepEqual([...new Set(world.patches.map((p) => p.namespace))].sort(), ['dev-lte-w2', 'dev-lte-w3', 'dev-lte-w4', 'dev-lte-w5', 'dev-lte-w6']);
+  assert.equal(asked, 1);
+  assert.match(dev.capacity.health().detail, /^5 slowed for now, because this Rancher is full\. 1 could not be slowed: Kubernetes refused the change\.$/);
+});
+
+test('only the holder writes, and a machine with room is not even listed', async() => {
+  const world = rig();
+  const other = world.process({ holder: false });
+
+  for (let i = 1; i <= 8; i++) {
+    world.pod(`lte-w${ i }`, 4);
+  }
+  await world.run(other, 60_000);
+  assert.equal(world.patches.length, 0);
+  const calm = rig();
+  const dev = calm.process();
+
+  calm.pod('lte-a', 1);
+  await calm.run(dev, 30_000);
+  calm.calls.length = 0;
+  await calm.run(dev, 120_000);
+  assert.ok(!calm.calls.some((c) => c.includes('labelSelector')), calm.calls.join('\n'));
+});
+
+test('a tool with no processor limit of its own gets one while the machine is full, and the whole machine back', async() => {
+  const world = rig();
+  const dev = world.process();
+  const rancher = world.pod('lte-a', 12, { tool: 'rancher', limit: '', request: '500m' });
+
+  await world.run(dev, 120_000);
+  assert.ok(rancher.limitNow() <= 10.5 && rancher.limitNow() >= 6, `${ rancher.limitNow() }`);
+  rancher.wants = 0.2;
+  await world.run(dev, 120_000);
+  assert.equal(rancher.limitNow(), 12);
+  assert.equal(dev.capacity.health().detail, '');
+});
+
+test('Kubernetes before 1.33: no pressure in the reading, no resize, and health says so', async() => {
+  const world = rig({ psi: false, resize: false });
+  const dev = world.process();
+
+  for (let i = 1; i <= 4; i++) {
+    world.pod(`lte-w${ i }`, 4);
+  }
+  await world.run(dev, 60_000);
+  assert.equal(world.patches.length, 0);
+  assert.equal(dev.capacity.health().state, 'unsupported');
+  assert.equal(dev.capacity.judge().effective, 'full', 'the guard still works');
+});
+
+test('turned off, it gives back what it took', async() => {
+  const { world, dev } = await eight();
+
+  world.settings = '{"governor":"off"}';
+  await world.run(dev, 60_000);
+  assert.ok(world.pods.every((p) => p.limitNow() === 4));
+  assert.equal(dev.capacity.health().state, 'off');
+});
+
+test('slowed is told to everybody who may open the workspace, and to nobody else', async() => {
+  const { dev } = await eight();
+
+  assert.equal((await dev.capacity.answer(who(ANN))).slowed.length, 8);
+  assert.deepEqual((await dev.capacity.answer(who(DANA, { roles: { 'lte-w2': 'viewer' } }))).slowed.map((s) => s.workspace), ['lte-w2']);
+});
+
+test('without its rights yet: the node dev-api runs on is read from /proc, and nothing is slowed', async() => {
+  const world = rig({ rights: false });
+  const dev = world.process();
+  let ticks = 0;
+
+  world.proc = (file) => ({
+    '/proc/stat':         `cpu  ${ ticks } 0 0 500 0 0 0 0 0 0\n${ Array.from({ length: 12 }, (_, i) => `cpu${ i } 0 0 0 0 0 0 0 0 0 0`).join('\n') }\n`,
+    '/proc/pressure/cpu': 'some avg10=90.00 avg60=81.50 avg300=70.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n',
+    '/proc/meminfo':      'MemTotal:       65166836 kB\nMemFree: 100 kB\nMemAvailable:   40000000 kB\n',
+  }[file]);
+  for (let i = 0; i < 4; i++) {
+    ticks += 11 * 100 * 15;
+    await world.run(dev, 15_000);
+  }
+  const answer = await dev.capacity.answer(who(ANN));
+
+  assert.deepEqual([answer.level, answer.reason, answer.processor.used, answer.note], ['full', 'processor', 11, '']);
+  assert.ok(!('error' in answer));
+  assert.equal(world.patches.length, 0);
+});
+
+test('/proc: numbers of the host, or nothing at all', () => {
+  assert.equal(capacityProc({}), null);
+  const here = capacityProc({ stat: 'cpu  100 1 50 900 5 2 3 4 0 0\ncpu0 1 0 0 0 0 0 0 0 0 0\ncpu1 1 0 0 0 0 0 0 0 0 0\n', meminfo: 'MemTotal: 1000 kB\nMemAvailable: 400 kB\n' });
+
+  assert.deepEqual([here.cores, here.ticks, here.pressure, here.memoryUsed], [2, 160, 0, 600 * 1024]);
+});
+
+test('several nodes: new work is judged by the node it would go to, a tool by its workspace\'s', async() => {
+  const world = rig({ nodes: [{ name: 'node-1', cores: 12 }, { name: 'node-2', cores: 12 }] });
+  const dev = world.process();
+
+  for (let i = 1; i <= 3; i++) {
+    world.pod(`lte-w${ i }`, 4, { request: '3' });
+  }
+  world.pod('lte-other', 0.1, { node: 'node-2' });
+  await world.run(dev, 60_000);
+  assert.equal(dev.capacity.judge().node.name, 'node-2');
+  const start = (ask) => dev.capacity.admit({ owner: ANN, ...ask }, who(ANN));
+
+  assert.equal((await start({ kind: 'tool', workspace: 'lte-w1', tool: 'storybook' })).level, 'full');
+  assert.equal(await start({ kind: 'workspace', workspace: 'lte-new' }), null);
+  assert.equal(await start({ kind: 'tool', workspace: 'lte-other', tool: 'storybook' }), null);
+  assert.deepEqual((await dev.capacity.answer(who(ANN))).nodes.map((n) => [n.name, n.level]), [['node-1', 'full'], ['node-2', 'ok']]);
+});
+
+test('the token goes to the kubelet alone, over TLS', async() => {
+  const world = rig();
+  const dev = world.process();
+
+  await dev.reader.read();
+  assert.deepEqual(world.asked, { url: 'https://node-1:10250/stats/summary?only_cpu_and_memory=true', authorization: 'Bearer sa-token' });
+});
+
+test('whose a limit is comes from the pod itself', () => {
+  const pod = (manager, field = 'f:limits') => ({ metadata: { managedFields: [{ manager, time: '2026-11-12T12:00:00Z', fieldsV1: { 'f:spec': { 'f:containers': { 'k:{"name":"workspace"}': { 'f:resources': { [field]: { 'f:cpu': {} } } } } } } }] } });
+
+  assert.equal(capacityOursAt(pod(CAPACITY_MANAGER), 'workspace'), Date.parse('2026-11-12T12:00:00Z'));
+  assert.equal(capacityOursAt(pod(CAPACITY_MANAGER), 'other'), null);
+  assert.equal(capacityOursAt(pod(CAPACITY_MANAGER, 'f:requests'), 'workspace'), null);
+  assert.equal(capacityOursAt(pod('kubectl'), 'workspace'), null);
+  assert.equal(capacityOursAt({ metadata: {} }, 'workspace'), null);
+});

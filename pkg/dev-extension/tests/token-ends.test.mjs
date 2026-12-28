@@ -532,7 +532,7 @@ async function connectPage({ store = {}, ends = null, check = { state: 'ok' }, c
   const asked = [];
   const saved = [];
   const mod = await pageModule('connect.ts', {
-    vue:                 { reactive: (o) => o },
+    vue:                 { reactive: (o) => o, ref: (value) => ({ value }) },
     './connections.mjs': words,
     './api':             {
       saveSecrets:      async(changes) => {
@@ -563,7 +563,7 @@ async function connectPage({ store = {}, ends = null, check = { state: 'ok' }, c
     './dev-settings.mjs':  { devSettings: () => ({ jiraBase: 'https://jira.example.com' }) },
     './page-memory.mjs':   { readKept: (key) => kept.get(key) || '', writeKept: (key, value) => kept.set(key, value) },
     './install-state':     { installState: { admin: false } },
-    './settings-source':   { readDevSettings: async() => ({}) },
+    './settings-source':   {},
   });
 
   return { mod, asked, saved, store, meta: () => JSON.parse(store[CONNECTION_META_KEY] || '{}') };

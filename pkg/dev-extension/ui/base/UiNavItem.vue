@@ -31,44 +31,16 @@ export default {
       default: false,
     },
 
-    /** Shows something on hover or focus (a hover card): lit under the pointer, with a focus ring. */
-    hint: {
-      type:    Boolean,
-      default: false,
-    },
-
-    /** A heading's height rather than a row's, so a section's name sits close to what is under it. */
     /** A word in a header's row of destinations: inline, as wide as its name, the current one underlined. */
     bar: {
       type:    Boolean,
       default: false,
     },
+
+    /** A heading's height rather than a row's, so a section's name sits close to what is under it. */
     compact: {
       type:    Boolean,
       default: false,
-    },
-
-    /**
-     * Something here the person has not seen: the name in the accent at weight 600, an accent dot at the
-     * row's end, and a tint and halo that breathe behind both (`--dev-unseen-cycles` times, design/tokens.css).
-     * Never the name's opacity, so it keeps its full contrast. A steady tint and the dot under reduced
-     * motion. The caller says why in words too (a title or screen-reader text): a pulse alone says nothing
-     * to a screen reader.
-     */
-    pulse: {
-      type:    Boolean,
-      default: false,
-    },
-    /** ── workspace design ── A list's row on the control scale: 44 tall (a name over its detail, or one line with room), the height a phone's row has too. */
-    listRow: {
-      type:    Boolean,
-      default: false,
-    },
-
-    /** Changes when something new is unseen here: the pulse starts over, so it is caught again. */
-    pulseKey: {
-      type:    [String, Number],
-      default: '',
     },
 
     /** The name's widest (e.g. '240px'), past which it is cut short with an ellipsis: a bar item whose words vary. */
@@ -81,42 +53,6 @@ export default {
   computed: {
     tag() {
       return this.to ? 'router-link' : this.as;
-    },
-  },
-
-  watch: {
-    pulseKey() {
-      this.rearm();
-    },
-  },
-
-  mounted() {
-    document.addEventListener('visibilitychange', this.onVisible);
-  },
-
-  beforeUnmount() {
-    document.removeEventListener('visibilitychange', this.onVisible);
-  },
-
-  methods: {
-    /** Coming back to the tab is another chance to notice it. */
-    onVisible() {
-      if (document.visibilityState === 'visible') {
-        this.rearm();
-      }
-    },
-
-    /** The pulse from its first cycle: what rested after its cycles breathes again. */
-    rearm() {
-      const el = this.$el;
-
-      if (!this.pulse || !el?.getAnimations) {
-        return;
-      }
-      for (const anim of el.getAnimations({ subtree: true })) {
-        anim.cancel();
-        anim.play();
-      }
     },
   },
 };
@@ -134,9 +70,6 @@ export default {
       'ui-nav-item--compact': compact,
       'ui-nav-item--bar': bar,
       'ui-nav-item--current': current,
-      'ui-nav-item--hint': hint,
-      'ui-nav-item--pulse': pulse,
-      'ui-nav-item--list-row': listRow,
       'ui-nav-item--interactive': tag === 'button' || tag === 'router-link',
     }"
   >
@@ -198,13 +131,6 @@ export default {
     padding-bottom: 2px;
   }
 
-  // ── workspace design ── one of the token heights (44), not the 33 or 40 a row's content happened to make.
-  &--list-row {
-    min-height:     44px;
-    padding-top:    var(--dev-space-2);
-    padding-bottom: var(--dev-space-2);
-  }
-
   &--compact {
     min-height:     var(--dev-row-compact, 24px);
     padding-top:    2px;
@@ -223,17 +149,6 @@ export default {
 
     &:hover {
       background: var(--nav-hover, var(--accent-btn));
-    }
-  }
-
-  &--hint {
-    &:hover {
-      background: var(--nav-hover, var(--accent-btn));
-    }
-
-    &:focus-visible {
-      outline:        var(--dev-focus-ring);
-      outline-offset: -2px;
     }
   }
 
@@ -313,42 +228,11 @@ export default {
     overflow:    hidden;
   }
 
-  // Not yet seen: a resting tint with the tint and halo breathing over it (`dev-unseen`, design/tokens.css),
-  // the name in the accent at full opacity, and a 6px accent dot at the end of the row.
-  &--pulse {
-    background-color: color-mix(in srgb, var(--dev-accent) 8%, transparent);
-    animation:        dev-unseen 2.4s ease-in-out var(--dev-unseen-cycles);
-
-    &::after {
-      content:       '';
-      flex:          0 0 6px;
-      width:         6px;
-      height:        6px;
-      border-radius: 50%;
-      background:    var(--dev-accent);
-      color:         var(--dev-accent);
-      animation:     dev-halo 2.4s ease-in-out var(--dev-unseen-cycles);
-    }
-  }
-
-  &--pulse &__name {
-    color:       var(--dev-accent);
-    font-weight: 600;
-  }
-
   &__trail {
     flex:        0 0 auto;
     display:     inline-flex;
     align-items: center;
     gap:         var(--dev-space-1);
-  }
-}
-
-// Under reduced motion: the resting tint and the dot, still.
-@media (prefers-reduced-motion: reduce) {
-  .ui-nav-item--pulse,
-  .ui-nav-item--pulse::after {
-    animation: none;
   }
 }
 

@@ -93,9 +93,9 @@ export default {
       picked:           null,
       options:          [],
       searching:        false,
+      searchFailed:     false,
       searchSeq:        0,
       saving:           false,
-      pendingGrant:     false,
       addDone:          '',
       addError:         '',
       rowBusy:          '',
@@ -115,6 +115,10 @@ export default {
 
     emptySearchText() {
       const q = this.query.trim();
+
+      if (this.searchFailed) {
+        return 'Rancher\'s users could not be searched. Type again to retry.';
+      }
 
       return q.length >= 2 ? `No Rancher user matches “${ q }”.` : '';
     },
@@ -230,6 +234,7 @@ export default {
         return;
       }
       this.searching = true;
+      this.searchFailed = false;
       try {
         const users = await searchMembers(trimmed);
 
@@ -262,6 +267,7 @@ export default {
       } catch {
         if (seq === this.searchSeq) {
           this.options = [];
+          this.searchFailed = true;
         }
       } finally {
         if (seq === this.searchSeq) {
@@ -305,7 +311,6 @@ export default {
 
     async addMember(candidate, roleTemplateName) {
       this.saving = true;
-      this.pendingGrant = true;
       this.addError = '';
       try {
         await createMemberBinding({
@@ -329,7 +334,6 @@ export default {
         this.addError = formatRancherError(e);
       } finally {
         this.saving = false;
-        this.pendingGrant = false;
       }
     },
 
@@ -622,7 +626,7 @@ export default {
       </UiResultLine>
 
       <UiStatusLine
-        v-if="pendingGrant"
+        v-if="saving"
         state="running"
         data-testid="members-pending-grant"
       >
@@ -687,7 +691,7 @@ export default {
           tone="muted"
           wrap
           quiet-message
-          message="Nobody else can see your workspaces yet."
+          :message="members.length ? `No member matches “${ filter.trim() }”.` : 'Nobody else can see your workspaces yet.'"
           data-testid="members-empty"
         />
 

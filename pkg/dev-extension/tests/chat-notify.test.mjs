@@ -40,7 +40,7 @@ test('20: a missing credential in what the agent said or a tool answered is a no
   assert.match(wait, /\? await runInboxAction\(\{ action: \{ id: props\.wait\.action \} \}\)\n\s*: await promptForSecret\(props\.wait\.service,/);
   assert.match(wait, /Waiting for \{\{ wait\.label \}\}/);
   assert.match(wait, /:busy="busy" :done="done" done-label="Connected" @click="connect">Connect</);
-  assert.match(source('components/ChatPane.vue'), /<CredentialWait\n\s*v-for="w in \(credentialWaitsByKey\[m\.key\] \|\| \[\]\)"/);
+  assert.match(source('components/ChatPane.vue'), /<CredentialWait\n\s*v-for="w in \(typedBy \? \[\] : credentialWaitsByKey\[m\.key\] \|\| \[\]\)"/);
   assert.match(source('components/chat/ChatTurn.vue'), /<CredentialWait v-for="w in waits"/);
 });
 
@@ -113,9 +113,11 @@ test('20: a credential wait is drawn only when Workbench confirms the credential
   assert.equal(setupCredentialMissing('jira', reading(['GH_TOKEN'], { state: 'ok' })), true);
   assert.equal(setupCredentialMissing('registry', reading(['GH_TOKEN', 'PRIME_REGISTRY_USER'], { state: 'ok' })), true, 'half a registry login');
 
-  // null, not read, hides it: an empty store (how a failed read answers), a token nobody could check, setup not
-  // probed yet, a service setup does not know, and a shared browser that is not answering.
-  assert.equal(setupCredentialMissing('github', reading([], null)), null);
+  assert.equal(setupCredentialMissing('github', reading([], null)), true, 'somebody new, with nothing saved');
+
+  // null, not read, hides it: a store that could not be read, a token nobody could check, setup not probed yet, a
+  // service setup does not know, and a shared browser that is not answering.
+  assert.equal(setupCredentialMissing('github', reading(null, null)), null);
   assert.equal(setupCredentialMissing('github', reading(allKeys, { state: 'unreachable', fatal: false })), null);
   assert.equal(setupCredentialMissing('jira', {
     status: setupStatusOf({
@@ -128,7 +130,7 @@ test('20: a credential wait is drawn only when Workbench confirms the credential
   assert.equal(setupCredentialMissing('github-signin', { session: null }), null);
   assert.equal(setupCredentialMissing('github-signin', { session: { signedIn: false, reachable: true } }), true);
   assert.equal(setupCredentialMissing('github-signin', { session: { signedIn: true, reachable: true, login: 'octocat' } }), false);
-  assert.deepEqual(drawn(ghRefused, reading([], null)), [], 'null draws nothing');
+  assert.deepEqual(drawn(ghRefused, reading(null, null)), [], 'null draws nothing');
 
   // The page: nothing drawn or opened before the reading says `true`, read as requireSetup reads, never prompting.
   const wait = source('components/chat/CredentialWait.vue');

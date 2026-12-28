@@ -220,7 +220,7 @@ export default {
             <UiListRow
               v-for="(row, i) in rows"
               :key="row.id"
-              :marker="editing === row.id"
+              :aria-current="editing === row.id ? 'true' : undefined"
               :data-action="row.id"
             >
               <template #lead>

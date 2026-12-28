@@ -1,11 +1,11 @@
 <script>
 // A person's sheet (multi-user Phase 5, design.md §6.3, N1.3, N1.4, N1.5, M5; Live Hooks Phase 4, design.md §8.2, S-6, S-12):
-// shows one person's footprint on this Rancher (workspaces, conversations, 30-day cost, disk, project, access, last
-// active, Hooks metadata disclosure, plus Old copies for the adopted person) and lets an administrator stop their agent,
-// turn off/on their hooks with a required reason, or remove access. Zero hook source or error text is ever fetched or drawn.
+// what one person has on this Rancher (their agent, workspaces, project, access, and their hooks by name alone, plus Old
+// copies for the adopted person), and lets an administrator stop their agent, turn off/on their hooks with a required
+// reason, or remove access. Zero hook source or error text is ever fetched or drawn.
 import {
-  Row, Stack, UiActionSheet, UiButton, UiDialog, UiDisclosure, UiDot, UiFacts, UiList, UiListRow, UiModal,
-  UiResultLine, UiSkeleton, UiSplitButton, UiStat, UiStatGroup, UiText,
+  Row, Stack, UiButton, UiDialog, UiDisclosure, UiDot, UiFacts, UiList, UiListRow, UiModal, UiResultLine, UiSkeleton,
+  UiSplitButton, UiText,
 } from '../../ui';
 import ask from '../ask';
 import { NarrowMixin } from '../../design/narrow';
@@ -14,19 +14,10 @@ import {
   getPersonHooks, adminSetPersonHookEnabled, adminSetPersonAllHooksEnabled,
 } from '../../api';
 import { adminStopUserTool } from '../../tools';
-
-function formatShortDate(iso) {
-  if (!iso) {
-    return '';
-  }
-  const d = new Date(iso);
-
-  if (Number.isNaN(d.getTime())) {
-    return '';
-  }
-
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
+import { agoWords } from '../../time-format.mjs';
+import {
+  askThen, personAgent, personCanLoseAccess, personFirstName, personIsAdmin, personName, removeAccessQuestion, stopAgentQuestion,
+} from './person-access.mjs';
 
 function hookKindLabel(kind) {
   if (kind === 'chat') {
@@ -45,33 +36,15 @@ function hookKindLabel(kind) {
   return 'Page';
 }
 
-function formatBytes(bytes) {
-  const n = Number(bytes);
-
-  if (!Number.isFinite(n) || n <= 0) {
-    return '0 B';
-  }
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let idx = 0;
-  let v = n;
-
-  while (v >= 1024 && idx < units.length - 1) {
-    v /= 1024;
-    idx += 1;
-  }
-
-  return `${ v >= 10 || idx === 0 ? Math.round(v) : v.toFixed(1) } ${ units[idx] }`;
-}
-
 export default {
   name: 'PersonSheet',
 
   components: {
-    Row, Stack, UiActionSheet, UiButton, UiDialog, UiDisclosure, UiDot, UiFacts, UiList, UiListRow, UiModal,
-    UiResultLine, UiSkeleton, UiSplitButton, UiStat, UiStatGroup, UiText,
+    Row, Stack, UiButton, UiDialog, UiDisclosure, UiDot, UiFacts, UiList, UiListRow, UiModal, UiResultLine, UiSkeleton,
+    UiSplitButton, UiText,
   },
 
-  mixins: [ask, NarrowMixin],
+  mixins: [ask, askThen, NarrowMixin],
 
   props: {
     person: { type: Object, required: true },
@@ -85,7 +58,6 @@ export default {
       oldCopiesOpen: false,
       busy:          false,
       error:         '',
-      moreOpen:      false,
       hooksLoading:  true,
       hooksError:    false,
       hooksData:     null,
@@ -96,95 +68,42 @@ export default {
 
   computed: {
     personName() {
-      return String(this.person.name || this.person.displayName || this.person.username || this.person.userId || '');
+      return personName(this.person);
     },
 
     firstName() {
-      return this.personName.split(/\s+/)[0] || this.personName;
+      return personFirstName(this.person);
     },
 
     subtitle() {
       return this.person.username ? `@${ this.person.username }` : '';
     },
 
-    isAdmin() {
-      return Boolean(this.person.admin || this.person.access === 'admin');
-    },
-
-    isGroupOnly() {
-      return this.person.access === 'group';
-    },
-
-    /** Administrators and group-only members cannot have access removed here (N1.3, N1.5). */
     canRemove() {
-      return !this.isAdmin && !this.isGroupOnly && this.person.state !== 'removed' && !this.isMe;
-    },
-
-    agentRunning() {
-      return this.person.agentState === 'running';
-    },
-
-    agentLabel() {
-      const map = {
-        running:      'Running',
-        stopped:      'Stopped',
-        starting:     'Starting',
-        'setting-up': 'Setting up',
-        failing:      'Failing',
-        never:        'Never started',
-      };
-
-      return map[this.person.agentState] || 'Stopped';
-    },
-
-    agentTone() {
-      if (this.person.agentState === 'running') {
-        return 'done';
-      }
-      if (this.person.agentState === 'starting' || this.person.agentState === 'setting-up') {
-        return 'working';
-      }
-      if (this.person.agentState === 'failing') {
-        return 'error';
-      }
-
-      return 'muted';
+      return personCanLoseAccess(this.person, this.isMe);
     },
 
     accessLine() {
-      if (this.isAdmin) {
+      if (personIsAdmin(this.person)) {
         return 'Administrator';
       }
-      if (this.isGroupOnly) {
+      if (this.person.access === 'group') {
         return `Through the group ${ this.person.groupName || '' }`.trim();
       }
-      if (this.person.givenBy) {
-        return `Given by ${ this.person.givenBy }${ this.person.givenOn ? ` on ${ this.person.givenOn }` : '' }`;
-      }
 
-      return 'Given access';
-    },
-
-    costText() {
-      const c = Number(this.person.cost30d);
-
-      return Number.isFinite(c) ? `$${ c.toFixed(2) }` : 'n/a';
-    },
-
-    diskText() {
-      return this.person.diskBytes === null || this.person.diskBytes === undefined ? 'n/a' : formatBytes(this.person.diskBytes);
+      return this.person.givenBy ? `Given by ${ this.person.givenBy } ${ agoWords(this.person.givenOn) }`.trim() : 'Given access';
     },
 
     facts() {
-      const rows = [
-        { k: 'Agent', v: this.agentLabel, dot: this.agentTone },
+      const agent = personAgent(this.person);
+
+      return [
+        { k: 'Agent', v: agent.label, dot: agent.tone },
+        { k: 'Workspaces', v: String(this.person.workspacesCount ?? 0) },
         ...(this.person.projectName || this.person.projectId ? [{ k: 'Project', v: this.person.projectName || `Workbench: ${ this.personName }` }] : []),
         { k: 'Access', v: this.accessLine },
-        { k: 'Last active', v: this.person.lastActive || 'Never' },
         { k: 'Hooks', v: '', slot: 'hooks' },
       ];
-
-      return rows;
     },
 
     hasHooks() {
@@ -204,9 +123,8 @@ export default {
 
       if (this.hooksData.allDisabled) {
         const by = this.hooksData.allDisabledBy || 'an administrator';
-        const onDate = formatShortDate(this.hooksData.allDisabledAt);
 
-        return `${ countWord }, all turned off by ${ by }${ onDate ? ` on ${ onDate }` : '' }`;
+        return `${ countWord }, all turned off by ${ by } ${ agoWords(this.hooksData.allDisabledAt) }`.trim();
       }
       const parts = [countWord];
       const failing = Number(this.hooksData.failing || 0);
@@ -253,7 +171,7 @@ export default {
     },
 
     footerFace() {
-      if (this.agentRunning) {
+      if (this.person.agentState === 'running') {
         return { id: 'stop-agent', label: 'Stop their agent…', variant: 'secondary' };
       }
       if (this.canRemove) {
@@ -348,9 +266,8 @@ export default {
       }
       if (hook.adminDisabled) {
         const by = hook.adminDisabledBy || 'an administrator';
-        const onDate = formatShortDate(hook.adminDisabledAt);
 
-        return `${ prefix } · Off, turned off by ${ by }${ onDate ? ` on ${ onDate }` : '' }`;
+        return `${ prefix } · Off, turned off by ${ by } ${ agoWords(hook.adminDisabledAt) }`.trim();
       }
 
       return `${ prefix } · Off`;
@@ -385,46 +302,44 @@ export default {
       if (!toolKind || !workspace) {
         return;
       }
-      try {
-        const res = await this.askText({
-          title:        `Stop ${ this.personName }'s ${ label }?`,
-          message:      `The one running for ${ workspace } stops now, and ${ this.firstName } can start it again. ${ this.firstName } sees that you stopped it, and why.`,
-          input:        true,
-          inputLabel:   'Why',
-          placeholder:  `${ this.firstName } sees this`,
-          confirmLabel: 'Stop it',
-          danger:       true,
-          work:         async(reason) => {
-            this.hookBusyId = hook.id;
-            try {
-              await adminStopUserTool(workspace, toolKind, reason);
-              await this.loadHooks();
-            } finally {
-              this.hookBusyId = '';
-            }
-          },
-        });
-
-        if (res !== null) {
-          this.$emit('changed');
-        }
-      } catch (e) {
-        this.error = `Could not stop ${ this.firstName }'s ${ label }: ${ e?.message || e }.`;
+      if (await this.askThen({
+        title:        `Stop ${ this.personName }'s ${ label }?`,
+        message:      `The one running for ${ workspace } stops now, and ${ this.firstName } can start it again. ${ this.firstName } sees that you stopped it, and why.`,
+        input:        true,
+        inputLabel:   'Why',
+        placeholder:  `${ this.firstName } sees this`,
+        confirmLabel: 'Stop it',
+        danger:       true,
+        work:         async(reason) => {
+          this.hookBusyId = hook.id;
+          try {
+            await adminStopUserTool(workspace, toolKind, reason);
+            await this.loadHooks();
+          } finally {
+            this.hookBusyId = '';
+          }
+        },
+        failed:       (e) => `Could not stop ${ this.firstName }'s ${ label }: ${ e?.message || e }.`,
+      })) {
+        this.$emit('changed');
       }
     },
 
     async pickFooter(id) {
-      this.moreOpen = false;
-      this.error = '';
       if (id === 'open-project' && this.person.projectId) {
         window.open(`/dashboard/c/local/explorer/projectsnamespaces`, '_blank', 'noopener');
 
         return;
       }
       if (id === 'stop-agent') {
-        await this.askStopAgent();
+        if (await this.askThen(stopAgentQuestion(this.person, stopPersonAgent))) {
+          this.$emit('changed');
+        }
       } else if (id === 'remove-access') {
-        await this.askRemoveAccess();
+        if (await this.askThen(removeAccessQuestion(this.person, removePersonAccess))) {
+          this.$emit('changed');
+          this.$emit('close');
+        }
       } else if (id === 'disable-all-hooks') {
         await this.askSetAllHooks(false);
       } else if (id === 'enable-all-hooks') {
@@ -433,136 +348,76 @@ export default {
     },
 
     async askSetOneHook(hook, enable) {
-      this.error = '';
       const title = String(hook.title || hook.id || '');
 
-      try {
-        const res = await this.askText({
-          title:        enable
-            ? `Turn ${ this.personName }'s hook ${ title } back on?`
-            : `Turn off ${ this.personName }'s hook ${ title }?`,
-          message:      enable
-            ? `It runs again in ${ this.firstName }'s tabs. ${ this.firstName } sees that you turned it on, and why.`
-            : `It stops running in all of ${ this.firstName }'s tabs, and Workbench's own takes its place. ${ this.firstName } sees that you turned it off, and why. Only an administrator can turn it back on; ${ this.firstName } can still edit it.`,
-          input:        true,
-          inputLabel:   'Why',
-          placeholder:  `${ this.firstName } sees this`,
-          confirmLabel: enable ? 'Turn it on' : 'Turn it off',
-          work:         async(reason) => {
-            this.hookBusyId = hook.id;
-            try {
-              await adminSetPersonHookEnabled(this.person.userId, hook.id, enable, reason);
-              await this.loadHooks();
-            } finally {
-              this.hookBusyId = '';
-            }
-          },
-        });
-
-        if (res !== null) {
-          this.$emit('changed');
-        }
-      } catch (e) {
-        this.error = `Could not update ${ this.firstName }'s hook: ${ e?.message || e }.`;
+      if (await this.askThen({
+        title:        enable
+          ? `Turn ${ this.personName }'s hook ${ title } back on?`
+          : `Turn off ${ this.personName }'s hook ${ title }?`,
+        message:      enable
+          ? `It runs again in ${ this.firstName }'s tabs. ${ this.firstName } sees that you turned it on, and why.`
+          : `It stops running in all of ${ this.firstName }'s tabs, and Workbench's own takes its place. ${ this.firstName } sees that you turned it off, and why. Only an administrator can turn it back on; ${ this.firstName } can still edit it.`,
+        input:        true,
+        inputLabel:   'Why',
+        placeholder:  `${ this.firstName } sees this`,
+        confirmLabel: enable ? 'Turn it on' : 'Turn it off',
+        work:         async(reason) => {
+          this.hookBusyId = hook.id;
+          try {
+            await adminSetPersonHookEnabled(this.person.userId, hook.id, enable, reason);
+            await this.loadHooks();
+          } finally {
+            this.hookBusyId = '';
+          }
+        },
+        failed:       (e) => `Could not update ${ this.firstName }'s hook: ${ e?.message || e }.`,
+      })) {
+        this.$emit('changed');
       }
     },
 
     async askSetAllHooks(enable) {
-      this.error = '';
       const total = Number(this.hooksData?.total || 0);
       const countText = total === 1
         ? `${ this.firstName }'s 1 hook stops running in all of ${ this.firstName }'s tabs, and Workbench's own takes its place. ${ this.firstName } sees that you turned it off, and why. Only an administrator can turn it back on; ${ this.firstName } can still edit it.`
         : `${ this.firstName }'s ${ total } hooks stop running in all of ${ this.firstName }'s tabs, and Workbench's own takes their place. ${ this.firstName } sees that you turned them off, and why. Only an administrator can turn them back on; ${ this.firstName } can still edit them.`;
 
-      try {
-        const res = await this.askText({
-          title:        enable
-            ? `Turn ${ this.personName }'s hooks back on?`
-            : `Turn off all of ${ this.personName }'s hooks?`,
-          message:      enable
-            ? `${ this.firstName }'s hooks run again in ${ this.firstName }'s tabs, apart from any turned off one by one. ${ this.firstName } sees that you turned them on, and why.`
-            : countText,
-          input:        true,
-          inputLabel:   'Why',
-          placeholder:  `${ this.firstName } sees this`,
-          confirmLabel: enable ? 'Turn them on' : 'Turn them off',
-          work:         async(reason) => {
-            this.busy = true;
-            try {
-              await adminSetPersonAllHooksEnabled(this.person.userId, enable, reason);
-              await this.loadHooks();
-            } finally {
-              this.busy = false;
-            }
-          },
-        });
-
-        if (res !== null) {
-          this.$emit('changed');
-        }
-      } catch (e) {
-        this.error = `Could not update ${ this.firstName }'s hooks: ${ e?.message || e }.`;
-      }
-    },
-
-    async askStopAgent() {
-      try {
-        const res = await this.askText({
-          title:        `Stop ${ this.personName }'s agent?`,
-          message:      `${ this.firstName }'s conversations stop and are kept; they wake when ${ this.firstName } opens them. ${ this.firstName } sees that you stopped it, and why.`,
-          input:        true,
-          inputLabel:   'Why',
-          placeholder:  `${ this.firstName } sees this`,
-          confirmLabel: 'Stop it',
-          work:         (reason) => stopPersonAgent(this.person.userId, reason),
-        });
-
-        if (res !== null) {
-          this.$emit('changed');
-        }
-      } catch (e) {
-        this.error = `Could not stop ${ this.firstName }'s agent: ${ e?.message || e }.`;
-      }
-    },
-
-    async askRemoveAccess() {
-      try {
-        const res = await this.askText({
-          title:        `Remove ${ this.personName }'s access?`,
-          message:      `${ this.firstName }'s agent stops and ${ this.firstName } can no longer open Workbench. ${ this.firstName }'s workspaces, conversations and notes are kept.`,
-          input:        true,
-          inputLabel:   'Why',
-          placeholder:  `${ this.firstName } sees this`,
-          confirmLabel: 'Remove access',
-          danger:       true,
-          work:         (reason) => removePersonAccess(this.person.userId, reason),
-        });
-
-        if (res !== null) {
-          this.$emit('changed');
-          this.$emit('close');
-        }
-      } catch (e) {
-        this.error = `Could not remove ${ this.firstName }'s access: ${ e?.message || e }.`;
+      if (await this.askThen({
+        title:        enable
+          ? `Turn ${ this.personName }'s hooks back on?`
+          : `Turn off all of ${ this.personName }'s hooks?`,
+        message:      enable
+          ? `${ this.firstName }'s hooks run again in ${ this.firstName }'s tabs, apart from any turned off one by one. ${ this.firstName } sees that you turned them on, and why.`
+          : countText,
+        input:        true,
+        inputLabel:   'Why',
+        placeholder:  `${ this.firstName } sees this`,
+        confirmLabel: enable ? 'Turn them on' : 'Turn them off',
+        work:         async(reason) => {
+          this.busy = true;
+          try {
+            await adminSetPersonAllHooksEnabled(this.person.userId, enable, reason);
+            await this.loadHooks();
+          } finally {
+            this.busy = false;
+          }
+        },
+        failed:       (e) => `Could not update ${ this.firstName }'s hooks: ${ e?.message || e }.`,
+      })) {
+        this.$emit('changed');
       }
     },
 
     async askRemoveOldCopy(item) {
-      this.error = '';
-      try {
-        const ok = await this.askQuestion({
-          title:        `Remove the old ${ item.label }?`,
-          message:      `Workbench has read the new copy since ${ item.copiedOn || 'the update' }. The old one is removed for good.`,
-          confirmLabel: 'Remove',
-          danger:       true,
-          work:         () => removeOldCopy(this.person.userId, item.kind),
-        });
-
-        if (ok) {
-          this.$emit('changed');
-        }
-      } catch (e) {
-        this.error = `Could not remove the old ${ item.label }: ${ e?.message || e }.`;
+      if (await this.askThen({
+        title:        `Remove the old ${ item.label }?`,
+        message:      `Workbench has read the new copy since ${ item.copiedOn || 'the update' }. The old one is removed for good.`,
+        confirmLabel: 'Remove',
+        danger:       true,
+        work:         () => removeOldCopy(this.person.userId, item.kind),
+        failed:       (e) => `Could not remove the old ${ item.label }: ${ e?.message || e }.`,
+      })) {
+        this.$emit('changed');
       }
     },
   },
@@ -589,33 +444,6 @@ export default {
           Use it to see what {{ firstName }} runs here, and to stop what causes trouble or take {{ firstName }}'s access away.
         </UiText>
       </Stack>
-
-      <UiStatGroup
-        :max="4"
-        :phone-cols="2"
-        :label="`${ personName }'s usage`"
-      >
-        <UiStat
-          :value="person.workspacesCount ?? 0"
-          label="workspaces"
-          tone="default"
-        />
-        <UiStat
-          :value="person.conversationsCount ?? 0"
-          label="conversations"
-          tone="default"
-        />
-        <UiStat
-          :value="costText"
-          label="cost, 30 days"
-          tone="default"
-        />
-        <UiStat
-          :value="diskText"
-          label="on disk"
-          tone="default"
-        />
-      </UiStatGroup>
 
       <UiFacts
         layout="aside"
@@ -805,25 +633,15 @@ export default {
           :menu="footerMenu"
           :label="footerFace.label"
           :more-label="`More actions for ${ personName }`"
-          :more-sheet="narrow"
           :block="narrow"
           :busy="busy"
           testid="person-sheet-action"
           @pick="pickFooter"
-          @more="moreOpen = true"
         >
           {{ footerFace.label }}
         </UiSplitButton>
       </Row>
     </template>
-
-    <UiActionSheet
-      v-if="narrow && moreOpen"
-      :title="personName"
-      :items="footerMenu"
-      @pick="pickFooter"
-      @close="moreOpen = false"
-    />
 
     <UiDialog
       v-if="asking"

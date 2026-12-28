@@ -89,6 +89,8 @@ export async function makeRig({
     '  drop(code = 1006) { this.readyState = 3; this.onclose?.({ code }); }',
     '  send(raw: string) {',
     '    const msg = JSON.parse(raw);',
+    // What the page can take, said once a socket and never answered: no command of the person's.
+    '    if (msg.cmd === "joins_turns") { rig.joins = (rig.joins || 0) + 1; return; }',
     '    rig.frames.push(msg);',
     '    if (!msg.cmd) { return; }',
     '    const reply = rig.answer ? rig.answer(msg) : { ok: true };',
@@ -191,6 +193,9 @@ export async function makeRig({
     'let trouble = chatTroubleNone();',
     'let checkingNow = "";',
     'const checkAgain = new Map();',
+    'const typing = new Set<string>();',
+    'const pendingKey = () => `pending-${ Date.now().toString(36) }-${ Math.random() }`;',
+    'const onItsWay = new Map<string, Promise<boolean>>();',
     'const sentCheckWait = () => 5000;',
     // What reaches the pod: recorded, and answered as agents-api would.
     'const pressConversationKeys = async(id: string, k: string[]) => req("keys", id, k);',
@@ -201,6 +206,9 @@ export async function makeRig({
     'const startedAdapter = (id: string) => startedAs.get(id) || "";',
     'const startConversationPane = async(id: string, o?: any) => { req("start", id); const ran = rig.started || ""; if (ran) { startedAs.set(id, ran); } return ran; };',
     'const conversationReady = async(id: string) => req("ready", id);',
+    // Not in line for room, and its workspace not paused (chat-line.ts; tests/chat-line.test.mjs has those).
+    'const chatLine = { waits: { value: false }, say: () => {}, settle: () => {} };',
+    'const workspaceWake = { sent: async() => {} };',
     'const restConversation = async(id: string) => { req("rest", id); if (rig.fails?.rest) { throw rig.fails.rest; } };',
     'const readConversationPlace = async(id: string, what: string) => { req("read", id, what); return { text: "", ready: true }; };',
     'const run = async(cmd: string) => { req("run", cmd); return ""; };',

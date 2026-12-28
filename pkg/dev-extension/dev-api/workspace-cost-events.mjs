@@ -23,20 +23,7 @@ export const WORKSPACE_COST_EVENT = 'workspace.cost-update';
  */
 export const WORKSPACE_COST_EVERY_MS = 5 * 60_000;
 
-/** Each workspace's chat cost as the rail adds it: its conversations still there with a figure, summed. */
-export function workspaceCosts(items) {
-  const out = new Map();
-
-  for (const c of items || []) {
-    if (c?.workspace && c.state !== 'gone' && typeof c.cost === 'number' && c.cost >= 0) {
-      out.set(c.workspace, (out.get(c.workspace) || 0) + c.cost);
-    }
-  }
-
-  return out;
-}
-
-/** Each workspace's chat cost broken down by CLI: `{ total, claude, agy }`. */
+/** Each workspace's chat cost as the rail adds it, its conversations still there with a figure, summed: `{ total, claude, agy }`. */
 export function workspaceCostsByCli(items) {
   const out = new Map();
 

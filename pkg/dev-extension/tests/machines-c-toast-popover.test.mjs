@@ -14,6 +14,7 @@ import {
 
 const { placeMenu } = await import('../menu-place.mjs');
 const { openLayer, depthOf } = await import('../components/layers.ts');
+const focus = await import('../components/focus.ts');
 const { aimAt, hoverOpen } = await import('../components/hover-open.ts');
 
 const { h, reactive } = Vue;
@@ -34,7 +35,7 @@ test('every toast stands on the footer, and a centered one is as wide as its wor
 });
 
 const Pop = compile('components/DevPopover.vue', {
-  placeMenu, depthOf, openLayer, hoverOpen, aimAt,
+  placeMenu, depthOf, openLayer, hoverOpen, aimAt, ...focus,
 });
 
 /** ResizeObservers as the popover makes them: what each watches, and whether it was let go. */

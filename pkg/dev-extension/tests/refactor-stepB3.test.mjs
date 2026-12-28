@@ -910,6 +910,19 @@ async function fakeApiserver() {
   };
 }
 
+/**
+ * credentialScript with the wrapper looking for its gh in the test's place alone. A workspace's image has an
+ * execute-only /usr/bin/gh, which the wrapper rightly takes before a readable one: the test ran the real gh there.
+ */
+function credentialScriptAlone(options) {
+  const script = credentialScript(options);
+  const image = ' /usr/bin/gh /usr/local/bin/gh; do';
+
+  assert.ok(script.includes(image));
+
+  return script.replace(image, '; do');
+}
+
 /** A workspace's tree with the helper laid out by the real script, its pod's account files, and a fake gh. */
 async function workspaceWith({ namespace, service, apiserver }) {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'b3-ws-'));
@@ -928,7 +941,7 @@ async function workspaceWith({ namespace, service, apiserver }) {
   fs.mkdirSync(path.join(ws, '.home'), { recursive: true });
   fs.symlinkSync(fakeGh, path.join(ws, 'bin', 'gh'));
   const before = fs.readFileSync(fakeGh, 'utf8');
-  const laid = await run('bash', ['-c', nodeScript(ws, credentialScript({
+  const laid = await run('bash', ['-c', nodeScript(ws, credentialScriptAlone({
     service, gh: fakeGh, apiserver, sa,
   }))], { env: { PATH: process.env.PATH } });
 
@@ -969,7 +982,7 @@ test('the helper, by real git: git\'s protocol in and out with the owner\'s toke
 
     assert.deepEqual(helpers.stdout.split('\n'), ['', helper, ''], 'the list cleared, then this helper');
     // Laid out twice is the same, not two helpers.
-    await run('bash', ['-c', nodeScript(it.ws, credentialScript({
+    await run('bash', ['-c', nodeScript(it.ws, credentialScriptAlone({
       service: at.url, gh: path.join(it.ws, '.shared-gh', `gh-${ GH_VERSION }`), apiserver: apiserver.url, sa: path.join(it.ws, '.pod-sa'),
     }))], { env: { PATH: process.env.PATH } });
     assert.deepEqual((await run('git', ['config', '--global', '--get-all', 'credential.https://github.com.helper'], { env: it.env })).stdout.split('\n'), ['', helper, '']);

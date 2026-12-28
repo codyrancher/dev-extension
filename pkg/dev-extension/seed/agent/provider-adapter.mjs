@@ -5,10 +5,12 @@
  * Node builtins only: runs directly from the agent pod's /seed ConfigMap mount.
  */
 
+import { spawn as nodeSpawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
 
 export const ADAPTER_MODES = Object.freeze(['tmux', 'acp', 'stream-json']);
 export const DEFAULT_ADAPTER_MODE = 'tmux';
@@ -21,6 +23,9 @@ export const CANONICAL_PHASES = Object.freeze([
   'login',
   'gone',
 ]);
+
+/** The phases a chat is in while a turn of its runs. */
+const TURN_PHASES = new Set(['working', 'question', 'permission']);
 
 export const ADAPTER_EVENT_TYPES = Object.freeze({
   STATE:            'state',
@@ -39,7 +44,6 @@ export const ADAPTER_EVENT_TYPES = Object.freeze({
 });
 
 const SAFE_CONVERSATION_ID = /^[A-Za-z0-9._-]{1,160}$/;
-const MAX_EVENTS_LOG = 200;
 export const STRUCTURED_ACTIVE_FILE = '.structured-active.json';
 
 function chownLikeDir(file) {
@@ -58,11 +62,11 @@ function chownLikeDir(file) {
   }
 }
 
-function writeFileAtomic(file, content) {
+function writeFileAtomic(file, content, mode = 0o666) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${ file }.${ process.pid }.${ crypto.randomBytes(4).toString('hex') }.tmp`;
 
-  fs.writeFileSync(tmp, content, 'utf8');
+  fs.writeFileSync(tmp, content, { mode });
   fs.renameSync(tmp, file);
   chownLikeDir(file);
 }
@@ -330,7 +334,6 @@ export function createCanonicalState(init = {}) {
     turns:           Array.isArray(init.turns) ? [...init.turns] : [],
     activeRequests,
     queuedFollowUps: Array.isArray(init.queuedFollowUps) ? [...init.queuedFollowUps] : [],
-    events:          Array.isArray(init.events) ? [...init.events] : [],
     seq:             Number.isSafeInteger(init.seq) && init.seq >= 0 ? init.seq : 0,
     turnId:          init.turnId ?? null,
     error:           String(init.error || ''),
@@ -428,18 +431,19 @@ export class ProviderAdapter extends EventEmitter {
    * @param {object} opts
    * @param {string} opts.id Conversation identifier
    * @param {'tmux' | 'acp' | 'stream-json'} opts.adapter Adapter mode
-   * @param {number} [opts.maxEvents] Maximum canonical events retained in state.events
    */
   constructor(opts = {}) {
     super();
     this.id = String(opts.id || '');
     this.adapter = normalizeAdapterMode(opts.adapter);
-    this.maxEvents = Number.isInteger(opts.maxEvents) && opts.maxEvents > 0 ? opts.maxEvents : MAX_EVENTS_LOG;
     this.started = false;
     this.paused = false;
     this.closed = false;
-    // When its state last changed: one of the activity times the idle pass (structured-idle.mjs) reads.
+    // When its state last changed, and its last event: activity times the idle pass (structured-idle.mjs) reads.
     this.updatedAt = Date.now();
+    this.eventAt = this.updatedAt;
+    // When a turn of its last began, asked for something or ended; 0 before the first (state-api.mjs adapterFactOverlay).
+    this.turnedAt = 0;
     this.state = createCanonicalState({
       id:        this.id,
       adapter:   this.adapter,
@@ -464,8 +468,7 @@ export class ProviderAdapter extends EventEmitter {
   }
 
   /**
-   * Emit a canonical domain event, increment `state.seq`, append to `state.events`,
-   * and broadcast to listeners on `'event'` (and `'state'` for snapshots).
+   * Emit a canonical domain event, numbered by `state.seq`, to the listeners on `'event'`.
    *
    * @param {string} type
    * @param {object} [payload]
@@ -485,10 +488,7 @@ export class ProviderAdapter extends EventEmitter {
       ...payload,
     };
 
-    this.state.events.push(event);
-    if (this.state.events.length > this.maxEvents) {
-      this.state.events.splice(0, this.state.events.length - this.maxEvents);
-    }
+    this.eventAt = event.ts;
     this.emit('event', event);
 
     return event;
@@ -504,6 +504,9 @@ export class ProviderAdapter extends EventEmitter {
     if (patch.phase !== undefined) {
       if (!CANONICAL_PHASES.includes(patch.phase)) {
         throw new Error(`Invalid canonical phase: ${ String(patch.phase) }`);
+      }
+      if (patch.phase !== this.state.phase && (TURN_PHASES.has(patch.phase) || TURN_PHASES.has(this.state.phase))) {
+        this.turnedAt = Date.now();
       }
       this.state.phase = patch.phase;
     }
@@ -570,19 +573,18 @@ export class ProviderAdapter extends EventEmitter {
    *
    * @param {string} text
    * @param {Array<object>} [attachments]
+   * @param {string} [messageId] the page's own name for it (submitTurn)
    */
-  enqueueFollowUp(text, attachments = []) {
+  enqueueFollowUp(text, attachments = [], messageId = '') {
     const item = {
       id:          crypto.randomBytes(6).toString('hex'),
+      ...(messageId ? { messageId } : {}),
       text:        String(text || ''),
       attachments: Array.isArray(attachments) ? attachments.map((a) => ({ ...a })) : [],
       queuedAt:    Date.now(),
     };
 
-    this.state.queuedFollowUps.push(item);
-    this.emitEvent(ADAPTER_EVENT_TYPES.QUEUE_UPDATED, {
-      queuedFollowUps: this.state.queuedFollowUps.map((q) => ({ ...q })),
-    });
+    this._queueIs([...this.state.queuedFollowUps, item]);
     this.emit('state', this.snapshot());
 
     return {
@@ -606,13 +608,19 @@ export class ProviderAdapter extends EventEmitter {
   _scheduleQueueFlush() {
     queueMicrotask(() => {
       // `given`: claude has it already, and starts on it by itself (claude-stream-adapter.mjs).
-      if (this.paused || this.closed || this._exited || this.turnRunning() || this.state.queuedFollowUps.length === 0 || this.state.queuedFollowUps.some((q) => q.given)) {
+      if (this.paused || this.closed || this._exited || this._shuttingDown || this._starting || this.turnRunning() || this.state.queuedFollowUps.length === 0 || this.state.queuedFollowUps.some((q) => q.given)) {
         return;
       }
       const next = this.dequeueFollowUp();
 
-      // A turn that fails is said on the state and as an ERROR event.
-      this.sendTurn(next.text, next.attachments).catch(() => {});
+      // A turn that fails is said on the state and as an ERROR event. One its CLI never got (`unsent`) is first in the
+      // queue again, for the next start: its page has let go of the words.
+      this.sendTurn(next.text, next.attachments).catch((e) => {
+        if (e?.unsent) {
+          this._queueIs([next, ...this.state.queuedFollowUps]);
+          this.emit('state', this.snapshot());
+        }
+      });
     });
   }
 
@@ -620,18 +628,25 @@ export class ProviderAdapter extends EventEmitter {
    * Pop the next queued follow-up if any.
    */
   dequeueFollowUp() {
-    if (this.state.queuedFollowUps.length === 0) {
-      return null;
-    }
-    const next = this.state.queuedFollowUps.shift();
+    const [next = null, ...rest] = this.state.queuedFollowUps;
 
-    this.emitEvent(ADAPTER_EVENT_TYPES.QUEUE_UPDATED, {
-      queuedFollowUps: this.state.queuedFollowUps.map((q) => ({ ...q })),
-    });
-    this.emit('state', this.snapshot());
+    if (next) {
+      this._queueIs(rest);
+      this.emit('state', this.snapshot());
+    }
 
     return next;
   }
+
+  /** The queue as it is from now on, kept on disk and said to the chat. */
+  _queueIs(queue) {
+    this.state.queuedFollowUps = queue;
+    this._keepFollowUps();
+    this.emitEvent(ADAPTER_EVENT_TYPES.QUEUE_UPDATED, { queuedFollowUps: queue.map((q) => ({ ...q })) });
+  }
+
+  /** The queue on disk, for a chat that keeps one (CliAdapter). */
+  _keepFollowUps() {}
 
   /**
    * The CLI has a turn: its write to the CLI went through, or the CLI has answered since. Said once per turn, as the
@@ -732,6 +747,338 @@ export class ProviderAdapter extends EventEmitter {
   }
 }
 
+/** claude's or agy's turn, begun: what it says, thinks and runs is put on it as it comes. */
+export function newTurn(id = `turn-${ crypto.randomBytes(6).toString('hex') }`, status = 'working') {
+  return {
+    id, role: 'assistant', text: '', thought: '', toolCalls: [], status, createdAt: Date.now(),
+  };
+}
+
+/** A message and the CLI's turn after it, as the state holds them. */
+export function newTurns(text, attachments) {
+  const assistantTurn = newTurn();
+
+  return {
+    turnId:   assistantTurn.id,
+    userTurn: {
+      id:          `user-${ assistantTurn.id }`,
+      role:        'user',
+      text:        String(text || ''),
+      attachments: Array.isArray(attachments) ? attachments.map((a) => ({ ...a })) : [],
+      createdAt:   assistantTurn.createdAt,
+    },
+    assistantTurn,
+  };
+}
+
+/** A turn that is over, as `status`, with none of the marks a running one keeps (CliAdapter `_say`, claude's `_streamed*`). */
+export function endTurn(turn, status) {
+  Object.keys(turn).filter((key) => key.startsWith('_')).forEach((key) => delete turn[key]);
+  turn.status = status;
+}
+
+/**
+ * What was said to a CLI after the last message `had` has, by `back`, its transcript's turns; null when `back` does not
+ * have that message, as a machine's transcript copied here before it was sent.
+ */
+export function saidSince(had, back) {
+  const last = had.findLast((t) => t.role === 'user')?.text;
+  const at = back.findLastIndex((t) => t.role === 'user' && t.text === last);
+
+  return at < 0 ? null : back.slice(at + 1).filter((t) => t.role === 'user').map((t) => t.text);
+}
+
+/** How long a message kept through a restart is still sent after it. */
+const FOLLOW_UP_KEPT_MS = 24 * 60 * 60_000;
+/** What a start fails with when its chat is closed meanwhile, in words the page knows (chat-conversation.ts ADAPTER_EXIT_WORDS). */
+export const closedError = (mode) => new Error(mode === 'acp' ? 'ACP session closed' : 'Claude stream session closed');
+/** How many submitted messages are remembered by name, over all chats: a page asks again within minutes. */
+const SUBMITTED_KEPT = 1000;
+
+/**
+ * What AgyAcpAdapter and ClaudeStreamAdapter both are: a chat with a CLI running as a child process, spoken to in lines
+ * of JSON over its stdin and stdout. A subclass says what a line means (`_message`), what an exit is
+ * (`_handleProcessExit`) and what else stops with it (`_shutdown`).
+ *
+ * @param {object} opts
+ * @param {string} [opts.cwd] Working directory of the CLI
+ * @param {object} [opts.env] Its environment
+ * @param {typeof nodeSpawn} [opts.spawn] Injectable `child_process.spawn` for deterministic tests
+ * @param {object} [opts.transport] Injectable stdio transport `{ stdin, stdout, stderr, kill, on, pid }`
+ * @param {(argv: string[]) => string[]} [opts.asPaneUser] Wraps the argv to run as the pane's user
+ * @param {number} [opts.exitGraceMs] Grace period before SIGTERM (default 2500ms)
+ * @param {number} [opts.killGraceMs] Grace period before SIGKILL (default 1500ms)
+ */
+export class CliAdapter extends ProviderAdapter {
+  constructor(opts = {}, given = {}) {
+    super({ ...opts, ...given });
+    this.opts = opts;
+    this.cwd = opts.cwd || process.cwd();
+    this.sessionsDir = opts.sessionsDir || '';
+    this.spawnFn = opts.spawn || nodeSpawn;
+    this.exitGraceMs = Number.isFinite(opts.exitGraceMs) ? opts.exitGraceMs : 2_500;
+    this.killGraceMs = Number.isFinite(opts.killGraceMs) ? opts.killGraceMs : 1_500;
+    this.proc = null;
+    this.stderrChunks = [];
+    this._persistedSessionId = '';
+    this._shuttingDown = false;
+    this._exited = false;
+  }
+
+  /** Whether its CLI is up, so that a start has nothing to do. */
+  _up() {
+    return Boolean(this.proc && !this._exited && this.started && !this.paused);
+  }
+
+  /**
+   * A CLI for this chat, in the place of the one before it: `opts.transport`, or `this.bin` run with `args`. None for a
+   * chat closed while its start waited: nobody would hold it, or ever end it.
+   */
+  _launch(args, opts) {
+    if (this.closed) {
+      throw closedError(this.adapter);
+    }
+    this._shuttingDown = this._left = this._exited = this.paused = false;
+    // This start's own words, if it fails.
+    this.stderrChunks = [];
+    this._exitPromise = new Promise((resolve) => {
+      this._resolveExit = resolve;
+    });
+    const wrap = opts.asPaneUser || this.opts.asPaneUser || ((argv) => argv);
+    const [bin, ...rest] = wrap([this.bin, ...args]);
+    const proc = opts.transport || this.opts.transport || this.spawnFn(bin, rest, {
+      cwd: opts.cwd || this.cwd, env: opts.env || this.opts.env || process.env, stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const decoder = new StringDecoder('utf8');
+    let held = '';
+    // Only the CLI this chat runs now: one it was started again after can still have a line or its `close` to say, which
+    // would be read as the new one's, or end it.
+    const on = (stream, event, fn) => stream?.on?.(event, (...a) => (proc === this.proc ? fn(...a) : undefined));
+
+    this.proc = proc;
+    // A write to a CLI that has closed its stdin fails with EPIPE. The write's own callback tells what waits on it;
+    // unheard here, the stream's error would be thrown out of agents-api.
+    proc.stdin?.on?.('error', () => {});
+    on(proc.stdout, 'data', (chunk) => {
+      const lines = decoder.write(chunk).split('\n');
+
+      lines[0] = held + lines[0];
+      held = lines.pop();
+      lines.forEach((line) => this._line(line));
+    });
+    on(proc.stderr, 'data', (chunk) => {
+      this.stderrChunks.push(String(chunk));
+      this.stderrChunks.splice(0, this.stderrChunks.length - 50);
+      this._complained(String(chunk));
+    });
+    on(proc, 'error', (err) => this._handleProcessExit(null, null, err));
+    on(proc, 'exit', (code, signal) => this._handleProcessExit(code, signal, null));
+    on(proc, 'close', (code, signal) => this._handleProcessExit(code, signal, null));
+    // What a machine's transport still holds of the person's messages (machine-transport.mjs, `held`), kept as not there
+    // yet. Said when it changes: the lines of a start it holds say nothing new, and a state each would end the page's waking.
+    on(proc, 'held', (texts) => {
+      if (JSON.stringify(texts) !== JSON.stringify(this.state.machineHeld || [])) {
+        this.updateState({ machineHeld: texts });
+        this._keepFollowUps();
+      }
+    });
+    on(proc, 'keep', (save) => save(this._kept()));
+    // Let go of, not gone: what it was sent is its own still, and is not sent again from here.
+    on(proc, 'left', () => (this._shuttingDown = this._left = true));
+  }
+
+  _line(line) {
+    let msg = null;
+
+    try {
+      msg = line.trim() && JSON.parse(line);
+    } catch {
+      // A diagnostic of its own on stdout.
+    }
+    msg && typeof msg === 'object' && this._message(msg);
+  }
+
+  /** What it said on stderr, for a subclass that reads something in it. */
+  _complained() {}
+
+  /** Its last words on stderr, which say why a start failed; '' when it said none. */
+  _lastWords() {
+    return this.stderrChunks.join('').trim().split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 400);
+  }
+
+  /** One NDJSON line to its stdin. `written(err)`, when given, is the write's callback: err when it failed. */
+  _writeJson(obj, written) {
+    if (!this.proc?.stdin || this.proc.stdin.destroyed || this._exited) {
+      throw new Error(this.notWritable);
+    }
+    this.proc.stdin.write(`${ JSON.stringify(obj) }\n`, written);
+  }
+
+  _persistSessionId(sessionId) {
+    const clean = String(sessionId || '').trim();
+
+    if (clean && clean !== this._persistedSessionId && writeSessionId(this.sessionsDir, this.id, clean)) {
+      this._persistedSessionId = clean;
+    }
+  }
+
+  /** The next of its words or thoughts (`channel`), on `turn` and out to the chat; a blank line first after a step before it. */
+  _say(turn, channel, words) {
+    const flag = `_${ channel }Apart`;
+    const before = turn[channel] || '';
+    const text = `${ turn[flag] && before && !before.endsWith('\n') ? '\n\n' : '' }${ words }`;
+
+    turn[flag] = false;
+    turn[channel] = before + text;
+    this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, { turnId: turn.id, channel, text });
+  }
+
+  /** A tool call as it now is, out to the chat. */
+  _sayCall(type, turn, call) {
+    this.emitEvent(type, { turnId: turn.id, toolCall: { ...call } });
+  }
+
+  /** The turn that holds a call, the newest first. */
+  _turnOfCall(toolCallId) {
+    return this.state.turns.findLast((t) => t.role === 'assistant' && t.toolCalls?.some((c) => c.toolCallId === toolCallId));
+  }
+
+  /** A request of the CLI's the chat waits on now: a permission, or a question. */
+  _ask(req) {
+    this.updateState({ activeRequests: [...this.state.activeRequests, req], phase: req.kind });
+    this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_OPEN, { request: { ...req } });
+  }
+
+  /** The open request with this exact id; throws when there is none. */
+  _asked(requestId, input = false) {
+    const key = String(requestId);
+    const req = this.state.activeRequests.find((r) => r.requestId === key);
+
+    if (!req) {
+      throw new Error(input ? `No active user-input request with id "${ key }"` : `No active request with id "${ key }"`);
+    }
+
+    return req;
+  }
+
+  /** A request that is answered, or that its CLI took back (`cancelled`): the chat goes on to the next, or on with its turn. */
+  _settle(req, said) {
+    const activeRequests = this.state.activeRequests.filter((r) => r !== req);
+
+    this.updateState({ activeRequests, phase: activeRequests[0]?.kind || (this.turnRunning() ? 'working' : 'idle') });
+    this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_RESOLVED, { requestId: req.requestId, kind: req.kind, ...said });
+
+    return { requestId: req.requestId, ...said };
+  }
+
+  /** Every open request answered with `line(req)`, a no, so that a CLI told to stop is not waiting on one. */
+  _cancelRequests(line) {
+    for (const req of [...this.state.activeRequests]) {
+      try {
+        this._writeJson(line(req));
+      } catch {
+        // Its CLI has gone, and the request with it.
+      }
+      this._settle(req, { cancelled: true });
+    }
+  }
+
+  /**
+   * The queue on disk, `<id>.followups`, as it is now: a message sent just before agents-api restarts is still sent. A
+   * machine's CLI outlives agents-api, so what has reached it is still `given`, for the next one to wait on.
+   */
+  _keepFollowUps() {
+    const file = this._followUpsFile();
+    const has = (q) => q.given && this.opts.machine && !this.state.machineHeld?.includes(q.text);
+    const kept = this.state.queuedFollowUps.map((q) => (has(q) ? q : { ...q, given: undefined }));
+
+    try {
+      if (file && kept.length) {
+        writeFileAtomic(file, JSON.stringify(kept), 0o600);
+      } else if (file) {
+        fs.rmSync(file, { force: true });
+      }
+    } catch {
+      // Kept in memory all the same.
+    }
+  }
+
+  /**
+   * The queue the last agents-api left, into an empty one, and the names of what it took (submitTurn). Not one from long
+   * before: nobody is waiting for that.
+   */
+  _keptFollowUps() {
+    if (this.state.queuedFollowUps.length) {
+      return;
+    }
+    try {
+      this.state.queuedFollowUps = JSON.parse(fs.readFileSync(this._followUpsFile(), 'utf8'))
+        .filter((q) => typeof q?.text === 'string' && Date.now() - q.queuedAt < FOLLOW_UP_KEPT_MS);
+      this.tookBefore = this.state.queuedFollowUps.map((q) => q.messageId).filter(Boolean);
+    } catch {
+      // None kept.
+    }
+  }
+
+  _followUpsFile() {
+    return this.sessionsDir && this.id ? path.join(this.sessionsDir, `${ this.id }.followups`) : '';
+  }
+
+  /**
+   * End the CLI cleanly for the Chat -> Terminal hand-off, so that the terminal's never finds the session still open.
+   * Answers with what `_shutdown` says of it.
+   */
+  async pause() {
+    if (!this.paused || !this._exited) {
+      this._down = await this._shutdown({ pause: true });
+      this.paused = true;
+      this.updateState({ phase: 'idle', activeRequests: [], turnId: null });
+    }
+
+    return { paused: true, ...this._down };
+  }
+
+  /** End the CLI for good. */
+  async close(reason) {
+    if (!this.closed || !this._exited) {
+      // First, so that nothing starts another CLI while this one goes (_launch).
+      this.closed = true;
+      this._down = await this._shutdown({ pause: false });
+      this.paused = false;
+      this.closedAs(reason);
+    }
+
+    return { closed: true, ...this._down };
+  }
+
+  /** Its stdin ended, then SIGTERM, then SIGKILL, each when the one before has not ended it in time. */
+  async _terminateProcess() {
+    const proc = this.proc;
+    const gone = (ms) => Promise.race([this._exitPromise, new Promise((resolve) => setTimeout(resolve, ms))]);
+
+    if (!proc || this._exited) {
+      return;
+    }
+    try {
+      proc.stdin?.destroyed || proc.stdin?.end?.();
+    } catch {
+      // Its stdin is closed already.
+    }
+    await gone(this.exitGraceMs);
+    for (const [signal, ms] of [['SIGTERM', this.killGraceMs], ['SIGKILL', 500]]) {
+      if (this._exited || !proc.kill) {
+        return;
+      }
+      try {
+        proc.kill(signal);
+      } catch {
+        // Gone meanwhile.
+      }
+      await gone(ms);
+    }
+  }
+}
+
 /**
  * Registry and session coordinator for ProviderAdapter instances in agents-api.
  *
@@ -750,10 +1097,14 @@ export class ProviderAdapterManager {
   constructor(opts = {}) {
     this.sessionsDir = opts.sessionsDir || '';
     this.factories = new Map();
+    // The closes under way, which a start waits for: two CLIs would have one session open.
+    this._closing = new Map();
     this.sessions = new Map();
     this.restoring = new Set();
     this.subscribers = new Map();
     this._starting = new Map();
+    // The messages submitted by name (submitTurn), each with what became of it.
+    this._submitted = new Map();
   }
 
   isRestoring(id) {
@@ -906,8 +1257,9 @@ export class ProviderAdapterManager {
     return this._starting.get(id) || null;
   }
 
+  /** Whether it has an agent, or one on its way (a start, a restore), which a rest or an end has to close. */
   has(id) {
-    return this.sessions.has(id);
+    return this.sessions.has(id) || this.restoring.has(id) || this._starting.has(id);
   }
 
   list() {
@@ -965,6 +1317,35 @@ export class ProviderAdapterManager {
   }
 
   /**
+   * What goes to one page of what `subscribe` hands it: a state without the turns that page has, as each turn carries
+   * its calls and their outputs, megabytes in a long chat. `sent` is the page's, `{ turns: [], moved: false }`, kept by
+   * its socket; emptied `turns` send them all. A page that `joins` them is sent those from the first that changed, and
+   * `turnsKept`, how many come before. Any other keeps its turns when a state has none, so it is sent none while none
+   * changed and no event `moved` its own.
+   */
+  unsentTurns(msg, sent) {
+    if (msg.kind === 'adapter_event') {
+      sent.moved ||= /^(turn|tool)_/.test(msg.event?.type);
+    }
+    const { turns, ...rest } = (msg.kind === 'adapter_state' && msg.state) || {};
+
+    if (!turns) {
+      return msg;
+    }
+    const now = turns.map((turn) => crypto.createHash('sha1').update(JSON.stringify(turn)).digest('base64'));
+    const changed = now.findIndex((hash, i) => hash !== sent.turns[i]);
+    const kept = changed < 0 ? now.length : changed;
+    const same = kept === sent.turns.length && kept === now.length && kept > 0 && !sent.moved;
+
+    Object.assign(sent, { turns: now, moved: false });
+    if (sent.joins && kept) {
+      return { ...msg, state: { ...rest, turnsKept: kept, turns: turns.slice(kept) } };
+    }
+
+    return same ? { ...msg, state: rest } : msg;
+  }
+
+  /**
    * Return the current canonical state snapshot for an active conversation, or null.
    *
    * @param {string} id
@@ -995,7 +1376,8 @@ export class ProviderAdapterManager {
     const startOpts = async() => ({ ...told, ...(prepare ? await prepare() : {}) });
 
     if (existing && !existing.closed && existing.adapter === desiredMode) {
-      return existing.paused || existing._exited ? this._started(id, (async() => {
+      // One sending a message again on a start of its own (claude's _retryTurn) is not started beside it.
+      return (existing.paused || existing._exited) && !existing._starting ? this._started(id, (async() => {
         const opts = await startOpts();
 
         await existing.startSession({
@@ -1010,8 +1392,16 @@ export class ProviderAdapterManager {
     }
 
     const startPromise = (async() => {
+      // A close since this start was asked for has taken it off `_starting`.
+      const wanted = () => {
+        if (this._starting.get(id) !== startPromise) {
+          throw closedError(desiredMode);
+        }
+      };
       const opts = await startOpts();
 
+      await this._closing.get(id)?.catch(() => {});
+      wanted();
       if (existing && !existing.closed) {
         await existing.close();
         this.sessions.delete(id);
@@ -1038,8 +1428,9 @@ export class ProviderAdapterManager {
       this.sessions.set(id, adapter);
       try {
         await adapter.startSession(opts);
+        wanted();
       } catch (err) {
-        this.sessions.delete(id);
+        this.sessions.get(id) === adapter && this.sessions.delete(id);
         this.restoring.delete(id);
         throw err;
       }
@@ -1099,7 +1490,7 @@ export class ProviderAdapterManager {
     try {
       return await start;
     } finally {
-      this._starting.delete(id);
+      this._starting.get(id) === start && this._starting.delete(id);
     }
   }
 
@@ -1112,7 +1503,7 @@ export class ProviderAdapterManager {
     if (!adapter) {
       throw new Error(`No active adapter session for conversation "${ id }"`);
     }
-    if (adapter._exited && !adapter.closed && !adapter.paused) {
+    if (adapter._exited && !adapter._starting && !adapter.closed && !adapter.paused) {
       const sessionId = adapter.state?.sessionId || '';
 
       // Its own session again, or a stop with the reason: never a new one in its place (L15).
@@ -1155,10 +1546,38 @@ export class ProviderAdapterManager {
    * Not the turn's end, minutes away, and not a fixed wait, which answered SENT for a turn whose write failed a
    * moment later (L3). A failure after the CLI has the turn is the turn's own: the adapter puts it on its state and
    * sends it as an ERROR event, where the chat shows it.
+   *
+   * `messageId`: the page's name for the message, the same when it sends it again because the ack never came. One
+   * submitted before is not sent again: it answers what the first did, with `already`, unless the CLI never got it.
    */
-  async submitTurn(id, text, attachments = []) {
+  async submitTurn(id, text, attachments = [], messageId = '') {
+    if (!messageId) {
+      return this._submit(id, text, attachments);
+    }
+    const name = `${ id } ${ messageId }`;
+    const before = this._submitted.get(name);
+
+    if (before) {
+      return { ...(await before), already: true };
+    }
+    const now = this._submit(id, text, attachments, messageId);
+
+    this._submitted.set(name, now);
+    now.catch(() => this._submitted.delete(name));
+    if (this._submitted.size > SUBMITTED_KEPT) {
+      this._submitted.delete(this._submitted.keys().next().value);
+    }
+
+    return now;
+  }
+
+  async _submit(id, text, attachments, messageId = '') {
     const adapter = await this._live(id);
 
+    // Taken by the agents-api before this one, which left its queue.
+    if (messageId && adapter.tookBefore?.includes(messageId)) {
+      return { queued: true, already: true };
+    }
     this._titled(adapter, id, text);
 
     return new Promise((resolve, reject) => {
@@ -1171,7 +1590,7 @@ export class ProviderAdapterManager {
       };
 
       Promise.resolve()
-        .then(() => adapter.sendTurn(text, attachments, { handed: (info) => settle(resolve, submittedTurn(info)) }))
+        .then(() => adapter.sendTurn(text, attachments, { messageId, handed: (info) => settle(resolve, submittedTurn(info)) }))
         // A follow-up queued behind the running turn answers with its place at once; an adapter that says nothing on
         // the way (the terminal's) has handed the turn by the time it answers.
         .then((res) => settle(resolve, submittedTurn(res)), (err) => settle(reject, err));
@@ -1281,6 +1700,7 @@ export class ProviderAdapterManager {
   async close(id, opts = {}) {
     const adapter = this.sessions.get(id);
 
+    this._starting.delete(id);
     this.restoring.delete(id);
     if (!opts.preserveRegistry) {
       this.unregisterActiveSession(id);
@@ -1290,7 +1710,10 @@ export class ProviderAdapterManager {
     }
     this.sessions.delete(id);
     // `opts.reason` (`idle`, `rest`) closes it as a rest (CC-1).
-    await adapter.close(opts.reason);
+    const closing = adapter.close(opts.reason).finally(() => this._closing.get(id) === closing && this._closing.delete(id));
+
+    this._closing.set(id, closing);
+    await closing;
   }
 
   async closeAll(opts = {}) {

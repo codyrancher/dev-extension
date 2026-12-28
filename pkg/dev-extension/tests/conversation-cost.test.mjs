@@ -138,9 +138,14 @@ async function runHook(args, payload) {
   });
   let out = '';
 
+  // Beside the modules it reads, as in /seed.
+  fs.mkdirSync(path.join(home, 'seed'));
+  for (const file of ['seed/chat-hook.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs']) {
+    fs.copyFileSync(path.join(PKG, file), path.join(home, 'seed', path.basename(file)));
+  }
   try {
     await new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [path.join(PKG, 'seed/chat-hook.mjs'), ...args], {
+      const child = spawn(process.execPath, [path.join(home, 'seed/chat-hook.mjs'), ...args], {
         env: {
           ...process.env, HOME: path.join(home, '.home'), MC_SESSION: 'p-ws-1', CLAUDE_HARNESS_API: `http://127.0.0.1:${ fake.address().port }`,
         },
@@ -190,7 +195,7 @@ test('the seed: the status line is registered unless somebody set their own, and
   assert.match(defaults, /const STATUS_LINE = 'node \/seed\/chat-hook\.mjs status';/);
   assert.match(defaults, /\} else if \(!settings\.statusLine && !missingScript\(STATUS_LINE\)\) \{\n\s+settings\.statusLine = \{ type: 'command', command: STATUS_LINE \};/);
   assert.match(defaults, /if \(settings\.statusLine\?\.command === STATUS_LINE && missingScript\(STATUS_LINE\)\) \{\n\s+delete settings\.statusLine;/);
-  assert.match(read('seed/agent/sessions.sh'), /rm -f "\$QUEUE_DIR\/\$id" "\$SESSIONS\/\$id\.context\.md" "\$SESSIONS\/\$id\.by" "\$SESSIONS\/\$id\.cost\.json"/);
+  assert.match(read('seed/agent/sessions.sh'), /rm -f "\$QUEUE_DIR\/\$id" "\$QUEUE_DIR\/\.\$id\.said" "\$SESSIONS\/\$id\.context\.md" "\$SESSIONS\/\$id\.by" "\$SESSIONS\/\$id\.cost\.json"/);
 });
 
 test('agents-api: each identity read takes the status line\'s file and the transcript\'s last cost-state', () => {
@@ -234,7 +239,7 @@ test('the page: the chat line and the sidebar\'s workspace card read the documen
 
   assert.match(composer, /<UiText\n\s*v-if="sessionCost"\n\s*size="xs"\n\s*tone="muted"\n\s*tabular\n\s*nowrap\n\s*title="Cost of this conversation so far"/);
   assert.match(pane, /toLocaleString\('en-US', \{ style: 'currency', currency: 'USD' \}\)/);
-  assert.doesNotMatch(pane.slice(pane.indexOf('data-testid="chat-status-row"'), pane.indexOf('&#8593; mine')), /sessionCost/, 'not in the status row');
+  assert.doesNotMatch(pane.slice(pane.indexOf('data-testid="chat-status-row"'), pane.indexOf('My messages\n')), /sessionCost/, 'not in the status row');
   assert.doesNotMatch(pane, /state\.cost\.totalCostUSD\.toFixed/);
   assert.match(read('chat-conversation.ts'), /const listed = row && row\.state !== 'gone';[\s\S]*?const raw = chatCost\(\n\s+listed \? conversationCostIn\(heardList\.value, paneId\.value\) : null,\n\s+state\.value\?\.cost\?\.totalCostUSD,/);
 

@@ -391,6 +391,9 @@ test('the checks and runs on their own: no rollup is null; a status is pending u
   assert.deepEqual(myWorkChecks({ contexts: conn([{ __typename: 'StatusContext', context: 's', state: 'PENDING', createdAt: 'a' }, { __typename: 'StatusContext', context: 't', state: 'ERROR', createdAt: 'a' }]) }), {
     state: 'FAILURE', failing: 1, pending: 1, total: 2,
   });
+  // A workflow GitHub could not start has failed, and one waiting for somebody's approval has not passed.
+  assert.equal(myWorkChecks({ contexts: conn([run('x', 'STARTUP_FAILURE', 'a', 5), run('y', 'SUCCESS', 'a')]) }).state, 'FAILURE');
+  assert.equal(myWorkChecks({ contexts: conn([run('x', 'ACTION_REQUIRED', 'a', 5), run('y', 'SUCCESS', 'a')]) }).state, 'PENDING');
   assert.deepEqual(myWorkRuns({ contexts: conn([run('x', 'STARTUP_FAILURE', 'a', 5), run('y', 'FAILURE', 'a')]) }), [{ id: 5, url: 'https://github.com/o/r/actions/runs/5' }]);
 });
 
@@ -1105,7 +1108,7 @@ test('the browser calls GitHub nowhere and reads the token nowhere but Settings'
   assert.doesNotMatch(github, /\bfetch\(/);
   assert.doesNotMatch(reviews.slice(reviews.indexOf('async function gh('), reviews.indexOf('\n}\n', reviews.indexOf('async function gh('))), /\bfetch\(/);
   assert.match(reviews, /return githubReadNow\(path\);/);
-  for (const [fn, route] of [['reviewerPool', '/github/collaborators'], ['collaboratorIdentities', '/github/collaborators'], ['searchGithubUsers', '/github/users'], ['rancherReleases', '/github/releases'], ['githubLogin', '/github/viewer'], ['issuesByNumberRead', '/github/issues'], ['githubReadNow', '/github/read'], ['readMyWorkQueue', 'MY_WORK_QUEUE_PATH']]) {
+  for (const [fn, route] of [['reviewerPool', 'collaboratorIdentities(repo)'], ['collaboratorIdentities', '/github/collaborators'], ['searchGithubUsers', '/github/users'], ['rancherReleases', '/github/releases'], ['githubLogin', '/github/viewer'], ['issuesByNumberRead', '/github/issues'], ['githubReadNow', '/github/read'], ['readMyWorkQueue', 'MY_WORK_QUEUE_PATH']]) {
     const at = github.indexOf(`function ${ fn }(`);
 
     assert.ok(at > 0, fn);
@@ -1176,10 +1179,8 @@ test('the pages: a queue that cannot be had is a reason over what was drawn, nev
   for (const text of [page, store, prs, next]) {
     assert.doesNotMatch(text, /import \{[^}]*\bmyWork\b[^}]*\} from '[./]+\/github'/, 'the page\'s own searches are not read');
   }
-  // The Jira tab: a dev-api older than its route still has one, assembled by the page as before.
-  const jira = read('jira.ts');
-
-  assert.match(slice('export async function jiraQueue(', jira), /if \(Number\(\(e as \{ status\?: number \}\)\?\.status\) !== 404\) \{\n\s+throw e;\n\s+\}[\s\S]*return jiraQueueRead\(\{\n\s+jira, base: jiraBase\(\), daysSince: businessDaysSince, queue: devSettings\(\)\.jiraQueue,\n\s+\}\)/);
+  // The Jira tab reads dev-api's queue and nothing else since every dev-api has the route (0.3.816).
+  assert.doesNotMatch(read('jira.ts'), /jiraQueueRead|\/jira\/rest/);
 });
 
 test('an old page against this dev-api: every route and topic it uses is where it was', () => {

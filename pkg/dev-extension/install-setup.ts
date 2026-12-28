@@ -7,10 +7,12 @@
  * Page code that Chrome runs: browser functions are called bare.
  */
 import {
-  devFetch, clusterBase, DEV_SYSTEM_NAMESPACE, DEV_API, OUR_VERSION,
+  devFetch, clusterBase, DEV_SYSTEM_NAMESPACE, DEV_API, OUR_VERSION, readMe, forgetSecretStore,
 } from './api';
 import { CHANNEL } from './channel';
 import { AGENT_NS } from './pod';
+import { writeReleaseRecord } from './release-install';
+import { RELEASE_TRACK_GOOD } from './release-track.mjs';
 import { agentDeploymentBody } from './agent';
 import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
 import { whenInstallNamesKnown } from './install-names';
@@ -27,8 +29,24 @@ const LOCAL = clusterBase('local');
 /** How often the tab running setup says it is still at it (install-situation.mjs believes a beat for 45 s). */
 const BEAT_MS = 15_000;
 
-/** This page load, as the marker names the tab running setup. */
-export const SETUP_TAB = `${ Date.now().toString(36) }-${ Math.random().toString(36).slice(2, 8) }`;
+const SETUP_TAB_KEY = 'dev.setup-tab';
+
+/** This tab, as the marker names the one running setup: the same after a reload, which carries its own setup on. */
+export const SETUP_TAB = (() => {
+  const made = `${ Date.now().toString(36) }-${ Math.random().toString(36).slice(2, 8) }`;
+
+  try {
+    const kept = sessionStorage.getItem(SETUP_TAB_KEY);
+
+    if (!kept) {
+      sessionStorage.setItem(SETUP_TAB_KEY, made);
+    }
+
+    return kept || made;
+  } catch {
+    return made;
+  }
+})();
 
 /** The UIPlugin Rancher made for this extension: its uid tells a reinstall from an upgrade (R31). */
 export const PLUGIN_PATH = `${ LOCAL }/v1/catalog.cattle.io.uiplugins/cattle-ui-plugin-system/dev-extension`;
@@ -44,22 +62,43 @@ async function readOne(path: string): Promise<Json> {
   }
 }
 
-async function patchMarker(change: Record<string, unknown>): Promise<void> {
+/** The marker as this tab last wrote it, and the namespace's version then, for the one write a closing page can make. */
+let written: { marker: Json; version: string } | null = null;
+
+/** `over` is the namespace's version this write is for: one that has changed since, by another tab's `doneAt`, refuses it. */
+async function sendMarker(marker: Json, { over = '', keepalive = false } = {}): Promise<void> {
   if (CHANNEL === 'live') {
     return;
   }
-  const ns = await readOne(`/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }`);
-
-  if (!ns) {
-    return;
-  }
-  const marker = { ...(markerOf(ns) || {}), ...change };
-
-  await devFetch(`${ LOCAL }/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }`, {
-    method:  'PATCH',
-    headers: { 'Content-Type': 'application/merge-patch+json' },
-    body:    JSON.stringify({ metadata: { annotations: { [SETUP_MARKER]: JSON.stringify(marker) } } }),
+  const ns = await devFetch(`${ LOCAL }/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }`, {
+    method:    'PATCH',
+    headers:   { 'Content-Type': 'application/merge-patch+json' },
+    body:      JSON.stringify({ metadata: { ...(over ? { resourceVersion: over } : {}), annotations: { [SETUP_MARKER]: JSON.stringify(marker) } } }),
+    timeoutMs: 8_000,
+    keepalive,
   });
+
+  written = { marker, version: String(ns?.metadata?.resourceVersion || '') };
+}
+
+let marking: Promise<void> = Promise.resolve();
+
+/**
+ * One change after another: a beat read before `doneAt` was written, and sent after it, would take it away. A beat is
+ * also for the namespace as it was read (`beat`), since one given up on after its time can still arrive.
+ */
+function patchMarker(change: Record<string, unknown>, beat = false): Promise<void> {
+  const next = marking.then(async() => {
+    const ns = await readOne(`/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }`);
+
+    if (ns) {
+      await sendMarker({ ...(markerOf(ns) || {}), ...change }, { over: beat ? String(ns.metadata?.resourceVersion || '') : '' });
+    }
+  });
+
+  marking = next.catch(() => undefined);
+
+  return next;
 }
 
 let beating: ReturnType<typeof setInterval> | null = null;
@@ -69,15 +108,69 @@ export function startSetupBeat(): void {
   if (beating || CHANNEL === 'live') {
     return;
   }
+  const beat = () => {
+    patchMarker({ beat: Date.now(), tab: SETUP_TAB }, true).catch(() => undefined);
+  };
+  // A closed tab gives setup up as it goes, so the next one carries it on at once instead of waiting out the beat.
+  const giveUp = () => {
+    if (written?.version && !written.marker.doneAt) {
+      sendMarker({ ...written.marker, beat: 1 }, { over: written.version, keepalive: true }).catch(() => undefined);
+    }
+  };
+
+  window.addEventListener('pagehide', giveUp);
+  // One carried on from another tab is claimed at once; a new one's marker is made with its namespace (runClusterCheck).
+  if (installState.interrupted) {
+    beat();
+  }
   beating = setInterval(() => {
     if (installState.setupDoneAt) {
       clearInterval(beating as ReturnType<typeof setInterval>);
       beating = null;
+      window.removeEventListener('pagehide', giveUp);
 
       return;
     }
-    patchMarker({ beat: Date.now(), tab: SETUP_TAB }).catch(() => undefined);
+    beat();
   }, BEAT_MS);
+}
+
+/** Whether no setup is under way here, as the marker says it now: false too when that could not be read. */
+export async function setupEnded(): Promise<boolean> {
+  const ns = await readOne(`/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }`).catch(() => null);
+  const marker = markerOf(ns);
+
+  return !!ns && (!marker || !!marker.doneAt);
+}
+
+/** dev-api's answers that asking again will not change: it has records or older data here, or no such route (an older one). */
+const ADOPT_ANSWERS = [400, 404, 405, 409];
+
+/**
+ * Make the installing administrator's record, without which dev-api's person routes answer everybody 409. Throws while
+ * dev-api cannot do it yet (its role still spreading, a restart): a setup called done without it was one nobody could open.
+ */
+export async function adoptInstaller(): Promise<void> {
+  if (CHANNEL === 'live') {
+    return;
+  }
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await devFetch(`${ DEV_API }/system/adopt`, { method: 'POST', timeoutMs: 15_000 });
+      break;
+    } catch (e: Json) {
+      if (ADOPT_ANSWERS.includes(Number(e?.status))) {
+        break;
+      }
+      if (attempt === 3) {
+        throw e;
+      }
+      await sleep(1_000);
+    }
+  }
+  // Their record and store exist from now on. This page asked before there were any, and would go on as if there were none.
+  await readMe(true);
+  forgetSecretStore();
 }
 
 let markingDone: Promise<void> | null = null;
@@ -91,23 +184,13 @@ export async function markSetupDone(): Promise<void> {
     return markingDone;
   }
   markingDone = (async() => {
-    // Adopt the installing administrator on a brand-new cluster so dev-api's person routes open immediately (no 409 lock).
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        await devFetch(`${ DEV_API }/system/adopt`, { method: 'POST', timeoutMs: 15_000 });
-        break;
-      } catch (e: Json) {
-        const status = Number(e?.status);
-
-        if (status === 409 || status === 400 || status === 403 || attempt === 2) {
-          break;
-        }
-        await sleep(1_000);
-      }
-    }
+    await adoptInstaller();
     const plugin = await devFetch(PLUGIN_PATH, { timeoutMs: 8_000 }).catch(() => null);
 
     await patchMarker({ doneAt: Date.now(), pluginUid: plugin?.metadata?.uid || '', version: OUR_VERSION }).catch(() => undefined);
+    // The version the first update came from, for one made on Rancher's Extensions page (release-updates.ts
+    // adoptOutsideUpdate). Created only: a record that is here already says more.
+    await writeReleaseRecord(null, { [RELEASE_TRACK_GOOD]: OUR_VERSION }).catch(() => undefined);
     // The folders an earlier removal kept are in use again: the next consent card should not offer them back (R34).
     const nodes = await readOne('/v1/nodes').catch(() => null);
 
@@ -174,25 +257,27 @@ export function setupSituation(facts: Json, now = Date.now()): { kind: string; l
   return setupSituationOf(facts, { now, tab: SETUP_TAB, ours: OUR_VERSION, apiService: UI_AGG_APISERVICE });
 }
 
-/** A namespace, created if it is not there; the marker goes on dev-system when this tab is the one to make it. */
-async function ensureNamespace(name: string, marker: Json): Promise<void> {
+/** A namespace, created if it is not there (then it is answered); the marker goes on dev-system when this tab makes it. */
+async function ensureNamespace(name: string, marker: Json): Promise<Json> {
   if (CHANNEL === 'live') {
-    return;
+    return null;
   }
   const existing = await readOne(`/v1/namespaces/${ name }`);
 
   if (existing) {
-    return;
+    return null;
   }
   const annotations = marker ? { [SETUP_MARKER]: JSON.stringify(marker) } : undefined;
 
-  await devFetch(`${ LOCAL }/v1/namespaces`, {
+  return devFetch(`${ LOCAL }/v1/namespaces`, {
     method: 'POST',
     body:   JSON.stringify({ apiVersion: 'v1', kind: 'Namespace', metadata: { name, ...(annotations ? { annotations } : {}) } }),
   }).catch((e: Json) => {
     if (Number(e?.status) !== 409) {
       throw e;
     }
+
+    return null;
   });
 }
 
@@ -215,7 +300,11 @@ export async function runClusterCheck(): Promise<boolean> {
       startedAt: installState.setupStartedAt || now, beat: now, tab: SETUP_TAB, version: OUR_VERSION,
     };
 
-    await ensureNamespace(DEV_SYSTEM_NAMESPACE, marker);
+    const made = await ensureNamespace(DEV_SYSTEM_NAMESPACE, marker);
+
+    if (made) {
+      written = { marker, version: String(made.metadata?.resourceVersion || '') };
+    }
     await ensureNamespace(AGENT_NS, null);
     // A consented setup on a cluster whose dev-system was already there (made by hand, or an install that stopped
     // before its marker existed) takes the marker now, so a reload resumes it rather than asking again.

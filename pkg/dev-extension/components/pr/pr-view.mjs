@@ -327,34 +327,7 @@ export function sinceReviewOf({ reviews = [], commits = [], viewer = '' } = {}) 
   return { at: when, commitId, viewer: me, shas: after.map((c) => c.sha) };
 }
 
-/** The index entries somebody other than the person added to after their last review: "Since your review". */
-export function saidSinceReview(entries, since) {
-  if (!since?.at) {
-    return [];
-  }
-
-  return entries.filter((e) => ['thread', 'discussion'].includes(e.kind) && at(e.lastAt || e.at) > at(since.at) &&
-    String(e.lastWho || e.who || '').toLowerCase() !== since.viewer);
-}
-
 // ── end of since your last review ──
-
-/**
- * The entry after (or before, `step` -1) the current one, wrapping round; the first when nothing is
- * current. What the keyboard's next and previous walk.
- */
-export function stepEntry(entries, currentKey, step = 1) {
-  if (!entries.length) {
-    return null;
-  }
-  const here = entries.findIndex((e) => e.key === currentKey);
-
-  if (here < 0) {
-    return step > 0 ? entries[0] : entries[entries.length - 1];
-  }
-
-  return entries[(here + step + entries.length) % entries.length];
-}
 
 /**
  * The discussions with an agent this pull request has had, found by their conversations' titles.
@@ -559,6 +532,11 @@ export function rerequestEligible(reviewers = [], author = '') {
   return reviewers.filter((r) => r.login !== author && ['CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED'].includes(r.state) && !r.requested).map((r) => r.login);
 }
 
+/** Who asked for changes and has not been asked to look again: once they are, the changes are theirs to judge. */
+function standingChanges(reviewers = []) {
+  return reviewers.filter((r) => r.state === 'CHANGES_REQUESTED' && !r.requested).map((r) => r.login);
+}
+
 function ownLead(state) {
   const m = state.meta || {};
   const reviewers = state.reviewers || [];
@@ -572,7 +550,7 @@ function ownLead(state) {
   if (conflicted(m)) {
     return { tone: 'error', lead: `Conflicts with ${ m.baseRef || 'the base branch' }.` };
   }
-  const standing = reviewers.filter((r) => r.state === 'CHANGES_REQUESTED' && !r.requested).map((r) => r.login);
+  const standing = standingChanges(reviewers);
 
   if (standing.length) {
     return { tone: 'error', lead: `Changes requested by ${ people(standing, state.viewer) }.` };
@@ -783,11 +761,12 @@ export function viewFacts(state) {
     ci:         ciStateOf(m.ci ?? null),
     cancelled:  Number(m.ci?.cancelled) || 0,
     draft:      !!m.draft,
-    approved:   approvers(state).length > 0,
+    // As the store says it (`meta.approved`): one approval does not outweigh changes somebody else asked for.
+    approved:   approvers(state).length > 0 && !reviewers.some((r) => r.state === 'CHANGES_REQUESTED'),
     merge:      String(m.mergeableState || '').toLowerCase(),
     asked:      requestedNow(reviewers).length,
     again:      (state.eligible || []).length,
-    feedback:   (Number(state.needsYou) || 0) + reviewers.filter((r) => r.state === 'CHANGES_REQUESTED').length,
+    feedback:   (Number(state.needsYou) || 0) + standingChanges(reviewers).length,
     findings:   state.findings?.all || 0,
     replies:    state.replies?.all || 0,
     reviewed:   !!state.myReview,
@@ -803,7 +782,8 @@ export function viewFacts(state) {
  * `{ id, label, variant, external, href? }`; `variant` is primary when the press writes or decides, secondary when it
  * goes somewhere. `state` is prStatusLine's, plus
  * `{ hosted, replies (repliesTally, gone drafts counted to go), findings (findingsTally), needsYou, eligible,
- * everReviewed, myReview, runActive, runShown, runExists, findingAfterNewCommits, githubPending, filed }`.
+ * everReviewed, myReview, runActive, runShown, runExists, runOnNewCommits (it has reported since the newest of them),
+ * findingAfterNewCommits, githubPending, filed, onChecks (the Checks tab is on show) }`.
  */
 export function prFace(state = {}) {
   const face = faceOf(state);
@@ -866,11 +846,19 @@ function faceOf(state) {
     if (conflicted(m)) {
       return away('conflicts', 'Resolve conflicts on GitHub', `${ url }/conflicts`);
     }
+    // On the Checks tab they are already on show, so the press is what to do about them.
+    if (ci.failing && state.onChecks && state.hosted && can('fix-ci')) {
+      return { id: 'fix-ci', label: 'Fix checks with the agent', variant: 'primary', external: false };
+    }
     if (ci.failing) {
       return { id: 'see-checks', label: ci.failing === 1 ? 'See the failing check' : 'See failing checks', variant: 'secondary', external: false };
     }
     if (state.needsYou) {
       return { id: 'read-feedback', label: 'Read the feedback', variant: 'secondary', external: false };
+    }
+    // Ready to merge comes first, as the rail and My Work have it; asking again is in the caret.
+    if (can('merge')) {
+      return { id: 'merge', label: 'Squash and merge', variant: 'primary', external: false };
     }
     const asked = requestedNow(state.reviewers || []).length;
 
@@ -880,19 +868,14 @@ function faceOf(state) {
     if (!asked && !state.everReviewed) {
       return { id: 'request-reviewers', label: 'Request reviewers…', variant: 'primary', external: false };
     }
-    if (can('merge')) {
-      return { id: 'merge', label: 'Squash and merge', variant: 'primary', external: false };
-    }
     if (facts.approved && can('update-branch')) {
       return away('update-branch', 'Update branch on GitHub', url);
     }
 
     return otherwise;
   }
-  if (state.runActive) {
-    return { id: state.runShown ? 'hide-agent' : 'show-agent', label: state.runShown ? 'Hide the agent' : 'Show the agent', variant: 'secondary', external: false };
-  }
-  if (state.myReview && state.since?.shas?.length && !state.findingAfterNewCommits) {
+  // What waits on the person comes before the agent at work, unless what it is at is those very commits.
+  if (state.myReview && state.since?.shas?.length && !state.findingAfterNewCommits && !state.runOnNewCommits) {
     // Both read as Next up's card does; in a workspace the press still runs the rail's review of the new commits.
     return state.hosted ? { id: 'review-new-commits', label: 'See the new commits', variant: 'primary', external: false } : { id: 'see-new-commits', label: 'See the new commits', variant: 'secondary', external: false };
   }
@@ -902,6 +885,12 @@ function faceOf(state) {
     return {
       id: toGo(findings) ? 'go-findings' : 'go-replies', label: goThroughWords(findings, replies), variant: 'secondary', external: false,
     };
+  }
+  const read = { id: 'read-replies', label: 'Read the replies', variant: 'secondary', external: false };
+
+  // Nothing is posted while the agent is still adding to it.
+  if (state.runActive) {
+    return state.needsYou ? read : { id: state.runShown ? 'hide-agent' : 'show-agent', label: state.runShown ? 'Hide the agent' : 'Show the agent', variant: 'secondary', external: false };
   }
   if (findings?.all) {
     // It names the verdict it posts with, which the caret then leaves out (the person, 2026-12-05: "There's no ask for
@@ -914,7 +903,7 @@ function faceOf(state) {
     return reply;
   }
   if (state.needsYou) {
-    return { id: 'read-replies', label: 'Read the replies', variant: 'secondary', external: false };
+    return read;
   }
   if (!state.myReview && !state.filed && !state.runExists) {
     return { id: 'start-review', label: 'Start the review', variant: 'primary', external: false };
@@ -1020,7 +1009,7 @@ export function prMenu(state = {}) {
     if (state.own && can('rerequest') && !replies && not('rerequest')) {
       first.push({ id: 'rerequest', label: 'Re-request review…' });
     }
-    if (state.own && ci.failing && not('see-checks')) {
+    if (state.own && ci.failing && not('see-checks') && !state.onChecks) {
       first.push({ id: 'see-checks', label: 'See failing checks' });
     }
     if (state.own && can('restart-ci')) {
@@ -1041,7 +1030,7 @@ export function prMenu(state = {}) {
       if (state.hosted && can('address-feedback')) {
         agent.push({ id: 'address-feedback', label: 'Address feedback with the agent' });
       }
-      if (state.hosted && can('fix-ci')) {
+      if (state.hosted && can('fix-ci') && not('fix-ci')) {
         agent.push({ id: 'fix-ci', label: 'Fix checks with the agent' });
       }
     } else {
@@ -1201,7 +1190,7 @@ function threadEntry(card, ctx, parent = '') {
  * its header entry, then its threads as entries with `parent` its key; a run of who's-up events by one actor within
  * ten minutes is one `who` line; any other run of events is one `updates` row; commits pushed together are a `push`
  * row. A thread holding a reply draft is a `draft` row that lands on its tracker item (`trackerId`). Bots are rows,
- * never `counted` as conversation (they count only under All, as every row does: chipCounts).
+ * never `counted` as conversation.
  */
 export function feedEntries({
   items = [], states = {}, viewer = '', own = false, since = null, marks = {}, now = Date.now(),
@@ -1306,73 +1295,6 @@ export function feedEntries({
   }
 
   return out.map((e) => ({ ...e, age: ageShort(e.lastAt || e.at, now) }));
-}
-
-/**
- * The chips over the feed (§7.1): Needs you, Waiting on others, All, and Since your review (someone else's PR the
- * person reviewed). Each is the number of entries its filter matches (filterEntries), so a chip says what pressing it
- * draws: All is every entry, bots, "N updates" rows, pushes, who's-up lines and reviews among them; Needs you never
- * counts a bot. A review's header kept under another filter only to head a matching thread is not one of its matches.
- * Since your review counts each new commit in the push rows it matches, as the row says them ("pushed 6 commits") and
- * the status sentence does ("6 commits since your review").
- */
-export function chipCounts(entries = [], { own = false, since = null } = {}) {
-  const shas = new Set(since?.shas || []);
-  const said = (e) => (e.kind === 'push' ? (e.commits || []).filter((c) => shas.has(c.sha)).length : 1);
-
-  return {
-    needsYou: entries.filter((e) => e.needsYou).length,
-    waiting:  entries.filter((e) => e.waiting).length,
-    all:      entries.length,
-    since:    !own && since ? entries.filter((e) => e.since).reduce((n, e) => n + said(e), 0) : null,
-    outside:  !own && since ? entries.filter(isOutside).length : null,
-  };
-}
-
-/**
- * Someone else's words since the person's last review outside the threads they are in: a thread or a comment under
- * the pull request, never a bot, a review's header, a push or an update row, and never a thread holding their draft.
- * The "Not in your threads" filter, and the findings section's Comments link.
- */
-export function isOutside(e = {}) {
-  return (e.kind === 'thread' || e.kind === 'comment') && !!e.counted && !!e.since && !e.mine && !e.draft;
-}
-
-/** The filter a name means: `pending` and `unresolved`, the old index's, are Needs you now. */
-export function filterName(filter = 'all') {
-  return ['pending', 'unresolved', 'needs-you'].includes(filter) ? 'needs-you' : ['waiting', 'since-review', 'outside'].includes(filter) ? filter : 'all';
-}
-
-/**
- * The entries one filter keeps: `needs-you` (and its old names `pending`, `unresolved`), `waiting`, `since-review`,
- * `outside` (isOutside) or `all`. Under a filter a review's header stays when one of its threads does; an entry without the feed's flags
- * (an older index entry) is placed by saidSinceReview.
- */
-export function filterEntries(entries = [], filter = 'all', since = null) {
-  const name = filterName(filter);
-
-  if (name === 'all') {
-    return entries;
-  }
-  const keep = (e) => (name === 'needs-you' ? !!e.needsYou : name === 'waiting' ? !!e.waiting : name === 'outside' ? isOutside(e) : (e.since === undefined ? saidSinceReview([e], since).length > 0 : !!e.since));
-  const kept = new Set(entries.filter(keep).map((e) => e.key));
-
-  return entries.filter((e) => kept.has(e.key) || (e.kind === 'review' && entries.some((c) => c.parent === e.key && kept.has(c.key))));
-}
-
-/** Where the feed opens (§7.1): the first non-empty of Needs you, Since your review, Waiting on others, All. */
-export function openingFilter(counts = {}) {
-  if (counts.needsYou) {
-    return 'needs-you';
-  }
-  if (counts.since) {
-    return 'since-review';
-  }
-  if (counts.waiting) {
-    return 'waiting';
-  }
-
-  return 'all';
 }
 
 // ── The tabs (the split of 2026-12-04, and the walk of 2026-12-05) ───────────────────────────────────────────────

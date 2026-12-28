@@ -371,6 +371,11 @@ test('C7: the SUSE lab connections are a group of their own, behind "Show SUSE l
   assert.match(section, /lab: this\.labOn/);
   assert.match(section, /await saveClusterSetting\('suseLab', on \? 'on' : 'off'\);/);
   assert.match(section, /data-testid="connections-suse-lab-switch"/);
+  // Saved through dev-api, which is also what the page reads back. Written straight to the cluster it read "On" back.
+  const save = read('connect.ts').split('export async function saveClusterSetting')[1].split('\n}\n')[0];
+
+  assert.match(save, /await patchDevSettings\(\{ \[key\]: value\.replace\(/);
+  assert.doesNotMatch(save, /devFetch|clusterBase/);
 });
 
 test('an issue\'s closing pull requests, each with whether it merged, whoever wrote it (rancher/dashboard#20010)', () => {

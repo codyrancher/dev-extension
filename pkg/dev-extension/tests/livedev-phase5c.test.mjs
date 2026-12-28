@@ -25,7 +25,6 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
-import { execFileSync } from 'node:child_process';
 import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -51,7 +50,6 @@ import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
-const ROOT = path.join(PKG, '..', '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 const server = read('dev-api/server.mjs');
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'livedev-p5c-'));
@@ -76,14 +74,6 @@ function built(stubs, code, expression) {
 
   // eslint-disable-next-line no-new-func
   return new Function(...names, `${ code }\nreturn ${ expression };`)(...names.map((n) => stubs[n]));
-}
-
-function gitShow(rev, file) {
-  try {
-    return execFileSync('git', ['-c', 'safe.directory=*', '-C', ROOT, 'show', `${ rev }:${ file }`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  } catch {
-    return null;
-  }
 }
 
 // ── 1. The hand-off's rules ─────────────────────────────────────────────────────────────────────────
@@ -328,19 +318,20 @@ async function tabOf(steve, { version = '0.3.899', channel = 'stable' } = {}) {
     fs.copyFileSync(path.join(PKG, file), path.join(dir, file));
   }
   globalThis.__p5c = globalThis.__p5c || {};
-  globalThis.__p5c[name] = { steve, later, probe: null };
+  globalThis.__p5c[name] = { steve, later, timers: [], probe: null };
   const me = `globalThis.__p5c[${ JSON.stringify(name) }]`;
 
   fs.writeFileSync(path.join(dir, 'channel.mjs'), `export const CHANNEL = ${ JSON.stringify(channel) };`);
   fs.writeFileSync(path.join(dir, 'api.mjs'), `export const OUR_VERSION = ${ JSON.stringify(version) }; export const DEV_API = '/dev-api'; export function clusterBase(c) { return '/k8s/clusters/' + c; } export function devFetch(url, init) { return ${ me }.steve.fetch(${ JSON.stringify(name) }, url, init); }`);
   fs.writeFileSync(path.join(dir, 'dashboard.mjs'), `export function dashboardStore() { return { dispatch(type, news) { ${ me }.steve.growls.push([${ JSON.stringify(name) }, type, news.title]); return Promise.resolve(); } }; }`);
   fs.writeFileSync(path.join(dir, 'calls.mjs'), `export function setReleaseInstallProbe(p) { ${ me }.probe = p; }`);
+  fs.writeFileSync(path.join(dir, 'install-state.mjs'), `export const whenInstallersRan = () => ${ me }.ran || Promise.resolve(); export const installersLeft = (ended) => ${ me }.left?.(ended) || '';`);
   const code = [
-    `const setTimeout = (fn, ms) => { if (ms <= 10000) { return globalThis.setTimeout(fn, 0); } ${ me }.later.push(ms); return 0; };`,
+    `const setTimeout = (fn, ms) => { if (ms <= 10000) { return globalThis.setTimeout(fn, 0); } ${ me }.later.push(ms); ${ me }.timers.push([ms, fn]); return 0; };`,
     'const clearTimeout = (t) => globalThis.clearTimeout(t);',
     stripTypeScriptTypes(read('release-install.ts'))
       .replace('from \'./channel\';', 'from \'./channel.mjs\';').replace('from \'./api\';', 'from \'./api.mjs\';').replace('from \'./dashboard-app\';', 'from \'./dashboard.mjs\';')
-      .replace('from \'./page-calls\';', 'from \'./calls.mjs\';'),
+      .replace('from \'./page-calls\';', 'from \'./calls.mjs\';').replace('import(\'./install-state\')', 'import(\'./install-state.mjs\')'),
   ].join('\n');
 
   fs.writeFileSync(path.join(dir, 'release-install.mjs.ts.mjs'), code);
@@ -354,6 +345,7 @@ async function tabOf(steve, { version = '0.3.899', channel = 'stable' } = {}) {
     name,
     mod,
     later,
+    held,
     probe: () => held.probe(),
     /** Hand it a /live release and wait until its hand-off has ended. */
     async hear(release) {
@@ -540,11 +532,12 @@ test('the first page of the installed release says it loaded, once; a tab of ano
   const first = await tabOf(steve, { version: '0.3.900' });
 
   await first.hear(release);
-  assert.equal(steve.writes().length, 1);
+  assert.equal(steve.writes().length, 2, 'that it loaded, then that its installers ran');
   assert.match(steve.record().loadedAt, /^\d{4}-/);
+  assert.match(steve.record().ranAt, /^\d{4}-/);
   assert.equal(steve.record().loadedBy, first.mod.RELEASE_INSTALL_TAB);
   await first.hear({ ...release });
-  assert.equal(steve.writes().length, 1, 'once');
+  assert.equal(steve.writes().length, 2, 'once');
   // A live build: never a claim, never a write, not even a read.
   const live = fakeSteve();
   const liveTab = await tabOf(live, { channel: 'live' });
@@ -553,17 +546,60 @@ test('the first page of the installed release says it loaded, once; a tab of ano
   assert.deepEqual(live.log, []);
 });
 
-test('the owner\'s Clear from the Ship view: the pin off with the resourceVersion read, why said, the install record kept', async() => {
-  const data = { pin: '0.3.899', reason: 'r', install: JSON.stringify({ version: '0.3.899', purpose: 'rollback', state: 'installed' }) };
-  const steve = fakeSteve({ data });
-  const tab = await tabOf(steve, { version: '0.3.899' });
+test('a tab closed before its installers finished has rolled nothing: the next page of the release takes the install up', async() => {
+  const steve = fakeSteve({ data: { install: JSON.stringify({ version: '0.3.900', purpose: 'release', state: 'installed', by: 'x', from: '0.3.899', at: iso(Date.now()) }) }, plugin: '0.3.900' });
+  const release = () => ({ state: 'verifying', version: '0.3.900', install: releaseInstallOf(steve.cm) });
+  const closed = await tabOf(steve, { version: '0.3.900' });
 
-  assert.equal(await tab.mod.clearReleasePin(), 'The pin to 0.3.899 is cleared: installs follow the version order from the next page load.');
-  assert.equal(steve.cm.data.pin, '');
-  assert.equal(steve.cm.data.reason, 'cleared from the Ship view (it pinned 0.3.899)');
-  assert.equal(steve.cm.data.install, data.install);
-  assert.equal(await tab.mod.clearReleasePin(), 'There is no pin to clear.');
-  assert.equal(steve.writes().length, 1);
+  closed.held.ran = new Promise(() => {});
+  await closed.hear(release());
+  await closed.hear(release());
+  assert.equal(steve.writes().length, 1, 'a push while the installers run says nothing again');
+  assert.deepEqual([!!steve.record().loadedAt, steve.record().ranAt], [true, ''], 'the ten minutes have not started');
+  const next = await tabOf(steve, { version: '0.3.900' });
+  const { loadedAt } = steve.record();
+
+  assert.equal(releaseInstallLoadDue(release(), '0.3.900'), true);
+  await next.hear(release());
+  assert.equal(steve.record().loadedAt, loadedAt);
+  assert.match(steve.record().ranAt, /^\d{4}-/);
+  assert.equal(releaseInstallLoadDue(release(), '0.3.900'), false);
+  // A record from a page before this is finished as it stands: dev-api judges it from `loadedAt`.
+  assert.equal('ranAt' in releaseInstallOf({ data: { install: JSON.stringify({ ...steve.record(), ranAt: undefined }) } }), false);
+});
+
+test('installers that never finish do not keep a bad release in place: a page left open says so after five minutes, and with what', async() => {
+  const steve = fakeSteve({ data: { install: JSON.stringify({ version: '0.3.900', purpose: 'release', state: 'installed', by: 'x', from: '0.3.899', at: iso(Date.now()) }) }, plugin: '0.3.900' });
+  const tab = await tabOf(steve, { version: '0.3.900' });
+
+  tab.held.ran = new Promise(() => {});
+  tab.held.left = (ended) => (ended ? '' : 'Workbench\'s API did not finish');
+  await tab.hear({ state: 'verifying', version: '0.3.900', install: releaseInstallOf(steve.cm) });
+  assert.equal(steve.record().ranAt, '');
+  const [limit, pass] = tab.held.timers.find(([ms]) => ms === 5 * 60_000) || [];
+
+  assert.equal(limit, 300_000, 'a limit is set');
+  pass();
+  for (let i = 0; i < 40; i++) {
+    await settle();
+  }
+  assert.match(steve.record().ranAt, /^\d{4}-/, 'the checks\' ten minutes start');
+  assert.equal(steve.record().why, 'Workbench\'s API did not finish');
+});
+
+test('a record that cannot be read for a moment does not end an install Rancher is making: it goes on and is recorded', async() => {
+  const steve = fakeSteve({ plugin: '0.3.899', flipAfter: 8 });
+  const inner = steve.fetch;
+  let reads = 0;
+
+  // Rancher answers 502 to three looks at the record, once the chart's upgrade is under way.
+  steve.fetch = (tab, url, init) => (url === RECORD && steve.pending && ++reads <= 3 ? Promise.reject(fail(502)) : inner(tab, url, init));
+  const tab = await tabOf(steve);
+
+  assert.deepEqual(await tab.mod.installByPress({ version: '0.3.900', purpose: 'release' }), { outcome: 'installed', why: '', refused: undefined });
+  assert.equal(steve.record().state, 'installed');
+  assert.equal(steve.log.filter((r) => r.url === UPGRADE).length, 1);
+  assert.ok(reads >= 3, 'the reads that failed were made');
 });
 
 test('the hand-off\'s writes are C4\'s install sites, each first silent in a live build; only an admin\'s stable tab hands /live to it', () => {
@@ -970,6 +1006,9 @@ function verifyRig({
     }
     if (p === '/api/v1/namespaces/dev-system/configmaps/dev-api' && !init.headers) {
       if (method === 'PUT') {
+        if (rig.refuses) {
+          throw fail(503, 'not now');
+        }
         rig.source = JSON.parse(init.body);
 
         return rig.source;
@@ -1156,6 +1195,11 @@ test('server.mjs: the old dev-api puts its own source back from its copy when th
   });
   const rig = make(podsOf('0.3.899', ''));
 
+  // A write that failed is made again at the next look: remembered as made, it was never tried again.
+  rig.refuses = true;
+  await assert.rejects(rig.releaseVerifyRestoreLook(), /not now/);
+  rig.refuses = false;
+  rig.writes.length = 0;
   await rig.releaseVerifyRestoreLook();
   assert.deepEqual(rig.writes.map((w) => `${ w.method } ${ w.path }`), ['PUT /api/v1/namespaces/dev-system/configmaps/dev-api']);
   assert.deepEqual(rig.source.data, keys, 'the copy\'s keys, every one');
@@ -1287,8 +1331,10 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5c\'s piece
   // About 695,000 with chats P1 (2026-12-16): a conversation's runtime decided as it is made and asked for on its first
   // start, a restart of agents-api held for running replies, and a setup's first message said as it went, about 4,800
   // over 0.3.1013's 690,300, within its line.
+  // The overload guard, the line that starts wait in and the governor that slows workspaces down (2026-12-27): about
+  // 732,000 before them and about 764,600 after: its line moved to 800,000.
   // The budget is 900,000.
-  assert.ok(devApiAsSent() < 760_000, `about 358,600, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace's start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it (${ devApiAsSent() })`);
+  assert.ok(devApiAsSent() < 800_000, `about 358,600, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace's start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it (${ devApiAsSent() })`);
   const devSource = devApiSource();
 
   for (const name of ['function releaseVerifyNext(', 'function releaseInstallOf(', 'async function releaseVerifyLook(', 'async function releaseVerifyRestoreLook(', 'async function releaseVerifyShipCheck(']) {

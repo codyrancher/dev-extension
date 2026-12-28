@@ -306,6 +306,12 @@ export async function uiAggStreamGet({
   }
   const up = opened.response;
 
+  // The caller went while dev-api was being asked, and its close has been and gone: nothing would end the stream.
+  if (res.destroyed) {
+    up.destroy();
+
+    return 499;
+  }
   // Unbuffered all the way to the browser: nginx in front of Rancher holds a response back unless told not to.
   res.writeHead(opened.status, { ...uiAggStreamPick(up.headers, UI_AGG_GET_SAYS), 'x-accel-buffering': 'no' });
   res.flushHeaders();

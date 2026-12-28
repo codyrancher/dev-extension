@@ -305,6 +305,14 @@ test('P5.8: browser-local keys are scoped per user id and switching accounts lea
     assert.equal(readDraft('pane-c1', { store: local }), 'Carol draft');
     assert.equal(lastWorkspace(), 'lte-carol-ws');
 
+    // What a release kept under the bare key is the first person's to sign in here, until they open another.
+    local.removeItem('dev.u.u-alice.dev-extension.last-workspace');
+    local.setItem('dev-extension.last-workspace', 'lte-before');
+    assert.equal(lastWorkspace(), 'lte-carol-ws');
+    assert.deepEqual([lastWorkspace('u-alice'), lastWorkspace('u-erin')], ['lte-before', '']);
+    rememberWorkspace('lte-after', 'u-alice');
+    assert.deepEqual([lastWorkspace('u-alice'), local.getItem('dev-extension.last-workspace')], ['lte-after', null]);
+
     // Legacy unscoped fallback only applies when legacyOwner matches current owner.
     local.setItem('legacy-key', 'old-alice-value');
     assert.equal(readScoped(local, 'legacy-key', { owner: 'u-carol', legacyOwner: 'u-alice' }), null);
@@ -372,6 +380,6 @@ test('P5.9 F18.8: WorkspaceRail renders phone primary action in StickyBar edge="
   assert.ok(convIdx > 0, 'phone conversations stack present');
   assert.ok(linksIdx > convIdx, 'phone WorkspaceLinks after conversations');
   assert.ok(stickyIdx > linksIdx, 'F18.8: phone StickyBar action sits below conversations and review links');
-  assert.match(src, /<StickyBar[\s\S]*?v-if="narrow && railShown && steps\.length"[\s\S]*?edge="bottom"[\s\S]*?data-testid="dev-stage-phone-bar"/);
+  assert.match(src, /<StickyBar[\s\S]*?v-if="narrow && \(railShown \|\| railReading\) && steps\.length"[\s\S]*?edge="bottom"[\s\S]*?data-testid="dev-stage-phone-bar"/);
   assert.match(src, /<Row\s+v-if="!narrow"[\s\S]*?data-testid="dev-stage-row"/, 'top stage row is desktop-only');
 });

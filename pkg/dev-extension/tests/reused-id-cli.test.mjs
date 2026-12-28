@@ -51,7 +51,7 @@ test('new: the id\'s last pane record, its tmux session and its Antigravity stat
 
   assert.match(stdout, /^agent-1$/m, stderr);
   assert.doesNotMatch(stdout, /^kept /m);
-  assert.match(stdout, /^kill-session -t mc-agent-1$/m);
+  assert.match(stdout, /^kill-session -t =mc-agent-1$/m);
 });
 
 test('new: a number is given out once, whatever the last chat to have it left behind (2026-12-24)', (t) => {

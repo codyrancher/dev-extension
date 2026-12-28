@@ -1,35 +1,18 @@
 /**
- * What the nav's Workspaces and Ranchers headings suggest saying to the agent (2026-11-26).
- *
- * Each heading had a `+` that opened a form. Making either is a conversation now: the agent knows
- * both ways in (session-claude.md, "Making a workspace or a Rancher"), and a prompt can say what a
- * form never asked, such as which issue a workspace is for. So the heading's card suggests a prompt
- * instead of opening a form.
+ * Prompts Workbench offers to start a conversation with. Making a workspace is a conversation (2026-11-26): the agent knows
+ * how, and a prompt can say what a form never asked, such as which issue it is for.
  */
 
 /**
- * The card for `kind` ('workspace' or 'rancher'), or null for any other kind: `what` it makes, for
- * "To create a new <what> you can try prompting an agent with:", and the `prompt`. "prompting an
- * agent" opens a new conversation with the prompt in its box; the prompt itself copies.
- *
- * Nothing in a prompt is a literal of anybody's (onboarding P4, R16): a workspace's names the person's own top open
- * issue (`issue`, `{ repo, number }`) when there is one, else the default repository, read at run time.
+ * A workspace to make: for the person's own top open issue (`issue`, `{ repo, number }`) when there is one, else in the
+ * default repository, read at run time. Nothing in it is a literal of anybody's (onboarding P4, R16).
  */
-export function makePrompt(kind, {
-  rancherVersion = '', issue = null, defaultRepo = '',
-} = {}) {
-  if (kind === 'workspace') {
-    if (issue?.repo && Number(issue.number) > 0) {
-      return { what: 'workspace', prompt: `Create a workspace to fix ${ issue.repo }#${ Number(issue.number) }` };
-    }
-
-    return { what: 'workspace', prompt: defaultRepo ? `Create a workspace in ${ defaultRepo }` : 'Create a workspace for an issue I name' };
-  }
-  if (kind === 'rancher') {
-    return { what: 'Rancher', prompt: `Create a Rancher called demo on ${ rancherVersion || 'the latest release' }` };
+export function workspacePrompt({ issue = null, defaultRepo = '' } = {}) {
+  if (issue?.repo && Number(issue.number) > 0) {
+    return `Create a workspace to fix ${ issue.repo }#${ Number(issue.number) }`;
   }
 
-  return null;
+  return defaultRepo ? `Create a workspace in ${ defaultRepo }` : 'Create a workspace for an issue I name';
 }
 
 /**
@@ -44,6 +27,6 @@ export function drawerPrompts({ customize = '', issue = null, defaultRepo = '' }
   return [
     'What should I work on first?',
     customize || 'On My Work, move My pull requests above Next up',
-    makePrompt('workspace', { issue, defaultRepo }).prompt,
+    workspacePrompt({ issue, defaultRepo }),
   ];
 }

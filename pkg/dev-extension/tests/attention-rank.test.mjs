@@ -31,6 +31,10 @@ test('a question first, then mine to move on, then somebody else\'s, then in mot
   assert.equal(attentionRank({ agent: 'none', tone: 'muted', stage: 'code' }), mine, 'idle with no PR yet: needs my attention to progress');
   assert.equal(attentionRank({ agent: 'none', tone: 'muted', stage: '' }), moving);
   assert.equal(attentionRank(null), moving, 'not read yet');
+  for (const status of [{ agent: 'none', tone: 'muted', stage: 'code' }, { agent: 'input', tone: 'asking', stage: 'review' }, { agent: 'none', tone: 'waiting', stage: 'review' }, { agent: 'none' }]) {
+    assert.equal(attentionRank({ ...status, line: { id: 'q-1', kind: 'workspace' } }), moving, 'it waits for room, and starts by itself');
+    assert.equal(attentionRank({ ...status, line: null }), attentionRank(status));
+  }
 
   assert.equal(attentionRank({ agent: 'none', tone: 'green', stage: 'approved' }), done);
   assert.equal(attentionRank({ agent: 'working', tone: 'green', stage: 'merged' }), done, 'approved is last even with an agent in it');

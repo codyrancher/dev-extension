@@ -18,6 +18,7 @@
 // right-aligned (a machine's card).
 //
 // When it comes and goes is hover-card.js, which the lists mix in.
+import { NarrowMixin } from '../design/narrow';
 import {
   Box, Row, Stack, UiIcon, UiLink, UiPopover, UiText,
 } from '../ui';
@@ -28,6 +29,8 @@ export default {
   components: {
     Box, Row, Stack, UiIcon, UiLink, UiPopover, UiText,
   },
+
+  mixins: [NarrowMixin],
 
   props: {
     /**
@@ -42,7 +45,8 @@ export default {
 
     /**
      * `cascade`: the card off a row of a hover list (UiPopover's `hover="cascade"`), opened and kept by the popover
-     * from the row in the `trigger` slot rather than by hover-card.js, with no `anchor`, and 4px from the row.
+     * from the row in the `trigger` slot rather than by hover-card.js, with no `anchor`, and 4px from the row. On a
+     * phone it is a sheet over the list it came from.
      */
     hover: {
       type:    [Boolean, String],
@@ -52,6 +56,12 @@ export default {
 
   /** `keep` and `hide` are the pointer arriving and leaving; `drop` is Escape, a press elsewhere or a scroll. */
   emits: ['keep', 'hide', 'drop'],
+
+  computed: {
+    sheet() {
+      return !!this.hover && this.narrow;
+    },
+  },
 
   /*
    * A scroll outside the card shuts it. DevPopover follows its anchor through a scroll, so a card left
@@ -81,6 +91,7 @@ export default {
   <UiPopover
     :open="!hover"
     :hover="hover"
+    :sheet="sheet"
     :side="card.side || 'right'"
     role="dialog"
     :aria-label="card.label || card.title || 'Details'"
@@ -101,7 +112,7 @@ export default {
       ref="card"
       pad="4"
       min-width="240px"
-      max-width="340px"
+      :max-width="sheet ? '' : '340px'"
     >
       <Stack gap="2">
         <Row

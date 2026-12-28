@@ -1,7 +1,7 @@
 // The hooks loader as a tab runs it: hooks/loader.ts and hooks/runtime.ts themselves, with Vue, its compiler and the
 // lookup modules real, and dev-api a fake that does what the real one does with a status: keeps it with a new
 // `updatedAt`, then publishes /me/hooks to every watcher (server.mjs's hooksPublishChange), a few milliseconds later as
-// the hub's push is. What reaches dev-api is counted (`rig.posts`), and so is each page hook compiled (`rig.compiles`)
+// the hub's push is. What reaches dev-api is counted (`rig.posts`), and so is each hook compiled (`rig.compiles`)
 // and each error a hook's boundary catches (`rig.errors`, as [id, words]).
 // `mountShellPage` is DevShell's page area over it. Not a test file: hooks-page-once and hooks-failure-version read it.
 import assert from 'node:assert/strict';
@@ -62,29 +62,23 @@ export async function makeLoaderRig() {
   ].join('\n'));
   fs.writeFileSync(path.join(dir, 'stubs.ts'), [
     'const rig = (globalThis as any).__hooksLoaderRig;',
-    'export const devApi = async () => ({});',
-    'export const allTools = () => [], workspaceTools = () => [], startTool = async () => ({}), renewTool = async () => ({}), stopTool = async () => ({});',
     'export function watch(path: string, cb: any) { rig.watchers[path] = cb; return () => { delete rig.watchers[path]; }; }',
     'export const settingsSource = { settings: { hooksEnabled: true } };',
     'export const openAgentPanel = () => undefined;',
     // What a hook is handed as `api`: nothing here reaches it, and the real one would reach Rancher.
-    'export const createHookApi = () => ({});',
+    'export const hostHookApi = (id: string) => ({ id });',
     'export const STOCK_ROUTES = { myWork: { path: "my-work" } };',
-    'export const registerNavHook = () => undefined;',
+    'export const registerNavHook = (hook: any) => { rig.nav = hook; };',
   ].join('\n'));
 
   let runtime = read('hooks/runtime.ts');
 
   runtime = swap(runtime, "import { compile as compileTemplate } from '@vue/compiler-dom';", `import { createRequire } from 'node:module';\nconst compileTemplate = createRequire(import.meta.url)(${ JSON.stringify(require.resolve('@vue/compiler-dom')) }).compile;`);
   runtime = swap(runtime, "from './nav-yaml.mjs';", `from ${ url('hooks/nav-yaml.mjs') };`);
-  runtime = swap(runtime, 'export function compileHookPage(hook: HookRecord, ctx: HookCompileContext): CompiledPageHook {', [
-    'export function compileHookPage(hook: HookRecord, ctx: HookCompileContext): CompiledPageHook {',
+  runtime = swap(runtime, "from './hook-source.mjs';", `from ${ url('hooks/hook-source.mjs') };`);
+  runtime = swap(runtime, 'export function compileHook(hook: HookRecord, ctx: HookCompileContext): CompiledHook {', [
+    'export function compileHook(hook: HookRecord, ctx: HookCompileContext): CompiledHook {',
     '  (globalThis as any).__hooksLoaderRig.compiles.push(hook.id);',
-    '',
-    '  return compilePageNow(hook, ctx);',
-    '}',
-    '',
-    'function compilePageNow(hook: HookRecord, ctx: HookCompileContext): CompiledPageHook {',
   ].join('\n'));
   runtime = swap(runtime, '            opts.onError?.(normalized, info);', [
     '            (globalThis as any).__hooksLoaderRig.errors.push([opts.hookId, normalized.message]);',
@@ -97,14 +91,14 @@ export async function makeLoaderRig() {
 
   loader = swap(loader, "import * as VueRuntime from 'vue';\nimport { reactive } from 'vue';", `import * as VueRuntime from ${ vue };\nimport { reactive } from ${ vue };`);
   loader = swap(loader, "} from '../api';", `} from ${ JSON.stringify(pathToFileURL(path.join(dir, 'api.ts')).href) };`);
-  for (const from of ["'../http'", "'../tools'", "'../events'", "'../settings-source'", "'../overlay'", "'./api-adapter'", "'./nav-surface.mjs'"]) {
+  for (const from of ["'../events'", "'../settings-source'", "'../overlay'", "'./api-adapter'", "'./host-api'", "'./nav-surface.mjs'"]) {
     loader = swap(loader, `from ${ from };`, `from ${ stubs };`);
   }
   loader = swap(loader, "from './page-lookup.mjs';", `from ${ url('hooks/page-lookup.mjs') };`);
   loader = swap(loader, "from './tab-state.mjs';", `from ${ url('hooks/tab-state.mjs') };`);
   loader = swap(loader, "from './ui-state.mjs';", `from ${ url('hooks/ui-state.mjs') };`);
   loader = swap(loader, "import(/* webpackChunkName: \"hooks-runtime\" */ './runtime')", `import(${ JSON.stringify(pathToFileURL(path.join(dir, 'runtime.ts')).href) })`);
-  loader = swap(loader, "await import('../ui').catch(() => ({} as Record<string, unknown>))", '({} as Record<string, unknown>)');
+  loader = swap(loader, "await import('../ui')", '{}');
   fs.writeFileSync(path.join(dir, 'loader.ts'), loader);
 
   const mod = await import(pathToFileURL(path.join(dir, 'loader.ts')).href);

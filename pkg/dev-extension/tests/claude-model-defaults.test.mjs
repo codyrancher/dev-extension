@@ -54,6 +54,25 @@ test('claude-defaults sets both where nobody has, keeps what somebody set, and w
   assert.equal(settingsOf(own).model, 'sonnet');
 });
 
+test('claude-defaults puts a whole file in place of the old one, through a link too: a tab reading meanwhile never has half of it', (t) => {
+  const home = scratch(t);
+  const kept = path.join(home, 'dotfiles.json');
+  const config = path.join(home, '.claude.json');
+
+  fs.mkdirSync(path.join(home, '.claude'));
+  fs.writeFileSync(kept, JSON.stringify({ FAKE_OWN: 1 }));
+  fs.symlinkSync(kept, path.join(home, '.claude', 'settings.json'));
+  fs.writeFileSync(config, JSON.stringify({ mcpServers: { FAKE_OWN: {} } }));
+  // What a tab that opened each before the write goes on reading.
+  const open = [kept, config].map((file) => fs.openSync(file, 'r'));
+
+  defaults(home);
+  assert.deepEqual(open.map((fd) => JSON.parse(fs.readFileSync(fd, 'utf8'))), [{ FAKE_OWN: 1 }, { mcpServers: { FAKE_OWN: {} } }]);
+  assert.deepEqual([settingsOf(home).FAKE_OWN, JSON.parse(fs.readFileSync(config, 'utf8')).mcpServers], [1, { FAKE_OWN: {} }]);
+  assert.equal(fs.lstatSync(path.join(home, '.claude', 'settings.json')).isSymbolicLink(), true);
+  assert.deepEqual(fs.readdirSync(home).sort(), ['.claude', '.claude.json', 'dotfiles.json'], 'and nothing left beside them');
+});
+
 test('claude-defaults imported, as agents-api does for the constant, writes nothing', (t) => {
   const home = scratch(t);
   const url = new URL('../seed/claude-defaults.mjs', import.meta.url).href;

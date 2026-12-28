@@ -33,7 +33,9 @@
  * entitled to decide a line of it is unreadable.
  *
  * Streamed rather than read whole, which is not a micro-optimisation: see the note on the line
- * handler for the sizes this actually runs over.
+ * handler for the sizes this actually runs over. Split at newlines alone, not by `readline`, which also
+ * ends a line at U+2028 and U+2029: JSON writes those as they are, and a record cut there is lost to the
+ * fork together with every turn before it.
  */
 const REWRITE = [
   'node -e \'',
@@ -43,14 +45,14 @@ const REWRITE = [
   // source, which fails as NOCOPY and looks for all the world like a permissions problem.
   'const [, from, to, id] = process.argv;',
   'const out = fs.createWriteStream(to);',
-  'const rl = require("readline").createInterface({ input: fs.createReadStream(from), crlfDelay: Infinity });',
+  'const input = fs.createReadStream(from, "utf8");',
   'const bad = (e) => { process.stderr.write(String((e && e.message) || e)); process.exit(1); };',
   'out.on("error", bad);',
-  'rl.on("error", bad);',
+  'input.on("error", bad);',
   // A line at a time, with the stream paused when the writer is behind, so memory stays flat:
   // the transcripts this runs over reach tens of megabytes (82MB, measured in the pod), and
   // reading one whole was several times that in JS strings.
-  'rl.on("line", (line) => {',
+  'const copy = (line) => {',
   '  let text = line;',
   '  if (line.trim()) {',
   '    try {',
@@ -61,10 +63,18 @@ const REWRITE = [
   '      }',
   '    } catch (e) { /* carried across as it stands - see the note on this file */ }',
   '  }',
-  '  if (!out.write(text + "\\n")) { rl.pause(); }',
+  '  if (!out.write(text + "\\n")) { input.pause(); }',
+  '};',
+  'let rest = "";',
+  'input.on("data", (chunk) => {',
+  '  rest += chunk;',
+  '  if (!chunk.includes("\\n")) { return; }',
+  '  const lines = rest.split("\\n");',
+  '  rest = lines.pop();',
+  '  lines.forEach(copy);',
   '});',
-  'out.on("drain", () => rl.resume());',
-  'rl.on("close", () => out.end());',
+  'out.on("drain", () => input.resume());',
+  'input.on("end", () => { if (rest) { copy(rest); } out.end(); });',
   '\'',
 ].join(' ');
 

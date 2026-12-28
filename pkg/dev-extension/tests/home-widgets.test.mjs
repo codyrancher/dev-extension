@@ -86,10 +86,11 @@ test('the widgets wait for the first read of the layout, so the page never draws
   assert.match(page, /if \(this\.drawable\) \{\n\s+this\.focusHash\(\);/, 'on mount only when the layout is already known');
   assert.match(page, /v-else-if="!widgets\.length"[\s\S]{0,80}title="This layout has no widgets"/);
   // A connected person never sees "Connect GitHub" while their token is still being checked.
-  assert.match(store, /if \(home\.setup && !home\.setup\.checked && !home\.setup\.untracked\) \{\n\s+return 'unknown';/);
+  assert.match(store, /if \(home\.setup && !home\.setup\.checked\) \{\n\s+return 'unknown';/);
+  // And while GitHub, just connected, has not been read with it yet (the fresh-install test, W2).
+  assert.match(store, /function queueLoading\(\): boolean \{\n\s+return \(!home\.queue\.work && \(!home\.queue\.heard \|\| \(!!home\.setup && !home\.setup\.checked\)\)\) \|\| queueSyncingNow\(\);/);
   for (const name of ['PrListWidget', 'IssueListWidget']) {
-    // And while GitHub, just connected, has not been read with it yet (the fresh-install test, W2).
-    assert.match(read(`components/home/widgets/${ name }.vue`), /return \(!home\.queue\.work && \(!home\.queue\.heard \|\| \(!!home\.setup && !home\.setup\.checked\)\)\) \|\| queueSyncingNow\(\);/, name);
+    assert.match(read(`components/home/widgets/${ name }.vue`), /loading\(\) \{\n\s+return queueLoading\(\);/, name);
   }
 });
 
@@ -112,7 +113,7 @@ test('the page reads the queue once on open, through the push, and reads it dire
   assert.doesNotMatch(page, /readMyWorkQueue|refreshMyWorkQueue|watchMyWorkQueue/, 'the page itself reads nothing of the queue');
   // Dependabot and Jira: a collapsed widget reads once for its count, and is followed only while open.
   assert.match(frame, /if \(!open\) \{\n\s+this\.entry\?\.prime\?\.\(this\.widget\);/);
-  assert.match(read('components/home/widgets/DependabotWidget.vue'), /this\.stop = liveDependabot\(this\.repo\);/);
+  assert.match(read('components/home/widgets/DependabotWidget.vue'), /this\.stop = repo \? liveDependabot\(repo\) : null;/);
   assert.match(read('components/home/widgets/JiraWidget.vue'), /this\.stop = liveJira\(\);/);
 });
 
@@ -155,11 +156,15 @@ test('every widget teaches when it is empty, and connects a credential in place 
   for (const name of ['PrListWidget', 'IssueListWidget', 'DependabotWidget']) {
     const text = read(`components/home/widgets/${ name }.vue`);
 
-    assert.match(text, /requireSetup\(\['github'\], /, `${ name } connects GitHub in place`);
-    // Onboarding P3 (section 7, the design's 2.2): one quiet line in place of the list, no error tone; Get set up holds
-    // the one button, and a token that stopped working offers Replace token as the line's action.
-    assert.match(text, /<UiNoticeRow\n[\s\S]*?quiet-message[\s\S]*?'Connect GitHub to see this\.'[\s\S]*?data-testid="home-connect-github"/, `${ name }'s is one quiet line`);
+    assert.match(text, /<ConnectGithub\n\s+v-if="[^"]*github === 'todo' \|\| github === 'failed'[^"]*"\n\s+:github="github"\n\s+why="[^"]+ with your token\."\n\s+\/>/, `${ name } connects GitHub in place`);
   }
+  // Onboarding P3 (section 7, the design's 2.2): one quiet line in place of the list, no error tone; Get set up holds
+  // the one button, and a token that stopped working offers Replace token as the line's action.
+  const connect = read('components/home/ConnectGithub.vue');
+
+  assert.match(connect, /requireSetup\(\['github'\], this\.why\);/);
+  assert.match(connect, /return connectionWidgetLine\('github', this\.github\);/);
+  assert.match(connect, /<UiNoticeRow\n[\s\S]*?quiet-message[\s\S]*?data-testid="home-connect-github"/);
   assert.match(read('components/home/widgets/JiraWidget.vue'), /requireSetup\(\['jira'\], /);
   const row = read('components/home/WorkRow.vue');
 

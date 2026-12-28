@@ -254,7 +254,7 @@ before(async() => {
   write(path.join(seed, 'sessions.sh'), sessions);
   write(path.join(seed, 'shell.sh'), `#!/bin/sh\necho "$*" >> ${ logs }/shell.log\n`);
   standIns(seed, logs);
-  write(path.join(bin, 'tmux'), '#!/bin/sh\nexit 1\n');
+  write(path.join(bin, 'tmux'), '#!/bin/sh\necho "no server running on /tmp/tmux-1000/default" >&2\nexit 1\n');
   write(path.join(bin, 'kubectl'), "#!/bin/sh\necho 'Error from server (NotFound): not found' >&2\nexit 1\n");
   write(path.join(home, '.local/bin/claude'), FAKE_CLAUDE);
   // Already signed in to Rancher: the credential is refreshed all the same, as a pane's is.

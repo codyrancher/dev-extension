@@ -33,7 +33,7 @@ import type { SessionMode, ConversationOrigin, AgentActivity } from './agent';
 import {
   conversationProject, conversationLabel, conversationMachine, isConversationId, locationSlug,
 } from './conversation-id.mjs';
-import { podStateText, forgetPushedLists } from './pod-state';
+import { forgetPushedLists } from './pod-state';
 import { forkTitle } from './pane-fork.mjs';
 import { socketAskSegment } from './socket-ask.mjs';
 import { uiAggStreamUrl } from './ui-aggregator-stream.mjs';
@@ -41,6 +41,8 @@ import { watch as watchPath, pushed } from './events';
 import { LAUNCH_CLIS, launchOptionsOf } from './launch-options.mjs';
 import { updateWords } from './chat-state.mjs';
 import { holdForkStart } from './start-holds.mjs';
+import { noteChatStart } from './chat-line';
+import type { RoomLine } from './room';
 
 /** How to open a terminal on one conversation, and what it is: the workspace and the id. */
 export interface Attachment {
@@ -134,51 +136,6 @@ export async function machineConversationNames(name: string): Promise<Map<string
   }
 
   return names;
-}
-
-export interface ConversationNow {
-  id: string;
-  kind: string;
-  workspace: string;
-  state: 'working' | 'input' | 'idle' | 'finished' | 'none' | 'gone';
-  was: string;
-  note: string;
-  stops: number;
-  asks: number;
-  bornAt: string;
-  changedAt: string;
-  alive: boolean;
-  wroteAgo: number;
-  /**
-   * Seconds since the newest of its subagents wrote, when the watcher can say. Optional
-   * because it cannot yet: `sessions.sh states-all` reports one number for the conversation
-   * and its subagents together, and that script is the Agents repo's. Absent reads as -1,
-   * which is "cannot tell them apart" and behaves as this always did.
-   */
-  subAgo?: number;
-  /** Working for its subagents alone, its main agent stopped (agent-activity.mjs activityBackground). */
-  background?: boolean;
-  event: string;
-  message: string;
-  said: string;
-  question: { tool: string; header: string; options: string[] } | null;
-  /**
-   * What a structured chat's open request asks (agent-conversations.mjs adapterAsk): the question's text, the call's
-   * command or description, or "Plan ready"; `subagent` when one of claude's subagents asks. Absent with none open, and
-   * from a dev-api older than the field.
-   */
-  ask?: { tool: string; text: string; subagent?: true };
-  /**
-   * US dollars its session has cost so far, or null when nothing has said: the status line's running
-   * total, or what its transcript last recorded (agent-conversations.mjs, conversationCost). Absent
-   * from a dev-api older than the field, which reads as null.
-   */
-  cost?: number | null;
-  /**
-   * What its pane was started with (`<id>.launch`, launch-options.mjs), each '' for the CLI's own default.
-   * Absent for one made with nothing to say, and from a dev-api older than the field.
-   */
-  launch?: ConversationLaunch;
 }
 
 /** A conversation's CLI and what it was started with: launch-options.mjs's four, each '' for the CLI's default. */
@@ -418,24 +375,29 @@ export function conversationLaunch(id: string, record?: Json): ConversationLaunc
   };
 }
 
-/** A new conversation, made by dev-api in one call: `{ id, title, cli, started, adapter }`. */
-export async function createConversation(ask: ConversationAsk): Promise<{ id: string; title: string; cli: string; started: boolean; queued?: string; adapter?: string }> {
+/**
+ * A new conversation, made by dev-api in one call: `{ id, title, cli, started, adapter }`. One in a workspace waits its
+ * turn when this Rancher has no room: it is there, `started` is false and `line` is its place (chat-line.ts).
+ */
+export async function createConversation(ask: ConversationAsk): Promise<{ id: string; title: string; cli: string; started: boolean; queued?: string; adapter?: string; line?: RoomLine }> {
   const made = await conversationApi('/conversations', {
     method:    'POST',
     // Slugged here rather than sent as an object: the same string either way, and one shape on the wire.
-    body:      JSON.stringify({ ...ask, from: locationSlug(ask.from || '') }),
+    body:      JSON.stringify({ ...ask, from: locationSlug(ask.from || ''), ...(ask.start && ask.workspace ? { room: 'wait' } : {}) }),
     // Preparing a workspace can be a checkout and an install, which the prepare route waits ten minutes for.
     timeoutMs: ask.prepare ? 600_000 : CONVERSATION_CALL_MS,
   });
 
   if (!isConversationId(String(made?.id || ''))) {
-    throw new Error(`dev-api answered "${ String(made?.id || '').slice(0, 80) }" when asked for a conversation.`);
+    console.error('dev-api was asked for a conversation and answered', made); // eslint-disable-line no-console
+    throw new Error('The conversation did not start. Try again.');
   }
   if (LAUNCH_CLIS.includes(made.cli)) {
     launchesMade.set(made.id, {
       cli: made.cli, ...launchOptionsOf(made.cli, made), adapter: adapterOf(made.adapter), at: Date.now(),
     });
   }
+  noteChatStart(made.id, made);
 
   return made;
 }
@@ -459,14 +421,24 @@ export function startedAdapter(id: string): string {
  * that has never run; '' leaves it to the pane's own record.
  */
 export async function startConversationPane(id: string, { cli = '' }: { cli?: string } = {}): Promise<string> {
-  const answer = await conversationApi(conversationPath(id, '/start'), { method: 'POST', body: JSON.stringify({ cli }) });
+  return adapterOf((await startInLine(id, { cli }))?.adapter);
+}
+
+/**
+ * The same, for one that may wait in line for room (chat-line.ts). With `text` and its `messageId`, that is what it opens
+ * with, after anything already kept for it and once however often it is asked: `line` is the place it waits in, `taken`
+ * says a conversation that started has it, and neither that the message is still to be sent.
+ */
+export async function startInLine(id: string, ask: { cli?: string; text?: string; messageId?: string; room?: 'wait' }): Promise<{ adapter?: string; line?: RoomLine; taken?: boolean }> {
+  const answer = await conversationApi(conversationPath(id, '/start'), { method: 'POST', body: JSON.stringify(ask) });
   const ran = adapterOf(answer?.adapter);
 
   if (ran) {
     startedAs.set(id, ran);
   }
+  noteChatStart(id, answer);
 
-  return ran;
+  return answer || {};
 }
 
 
@@ -622,45 +594,6 @@ export async function workspaceAgentStates(workspace: string): Promise<Record<st
   }
 
   return Object.fromEntries(sessions.map((session) => [session.id, states.get(session.id) || 'none']));
-}
-
-export interface AgentReport {
-  at: string;
-  text: string;
-  /** The conversation it came from, so the page can open it. */
-  conversation: string;
-}
-
-/**
- * The last thing the agent said in a workspace, out of the newest transcript of its
- * conversations: the report a skill ends with, or wherever it has got to. Read in the agent
- * pod with node, which is there, rather than pulling a transcript that can be many megabytes
- * through an exec. Meta lines and subagents' side chains are skipped.
- */
-export async function latestAgentReport(workspace: string): Promise<AgentReport | null> {
-  // Not caught here. A failure used to come back as `null`, which the callers cannot tell from
-  // "the agent has not said anything yet" - so a minute of the API being away read as the report
-  // not existing, and the section vanished under whoever was reading it. And not read by exec when
-  // dev-api cannot answer, since step A4b: what dev-api cannot say is unavailable, and the one
-  // caller that wants absence still catches its own.
-  const workdir = workspaceWorkdir(workspace);
-  const out = await podStateText(`/report?workdir=${ encodeURIComponent(workdir) }`);
-
-  // The script always says something - `null` when there is no transcript, `@@FILE` when there
-  // is. Nothing at all means the read did not run.
-  if (!out.trim()) {
-    throw new Error('agents-api did not answer the report read.');
-  }
-  const file = /@@FILE (\S+)/.exec(out)?.[1] || '';
-  const json = out.slice(out.lastIndexOf('\n') + 1).trim();
-
-  try {
-    const parsed = JSON.parse(json || 'null');
-
-    return parsed ? { ...parsed, conversation: file.split('/').pop()?.replace(/\.jsonl$/, '') || '' } : null;
-  } catch {
-    return null;
-  }
 }
 
 /**

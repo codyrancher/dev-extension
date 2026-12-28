@@ -9,7 +9,7 @@ import ImportResourceModal from '../components/ImportResourceModal';
 import YamlEditor from '@shell/components/YamlEditor';
 import Tabbed from '@shell/components/Tabbed';
 import Tab from '@shell/components/Tabbed/Tab';
-import { UiBanner as Banner, UiButton as RcButton } from '../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
+import { UiBanner as Banner, UiButton as RcButton, UiIconButton } from '../ui';
 import { DEFAULT_CLUSTER_TEMPLATE } from '../config/cluster-template';
 import {
   requiredValues, appVariables, undeclaredWarnings, referencedVariables, DOCUMENTED_VALUES, BUILT_IN_VALUES
@@ -41,6 +41,7 @@ export default {
     Tab,
     Banner,
     RcButton,
+    UiIconButton,
   },
 
   mixins: [CreateEditView],
@@ -60,10 +61,10 @@ export default {
       spec.values = {};
     }
 
-    // clusterTemplateKey remounts the YAML editor; see useDefaultClusterTemplate.
+    // clusterTemplateKey and removed remount a YAML editor; see useDefaultClusterTemplate.
     // bodyView is which half of the template editor shows: the field picker or the raw YAML.
     return {
-      selected: 0, clusterTemplateKey: 0, importing: false, bodyView: 'fields',
+      selected: 0, removed: 0, clusterTemplateKey: 0, importing: false, bodyView: 'fields',
     };
   },
 
@@ -180,9 +181,11 @@ export default {
       this.value.spec.valueLabels = { ...imported.labels, ...(this.value.spec.valueLabels || {}) };
     },
 
+    /** The file being edited stays the one shown, and the editor is a new one: the next file can have the same place. */
     removeTemplate(index) {
       this.templates.splice(index, 1);
-      this.selected = Math.max(0, Math.min(this.selected, this.templates.length - 1));
+      this.selected = Math.max(0, Math.min(index < this.selected ? this.selected - 1 : this.selected, this.templates.length - 1));
+      this.removed++;
     },
 
     updateContent(content) {
@@ -241,13 +244,21 @@ export default {
                 v-for="(template, i) in templates"
                 :key="i"
                 :class="{ active: i === selected }"
-                @click="selected = i"
               >
-                <span class="file-name">{{ template.name || '(unnamed)' }}</span>
-                <i
+                <button
+                  type="button"
+                  class="file-name"
+                  :aria-current="i === selected ? 'true' : undefined"
+                  @click="selected = i"
+                >
+                  {{ template.name || '(unnamed)' }}
+                </button>
+                <UiIconButton
                   v-if="!isView"
-                  class="icon icon-x"
-                  @click.stop="removeTemplate(i)"
+                  icon="icon-close"
+                  size="sm"
+                  :aria-label="t('appsPlus.app.removeTemplate', { name: template.name || '(unnamed)' })"
+                  @click="removeTemplate(i)"
                 />
               </li>
             </ul>
@@ -317,7 +328,7 @@ export default {
               />
               <YamlEditor
                 v-else
-                :key="selected"
+                :key="`${ selected }-${ removed }`"
                 :value="current.content"
                 :mode="mode"
                 :hide-preview-buttons="true"
@@ -542,13 +553,10 @@ export default {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 6px 8px;
+      padding-right: 8px;
       border: 1px solid var(--border);
       border-radius: var(--border-radius);
       margin-bottom: 4px;
-      cursor: pointer;
-      font-family: monospace;
-      font-size: 12px;
 
       &.active {
         border-color: var(--primary);
@@ -556,6 +564,16 @@ export default {
       }
 
       .file-name {
+        flex: 1 1 auto;
+        min-width: 0;
+        min-height: 0;
+        padding: 6px 8px;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: 12px monospace;
+        text-align: left;
+        cursor: pointer;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;

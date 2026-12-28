@@ -11,9 +11,9 @@ import { uiAggDevApiAllowed, uiAggDevApiWrite } from '../ui-aggregator-api/dev-a
 import { UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_APISERVICE } from '../ui-aggregator-api/names.mjs';
 import { uiAggReadTarget, uiAggRead } from '../ui-aggregator-api/workspace-reads.mjs';
 import { meRecordKeeps } from '../me-record.mjs';
-import { admissionConfigS28Policy, admissionConfigS29Policy } from '../dev-api/admission-config.mjs';
 import { goBackAccessLine } from '../go-back-agents.mjs';
 import { gateView } from '../gate-view.mjs';
+import { personCanLoseAccess } from '../components/settings/person-access.mjs';
 import { installCreates } from '../install-objects.mjs';
 import {
   WORKBENCH_USER, WORKBENCH_OWNER_ROLE, WORKBENCH_COLLABORATOR_ROLE, WORKBENCH_VIEWER_ROLE,
@@ -115,18 +115,23 @@ test('Settings -> People, PersonSheet, GiveAccessSheet, GroupAccessSheet follow 
 
   // PersonSheet: M5 Old copies disclosure, Phase 4 Hooks disclosure, omits Remove for admin/group-only
   assert.match(personSrc, /Old copies/);
-  assert.match(personSrc, /!this\.isAdmin && !this\.isGroupOnly/);
+  assert.match(personSrc, /personCanLoseAccess\(this\.person, this\.isMe\)/);
+  assert.deepEqual([{ access: 'direct' }, { access: 'admin' }, { access: 'direct', admin: true }, { access: 'group' }].map((p) => personCanLoseAccess(p, false)), [true, false, false, false]);
   assert.doesNotMatch(personSrc, /<style\b/);
 
-  // GiveAccessSheet & GroupAccessSheet: UiCombobox with server-search, 250ms debounce, loading, empty
-  for (const src of [giveSrc, groupSrc]) {
-    assert.match(src, /<UiCombobox/);
-    assert.match(src, /server-search/);
-    assert.match(src, /:debounce-ms="250"/);
-    assert.match(src, /:loading="searching"/);
-    assert.match(src, /:empty="emptyText"/);
+  // GiveAccessSheet & GroupAccessSheet are one picker: UiCombobox with server-search, 250ms debounce, loading, empty
+  const pickerSrc = read('components/settings/AccessPicker.vue');
+
+  assert.match(pickerSrc, /<UiCombobox/);
+  assert.match(pickerSrc, /server-search/);
+  assert.match(pickerSrc, /:debounce-ms="250"/);
+  assert.match(pickerSrc, /:loading="searching"/);
+  assert.match(pickerSrc, /:empty="emptyText"/);
+  for (const src of [pickerSrc, giveSrc, groupSrc]) {
     assert.doesNotMatch(src, /<style\b/);
   }
+  assert.match(giveSrc, /<AccessPicker/);
+  assert.match(groupSrc, /<AccessPicker/);
   assert.match(giveSrc, /Give access to Workbench/);
   assert.match(groupSrc, /Give a group access/);
 });
@@ -140,16 +145,16 @@ test('Workspaces Mine/All, admin-with-reason, S32, Setup consent & Remove table 
   assert.match(wsSrc, /label:\s*'Mine'/);
   assert.match(wsSrc, /label:\s*'All'/);
   assert.match(wsSrc, /no longer has access/);
-  assert.match(wsSrc, /Stop the workspace…/);
-  assert.match(wsSrc, /Start the workspace…/);
+  assert.match(wsSrc, /id: 'admin-start', label: `\$\{ ROOM_UNPAUSE\.label \}…`/);
+  assert.match(wsSrc, /id: 'pause', label: `\$\{ ROOM_PAUSE\.label \}…`/);
   assert.match(wsSrc, /Delete the workspace…/);
   assert.match(wsSrc, /inputLabel:\s*'Why'/);
 
-  // S32 as D: WorkspaceTools hides Open when adminView is true
+  // S32 as D: an administrator's tools sheet has a person's own tools alone, with Stop and no Open.
   const toolsSrc = read('components/WorkspaceTools.vue');
 
-  assert.match(toolsSrc, /adminView:/);
-  assert.match(toolsSrc, /!adminView && opened\.tool\.href/);
+  assert.match(toolsSrc, /rows\(\) \{\n\s+if \(this\.isAdminOnly\) \{\n\s+return \[\];/);
+  assert.match(toolsSrc, /v-else-if="isAdminOnly"\n[^>]*:data-testid="`workspace-tools-admin-stop-/);
 
   // Setup consent card (F2.2)
   const agentItem = installCreates().find((i) => i.id === 'agent');
@@ -278,20 +283,14 @@ test('N=54 Polish 1: DevWorkspace type and WorkspacesPage prefer ownerDisplayNam
 
   const wsSrc = read('pages/WorkspacesPage.vue');
 
-  assert.match(wsSrc, /const displayOwner = String\(row\.workspace\.ownerDisplayName \|\| row\.ownerName \|\| row\.workspace\.owner \|\| 'Unknown'\)\.trim\(\)/);
   assert.match(wsSrc, /const ownerName = String\(workspace\.ownerDisplayName \|\| workspace\.ownerName \|\| workspace\.owner \|\| 'Unknown'\)\.trim\(\)/);
-  assert.match(wsSrc, /const owner = String\(row\.workspace\?\.ownerDisplayName \|\| row\.ownerName \|\| row\.workspace\?\.owner \|\| 'this person'\)\.trim\(\)/);
+  // Every group's heading and the dialog say the row's one ownerName.
+  assert.match(wsSrc, /label: row\.isMine \? 'You' : \[row\.ownerName, /);
+  assert.match(wsSrc, /async adminAct\(row, actionId\) \{\n\s+const owner = row\.ownerName;/);
 });
 
-test('N=56 Blocker 1: S28/S29 policies match admission-config.mjs CEL and ensureUiAggregatorApi updates stale policies on same-version load', async() => {
-  const { workbenchRolesPolicy, workbenchNamespacesPolicy } = workbenchAccessObjects({ namespace: 'dev-system' });
-  const aS28 = admissionConfigS28Policy({ namespace: 'dev-system' }).policy;
-  const aS29 = admissionConfigS29Policy({ namespace: 'dev-system' }).policy;
-
-  assert.deepEqual(workbenchRolesPolicy.spec.variables, aS28.spec.variables, 'S28 CEL variables match admission-config.mjs');
-  assert.deepEqual(workbenchRolesPolicy.spec.validations, aS28.spec.validations, 'S28 CEL validations match admission-config.mjs');
-  assert.deepEqual(workbenchNamespacesPolicy.spec.variables, aS29.spec.variables, 'S29 CEL variables match admission-config.mjs');
-  assert.equal(workbenchNamespacesPolicy.spec.validations[0].expression, aS29.spec.validations[0].expression, 'S29 CEL expression matches admission-config.mjs');
+test('N=56 Blocker 1: ensureUiAggregatorApi updates stale policies on same-version load', async() => {
+  const { workbenchRolesPolicy } = workbenchAccessObjects({ namespace: 'dev-system' });
 
   // Even when APIService is already stamped with OUR_VERSION, stale S28 policy is updated via PUT.
   const api = `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`;
@@ -322,7 +321,7 @@ test('N=56 Blocker 1: S28/S29 policies match admission-config.mjs CEL and ensure
   const put = res.T.writes.find((w) => w.startsWith(`PUT ${ s28Path } `));
 
   assert.ok(put, 'stale S28 policy updated via PUT even when APIService is already at OUR_VERSION');
-  assert.deepEqual(res.state.get(s28Path).spec.variables, aS28.spec.variables);
+  assert.deepEqual(res.state.get(s28Path).spec.variables, workbenchRolesPolicy.spec.variables);
 });
 
 test('N=56 Blocker 3b: ui-aggregator-api forwards caller identity to dev-api GET /registrar so dev-api enforces non-admin isolation', async() => {

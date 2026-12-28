@@ -14,6 +14,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { meRecordKeeps } from '../me-record.mjs';
 import { agentItems, discussionItems, workspaceItems } from '../next-up.mjs';
+import {
+  look, noteServer, openNote, pageStores,
+} from './notes-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -93,15 +96,16 @@ test('meRecordKeeps, the one rule: every row until the record is finished, then 
 });
 
 test('the Workspaces page keeps the viewer\'s own and unowned rows once finished, and every row before', async() => {
-  const page = await pageComputed('pages/WorkspacesPage.vue', ['mineRows() {']);
+  const page = await pageComputed('pages/WorkspacesPage.vue', ['appsById() {', 'mineRows() {']);
 
   for (const [record, kept, why] of CASES) {
     page.meNow.record = record;
     // A preview App is not a workspace row whoever owns it: the existing rule still holds beside the new one.
     const self = {
-      workspaces: [...ROWS, { name: 'share-x', owner: ME, app: 'preview' }], apps: [{ id: 'preview', workspace: false }, { id: 'lte-workspace', workspace: true }], heard: null, rowOf: (w) => w, machineRows: [],
+      workspaces: [...ROWS, { name: 'share-x', owner: ME, app: 'preview' }], apps: [{ id: 'preview', workspace: false }, { id: 'lte-workspace', workspace: true }], heard: null, rowOf: (w) => w, machineRows: [], previewRows: [],
     };
 
+    self.appsById = page.computed.appsById.call(self);
     assert.deepEqual(names(page.computed.mineRows.call(self)), kept, why);
   }
 });
@@ -162,6 +166,7 @@ export const watch = (topic, take) => { it.topics.push({ topic, take }); return 
 const it = globalThis.muP2Lists${ n };
 const none = () => () => {};
 export const everyWhileShown = none;
+export const storeScopeRun = (start) => start();
 export const readMyWorkQueue = async() => ({});
 export const refreshMyWorkQueue = async() => ({});
 export const watchMyWorkQueue = none;
@@ -377,11 +382,11 @@ test('the workspace page: someone else\'s, once finished, is "You can\'t open th
   assert.match(drawn.text, /<UiSplitButton\n\s+variant="primary"\n\s+:options="\[\{ id: 'workspaces', label: 'Go to your workspaces', icon: 'icon-folder' \}\]"[\s\S]*@pick="goToWorkspaces"\n\s+>\n\s+Go to your workspaces\n/);
   assert.equal(branchOf(source, { ...scope, notYours: false }).tag, 'Stack', 'their own: the page');
   // The modal hosts this page (embedded), so the state is drawn there too.
-  assert.match(read('components/WorkspaceModal.vue'), /<WorkspaceDetail\n\s+v-if="name"\n\s+:name="name"\n\s+:link="link"\n\s+embedded\n\s+\/>/);
+  assert.match(read('components/WorkspaceModal.vue'), /<WorkspaceDetail\n\s+v-if="name"\n\s+:key="name"\n\s+:name="name"\n\s+:link="link"\n\s+embedded\n[^<]*\/>/);
 });
 
 test('the workspace page reads, polls and starts nothing of someone else\'s, and a start waiting on the visit is called off', async() => {
-  const refresh = memberOf('pages/WorkspaceDetail.vue', 'async refresh({ quick = false } = {}) {');
+  const refresh = memberOf('pages/WorkspaceDetail.vue', 'async readPage() {');
   const calls = [];
   const mod = await load([
     'export const stubs = {};',
@@ -402,7 +407,7 @@ test('the workspace page reads, polls and starts nothing of someone else\'s, and
     pollWhileStarting: () => { page.polled = true; },
   };
 
-  await mod.methods.refresh.call(page);
+  await mod.methods.readPage.call(page);
   assert.deepEqual(calls, ['resolveCluster'], 'only its Installation, which says whose it is: not its namespace, its pod or its start');
   assert.equal(page.workspace, null);
   assert.equal(page.restarting, false);
@@ -420,94 +425,42 @@ test('the workspace page reads, polls and starts nothing of someone else\'s, and
 
   assert.match(memberOf('pages/WorkspaceDetail.vue', 'async resolveCluster() {'), /this\.owner = instance\?\.metadata\?\.labels\?\.\[LABEL_OWNER\] \|\| this\.owner;/);
   assert.match(source, /if \(listed\?\.owner\) \{\n\s+this\.owner = listed\.owner;/);
-  assert.match(source, /async fetch\(\) \{\n[^\n]*\n\s+await readMe\(\)\.catch\(\(\) => null\);\n\s+await this\.refresh\(\);/, 'GET /me is known before the first read');
+  assert.match(source, /async fetch\(\) \{\n[^\n]*\n\s+await readMe\(\)\.catch\(\(\) => null\);\n[^\n]*\n\s+let read = this\.refresh\(\);/, 'GET /me is known before the first read');
 });
 
 // ── Notes ───────────────────────────────────────────────────────────────────────────────────────
 
-/**
- * NoteView's script, as it ships, with its imports replaced: `getNote` answers the read, and the store's writes and
- * the router's pushes are recorded. The save's 800 ms wait is made 0 so a test can wait for it.
- */
-async function noteRig({ getNote, query = {}, noteId = 'n1' }) {
-  const n = ++loads;
-  const it = {
-    created: [], updated: [], pushed: [], mounted: [], getNote, props: { noteId },
-    route: {
-      value: {
-        path: `/dev/c/_/strata/note/${ noteId }`, params: { id: noteId }, query, hash: '',
-      },
-    },
-  };
+const newPage = (server, query) => openNote(pageStores(server), server, 'n1', { query });
 
-  globalThis[`muP2Note${ n }`] = it;
-  const source = read('components/strata/NoteView.vue');
-  const script = source.slice(source.indexOf('<script setup lang="ts">') + '<script setup lang="ts">'.length, source.indexOf('</script>'));
-  const stubs = `
-const it = globalThis.muP2Note${ n };
-const ref = (value: any) => ({ value });
-const onMounted = (fn: any) => { it.mounted.push(fn); };
-const onBeforeUnmount = () => {};
-const watch = () => {};
-const nextTick = (fn: any) => fn();
-const useHostRoute = () => it.route;
-const useHostRouter = () => ({ push: (to: any) => { it.pushed.push(to); } });
-const useNotesStore = () => ({
-  upsert() {},
-  createNote: async(note: any) => { it.created.push(note); return note; },
-  updateNote: async(id: string, data: any) => { it.updated.push([id, data]); },
-});
-const loadStrata = async() => {};
-const strataProblem = { value: '' };
-const NO_SUCH_NOTE = 'No such note.';
-const api = { getNote: (id: string) => it.getNote(id) };
-const DEV_PRODUCT = 'dev'; const BLANK_CLUSTER = '_'; const STRATA_ROUTE = 'dev-strata';
-`;
-  const body = script
-    .replace(/^import[\s\S]*?from '[^']+';\n/gm, '')
-    .replace('const props = defineProps<{ noteId: string }>();', 'const props = it.props;')
-    .replace('saveTimer = setTimeout(save, 800);', 'saveTimer = setTimeout(save, 0);');
+test('an unknown note id without `new=1` draws "You can\'t open this note", and no editor to make one in', async() => {
+  const server = noteServer();
+  const page = await newPage(server, {});
 
-  assert.doesNotMatch(body, /^import /m, 'every import replaced');
-  const mod = await load(`${ stubs }\n${ body }\nexport { load, save, scheduleAutoSave, ensureCreated, toggleNoteLabel, handleTogglePin, title, content, loaded, isNew, cantOpen, unreadable };\n`, 'ts');
-
-  return { it, ...mod };
-}
-
-const noSuchNote = () => Promise.reject(Object.assign(new Error('No such note.'), { status: 404 }));
-
-test('an unknown note id without `new=1` draws "You can\'t open this note", and nothing typed, labeled or pinned creates it', async() => {
-  const rig = await noteRig({ getNote: noSuchNote });
-
-  await rig.load();
-  assert.equal(rig.cantOpen.value, true);
-  assert.equal(rig.isNew.value, false);
-  assert.equal(rig.loaded.value, false, 'no editor is drawn');
-  rig.title.value = 'typed';
-  rig.scheduleAutoSave();
-  await rig.ensureCreated();
-  await tick();
-  assert.deepEqual(rig.it.created, [], 'no note is made under the address\'s id');
-  assert.deepEqual(rig.it.updated, []);
-  assert.deepEqual(rig.it.pushed, []);
+  assert.equal(page.testid(), 'strata-note-cant-open');
+  assert.equal(page.editor(), undefined, 'no editor is drawn');
+  page.unmount();
+  assert.deepEqual(server.calls, [], 'no note is made under the address\'s id');
   // Drawn: the state, with the review's words, before the error's Try again.
   const source = read('components/strata/NoteView.vue');
-  const drawn = branchOf(source, { loaded: false, cantOpen: true, unreadable: '' });
+  const drawn = branchOf(source, { saving: null, cantOpen: true, unreadable: '' });
 
   assert.equal(drawn.testid, 'strata-note-cant-open');
   assert.match(drawn.text, /icon="icon-file"\n\s+title="You can't open this note"\n\s+description="It isn't here, or it isn't yours\."/);
   assert.match(drawn.text, /:options="\[\{ id: 'notes', label: 'Go to your notes', icon: 'icon-file' \}\]"[\s\S]*@pick="goToNotes"\n\s+>\n\s+Go to your notes\n/);
   // dev-api not answering keeps "The note could not be read" with Try again, and never the blank editor.
-  const down = await noteRig({ getNote: () => Promise.reject(Object.assign(new Error('HTTP 503'), { status: 503 })), query: { new: '1' } });
+  server.down = Object.assign(new Error('HTTP 503'), { status: 503 });
+  const down = await newPage(server, { new: '1' });
 
-  await down.load();
-  assert.deepEqual([down.unreadable.value, down.cantOpen.value, down.isNew.value, down.loaded.value], ['HTTP 503', false, false, false]);
-  assert.equal(branchOf(source, { loaded: false, cantOpen: false, unreadable: 'HTTP 503' }).testid, 'strata-note-unreadable');
+  assert.equal(down.testid(), 'strata-note-unreadable');
+  assert.match(down.host.textContent, /The note could not be read: HTTP 503/);
+  down.unmount();
   // A note that is there opens whatever the address says.
-  const there = await noteRig({ getNote: async() => ({ title: 't', content: 'c', label_ids: [], pinned: 0 }) });
+  server.down = null;
+  server.put('n1', { title: 't' });
+  const there = await newPage(server, {});
 
-  await there.load();
-  assert.deepEqual([there.cantOpen.value, there.isNew.value, there.loaded.value], [false, false, true]);
+  assert.deepEqual([there.testid(), there.editor().title], ['strata-note', 't']);
+  there.unmount();
 });
 
 test('New note\'s address asks for a new one; the first save makes it and takes `new=1` off the address, keeping `hl`', async() => {
@@ -527,31 +480,33 @@ test('New note\'s address asks for a new one; the first save makes it and takes 
   pages.openNote('n-old');
   assert.deepEqual(pages.pushed.map((to) => [to.params.id, to.query]), [['n-new', { new: '1' }], ['n-old', {}]]);
 
-  const rig = await noteRig({ getNote: noSuchNote, query: { new: '1', hl: 'p:1.0.0' } });
+  const server = noteServer();
+  const page = await newPage(server, { new: '1', hl: 'p:1.0.0' });
 
-  await rig.load();
-  assert.deepEqual([rig.cantOpen.value, rig.isNew.value, rig.loaded.value], [false, true, true], 'the blank editor');
-  rig.title.value = 'First';
-  rig.scheduleAutoSave();
-  await tick();
-  assert.deepEqual(rig.it.created.map((note) => [note.id, note.title]), [['n1', 'First']]);
-  assert.deepEqual(rig.it.pushed, [{
+  assert.equal(page.testid(), 'strata-note', 'the blank editor');
+  await page.type('title', 'First');
+  await look('hidden');
+  assert.deepEqual(server.calls, [['create', 'n1', 'First']]);
+  assert.deepEqual(page.pushed, [{
     path: '/dev/c/_/strata/note/n1', query: { hl: 'p:1.0.0' }, hash: '', replace: true,
   }], 'replaced in place, `new=1` gone, the rest kept');
   // The next save is an update, and the address is left alone.
-  rig.it.route.value = { ...rig.it.route.value, query: { hl: 'p:1.0.0' } };
-  rig.title.value = 'Second';
-  await rig.save();
-  assert.deepEqual(rig.it.updated.map(([id, data]) => [id, data.title]), [['n1', 'Second']]);
-  assert.equal(rig.it.pushed.length, 1);
+  page.at.value = { ...page.at.value, query: { hl: 'p:1.0.0' } };
+  await page.type('title', 'Second');
+  await look('hidden');
+  assert.deepEqual(server.calls.slice(1), [['update', 'n1', 'Second']]);
+  assert.equal(page.pushed.length, 1);
+  page.unmount();
   // The person went on before the first save came back: the address they are at now is not touched.
-  const gone = await noteRig({ getNote: noSuchNote, query: { new: '1' } });
+  const other = noteServer();
+  const gone = await newPage(other, { new: '1' });
 
-  await gone.load();
-  gone.it.route.value = { path: '/dev/c/_/strata', params: {}, query: {}, hash: '' };
-  await gone.handleTogglePin().catch(() => {});
-  assert.equal(gone.it.created.length, 1);
-  assert.deepEqual(gone.it.pushed, []);
+  gone.at.value = { path: '/dev/c/_/strata', params: {}, query: {}, hash: '' };
+  gone.editor().onTogglePin();
+  await look('visible');
+  assert.deepEqual(other.calls[0], ['create', 'n1', '']);
+  assert.deepEqual(gone.pushed, []);
+  gone.unmount();
 });
 
 // ── Labels ──────────────────────────────────────────────────────────────────────────────────────

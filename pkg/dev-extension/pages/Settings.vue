@@ -29,17 +29,15 @@ import { CLI_CHOICES } from '../agent-clis.mjs';
 import { readTeam, setTeam } from '../automations';
 import { readAgentDefaults, saveAgentDefaults, readAgentChoices } from '../launch-defaults';
 import { devSettings } from '../dev-settings.mjs';
-import { settingsSource } from '../settings-source';
 import { saveClusterSetting } from '../connect';
 import LaunchFields from '../components/LaunchFields.vue';
 import ArrayList from '@shell/components/form/ArrayList';
 import GithubLoginInput from '../components/GithubLoginInput.vue';
 import CloudCredentialInput from '../components/CloudCredentialInput.vue';
-import { DEV_PRODUCT, BLANK_CLUSTER, SKILLS_ROUTE } from '../config/constants';
 import FileExplorer from '../components/FileExplorer';
 import {
-  Page, Section, Stack, Row, Grid, Box, Divider,
-  UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCheckbox, UiRadioGroup, UiSwitch, UiModal, UiList,
+  Page, Section, Stack, Row, Divider,
+  UiLoading, UiBanner, UiText, UiLink, UiRadioGroup, UiSwitch, UiModal, UiList,
 } from '../ui';
 
 export default {
@@ -47,8 +45,8 @@ export default {
 
   components: {
     AsyncButton, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields, ConnectionsSection, ConnectionRow, ClaudeConnection, SkillsRow, RemoveDevSection, DevVersionSection, PeopleSection, HooksSettingsSection,
-    Page, Section, Stack, Row, Grid, Box, Divider,
-    UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCheckbox, UiRadioGroup, UiSwitch, UiModal, UiList,
+    Page, Section, Stack, Row, Divider,
+    UiLoading, UiBanner, UiText, UiLink, UiRadioGroup, UiSwitch, UiModal, UiList,
   },
 
   async fetch() {
@@ -82,6 +80,8 @@ export default {
       teamSaved:    [],
       /** dev-api could not be asked, so the card says that rather than showing nobody. */
       teamUnread:   false,
+      /** The same of the cloud credentials, which is not having none. */
+      credsUnread:  false,
       /**
        * The Team card, open. Shut like the other cards that hold a list, and open when this page
        * was reached for it - the Automations page's "Edit in Settings" links to #team.
@@ -149,11 +149,6 @@ export default {
     /** The CLIs to choose between; a module constant is not visible to the template. */
     CLI_CHOICES: () => CLI_CHOICES,
 
-    /** Where the Skills page is - a link here now, rather than its own shortcut in the rail. */
-    skillsTo() {
-      return { name: SKILLS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
-    },
-
     /** The CLI new conversations run with, as the shut Agent CLI card names it, and when Claude Code needs signing in. */
     cliLabel() {
       const label = CLI_CHOICES.find((c) => c.id === (this.cli || 'claude'))?.label || this.cli;
@@ -168,6 +163,11 @@ export default {
     /** Claude Code's sign-in, as the Agent CLI card's first row (ConnectionRow's shape). */
     agentRow() {
       return agentSigninRow(this.agentHealth, { cli: this.cli || 'claude', signedInAt: agentSignedInAt() });
+    },
+
+    /** The Rancher card's line. */
+    credsMeta() {
+      return this.credsUnread ? 'Your cloud credentials could not be read. Reload the page to try again.' : `${ this.credsSaved.filter((c) => c.propagate).length } of ${ this.credentials.length } of your cloud credentials go into your new Ranchers`;
     },
 
     /** Who the team is, as the shut Team card says it. */
@@ -411,10 +411,10 @@ export default {
     },
 
     async refresh() {
-      const [keys, prefs, credentials, team] = await Promise.all([
+      const [keys, prefs, creds, team] = await Promise.all([
         setSecretKeys().catch(() => []),
         readPrefs().catch(() => ({})),
-        listCloudCredentials().catch(() => []),
+        listCloudCredentials().catch(() => null),
         readTeam().catch(() => null),
         readMe().catch(() => null),
       ]);
@@ -437,6 +437,9 @@ export default {
       this.$nextTick(() => this.applyFocusTarget());
       this.cli = prefs.cli || '';
       this.chatAdapter = prefs.chatAdapter || '';
+      const credentials = creds || [];
+
+      this.credsUnread = !creds;
       this.credentials = credentials.map((cred) => ({ ...cred }));
       this.credsSaved = credentials.map((cred) => ({ ...cred }));
       this.propagatedCredRows = credentials.filter((cred) => cred.propagate).map((cred) => cred.id);
@@ -551,7 +554,7 @@ export default {
         :tone="highlighted === 'rancher' ? 'accent' : 'plain'"
         title="Rancher"
         icon="icon-globe"
-        :meta="`${ credsSaved.filter((c) => c.propagate).length } of ${ credentials.length } of your cloud credentials go into your new Ranchers`"
+        :meta="credsMeta"
         head-testid="settings-creds-toggle"
       >
         <Section
@@ -573,7 +576,7 @@ export default {
             size="sm"
             tone="muted"
           >
-            You have no cloud credentials on this Rancher yet. Workbench asks for one the first time you create a Rancher.
+            {{ credsUnread ? credsMeta : 'You have no cloud credentials on this Rancher yet. Workbench asks for one the first time you create a Rancher.' }}
           </UiText>
           <template v-else>
             <ArrayList
@@ -876,7 +879,7 @@ export default {
       title="Filesystem"
       @close="showFiles = false"
     >
-      <FileExplorer @close="showFiles = false" />
+      <FileExplorer />
     </UiModal>
   </Page>
 </template>

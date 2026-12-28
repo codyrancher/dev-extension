@@ -21,7 +21,7 @@ import {
 } from '../agy-state.mjs';
 import { agyListingDetail } from '../agy-listing.mjs';
 import { agyPhase } from '../agent-clis.mjs';
-import { agyFooter, agyStatusFooter } from '../agy-model.mjs';
+import { agyFooter } from '../agy-model.mjs';
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'agy');
 /** A screen fixture without its `#` comment lines. */
@@ -384,10 +384,6 @@ test('every footer agy draws parses, background work and a single-effort model i
   assert.deepEqual(agyFooter('? for shortcuts                                    GPT-OSS 120B'), { mode: 'default', model: 'GPT-OSS 120B', effort: '' });
   assert.equal(agyFooter('  ↑/↓ Navigate · enter Select · esc Skip'), null);
   assert.equal(agyFooter('esc to cancel'), null);
-  // agy's own status, for when the footer is covered.
-  assert.deepEqual(agyStatusFooter({ mode: 'plan', model: { id: 'gemini-4-neon-medium', name: 'Gemini 4 Neon', effort: 'medium' } }), { mode: 'plan', model: 'Gemini 4 Neon', effort: 'medium' });
-  assert.deepEqual(agyStatusFooter({ mode: '', model: { name: 'Gemini 4 Argon (Medium)', effort: 'medium' } }), { mode: 'default', model: 'Gemini 4 Argon', effort: 'medium' });
-  assert.equal(agyStatusFooter(null), null);
   const s = agyScreen(screen('background-task-running.txt'));
 
   assert.deepEqual([s.idle, s.busy, s.tasks, s.running], [true, false, 1, true]);

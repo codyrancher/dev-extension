@@ -627,7 +627,7 @@ function machineTerminal({ run = async() => ({ machine: 'k3x9q2m7ab', session: '
         seen.push(['upgrade', p, opts]);
 
         return {
-          status, protocol: 'v5.channel.k8s.io', socket: { write: (b) => seen.push(['up', String(b)]), destroy() {} }, error: 'no', head: upHead,
+          status, protocol: 'v5.channel.k8s.io', socket: { write: (b) => seen.push(['up', String(b)]), destroy() {}, setNoDelay() {}, on() {}, pipe() {} }, error: 'no', head: upHead,
         };
       },
     }),
@@ -636,11 +636,12 @@ function machineTerminal({ run = async() => ({ machine: 'k3x9q2m7ab', session: '
     handshakeResponse: () => 'HTTP/1.1 101\r\n\r\n',
     terminalAccept: () => 'x',
     personPodStream: () => () => {},
-    relayTerminal: (id) => seen.push(['relay', id]),
+    terminalsOpen: { add: ({ id }) => seen.push(['relay', id]) },
+    terminalTally: { opened: 0 },
   };
-  const fn = new Function(...Object.keys(stubs), `${ slice('serveMachineTerminal') }\nreturn serveMachineTerminal;`)(...Object.values(stubs));
+  const fn = new Function(...Object.keys(stubs), `${ ['socketKey', 'passSocket', 'serveMachineTerminal'].map((n) => slice(n)).join('\n') }\nreturn serveMachineTerminal;`)(...Object.values(stubs));
   const socket = {
-    writes: [], destroyed: false, setNoDelay() {}, on() {}, end: (t) => seen.push(['end', t]), write(t) {
+    writes: [], destroyed: false, setNoDelay() {}, on() {}, pipe() {}, end: (t) => seen.push(['end', t]), write(t) {
       this.writes.push(t);
     },
   };

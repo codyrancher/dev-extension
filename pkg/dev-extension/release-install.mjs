@@ -77,7 +77,9 @@ export function releaseInstallUpgradeBody(version, repo = RELEASE_INSTALL_REPO) 
 
 /**
  * The record in a read of dev-release: `{ version, purpose, state, by, from, startedAt, at, attempt, loadedAt,
- * loadedBy, why, took }`, or null when there is none or it is not one (words in place of JSON, a version that is
+ * loadedBy, why, took }`, and `ranAt` once a page of the release has said it loaded: '' until its installers have
+ * finished, then when they did, which is what the checks' ten minutes count from, with `why` naming any that did not do
+ * its work. A record without it is an older page's, judged from `loadedAt`. Null when there is none or it is not one (words in place of JSON, a version that is
  * not one): such a record is no claim, and the next claim replaces it.
  */
 export function releaseInstallOf(configMap) {
@@ -110,6 +112,7 @@ export function releaseInstallOf(configMap) {
     loadedBy:  String(record.loadedBy || ''),
     why:       String(record.why || '').slice(0, 400),
     took:      String(record.took || ''),
+    ...(typeof record.ranAt === 'string' ? { ranAt: record.ranAt } : {}),
   };
 }
 
@@ -191,13 +194,13 @@ export function releaseInstallData(data, record, now = Date.now()) {
   return next;
 }
 
-/** Whether the release this tab runs (`ours`) is the one just installed and no page of it has said it loaded: this one says so. */
+/** Whether the release this tab runs (`ours`) is the one just installed and no page of it has said it loaded and run its installers: this one does. */
 export function releaseInstallLoadDue(release, ours) {
   const r = release && typeof release === 'object' ? release : {};
   const install = r.install || {};
   const target = r.state === 'rolling-back' ? String(r.rollback?.to || '') : String(r.version || '');
 
-  if (!ours || target !== String(ours) || install.version !== target || install.state !== 'installed' || install.loadedAt) {
+  if (!ours || target !== String(ours) || install.version !== target || install.state !== 'installed' || (install.loadedAt && install.ranAt !== '')) {
     return false;
   }
 

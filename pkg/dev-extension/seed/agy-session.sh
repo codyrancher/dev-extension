@@ -363,12 +363,17 @@ while true; do
     CONVERSATION=$(cat "$IDFILE" 2>/dev/null)
   fi
 
+  start=$(date +%s)
   if [ -n "$CONVERSATION" ]; then
     # By id, falling back to a fresh session: a conversation the brain no longer holds - a home
     # that was cleared, an id written by a pane that died before its first turn - must not leave
-    # the pane dead on an error.
-    agy "${LAUNCH[@]}" --conversation "$CONVERSATION" "${OPEN[@]}" 2>/dev/null ||
+    # the pane dead on an error. Only when it is over in moments: one that ran and then crashed is
+    # resumed by the loop, and a fresh one would ask its prompt again and be followed in its place.
+    rc=0
+    agy "${LAUNCH[@]}" --conversation "$CONVERSATION" "${OPEN[@]}" 2>/dev/null || rc=$?
+    if [ "$rc" != 0 ] && [ $(( $(date +%s) - start )) -lt 10 ]; then
       agy "${LAUNCH[@]}" "${OPEN[@]}"
+    fi
   else
     agy "${LAUNCH[@]}" "${OPEN[@]}"
   fi
@@ -377,7 +382,7 @@ while true; do
 
   # A CLI that keeps exiting immediately is broken rather than exited, and restarting it is a
   # spin. The same rule its sibling uses: count the starts that died young, and stop asking.
-  STARTS=$((STARTS + 1))
+  if [ $(( $(date +%s) - start )) -lt 10 ]; then STARTS=$((STARTS + 1)); else STARTS=0; fi
   if [ "$STARTS" -ge 5 ]; then
     echo
     echo "[agy keeps exiting immediately, which usually means an error.]"

@@ -16,6 +16,8 @@
 //     the last version seen: a gap in the stream is not a gap in the history;
 //   - when the version is too old (a 410 Gone, on the open or as an ERROR event), LIST again and say
 //     what moved across the gap as events of its own, so a reader that acts on events misses nothing;
+//   - when the type is not on this cluster (a 404), say so once and look again every INFORMER_ABSENT_MS: a
+//     setup whose CRDs land after dev-api starts must not leave it blind to them until a restart;
 //   - on any other failure, wait - doubling from INFORMER_BACKOFF_MS[0] to INFORMER_BACKOFF_MS[1] - and
 //     try again; a watch refused three times running is given up for a fresh LIST.
 //
@@ -38,6 +40,9 @@ export const INFORMER_BACKOFF_MS = [1_000, 30_000];
  * reconnect at the same moment: client-go's five to ten minutes.
  */
 export const INFORMER_TIMEOUT_S = [300, 600];
+
+/** How often a type the cluster does not have is looked for again. */
+export const INFORMER_ABSENT_MS = 60_000;
 
 /** A watch that lasted this long, or brought anything, was healthy: the next failure starts the wait over. */
 export const INFORMER_HEALTHY_MS = 5_000;
@@ -146,6 +151,7 @@ function informerKept(o) {
 export function informerFor({
   fetch, root, headers = {}, log = () => {}, now = Date.now, random = Math.random,
   staleMs = INFORMER_STALE_MS, backoffMs = INFORMER_BACKOFF_MS, timeoutS = INFORMER_TIMEOUT_S, healthyMs = INFORMER_HEALTHY_MS, graceS = INFORMER_GRACE_S,
+  absentMs = INFORMER_ABSENT_MS,
 }) {
   const kinds = new Map();
   const halt = new AbortController();
@@ -201,6 +207,7 @@ export function informerFor({
     k.relists += k.synced ? 1 : 0;
     k.lists++;
     k.synced = true;
+    k.absent = false;
     k.upAt = now();
     k.since = k.since || new Date(k.upAt).toISOString();
     k.error = '';
@@ -325,11 +332,13 @@ export function informerFor({
           }
           if (e.status === 404) {
             // Not doubt but an answer: the type is not on this cluster (Apps Plus lives on `local`).
+            if (!k.absent) {
+              log(`${ k.name }: this cluster has no such type; looking for it again every ${ Math.round(absentMs / 1000) }s`);
+            }
             k.absent = true;
             k.error = 'this cluster has no such type';
-            log(`${ k.name }: this cluster has no such type; not watching it`);
-
-            return;
+            wait = absentMs;
+            continue;
           }
           k.errors++;
           k.error = String(e?.message || e).slice(0, 200);

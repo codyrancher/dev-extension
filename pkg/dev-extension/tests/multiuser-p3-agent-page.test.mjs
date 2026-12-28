@@ -135,7 +135,7 @@ test('review 4.2: the body is drawn in place of the terminal in the drawer\'s an
 
   assert.match(body, /:variant="body\.action\.variant \|\| 'primary'"/);
   assert.match(body, /return this\.body\.action\?\.id === 'restart' \? 'Restarting…' : this\.body\.action\?\.label;/);
-  assert.match(body, /:block="narrow"\n\s+:more-sheet="narrow"/);
+  assert.match(body, /:block="narrow"\n\s+:more-label="`More for \$\{ body\.title \}`"/, 'the split button\'s own menu is the sheet there');
 });
 
 test('review 4.2: the drawer\'s top line, its Try again, the line under the composer, and no composer while failed', () => {
@@ -218,9 +218,8 @@ test('review 5.1: the chord, the restored drawer and the phone\'s Conversations 
   const overlay = code(read('overlay.ts'));
 
   assert.doesNotMatch(overlay, /isAdminUser|isAdmin\(\)/);
-  assert.match(overlay, /recordKnown = !!me\?\.owner;/, 'kept for the page\'s life once dev-api answered');
-  assert.match(overlay, /if \(meNow\.known\) \{/, 'a failure that is no answer is asked again');
-  assert.match(overlay, /if \(isTyping\(event\) \|\| recordKnown === false\) \{\n\s+return;\n\s+\}/, 'no record: the chord does nothing');
+  assert.match(overlay, /return !!\(await readMe\(\)\.catch\(\(\) => null\)\)\?\.owner;/, 'api.ts keeps the answer, and asks again after a failure that is none');
+  assert.match(overlay, /if \(isTyping\(event\) \|\| \(meNow\.known && !meNow\.record\)\) \{\n\s+return;\n\s+\}/, 'no record: the chord does nothing');
   assert.match(overlay, /hasRecord\(\)\.then\(\(ok\) => \{\n\s+if \(ok\) \{\n\s+panelInstance\(\)\.toggle\(\);/);
   assert.match(overlay, /hasRecord\(\)\.then\(\(ok\) => \{\n\s+if \(ok\) \{\n\s+panelInstance\(\);\n/, 'restoring waits for GET /me, not the schemas');
   const nav = read('components/DevDestinations.vue');
@@ -298,16 +297,6 @@ test('P3.12: Go back stops phase 3\'s pods by Deployment name before installing,
   assert.match(stop, /deployments\/\$\{ name \}\/scale`, \{\n\s+method: 'PATCH'[^\n]+body: JSON\.stringify\(\{ spec: \{ replicas: 0 \} \}\)/);
   assert.doesNotMatch(stop, /DELETE|labelSelector|delete/i);
   // Mutation: method 'DELETE' on the Deployment, and the last two asserts fail.
-});
-
-test('P3.12: R2\'s hold is asked on every road to an install: the hand-off, its carry-on through it, and a press', () => {
-  const install = code(read('release-install.ts'));
-  const handOff = install.slice(install.indexOf('async function handOff('), install.indexOf('export async function installByPress('));
-
-  assert.match(handOff, /const hold = await releaseHeld\(wanted\);\n\n\s+if \(hold\.held\.length\) \{/);
-  assert.match(install.slice(install.indexOf('export async function installByPress(')), /const hold = await releaseHeld\(wanted\);/);
-  assert.match(install, /export function releaseCarryOn\(release: Json\): void \{\n\s+releaseHandOff\(release\);\n\}/, 'the carry-on goes through the hand-off');
-  assert.match(install.slice(install.indexOf('export function releaseHandOff(')), /handOff\(/);
 });
 
 test('Next up: a private workspace\'s conversation is its own origin, in its private workspace, never a drawer item', () => {

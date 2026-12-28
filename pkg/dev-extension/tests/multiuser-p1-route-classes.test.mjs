@@ -203,7 +203,7 @@ test('the shipped server carries the classes and the guard on every road in', ()
 
   has("[ 'GET', /^\\/$/, async () => ({\n  api: 'ok',");
   // Since multi-user P3.7 the health route answers with the caller's own plan usage.
-  has("}), 'h' ], [ 'GET', /^\\/system\\/health$/, async (m, url, body, req) => systemHealthForCaller(await systemHealth.get(), (await planUsageFor(await personOf(req).catch(() => null), {\n  read: false\n})).value), 'a' ]");
+  has("}), 'h' ], [ 'GET', /^\\/system\\/health$/, async (m, url, body, req) => ({\n  ...systemHealthForCaller(await systemHealth.get(), (await planUsageFor(await personOf(req).catch(() => null), {\n    read: false\n  })).value),\n  capacity: capacity.health()\n}), 'a' ]");
   has('  const guarded = routeGuard.check(req, req.method, url.pathname);\n  const refused = routeGuard.enforcing() ? await guarded : null;\n');
   has('  if (!await upgradeGuarded(req, socket, url)) {');
   has('const asked = routeGuard.topic(client.req, path);');

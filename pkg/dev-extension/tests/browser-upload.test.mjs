@@ -2,6 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   evaluate, cleanAttachments, browserUploadFor,
 } from '../dev-api/browser-upload.mjs';
@@ -36,33 +37,116 @@ test('evaluate: returns value on success and throws exceptionDetails description
   await assert.rejects(() => evaluate(errSession, () => {}), /Error: boom/);
 });
 
-test('browserUploadFor: fetchGithubAsset serves direct public asset and caches it', async() => {
-  let fetches = 0;
-  const upload = browserUploadFor({
-    cdpBase:         async() => 'http://127.0.0.1:9222',
-    githubSigninAsk: async() => {},
-    githubSigninWho: () => 'who',
-    uploadTypes:     { '.png': 'image/png' },
-    extOf:           (f) => `.${ f.split('.').pop() }`,
-    failure:         makeFailure,
-    fetch:           async() => {
-      fetches++;
+/** An attachment's bytes as a player reads them: `start` to `end`, from a descriptor of its own. */
+function bytesOf(got, start = 0, end = got.size - 1) {
+  const fd = got.open();
 
-      return {
-        ok:          true,
-        headers:     new Headers({ 'content-type': 'image/png' }),
-        arrayBuffer: async() => Buffer.from('PNGDATA'),
-      };
+  try {
+    const bytes = Buffer.alloc(end - start + 1);
+
+    return bytes.subarray(0, fs.readSync(fd, bytes, 0, bytes.length, start)).toString();
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** Attachments of `size` bytes, each `/assets/<id>` all of that character, over a hold of 100 bytes. */
+function held({ size = 30, keepMs = 60_000, wait = async() => {} } = {}) {
+  const fetched = [];
+  const upload = browserUploadFor({
+    cdpBase:     async() => Promise.reject(new Error('no browser here')),
+    uploadTypes: {},
+    extOf:       () => '',
+    failure:     makeFailure,
+    keepBytes:   100,
+    keepMs,
+    fetch:       async(url) => {
+      fetched.push(url.at(-1));
+      await wait(url.at(-1));
+
+      return new Response(url.at(-1).repeat(size), { headers: { 'content-type': 'video/webm' } });
     },
   });
 
-  const a = await upload.fetchGithubAsset('https://github.com/user-attachments/assets/1');
-  const b = await upload.fetchGithubAsset('https://github.com/user-attachments/assets/1');
+  return { fetched, get: (id) => upload.fetchGithubAsset(`https://github.com/user-attachments/assets/${ id }`) };
+}
 
-  assert.equal(a.type, 'image/png');
-  assert.equal(a.body.toString('utf8'), 'PNGDATA');
-  assert.equal(b.body.toString('utf8'), 'PNGDATA');
-  assert.equal(fetches, 1);
+test('an attachment is fetched once for all the ranges a player asks for, together or one after another', async() => {
+  const { fetched, get } = held({ size: 90 });
+  const all = await Promise.all([get(1), get(1), get(1)]);
+
+  assert.deepEqual(all.map((got) => [got.type, got.size, bytesOf(got, 80, 99)]), Array(3).fill(['video/webm', 90, '1'.repeat(10)]));
+  assert.equal(bytesOf(await get(1)), '1'.repeat(90));
+  assert.deepEqual(fetched, ['1']);
+});
+
+test('the attachments are held to a size, the oldest going first, and the newest stays though it is most of it', async() => {
+  const { fetched, get } = held({ size: 45 });
+
+  for (const id of [1, 2, 1, 2, 3, 2, 3, 1]) {
+    assert.equal(bytesOf(await get(id)), String(id).repeat(45));
+  }
+  assert.deepEqual(fetched, ['1', '2', '3', '1'], 'a before and an after are both held; the first went for the third');
+  const large = held({ size: 90 });
+
+  for (const id of [1, 1, 2, 2]) {
+    await large.get(id);
+  }
+  assert.deepEqual(large.fetched, ['1', '2'], 'one that leaves room for no other is held all the same');
+  await assert.rejects(held({ size: 101 }).get(1), /no browser here/, 'one over all of it is the browser\'s to say the size of');
+});
+
+test('one that was asked for first and came last is not the one to go: it has only just been answered with', async() => {
+  let come = () => {};
+  const { fetched, get } = held({ size: 60, wait: (id) => (id === '1' ? new Promise((resolve) => {
+    come = resolve;
+  }) : null) });
+  const slow = get(1);
+
+  await get(2);
+  come();
+  assert.equal(bytesOf(await slow), '1'.repeat(60));
+  await get(1);
+  await get(2);
+  assert.deepEqual(fetched, ['1', '2', '2'], 'the other made room for it');
+});
+
+test('an attachment goes by itself after its time, and a range being read is read to its end', async() => {
+  const { fetched, get } = held({ keepMs: 30 });
+  const got = await get(1);
+  const fd = got.open();
+  const file = fs.readlinkSync(`/proc/self/fd/${ fd }`);
+  const open = () => fs.readdirSync('/proc/self/fd').filter((n) => {
+    try {
+      return fs.readlinkSync(`/proc/self/fd/${ n }`) === file;
+    } catch {
+      return false;
+    }
+  }).length;
+
+  assert.equal(open(), 2, 'the one held, and the one being read');
+
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(fs.readFileSync(fd, 'utf8'), '1'.repeat(30));
+  fs.closeSync(fd);
+  assert.throws(() => got.open(), { status: 503 });
+  // A close finishes in its own time.
+  for (const until = Date.now() + 5000; open() && Date.now() < until;) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(open(), 0, 'its file is closed, and with it its room on the disk');
+  await get(1);
+  assert.deepEqual(fetched, ['1', '1']);
+});
+
+test('a fetch that failed is not held', async() => {
+  let fail = true;
+  const { fetched, get } = held({ wait: async() => (fail ? Promise.reject(new Error('no network')) : null) });
+
+  await assert.rejects(get(1), /no browser here/);
+  fail = false;
+  assert.equal((await get(1)).size, 30);
+  assert.deepEqual(fetched, ['1', '1']);
 });
 
 test('browserUploadFor: uploadToGithub rejects unsupported extensions and refuses when signed out', async() => {

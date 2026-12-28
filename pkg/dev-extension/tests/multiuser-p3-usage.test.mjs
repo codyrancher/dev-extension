@@ -86,7 +86,7 @@ function rig({ saved = {} } = {}) {
     const method = opts.method || 'GET';
 
     if (method === 'GET') {
-      return maps.has(p) ? structuredClone(maps.get(p)) : fail(404);
+      return clock.down ? fail(503) : maps.has(p) ? structuredClone(maps.get(p)) : fail(404);
     }
     const body = JSON.parse(opts.body);
     const at = method === 'POST' ? `${ p }/${ body.metadata.name }` : p;
@@ -133,6 +133,7 @@ function rig({ saved = {} } = {}) {
     systemHealth:         { get: async() => health },
     systemHealthForCaller,
     systemHealthCli,
+    capacity:             { health: () => ({}) },
   }, `const routes = [${ route('\\/system\\/usage') }, ${ route('\\/me\\/usage') }, ${ route('\\/system\\/health') }];`, ['routes']).routes;
   const get = async(who, p) => {
     const [, , handler] = routes.find(([, re]) => re.test(p));
@@ -212,6 +213,10 @@ test('a stopped pod is never exec\'d into, and its last reading is served with s
   const again = rig({ saved: { [mapOf('dev-u-u-c')]: { data: { 'usage.json': JSON.stringify({ ...reading(44, '2026-12-11T10:10:00Z'), ok: true }) } } } });
 
   again.running.set('dev-u-u-c', false);
+  // One read that failed is not a person with no reading.
+  again.clock.down = true;
+  assert.equal((await again.get(C, '/me/usage')).claude, null);
+  again.clock.down = false;
   const back = await again.get(C, '/me/usage');
 
   assert.equal(back.claude.week.percent, 44);

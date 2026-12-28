@@ -8,7 +8,7 @@
 // the sheet the new password. Creating a workspace (OpenFolderSheet.vue) is the page's too. A fix that asks first (remove, trust a changed key, use a key) or opens
 // a sheet is emitted as `act`, for the page that draws the card to answer outside the list, which a dialog would close.
 import {
-  Box, Row, Stack, UiActionSheet, UiCode, UiFacts, UiField, UiIconButton, UiModal, UiNavItem, UiResultLine, UiSecretInput,
+  Box, Row, Stack, UiCode, UiFacts, UiField, UiIconButton, UiModal, UiNavItem, UiResultLine, UiSecretInput,
   UiSpinner, UiSplitButton, UiText,
 } from '../../ui';
 import HoverCard from '../HoverCard.vue';
@@ -31,7 +31,7 @@ export default {
   name: 'MachineCard',
 
   components: {
-    Box, HoverCard, Row, Stack, UiActionSheet, UiCode, UiFacts, UiField, UiIconButton, UiModal, UiNavItem, UiResultLine, UiSecretInput,
+    Box, HoverCard, Row, Stack, UiCode, UiFacts, UiField, UiIconButton, UiModal, UiNavItem, UiResultLine, UiSecretInput,
     UiSpinner, UiSplitButton, UiText,
   },
 
@@ -79,7 +79,6 @@ export default {
       /** This card's own result line, `{ tone, text }`, over the page's `said`. */
       result:    null,
       password:  '',
-      moreSheet: false,
       ids:       { result: `machine-result-${ seq }`, why: `machine-why-${ seq }`, password: `machine-password-${ seq }` },
     };
   },
@@ -204,7 +203,6 @@ export default {
 
   methods: {
     async pick(id) {
-      this.moreSheet = false;
       if (id === 'check') {
         return this.check();
       }
@@ -510,7 +508,7 @@ export default {
                 </UiNavItem>
               </Box>
               <UiIconButton
-                icon="icon-delete"
+                icon="icon-trash"
                 :aria-label="`Remove the workspace ${ w.name }`"
                 tone="error"
                 size="sm"
@@ -531,13 +529,6 @@ export default {
           </UiResultLine>
         </Stack>
       </Stack>
-      <UiActionSheet
-        v-if="sheet && moreSheet"
-        :title="machine.name"
-        :items="actions.caret"
-        @pick="pick"
-        @close="moreSheet = false"
-      />
     </template>
     <template #[footSlot]>
       <Row
@@ -555,11 +546,9 @@ export default {
           :face-disabled="faceDisabled"
           :busy="!!busy || working === 'use-key'"
           :block="sheet && narrow"
-          :more-sheet="sheet && narrow"
           :more-label="`More for ${ machine.name }`"
           :testid="sheet ? 'machine-sheet-face' : 'machine-card-face'"
           @pick="pick"
-          @more="moreSheet = true"
         >
           {{ actions.face.label }}
         </UiSplitButton>

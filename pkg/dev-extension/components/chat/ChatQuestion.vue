@@ -33,7 +33,9 @@ const props = withDefaults(defineProps<{
   dialog: ConversationDialog;
   /** Who is asking, for the sentences here: "Claude", "Antigravity". */
   agent?: string;
-}>(), { agent: 'the agent' });
+  /** Who answers it, when this person only reads the conversation: the question is shown, with nothing to press. */
+  waitsOn?: string;
+}>(), { agent: 'the agent', waitsOn: '' });
 
 const emit = defineEmits<{
   (e: 'choose', option: DialogOption | { key: string; action?: string; text?: string }): void;
@@ -54,6 +56,8 @@ watch(() => `${ props.dialog.id || '' }:${ props.dialog.prompt }`, () => {
 });
 
 const chips = computed(() => props.dialog.options.filter((o) => !(o.input && o.action)));
+/** The answer that lets the agent go on, a permission's Allow or a plan's Approve: the likely press, and drawn so. */
+const lead = computed(() => (['permission', 'plan'].includes(String(props.dialog.type)) && /^(allow|approve|yes)\b/i.test(chips.value[0]?.label || '') ? chips.value[0] : null));
 /**
  * A question's answers, and any choices that come with what they mean, are rows of their own: a chip
  * with its description beside it ran off a phone's screen, and a question's own words are a sentence
@@ -98,7 +102,7 @@ function mark(option: DialogOption): string {
 function onKey(event: KeyboardEvent): void {
   const target = event.target as HTMLElement | null;
 
-  if (!/^[1-9]$/.test(event.key) || event.ctrlKey || event.metaKey || event.altKey || event.isComposing
+  if (props.waitsOn || !/^[1-9]$/.test(event.key) || event.ctrlKey || event.metaKey || event.altKey || event.isComposing
     || (target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable))) {
     return;
   }
@@ -151,7 +155,7 @@ const previews = computed(() => props.dialog.options.filter((o) => o.preview));
 /** The card's tone, which its answer row's ground is too while that row is stuck. */
 const tone = computed(() => (props.dialog.type === 'permission' && props.dialog.warning ? 'warning' : 'accent'));
 /** Whether there is an answer row to hold at the bottom: what the template under it draws, any of it. */
-const answering = computed(() => !!(props.dialog.next || fields.value.length || props.dialog.kind === 'picker'
+const answering = computed(() => !props.waitsOn && !!(props.dialog.next || fields.value.length || props.dialog.kind === 'picker'
   || (!listed.value && chips.value.length) || (!chips.value.length && props.dialog.kind === 'options')));
 
 /** The countdown the CLI is running, counted down here from when it was read. */
@@ -180,6 +184,9 @@ function placeholder(option: DialogOption): string {
 }
 
 const hint = computed(() => {
+  if (props.waitsOn) {
+    return props.waitsOn === 'nobody' ? '' : `Waiting for ${ props.waitsOn } to answer.`;
+  }
   switch (props.dialog.reply) {
   case 'feedback': return 'Or type below what should change and send it.';
   case 'clarify': return props.dialog.press === 'toggle'
@@ -225,7 +232,7 @@ watch(() => props.dialog.kind, (kind) => {
 });
 
 /** Whether this login/code prompt belongs to Claude Code (the only CLI handled by AgentSignin). */
-const isClaudeLogin = computed(() => (props.dialog.kind === 'login' || props.dialog.kind === 'code') && (props.dialog.cli || 'claude') === 'claude');
+const isClaudeLogin = computed(() => !props.waitsOn && (props.dialog.kind === 'login' || props.dialog.kind === 'code') && (props.dialog.cli || 'claude') === 'claude');
 
 /*
  * The first agent start that meets Claude Code's sign-in opens the sheet by itself (onboarding P3, 3.2), for whoever is
@@ -461,6 +468,7 @@ async function signIn(): Promise<void> {
         pad="2"
         gap="2"
         :selected="!!option.selected"
+        :disabled="!!waitsOn"
         :aria-pressed="dialog.press === 'toggle' ? String(!!option.selected) : undefined"
         :aria-current="dialog.stepped && dialog.press !== 'toggle' && option.selected ? 'true' : undefined"
         :aria-keyshortcuts="numberOf(option) || undefined"
@@ -539,6 +547,7 @@ async function signIn(): Promise<void> {
             v-for="option in chips"
             :key="option.key"
             size="md"
+            :solid="option === lead"
             :selected="!!option.selected"
             :title="option.description || ''"
             :aria-pressed="dialog.press === 'toggle' ? String(option.selected) : undefined"
@@ -549,7 +558,7 @@ async function signIn(): Promise<void> {
             <UiText
               v-if="mark(option)"
               size="xs"
-              tone="muted"
+              :tone="option === lead ? 'default' : 'muted'"
               mono
             >
               {{ mark(option) }}
@@ -560,7 +569,7 @@ async function signIn(): Promise<void> {
             <UiText
               v-if="option.description"
               size="xs"
-              tone="muted"
+              :tone="option === lead ? 'default' : 'muted'"
             >
               {{ option.description }}
             </UiText>
@@ -614,15 +623,15 @@ async function signIn(): Promise<void> {
               @keydown.enter.prevent="chooseWith(option)"
             />
           </Row>
-          <UiButton
-            :variant="option.action === 'deny' ? 'secondary' : 'primary'"
-            size="small"
+          <UiChip
+            size="md"
+            :solid="option.action !== 'deny'"
             :disabled="option.action === 'other' && !String(words[option.key] || '').trim()"
             data-testid="chat-dialog-field"
             @click="chooseWith(option)"
           >
-            {{ option.label }}
-          </UiButton>
+            {{ option.action === 'other' ? 'Answer' : option.label }}
+          </UiChip>
         </Row>
 
         <!-- What moves the card on, after its answers: Back, then Next, or on a structured review Back, then Submit answers. -->

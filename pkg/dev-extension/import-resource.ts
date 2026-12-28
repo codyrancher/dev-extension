@@ -11,6 +11,7 @@
 // being able to reason about, and it should be readable without any of that.
 
 import jsyaml from 'js-yaml';
+import { TEXT } from './fields';
 
 /**
  * YAML for a template, with whole-value placeholders left unquoted.
@@ -24,11 +25,22 @@ import jsyaml from 'js-yaml';
  * Only a value that is *entirely* one placeholder is unquoted, which is what makes this safe.
  * `name: '${install}-hello-site'` keeps its quotes and stays a string, as a name should; only
  * `${replicas}` and `${image}`, which stand alone, are freed to become whatever they are given.
+ * Not where Kubernetes takes text alone (an environment value, a label): `8080` must stay text there.
  */
 export function dumpTemplate(manifest: unknown): string {
-  return jsyaml.dump(manifest, { noRefs: true, lineWidth: -1 })
-    .replace(/^(\s*(?:- )?[\w.\-/]+:\s*)'(\$\{[A-Za-z0-9_.-]+\})'\s*$/gm, '$1$2')
-    .replace(/^(\s*- )'(\$\{[A-Za-z0-9_.-]+\})'\s*$/gm, '$1$2');
+  const freed: string[] = [];
+  // A character of Unicode's private use area each: YAML needs no quotes for one, and no manifest holds one.
+  const free = (node: any, path = ''): any => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    if (node && typeof node === 'object') {
+      const under = (key: string | number) => (path ? `${ path }.${ key }` : `${ key }`);
+
+      return Array.isArray(node) ? node.map((item, i) => free(item, under(i))) : Object.fromEntries(Object.entries(node).map(([key, value]) => [key, free(value, under(key))]));
+    }
+
+    return typeof node === 'string' && /^\$\{[A-Za-z0-9_.-]+\}$/.test(node) && !TEXT.test(path) ? `\uE000${ freed.push(node) - 1 }\uE001` : node;
+  };
+
+  return jsyaml.dump(free(manifest), { noRefs: true, lineWidth: -1 }).replace(/\uE000(\d+)\uE001/g, (all: string, i: string) => freed[Number(i)]);
 }
 
 export interface Imported {

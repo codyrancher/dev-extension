@@ -33,58 +33,54 @@ export { workClassOf, workspaceClass, devRepos, LIVE_WORKSPACE, isDevRepo } from
 /** Agents stopped longer ago than this are left out: an agent idle for days is not waiting on anyone. */
 export const STOPPED_FOR_MS = 3 * 24 * 3600_000;
 
-/**
- * Every task: what its row needs from the person (`label`), and its primary as the starting point for the face
- * (nextUpRowActions decides the face's words and what it does, by rule: nextup-workspace-modal.md §2).
- */
+/** Every task: what its row needs from the person. Its face's words and what it does are nextUpRowActions'. */
 export const TASKS = {
-  'agent-plan':        { label: 'Plan to approve', primary: { id: 'answer', label: 'Approve plan', inline: true } },
-  'agent-permission':  { label: 'Permission to give', primary: { id: 'answer', label: 'Answer', inline: true } },
-  'agent-question':    { label: 'Question for you', primary: { id: 'answer', label: 'Answer', inline: true } },
-  'agent-stopped':     { label: 'Stopped, waiting for you', primary: { id: 'answer', label: 'Reply', inline: true } },
-  'agent-stuck':       { label: 'Errored or stuck', primary: { id: 'open-source', label: 'See what happened', opens: true } },
-  'agent-report':      { label: 'The agent reported back', primary: { id: 'open-source', label: 'View the agent\'s report', opens: true } },
-  'discussion-done':   { label: 'A discussion finished', primary: { id: 'open-source', label: 'Read the discussion', opens: true } },
-  'discussion-question': { label: 'An agent in a discussion asks you', primary: { id: 'open-source', label: 'Answer the agent\'s question', opens: true } },
-  'review-post':       { label: 'Every finding is marked good', primary: { id: 'open-source', label: 'Post the review', opens: true } },
-  'review-findings':   { label: 'Findings waiting for your pass', primary: { id: 'open-source', label: 'Review findings', opens: true } },
-  'review-response':   { label: 'New commits since your review', primary: { id: 'review-again', label: 'See the new commits', starts: true } },
-  'review-look-again': { label: 'Asked to look again', primary: { id: 'open-source', label: 'Look again', opens: true } },
-  'review-asked':      { label: 'Review requested', primary: { id: 'review', label: 'Start the review', starts: true } },
-  'review-unstarted':  { label: 'Your review has not started', primary: { id: 'review', label: 'Start the review', starts: true } },
+  'agent-plan':        { label: 'Plan to approve' },
+  'agent-permission':  { label: 'Permission to give' },
+  'agent-question':    { label: 'Question for you' },
+  'agent-stuck':       { label: 'Errored or stuck' },
+  'agent-report':      { label: 'The agent reported back' },
+  'discussion-done':   { label: 'A discussion finished' },
+  'discussion-question': { label: 'An agent in a discussion asks you' },
+  'review-post':       { label: 'Every finding is marked good' },
+  'review-findings':   { label: 'Findings waiting for your pass' },
+  'review-response':   { label: 'New commits since your review' },
+  'review-look-again': { label: 'Asked to look again' },
+  'review-asked':      { label: 'Review requested' },
+  'review-unstarted':  { label: 'Your review has not started' },
   // A review whose agent is at it (assistant-cards-brief spec v1, 4): never a start again, its workspace at that conversation.
-  'review-running':    { label: 'Your review is running', primary: { id: 'open-source', label: 'Open it', opens: true } },
+  'review-running':    { label: 'Your review is running' },
   // A fix whose agent is at it with no pull request yet (working-fix-brief spec v1): its issue's card while it works.
-  'fix-running':       { label: 'The agent is working on it', primary: { id: 'open-source', label: 'Open it', opens: true } },
-  'reply-drafts':      { label: 'Replies drafted, not sent', primary: { id: 'open-source', label: 'Send replies', opens: true } },
-  'changes-requested': { label: 'Changes requested', primary: { id: 'address-feedback', label: 'Address feedback', starts: true } },
-  'fix-feedback':      { label: 'Reviewers answered you', primary: { id: 'address-feedback', label: 'Address feedback', starts: true } },
-  rerequest:           { label: 'Re-request review', primary: { id: 'open-source', label: 'Re-request review', opens: true } },
-  'jira-urgent':       { label: 'Blocker or Critical Jira bug', primary: { id: 'jira-triage', label: 'Triage', starts: true } },
-  stalled:             { label: 'Stalled', primary: { id: 'open-source', label: 'Reply', opens: true } },
-  'issue-in-progress': { label: 'In progress, no workspace', primary: { id: 'fix', label: 'Start fix', starts: true } },
-  'jira-bug':          { label: 'Jira bug needing a step', primary: { id: 'jira-triage', label: 'Triage', starts: true } },
-  'issue-not-started': { label: 'Assigned, not started', primary: { id: 'fix', label: 'Start fix', starts: true } },
-  'pick-up':           { label: 'Pick up unassigned work', primary: { id: 'open-source', label: 'Pick one', opens: true } },
+  'fix-running':       { label: 'The agent is working on it' },
+  'reply-drafts':      { label: 'Replies drafted, not sent' },
+  'changes-requested': { label: 'Changes requested' },
+  'fix-feedback':      { label: 'Reviewers answered you' },
+  rerequest:           { label: 'Re-request review' },
+  'jira-urgent':       { label: 'Blocker or Critical Jira bug' },
+  stalled:             { label: 'Stalled' },
+  'issue-in-progress': { label: 'In progress, no workspace' },
+  'jira-bug':          { label: 'Jira bug needing a step' },
+  'issue-not-started': { label: 'Assigned, not started' },
+  'pick-up':           { label: 'Pick up unassigned work' },
   // An issue's docs track (link-rules.mjs, require/doc): not started, Start doc where its docs repository is known
   // (docs-work.mjs), else its issue on GitHub; started, its docs PR in Dev.
-  'docs-not-started':  { label: 'Docs to write', primary: { id: 'doc', label: 'Start doc', starts: true } },
-  'docs-in-progress':  { label: 'Docs in review', primary: { id: 'open-source', label: 'See the docs PR', opens: true } },
+  'docs-not-started':  { label: 'Docs to write' },
+  'docs-in-progress':  { label: 'Docs in review' },
   // The person's own pull request with nothing to do on it now (2026-12-01, the Workbench): still on the list, as the
   // workspaces are, so ongoing work is seen - waiting on its review, its checks, or a draft to finish.
-  'pr-ongoing':        { label: 'In progress', primary: { id: 'open-source', label: 'Open it', opens: true } },
-  conflicts:           { label: 'Conflicts with the base branch', primary: { id: 'resolve-conflicts', label: 'Resolve conflicts', starts: true } },
-  'pr-red':            { label: 'Checks failing', primary: { id: 'fix-ci', label: 'Fix checks', starts: true } },
-  'needs-reviewers':   { label: 'Needs reviewers', primary: { id: 'open-source', label: 'Request reviewers', opens: true } },
-  'no-pr':             { label: 'Finished work with no PR', primary: { id: 'create-pr', label: 'Create the PR', starts: true } },
-  'draft-to-read':     { label: 'The agent\'s draft PR to read', primary: { id: 'open-source', label: 'Mark ready', opens: true } },
-  'draft-green':       { label: 'Draft checks passing', primary: { id: 'open-source', label: 'Mark ready', opens: true } },
-  behind:              { label: 'Behind the base branch', primary: { id: 'open-source', label: 'Update branch', opens: true } },
-  thin:                { label: 'PR says nothing about itself', primary: { id: 'describe', label: 'Describe it', starts: true } },
-  dependabot:          { label: 'Dependabot', primary: { id: 'bot-review', label: 'Review', starts: true } },
-  merge:               { label: 'Approved and checks passing', primary: { id: 'open-source', label: 'Merge', opens: true } },
+  'pr-ongoing':        { label: 'In progress' },
+  conflicts:           { label: 'Conflicts with the base branch' },
+  'pr-red':            { label: 'Checks failing' },
+  'needs-reviewers':   { label: 'Needs reviewers' },
+  'no-pr':             { label: 'Finished work with no PR' },
+  'draft-to-read':     { label: 'The agent\'s draft PR to read' },
+  'draft-green':       { label: 'Draft checks passing' },
+  behind:              { label: 'Behind the base branch' },
+  thin:                { label: 'PR says nothing about itself' },
+  dependabot:          { label: 'Dependabot' },
+  merge:               { label: 'Approved and checks passing' },
   // A workspace whose work is over (WORK_OVER): what is left of it is memory and disk (the person, 2026-12-24).
-  'workspace-merged':  { label: 'Merged, its workspace still here', primary: { id: 'delete-workspace', label: 'Delete workspace', opens: true } },
+  'workspace-merged':  { label: 'Merged, its workspace still here' },
 };
 
 /**
@@ -201,7 +197,7 @@ export function workspaceLinkOf(item, started = null) {
 
 // A finished discussion with no card of its own PR to fold into ranks with a stopped agent, oldest first (§4).
 // A discussion waiting on an answer ranks with the agents asking (conversation-unread.md §5).
-const AGENT_TASKS = [['agent-plan', 'agent-permission', 'agent-question', 'discussion-question'], ['agent-stopped', 'agent-report', 'discussion-done'], 'agent-stuck'];
+const AGENT_TASKS = [['agent-plan', 'agent-permission', 'agent-question', 'discussion-question'], ['agent-report', 'discussion-done'], 'agent-stuck'];
 
 /**
  * The order: the groups top to bottom, each with its tasks in order (a nested list ranks together, by
@@ -290,7 +286,7 @@ export function plainLine(text) {
 }
 
 /** The tasks that are reviews of someone else's PR: their facts line names the author. */
-const REVIEWS_OF_OTHERS = new Set(['review-post', 'review-findings', 'review-response', 'review-look-again', 'review-running', 'review-asked', 'review-unstarted', 'reviewing-open']);
+const REVIEWS_OF_OTHERS = new Set(['review-post', 'review-findings', 'review-response', 'review-look-again', 'review-running', 'review-asked', 'review-unstarted']);
 
 /**
  * A row's facts after its state and age (desktop.md §2.3): `#n`, the author for a review of someone else's PR, and
@@ -344,7 +340,6 @@ const TIES = {
   'review-asked':      (a, b) => Number(!!b.data.byName) - Number(!!a.data.byName) || Number(!!a.data.red) - Number(!!b.data.red),
   'pr-red':            (a, b) => Number(!!a.data.draft) - Number(!!b.data.draft),
   dependabot:          (a, b) => (a.data.rank ?? 9) - (b.data.rank ?? 9),
-  'agent-stopped':     (a, b) => Number(!!a.data.seen) - Number(!!b.data.seen),
   'jira-bug':          (a, b) => jiraRank(a) - jiraRank(b),
   'jira-urgent':       (a, b) => jiraRank(a) - jiraRank(b),
   'issue-not-started': (a, b) => boardRank(a) - boardRank(b) || dueRank(a) - dueRank(b),
@@ -454,6 +449,19 @@ function lastTurnOf(c) {
   return c?.hookAt || c?.at || c?.changedAt || '';
 }
 
+/** How long after a turn Claude Code's idle notice about it comes. */
+const IDLE_NOTICE_MS = 60_000;
+
+/** When an agent's last turn ended; 0 while one runs. The idle notice is about that turn and is not another. */
+function turnEndOf(c) {
+  if (c.state === 'working') {
+    return 0;
+  }
+  const at = time(lastTurnOf(c));
+
+  return at && c.event === 'Notification' && c.notification === 'idle_prompt' ? at - IDLE_NOTICE_MS : at;
+}
+
 /** Whether an agent's last turn hands work to the person ("… are left for you"): its report is to review, not just view. */
 const HANDS_OVER = /\b(left (for|to) you|over to you|up to you|for you to|your (review|call|turn|decision)|ready for (your )?review|you can (now )?(review|merge|mark|send|test))\b/i;
 
@@ -540,7 +548,7 @@ export function agentItems(conversations = [], {
       url:          prUrlOf(statuses[c.workspace], rows.get(c.workspace)),
       // `event` and `state` say a crash from a sign-in wall.
       data:         {
-        question: c.question || null, said: c.said || '', seen: !!c.seen, notification: note, event: c.event || '', state: c.state || '',
+        question: c.question || null, said: c.said || '', notification: note, event: c.event || '', state: c.state || '',
         // What a structured chat's open request asks, in the row's words (agent-conversations.mjs adapterAsk).
         ask:      c.ask || null,
         // What a view's read mark is written as of (conversation-reads.ts), as the workspace writes it.
@@ -681,6 +689,16 @@ export function workspaceItems({
   const busy = new Set((conversations || []).filter((c) => c.workspace && ['working', 'input'].includes(c.state)).map((c) => c.workspace));
   // The conversation at work in each workspace, where a running review's Open it lands.
   const busyIn = new Map((conversations || []).filter((c) => c.workspace && ['working', 'input'].includes(c.state)).map((c) => [c.workspace, c.id]));
+  // When an agent last spoke in each. A card nobody on GitHub moved is as old as that, never as the last read of GitHub
+  // (`readAt`): that moves on its own every few minutes, and brought a card back after its Done.
+  const spoke = new Map();
+  // When its last turn ended: what brings a card back after its Done, though nobody on GitHub moved.
+  const ended = new Map();
+
+  for (const c of (conversations || []).filter((one) => one.workspace)) {
+    spoke.set(c.workspace, Math.max(spoke.get(c.workspace) || 0, time(lastTurnOf(c))));
+    ended.set(c.workspace, Math.max(ended.get(c.workspace) || 0, turnEndOf(c)));
+  }
 
   for (const w of workspaces || []) {
     const s = statuses[w.name];
@@ -690,10 +708,12 @@ export function workspaceItems({
     }
     const repo = w.repo || 'rancher/dashboard';
     const subject = s.pr ? prKey(repo, s.pr) : `ws:${ w.name }`;
-    const at = new Date(s.othersAt || s.readAt || 0).getTime() ? new Date(s.othersAt || s.readAt).toISOString() : (w.createdAt || '');
+    const last = s.othersAt || Math.max(spoke.get(w.name) || 0, time(w.createdAt));
+    const at = last ? new Date(last).toISOString() : '';
+    const moved = Math.max(s.othersAt || 0, ended.get(w.name) || 0, time(w.createdAt));
     const base = {
       workspace: w.name, repo, number: s.pr || 0, subject, key: subject, title: s.title || w.title || w.name, where: `in ${ placeOf(w.name, w, s) }`, place: placeOf(w.name, w, s),
-      at, changedAt: at, url: s.links?.find((l) => /^PR/.test(l.label))?.url || '', origin: 'workspace', cls: workspaceClass(w), data: { label: s.label || '', status: s },
+      at, changedAt: moved ? new Date(moved).toISOString() : '', url: s.links?.find((l) => /^PR/.test(l.label))?.url || '', origin: 'workspace', cls: workspaceClass(w), data: { label: s.label || '', status: s },
     };
     const push = (task, extra = {}) => out.push({ ...base, task, needs: TASKS[task].label, why: s.label || '', ...extra, data: { ...base.data, ...(extra.data || {}) } });
     const ctx = context[subject] || {};
@@ -1254,7 +1274,6 @@ const AGENT_FIGURES = {
   'agent-plan':       { tone: 'asking', label: 'Agent waiting on you' },
   'agent-permission': { tone: 'asking', label: 'Agent waiting on you' },
   'agent-question':   { tone: 'asking', label: 'Agent waiting on you' },
-  'agent-stopped':    { tone: 'asking', label: 'Agent waiting on you' },
   stalled:            { tone: 'asking', label: 'Agent waiting on you' },
   'discussion-done':  { tone: 'asking', label: 'Agent waiting on you' },
   'agent-report':     { tone: 'asking', label: 'The agent\'s report' },
@@ -1312,7 +1331,6 @@ export const PREP_LINE = {
   'agent-question':    (item) => text(plainLine(item.data?.ask?.text || (item.data?.question?.header && item.data?.said ? item.data.said : (item.data?.said || item.data?.question?.header || '')))),
   'agent-plan':        (item) => text(plainLine(item.data?.ask?.text || String(item.data?.said || '').split('\n')[0])),
   'agent-permission':  (item) => text(plainLine(item.data?.ask?.text || item.data?.said || item.data?.question?.header || '')),
-  'agent-stopped':     (item) => text(agentLine(item)),
   'agent-report':      (item) => text(agentLine(item)),
   'discussion-done':   (item) => text(agentLine(item, item.data?.discussion?.said || '')),
   'discussion-question': (item) => text(plainLine(item.data?.discussion?.said || '')),
@@ -1486,28 +1504,8 @@ export function orderSettled({
 }
 // ── end: order settled ──
 
-/** The agent prompts that wait on the person's one answer: never hidden behind "Show more". */
-const WAITING_AGENT = new Set(['agent-plan', 'agent-permission', 'agent-question', 'agent-stopped', 'discussion-question']);
-
-/**
- * How many of Next up's ranked items show before "Show N more" (the person, 2026-11-27: one ordered list,
- * no groups): the first two rows of the grid at `columns` across, extended until every agent waiting on an
- * answer shows, wherever the rank put it (group 6's drawer agents too).
- */
-export function visibleCount(items, columns) {
-  const two = 2 * Math.max(1, Number(columns) || 1);
-  let last = -1;
-
-  (items || []).forEach((item, index) => {
-    // Every agent on issue or review work, and any agent asking anywhere; a drawer or live-build agent that
-    // merely stopped does not stretch the list (90 idle drawer conversations did, 2026-11-27).
-    if (WAITING_AGENT.has(item.task) && (item.cls !== 'other' || item.task !== 'agent-stopped')) {
-      last = index;
-    }
-  });
-
-  return Math.min((items || []).length, Math.max(two, last + 1));
-}
+/** The cards that are an agent waiting on the person's answer: a new one ends a snooze early. */
+const QUESTIONS = new Set(['agent-plan', 'agent-permission', 'agent-question', 'discussion-question']);
 
 /** Whether an item is an agent waiting: never done, never hidden by a rule or a repository scope, snoozed an hour at most. */
 export function isAgent(item) {
@@ -1527,9 +1525,6 @@ export function stillDone(item, doneAt) {
   return time(doneAt) >= time(item.changedAt);
 }
 
-/** The cards that are an agent waiting on an answer: a new one ends a snooze early. */
-const QUESTIONS = new Set(['agent-plan', 'agent-permission', 'agent-question', 'discussion-question']);
-
 /**
  * The key a card's snooze is kept under (`focus.snoozed`). A question's is that question's (its key and when it
  * was asked), so a NEW question, which needs the person, is not hidden by a snooze made before it; any other card's
@@ -1546,9 +1541,9 @@ export function snoozeKeyOf(item) {
  * only their conversation, and match by it.
  */
 const DONE_TASKS = {
-  read:                  ['discussion-done', 'agent-report', 'agent-stopped', 'stalled'],
+  read:                  ['discussion-done', 'agent-report', 'stalled'],
   answered:              ['discussion-question', 'agent-question', 'agent-plan', 'agent-permission'],
-  replied:               ['agent-stopped', 'agent-report', 'stalled', 'discussion-done', 'discussion-question'],
+  replied:               ['agent-report', 'stalled', 'discussion-done', 'discussion-question'],
   'findings-posted':     ['review-findings', 'review-post'],
   'replies-sent':        ['reply-drafts', 'rerequest'],
   'review-submitted':    ['review-response', 'review-look-again', 'review-asked', 'review-unstarted', 'review-findings', 'review-post'],
@@ -1680,7 +1675,7 @@ const ALWAYS_STARTS = new Set(['review-asked', 'review-unstarted', 'issue-not-st
  * - `drawer` (4): a drawer agent: the agent drawer at its conversation;
  * - `place` (5): GitHub in a new tab (Pick one, and the issue of a docs card whose docs repository is not known);
  * - `delete`: its workspace deleted, after a check for work GitHub does not have and a question (DeleteWorkspace.vue);
- * - `hooks-workspace` and `machine-workspace`: a private workspace's or a machine workspace's conversation, on its page.
+ * - `machine-workspace`: a machine workspace's conversation, on its page.
  */
 export function faceRuleOf(item) {
   const task = item?.task;
@@ -1698,9 +1693,6 @@ export function faceRuleOf(item) {
   if (task === 'pr-red' && docsWorkCodeRepoOf(item.repo)) {
     // A docs pull request's checks are never the agent's to fix (action-applies.mjs fix-ci): they open, to run again.
     return item.workspace ? 'workspace' : 'pr';
-  }
-  if (String(item?.conversation || '').startsWith('h-') || String(item?.workspace || '').startsWith('h-')) {
-    return 'hooks-workspace';
   }
   // A machine workspace's chat (designs/machines/spec.md C11): its workspace's page at its tab, never the drawer.
   if (String(item?.conversation || '').startsWith('m-')) {
@@ -1790,7 +1782,6 @@ function faceLabel(item, rule) {
   case 'agent-question':
   case 'agent-permission':
     return 'Answer';
-  case 'agent-stopped':
   case 'stalled':
     return 'Reply';
   case 'agent-stuck':
@@ -1822,8 +1813,10 @@ function faceLabel(item, rule) {
     return 'Pick one';
   case 'workspace-merged':
     return 'Delete workspace…';
+  case 'docs-in-progress':
+    return 'See the docs PR';
   default:
-    return (TASKS[task] || TASKS['review-asked']).primary.label;
+    return 'Open it';
   }
 }
 
@@ -1882,7 +1875,7 @@ export function nextUpRowActions(item, now = new Date()) {
   const primary = {
     // A docs card that cannot start opens its issue (action-registry.mjs open-issue), not the pool's "Pick one".
     id: item?.task === 'docs-not-started' && rule === 'place' ? 'open-issue' : {
-      workspace: 'open', 'hooks-workspace': 'open-hooks-workspace', 'machine-workspace': 'open-machine-workspace', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url', delete: 'delete-workspace',
+      workspace: 'open', 'machine-workspace': 'open-machine-workspace', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url', delete: 'delete-workspace',
     }[rule],
     label: faceLabel(item, rule),
     rule,

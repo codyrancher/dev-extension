@@ -55,6 +55,16 @@ const REVIEW_SUBMIT_CODE_LANG = {
 };
 
 const REVIEW_SUBMIT_ATTACH_MARKER = /\[\[attach:([^\]]+)\]\]/g;
+/** A fenced block, to its end or the text's, and a run of inline code: a suggestion's is somebody's source, kept to the letter. */
+const REVIEW_SUBMIT_CODE = /^[ \t>]*(?<fence>`{3,}|~{3,})[^`\n]*$(?:\n(?![ \t>]*\k<fence>)[^\n]*)*(?:\n[^\n]*)?|(?<!`)(?<ticks>`+)(?!`)(?:(?!\n[ \t]*\n)[^])+?(?<!`)\k<ticks>(?!`)/;
+/** A recording: its marker, or an address outside link and image syntax, with the space and the full stop around it. */
+const REVIEW_SUBMIT_VIDEO = /\s*(?<![([<"=/`])(?<video>\[\[attach:[^\]\n]+\.(?:webm|mp4|mov)\]\]|https?:\/\/[^\s)\]]+\.(?:webm|mp4|mov)|https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f-]+)(?![)\]"])[.,;]?\s*/;
+const REVIEW_SUBMIT_CODE_OR_VIDEO = new RegExp(`${ REVIEW_SUBMIT_CODE.source }|${ REVIEW_SUBMIT_VIDEO.source }`, 'gim');
+
+/** Every recording in `text` a paragraph of its own, the only place GitHub draws a player for its address; none in code. */
+function reviewSubmitVideosApart(text) {
+  return String(text || '').replace(REVIEW_SUBMIT_CODE_OR_VIDEO, (whole, ...rest) => (rest.at(-1).video ? `\n\n${ rest.at(-1).video }\n\n` : whole)).trim();
+}
 
 /** The idempotency key as the review's body carries it. */
 export function reviewSubmitMarker(key) {
@@ -135,7 +145,7 @@ export function reviewSubmitFor({
    */
   async function bodyWithEvidence(c, repo, num, uploading = () => {}) {
     const items = Array.isArray(c.attachments) ? c.attachments : [];
-    let body = String(c.body || '');
+    let body = reviewSubmitVideosApart(c.body);
     const trailing = [];
 
     for (const raw of items) {
@@ -152,7 +162,10 @@ export function reviewSubmitFor({
             ? `_The last ${ kept.length } of ${ text.length } characters of \`${ item.name }\`; the whole file is in the workspace at \`${ raw.path }\`._\n\n`
             : '';
 
-          embed = `${ trimmed }<details><summary>${ item.name }</summary>\n\n\`\`\`${ REVIEW_SUBMIT_CODE_LANG[ext] }\n${ kept.replace(/```/g, '```') }\n\`\`\`\n\n</details>`;
+          // Longer than any fence in the text, which would otherwise end this one.
+          const fence = '`'.repeat(Math.max(3, ...(kept.match(/`{3,}/g) || []).map((run) => run.length + 1)));
+
+          embed = `${ trimmed }<details><summary>${ item.name }</summary>\n\n${ fence }${ REVIEW_SUBMIT_CODE_LANG[ext] }\n${ kept }\n${ fence }\n\n</details>`;
         }
       }
       if (!embed && (item.kind === 'image' || item.kind === 'video')) {
@@ -300,7 +313,7 @@ export function reviewSubmitFor({
       for (const { comment, anchor } of resolved) {
         sent.push({ ...comment, anchor, body: await bodyWithEvidence(comment, repo, num, uploading) });
       }
-      const said = [String(note || '').trim(), ...sent.filter((c) => !c.path).map((c) => c.body)].filter(Boolean).join('\n\n');
+      const said = [reviewSubmitVideosApart(note), ...sent.filter((c) => !c.path).map((c) => c.body)].filter(Boolean).join('\n\n');
 
       pending.moved = moved;
       pending.postedAt = iso(now());

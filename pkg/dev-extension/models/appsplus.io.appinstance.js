@@ -25,6 +25,10 @@ import { renderValuesSecretName, renderSecretValues, RENDER_VALUES_NAMESPACE } f
  */
 const FINALIZER = 'appsplus.io/cleanup';
 
+/** Kubernetes' own two: `foregroundDeletion` has it delete what the installation owns first, `orphan` has it leave that. */
+const FOREGROUND = 'foregroundDeletion';
+const ORPHAN = 'orphan';
+
 /**
  * An AppInstance is one deployment of an App, and it owns everything it creates.
  *
@@ -164,6 +168,28 @@ export default class AppInstance extends SteveModel {
     }
   }
 
+  /** Whether `cluster` names this installation as its owner, which is what has Kubernetes delete it with the installation. */
+  ownsCluster(cluster) {
+    return !!this.metadata?.uid && (cluster?.metadata?.ownerReferences || []).some(({ uid }) => uid === this.metadata.uid);
+  }
+
+  /** The cluster it made and still owns, whatever its form says by now: turned off there, or given another name. */
+  get ownedCluster() {
+    try {
+      return this.$rootGetters['management/all'](PROVISIONING_CLUSTER).find((cluster) => this.ownsCluster(cluster)) || null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Whether deleting this deletes a cluster. One it should have made that no list shows counts too, to be safe; one of
+   * that name that was there before does not, since it was never given an owner.
+   */
+  get takesCluster() {
+    return !!this.ownedCluster || (this.provisionsCluster && !this.provisionedCluster);
+  }
+
   get clusterReady() {
     return !!this.provisionedCluster?.status?.ready;
   }
@@ -246,15 +272,6 @@ export default class AppInstance extends SteveModel {
   }
 
   /**
-   * What actually landed, per cluster.
-   *
-   * The resources an instance deploys live on the *downstream* clusters, so nothing in the
-   * local cluster lists them and the shell's own Related Resources tab - which only ever looks
-   * where the instance itself is - cannot show them. Fleet's BundleDeployment is the one
-   * record that crosses the gap: there is one per cluster the Bundle reaches, in that
-   * cluster's Fleet namespace, and it names every resource applied there.
-   */
-  /**
    * The glance line under the title: what this is an installation of, where it went, and the
    * Bundle carrying it. The same four facts the page used to repeat in a row of its own - the
    * masthead already has a place for them, and it lines them up with Age and the labels.
@@ -284,6 +301,15 @@ export default class AppInstance extends SteveModel {
     ];
   }
 
+  /**
+   * What actually landed, per cluster.
+   *
+   * The resources an instance deploys live on the *downstream* clusters, so nothing in the
+   * local cluster lists them and the shell's own Related Resources tab - which only ever looks
+   * where the instance itself is - cannot show them. Fleet's BundleDeployment is the one
+   * record that crosses the gap: there is one per cluster the Bundle reaches, in that
+   * cluster's Fleet namespace, and it names every resource applied there.
+   */
   get bundleDeployments() {
     try {
       return this.$rootGetters['management/all'](FLEET_BUNDLE_DEPLOYMENT)
@@ -479,6 +505,17 @@ export default class AppInstance extends SteveModel {
     }
   }
 
+  /**
+   * Deleting an installation that brought a cluster is a foreground delete: Kubernetes then deletes what the
+   * installation owns first. A plain delete collects it only once the installation is gone, which the finalizer above
+   * holds until the cluster is, so neither ever went and its machine kept running.
+   */
+  async remove(opt = {}) {
+    const url = opt.url || this.linkFor('self');
+
+    return super.remove(this.takesCluster ? { ...opt, url: `${ url }?propagationPolicy=Foreground` } : opt);
+  }
+
   /** Whether this is on its way out and waiting for its own things to go. */
   get isTerminating() {
     return !!this.metadata?.deletionTimestamp;
@@ -494,15 +531,16 @@ export default class AppInstance extends SteveModel {
    * the list calls it for every terminating row on every refresh, so any open Apps and
    * Installations page finishes the job, for anybody's delete.
    *
-   * Kubernetes has already deleted the dependents by ownerReference by the time they disappear;
-   * this only decides when the row may go, and never deletes anything itself.
+   * Kubernetes deletes the dependents of a foreground delete (`remove`, above). Those of a plain one (kubectl, a page
+   * from before that) it would delete only once the installation is gone, which waits for them: this deletes them.
    */
   async releaseWhenEmpty() {
     if (!this.isTerminating || !(this.metadata?.finalizers || []).includes(FINALIZER)) {
       return false;
     }
 
-    if (await this.hasRemainingResources()) {
+    // Deleted on the word that what it made stays: there is nothing to wait for.
+    if (!this.metadata.finalizers.includes(ORPHAN) && await this.hasRemainingResources()) {
       return false;
     }
 
@@ -533,20 +571,52 @@ export default class AppInstance extends SteveModel {
    * Asked of the cluster by id and of the Bundles by workspace, both forced, because Steve's
    * collection cache lags a namespace by minutes - the same reason pruneBundles looks each one
    * up rather than listing. A stale "still there" only delays the row; a stale "all gone" would
-   * drop it while the cluster was still up, which is the thing being fixed.
+   * drop it while the cluster was still up, which is the thing being fixed. So a read that fails
+   * any way but "not found" counts as still there. A type this person has no schema for is one they may not read at
+   * all: it is not waited for, and Kubernetes deletes it once the row is gone.
    */
   async hasRemainingResources() {
-    if (this.provisionsCluster && await this.findCluster()) {
-      return true;
+    const unread = {};
+    const standing = async(type, id) => (this.$getters.schemaFor(type) ?
+      this.$dispatch('find', { type, id, opt: { force: true } }).catch((error) => (error?._status === 404 ? null : unread)) : null);
+    const clusters = new Set([
+      this.ownedCluster?.id, this.provisionsCluster && `${ PROVISION_WORKSPACE }/${ this.clusterName }`,
+    ].filter(Boolean));
+
+    for (const id of clusters) {
+      const cluster = await standing(PROVISIONING_CLUSTER, id);
+
+      // One of that name that is not its own stays, so it is not waited for.
+      if (cluster === unread || this.ownsCluster(cluster)) {
+        await this.deleteLeft(cluster);
+
+        return true;
+      }
     }
 
     for (const namespace of await this.candidateWorkspaces()) {
-      if (await this.findBundle(namespace)) {
+      const bundle = await standing(FLEET_BUNDLE, `${ namespace }/${ this.bundleName }`);
+
+      if (bundle) {
+        await this.deleteLeft(bundle);
+
         return true;
       }
     }
 
     return false;
+  }
+
+  /** Delete what a plain delete left standing. Only once: from then on it is on its way out itself. */
+  async deleteLeft(resource) {
+    if (!resource.metadata || resource.metadata.deletionTimestamp || this.metadata.finalizers.includes(FOREGROUND)) {
+      return;
+    }
+    try {
+      await resource.remove();
+    } catch (e) {
+      console.warn(`apps-plus: could not delete ${ resource.id }, which ${ this.metadata?.name } made`, e); // eslint-disable-line no-console
+    }
   }
 
   /**
@@ -629,16 +699,6 @@ export default class AppInstance extends SteveModel {
   }
 
   /**
-   * Create or update the cluster this instance owns.
-   *
-   * The template supplies the spec; the metadata is this extension's, because the name, the
-   * workspace and the ownerReference are what tie the cluster to the instance and are not the
-   * template's to decide.
-   *
-   * Turning provisioning off does not delete the cluster. A save is not the place to destroy
-   * one - deleting the instance is, and the ownerReference already handles that.
-   */
-  /**
    * The cloud credential the default template provisions with.
    *
    * Resolved rather than configured, because its id is generated by Rancher when somebody adds
@@ -675,7 +735,9 @@ export default class AppInstance extends SteveModel {
    * enough, and ordering matters because the reference has to resolve.
    *
    * Each document is created with an ownerReference back to this installation, so deleting the
-   * installation takes the machine config with the cluster rather than leaving it behind.
+   * installation takes the machine config with the cluster rather than leaving it behind. The metadata is this
+   * extension's, not the template's. Turning provisioning off does not delete the cluster: only deleting the
+   * installation does.
    */
   async syncCluster() {
     if (!this.provisionsCluster) {
@@ -788,11 +850,6 @@ export default class AppInstance extends SteveModel {
     } catch {
       return null;
     }
-  }
-
-  /** The Cluster this installation owns, if it has been created. */
-  findCluster() {
-    return this.findClusterObject(PROVISIONING_CLUSTER, PROVISION_WORKSPACE, this.clusterName);
   }
 
   /**
@@ -997,15 +1054,15 @@ export default class AppInstance extends SteveModel {
 
   /** Deleting this takes a cluster with it, so make Rancher ask for the name to be typed. */
   get confirmRemove() {
-    return this.provisionsCluster;
+    return this.takesCluster;
   }
 
   get warnDeletionMessage() {
-    if (!this.provisionsCluster) {
+    if (!this.takesCluster) {
       return null;
     }
 
-    return `This also deletes the cluster ${ this.clusterName } and everything running on it, ` +
+    return `This also deletes the cluster ${ this.ownedCluster?.metadata?.name || this.clusterName } and everything running on it, ` +
       'including anything deployed there by someone else.';
   }
 }

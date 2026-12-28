@@ -6,10 +6,11 @@ import LabeledSelect from '@shell/components/form/LabeledSelect';
 import { LabeledInput } from '@components/Form/LabeledInput';
 import Tabbed from '@shell/components/Tabbed';
 import Tab from '@shell/components/Tabbed/Tab';
-import { Section, UiBanner as Banner } from '../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
+import { Section, UiBanner as Banner } from '../ui';
 import { Checkbox } from '@components/Form/Checkbox';
+import RenderedFiles from '../components/RenderedFiles.vue';
 import {
-  APP, APP_INSTANCE, FLEET_CLUSTER, APP_QUERY, DEFAULT_TARGET_NAMESPACE
+  APP, APP_INSTANCE, FLEET_CLUSTER, PROVISIONING_CLUSTER, APP_QUERY, DEFAULT_TARGET_NAMESPACE
 } from '../config/types';
 import { NAMESPACE } from '@shell/config/types';
 import {
@@ -40,13 +41,14 @@ export default {
     Tab,
     Banner,
     Checkbox,
+    RenderedFiles,
     Section,
   },
 
   mixins: [CreateEditView],
 
   /*
-   * Four reads, none of which may take the form down with it.
+   * Five reads, none of which may take the form down with it.
    *
    * Two of these were awaited bare. A `fetch` that rejects leaves `$fetchState.error` set and
    * the form renders nothing at all - so a management store that cannot answer, which is what
@@ -75,6 +77,8 @@ export default {
     // other installations happened to mention.
     this.namespaces = await this.$store.dispatch('management/findAll', { type: NAMESPACE }).catch(() => []);
     this.instances = await this.$store.dispatch('management/findAll', { type: APP_INSTANCE }).catch(() => []);
+    // For the model's `ownedCluster`: the cluster this made, which the warning names.
+    await this.$store.dispatch('management/findAll', { type: PROVISIONING_CLUSTER }).catch(() => []);
   },
 
   data() {
@@ -461,9 +465,9 @@ export default {
     />
 
     <Banner
-      v-if="provisions"
+      v-if="provisions || value.ownedCluster"
       color="warning"
-      :label="t('appsPlus.instance.provisionWarning')"
+      :label="provisions ? t('appsPlus.instance.provisionWarning') : t('appsPlus.instance.provisionKept', { name: value.ownedCluster.metadata.name })"
     />
     <Banner
       v-else-if="!targetNames.length"
@@ -561,12 +565,7 @@ export default {
           color="info"
           :label="t('appsPlus.instance.clusterPreviewHint')"
         />
-        <div class="rendered">
-          <div class="rendered__name">
-            {{ clusterName || value.metadata.name }}
-          </div>
-          <pre class="rendered__body">{{ value.renderedClusterTemplate }}</pre>
-        </div>
+        <RenderedFiles :files="[{ name: clusterName || value.metadata.name || '', content: value.renderedClusterTemplate }]" />
       </Tab>
 
       <Tab
@@ -583,16 +582,7 @@ export default {
           color="warning"
           :label="t('appsPlus.instance.noApp')"
         />
-        <div
-          v-for="file in preview"
-          :key="file.name"
-          class="rendered"
-        >
-          <div class="rendered__name">
-            {{ file.name }}
-          </div>
-          <pre class="rendered__body">{{ file.content }}</pre>
-        </div>
+        <RenderedFiles :files="preview" />
       </Tab>
     </Tabbed>
   </CruResource>
@@ -650,28 +640,6 @@ export default {
     color:     var(--muted);
   }
 
-  &__note--warning { color: var(--warning); }
-}
-
-.rendered {
-  margin-bottom: 16px;
-
-  &__name {
-    font-family: monospace;
-    font-size: 12px;
-    padding: 6px 10px;
-    background: var(--nav-bg);
-    border: 1px solid var(--border);
-    border-bottom: none;
-    border-radius: var(--border-radius) var(--border-radius) 0 0;
-  }
-
-  &__body {
-    margin: 0;
-    padding: 10px;
-    border: 1px solid var(--border);
-    border-radius: 0 0 var(--border-radius) var(--border-radius);
-    overflow-x: auto;
-  }
+  &__note--warning { color: var(--status-attention); }
 }
 </style>

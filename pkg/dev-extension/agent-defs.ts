@@ -22,6 +22,7 @@ import { meRecordPlace } from './me-record.mjs';
 import { devApi } from './http';
 import { notePageWrite } from './page-calls';
 import { withoutReviewAction } from './automation-scripts.mjs';
+import type { RoomLine } from './room';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -106,7 +107,9 @@ export interface AgentRun {
   context?: Record<string, string> | null;
   /** The drawer conversation an agent run is. */
   conversation: string;
-  state: 'requested' | 'starting' | 'running' | 'waiting' | 'done' | 'failed';
+  state: 'requested' | 'starting' | 'running' | 'waiting' | 'done' | 'failed' | 'skipped';
+  /** While it waits for room. */
+  line?: RoomLine | null;
   startedAt: string;
   endedAt?: string;
   exitCode?: number | null;
@@ -121,7 +124,6 @@ const AGENT_LABEL = 'dev.rancher.io/agent';
 
 const defName = (name: string) => `dev-agent-${ name }`;
 
-/** The skill a prompt invokes, when it starts with one. */
 /** What sets an agent off: its list, or the one trigger a definition from before 0.3.17 had. */
 export function triggersOf(def: Pick<AgentDef, 'triggers' | 'trigger'>): Trigger[] {
   if (def.triggers?.length) {
@@ -184,6 +186,7 @@ export function filterError(src?: string): string {
 /** The placeholders a prompt may carry, filled from what set the run off. */
 export const PROMPT_KEYS = ['name', 'namespace', 'type', 'event'];
 
+/** The skill a prompt invokes, when it starts with one. */
 export function skillOf(prompt: string): string {
   return /^\s*\/([a-z0-9-]+)/i.exec(prompt || '')?.[1] || '';
 }
@@ -273,8 +276,9 @@ async function byOwner<T>(name: string, rest: string, send: (path: string) => Pr
 
 /** Every definition, read through Steve: the page's first read, and its read after a save or a removal. */
 export async function listAgents(): Promise<AgentDef[]> {
+  // A failed read throws, here and below: "none" offered an empty form that was saved over the one there.
   const { namespace } = await defsPlace();
-  const cms = await devFetch(`${ BASE }/v1/configmaps/${ namespace }?labelSelector=${ KIND_LABEL }%3Dagent`).catch(() => null);
+  const cms = await devFetch(`${ BASE }/v1/configmaps/${ namespace }?labelSelector=${ KIND_LABEL }%3Dagent`);
 
   return ((cms?.data || []) as Json[])
     .filter((cm) => cm.metadata?.labels?.[KIND_LABEL] === 'agent')
@@ -283,9 +287,15 @@ export async function listAgents(): Promise<AgentDef[]> {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** One definition, or null when there is none by that name. */
 export async function getAgent(name: string): Promise<AgentDef | null> {
   const place = await defsPlace();
-  const cm = await devFetch(`${ BASE }/v1/configmaps/${ place.namespace }/${ place.name(name) }`).catch(() => null);
+  const cm = await devFetch(`${ BASE }/v1/configmaps/${ place.namespace }/${ place.name(name) }`).catch((e: Json) => {
+    if (Number(e?.status) === 404) {
+      return null;
+    }
+    throw e;
+  });
 
   return cm ? parseDef(cm) : null;
 }
@@ -362,7 +372,7 @@ async function deleteAgentViaSteve(name: string): Promise<void> {
 // dev-api keeps them, beside each run's output, and starts them; see its Automations section.
 
 export async function listRuns(name: string): Promise<AgentRun[]> {
-  const answer = await devApi(`/automations/${ name }/runs`).catch(() => null);
+  const answer = await devApi(`/automations/${ name }/runs`);
 
   return Array.isArray(answer?.runs) ? answer.runs : [];
 }

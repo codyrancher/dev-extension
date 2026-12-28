@@ -305,7 +305,7 @@ function fakeTmux(dir) {
     'cmd=$1; shift',
     "t=''",
     'while [ $# -gt 0 ]; do case "$1" in -t) t=$2; shift 2 ;; *) shift ;; esac; done',
-    'id=${t#mc-}',
+    't=${t#=}; t=${t%:}; id=${t#mc-}',
     'case "$cmd" in',
     `  has-session) [ -f "${ dir }/$id" ] ;;`,
     `  display|display-message) cat "${ dir }/$id.pid" 2>/dev/null ;;`,
@@ -702,7 +702,7 @@ async function devApiRig(t, { url, onExec = () => {} }) {
   const pods = serverPods({ client });
   const code = [
     lineOf(server, 'const chatsOpen ='), lineOf(server, 'const chatTally ='), lineOf(server, 'const terminalsOpen ='), lineOf(server, 'const terminalTally ='), pods.code,
-    ...['terminalAccept', 'serveChat', 'refuseChat', 'relayChat', 'serveTerminal', 'refuseTerminal', 'relayTerminal'].map(slice),
+    ...['terminalAccept', 'serveChat', 'refuseChat', 'serveTerminal', 'refuseTerminal', 'socketKey', 'refuseSocket', 'passSocket'].map(slice),
   ].join('\n');
   const made = built({
     ...pods.stubs,
@@ -1009,6 +1009,8 @@ async function pageRig({ devApi, id, hidden = false }) {
     'type ChatToolCall = any;',
     'const rig = (globalThis as any).stepA5cPage;',
     'const ref = (value: any) => ({ value });',
+    'const watch = () => {};',
+    'const canForceSend = ref(false); const forcing = ref(false);',
     'const document = rig.document;',
     lineOf(chatSource, 'const POLL_MS'),
     lineOf(chatSource, 'const PUSH_ASK_MS'),
@@ -1036,7 +1038,7 @@ async function pageRig({ devApi, id, hidden = false }) {
     'const uiAggStreamProbe = (url: string) => probe(url, { fetch: (at: string, init: any) => fetch(`${ rig.front }${ at }`, init) });',
     'const notePageStream = (note: any) => rig.notes.push(note);',
     'const readChat = (at: any, nonce: string) => rig.readChat(at, nonce);',
-    ...['  async function poll(', '  async function readByAsking(', '  function absorb(', '  function derive(', '  function readFailed(', '  function readOk(', '  function sayTrouble('].map((h) => innerFn(chatSource, h)),
+    ...['  async function poll(', '  async function readByAsking(', '  function hold(', '  function absorb(', '  function derive(', '  function readFailed(', '  function readOk(', '  function sayTrouble('].map((h) => innerFn(chatSource, h)),
     push,
     'export { begin, tick, poll, unfollow, onVisibility, pushed, offset, file, lines, error, restarted, polledAt };',
   ]);
@@ -1204,7 +1206,7 @@ test('the page: the chat\'s lifecycle closes the push when it stops reading, and
 
   assert.match(lifecycle, /watch\(enabled, \(on\) => \{\n\s+if \(!on\) \{\n\s+unfollow\(\);/);
   assert.match(lifecycle, /timer = setInterval\(tick, POLL_MS\);\n\s+if \(typeof document !== 'undefined'\) \{\n\s+document\.addEventListener\('visibilitychange', onVisibility\);/);
-  assert.match(lifecycle, /onBeforeUnmount\(\(\) => \{[\s\S]*?unfollow\(\);\n\s+\}\);/);
+  assert.match(lifecycle, /onBeforeUnmount\(\(\) => \{[\s\S]*?\n\s+leave\(\);\n\s+\}\);/);
   assert.match(lifecycle, /restarted\.value\+\+;\n\s+\/\/ The push was this conversation's: closed, and the next one opened from nothing\.\n\s+unfollow\(\);/);
   // The read by asking is still agents-api's `/chat` through dev-api, and an exec only for a pane elsewhere.
   assert.match(innerFn(chatSource, '  async function readChat('), /podStateText\(`\/chat\?\$\{ new URLSearchParams/);
@@ -1227,9 +1229,10 @@ test('dev-api: the route, documented, a plain GET of it a 426, counted, and in /
   assert.match(server, /\['GET', convRoute\('\/chat\(\?:\/\[A-Za-z0-9_-\]\+\)\?'\), async\(\) => \{\n\s+throw failure\(426, /);
   // The caller's own pod's agents-api since multi-user P3.4, and counted open while it is, so that pod is not stopped under it.
   assert.match(slice('serveChat'), /agentsApiFor\(person\)\.upgrade\(`\/conversations\/chat\?id=\$\{ encodeURIComponent\(id\) \}&\$\{ chatSocketQuery\(ask\) \}`, \{ kind: 'chat' \}\)/);
-  assert.match(slice('serveChat'), /socket\.on\('close', personPodStream\(person\)\);\n\s+relayChat\(id, socket, up\.socket\);/);
-  assert.match(slice('relayChat'), /page\.pipe\(upstream\);\n\s+upstream\.pipe\(page\);/);
-  for (const name of ['serveChat', 'refuseChat', 'relayChat']) {
+  assert.match(slice('serveChat'), /passSocket\(\{\n\s+socket, head, key, up, person, id, open: chatsOpen, tally: chatTally,/);
+  assert.match(slice('passSocket'), /socket\.on\('close', personPodStream\(person\)\);/);
+  assert.match(slice('passSocket'), /socket\.pipe\(upstream\);\n\s+upstream\.pipe\(socket\);/);
+  for (const name of ['serveChat', 'refuseChat', 'refuseSocket', 'passSocket']) {
     assert.doesNotMatch(slice(name), /podExec|decodeFrames/, name);
   }
   assert.match(slice('agentsApiStatus'), /chats: {5}\{ open: chatsOpen\.size, \.\.\.chatTally \}/);

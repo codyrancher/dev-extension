@@ -5,7 +5,7 @@
 import { getHooksSummary, listPeople, setClusterHooksEnabled } from '../../api';
 import { settingsSource, readDevSettings, patchDevSettings } from '../../settings-source';
 import { hooksState, applyHooksSnapshot } from '../../hooks/loader';
-import { DEFAULT_TOOL_IMAGES, DEFAULT_TOOL_LIMITS } from '../../hooks/tool-yaml.mjs';
+import { DEFAULT_TOOL_IMAGES, DEFAULT_TOOL_LIMITS, toolImagesOpenLine } from '../../hooks/tool-yaml.mjs';
 import {
   Grid, Row, Section, Stack, UiButton, UiCombobox, UiDialog, UiField, UiInput, UiList,
   UiListRow, UiNoticeRow, UiResultLine, UiSkeleton, UiSwitch, UiText, UiTextarea,
@@ -80,6 +80,11 @@ export default {
   },
 
   computed: {
+    /** How open the list in the box is, in words, or '' when no entry admits a whole registry. */
+    imagesOpenLine() {
+      return toolImagesOpenLine(this.imagesText);
+    },
+
     sectionMeta() {
       if (this.loading || this.loadError) {
         return '';
@@ -470,6 +475,14 @@ export default {
                   data-testid="settings-hooks-tools-images"
                 />
               </UiField>
+              <UiText
+                v-if="imagesOpenLine"
+                size="sm"
+                tone="muted"
+                data-testid="settings-hooks-tools-images-open"
+              >
+                {{ imagesOpenLine }}
+              </UiText>
               <Row justify="end">
                 <UiButton
                   variant="secondary"

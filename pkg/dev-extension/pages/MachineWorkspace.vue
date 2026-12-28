@@ -13,7 +13,7 @@
 import { defineAsyncComponent } from 'vue';
 import Tab from '@shell/components/Tabbed/Tab';
 import {
-  Box, Page, Row, Spacer, Stack, StickyBar, UiActionSheet, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiIcon,
+  Box, Page, Row, Spacer, Stack, StickyBar, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiIcon,
   UiIconButton, UiInput, UiLoading, UiModal, UiSpinner, UiSplitButton, UiText,
 } from '../ui';
 import ConversationTabbed from '../components/tabbed/ConversationTabbed.vue';
@@ -30,7 +30,7 @@ import { watch, nudge } from '../events';
 import { readPrefs, onPrefs, patchPrefs } from '../prefs';
 import { focusConversation } from '../chat-focus';
 import { updateWords } from '../chat-state.mjs';
-import { machineNewChoices, machineNewFace } from '../agent-clis.mjs';
+import { cliMark, machineNewChoices, machineNewFace } from '../agent-clis.mjs';
 import {
   createConversation, machineConversationNames, onConversations, renameConversation, restConversation, whileHeld,
 } from '../conversations';
@@ -61,7 +61,7 @@ export default {
 
   components: {
     AddMachineSheet, OpenFolderSheet, Box, ConversationTab, ConversationTabbed, MachineCard, MachineChat, MachineTerminal, NewConversationModal,
-    Page, RemoveMachine, Row, SMenu, Spacer, Stack, StickyBar, Tab, UiActionSheet, UiBanner, UiButton, UiDialog, UiDot,
+    Page, RemoveMachine, Row, SMenu, Spacer, Stack, StickyBar, Tab, UiBanner, UiButton, UiDialog, UiDot,
     UiEmptyState, UiIcon, UiIconButton, UiInput, UiLoading, UiModal, UiSpinner, UiSplitButton, UiText,
   },
 
@@ -107,7 +107,6 @@ export default {
       adding:    false,
       /** Another folder of the machine is being opened, from its sheet. */
       creating:  false,
-      more:      false,
       // A phone's open tab, in its sheet (UiModal); the strip's tabs are rows there.
       phoneTab:  '',
       working:   '',
@@ -742,6 +741,13 @@ export default {
       return this.tabOf(key)?.chat || null;
     },
 
+    /** What the strip's "{n} more" menu says of a tab out of view (tab-scroll.mjs, moreTabs). */
+    tabFacts(key) {
+      const { kind, title, chat } = this.tabOf(key) || {};
+
+      return kind === 'chat' ? { title, mark: cliMark(chat.cli || ''), asking: chat.agent === 'input' } : { title };
+    },
+
     /** A phone's row for a tab: Open on its face, then the tab's own caret, with Stop while a chat's CLI runs. */
     phoneRows(tab) {
       const stop = tab.kind === 'chat' && this.chatRunning(tab.chat) ? [{ id: 'stop', label: 'Stop the agent' }] : [];
@@ -767,7 +773,6 @@ export default {
 
     /** The page's split button, its caret, and a terminal box's button: machinePageActions' ids; a chat's `terminal` (C3). */
     async act(id) {
-      this.more = false;
       if (id === 'terminal') {
         return this.newTerminal();
       }
@@ -1095,6 +1100,7 @@ export default {
           ref="tabs"
           flat
           :default-tab="shown"
+          :tab-facts="tabFacts"
           @changed="onTab"
         >
           <template #tab-header="{ tab }">
@@ -1285,22 +1291,13 @@ export default {
           :menu="actions.caret"
           :label="actions.face.label"
           :busy="checking && actions.face.id === 'check'"
-          more-sheet
           :more-label="`More for ${ workspace.name }`"
           testid="machine-workspace-action-phone"
           @pick="act"
-          @more="more = true"
         >
           {{ actions.face.label }}
         </UiSplitButton>
       </StickyBar>
-      <UiActionSheet
-        v-if="more"
-        :title="workspace.name"
-        :items="actions.caret"
-        @pick="act"
-        @close="more = false"
-      />
 
       <UiModal
         v-if="narrow && phoneOpen"

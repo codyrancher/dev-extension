@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseView, viewFacts, viewKeeps, viewId, projectViewLink, VIEW_KEYS,
+  parseView, viewFacts, viewKeeps, viewId, VIEW_KEYS,
 } from '../workbench-views.mjs';
 
 const BOARD = { url: 'https://github.com/orgs/rancher/projects/57', title: 'UI Project Board' };
@@ -74,13 +74,10 @@ test('what it does not read is said, not guessed: groups are not applied, unknow
   assert.deepEqual(p0.problems, ['priority: is a field the Workbench does not read yet: left out.']);
 });
 
-test('a view\'s id, and a GitHub project view\'s link', () => {
+test('a view\'s id', () => {
   assert.equal(viewId('Fleet'), 'fleet');
   assert.equal(viewId('Features (not a11y or Vai)'), 'features-not-a11y-or-vai');
   assert.equal(viewId('!!!'), 'view');
-  assert.deepEqual(projectViewLink('https://github.com/orgs/rancher/projects/57/views/41'), { owner: 'rancher', kind: 'organization', number: 57, view: 41 });
-  assert.deepEqual(projectViewLink('https://github.com/users/octo-user/projects/3'), { owner: 'octo-user', kind: 'user', number: 3, view: 0 });
-  assert.equal(projectViewLink('https://github.com/rancher/dashboard/issues/1'), null);
 });
 
 // ── The pickers write into the filter (2026-12-02) ──────────────────────────────────────────────────────────────

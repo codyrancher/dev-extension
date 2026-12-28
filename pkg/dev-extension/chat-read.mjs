@@ -232,10 +232,10 @@ function paneLines(cli) {
      * Antigravity pane with agy running in it reported nothing, and the chat said
      * "Antigravity is not running in this pane" under a conversation that was answering.
      */
-    `if tmux has-session -t "mc-$ID" 2>/dev/null; then P=$(tmux display -p -t "mc-$ID" "#{pane_pid}" 2>/dev/null); [ -n "$P" ] && pgrep -P "$P" -x ${ cli } >/dev/null 2>&1 && echo "@@ALIVE-$N"; fi`,
+    `if tmux has-session -t "=mc-$ID" 2>/dev/null; then P=$(tmux display -p -t "=mc-$ID:" "#{pane_pid}" 2>/dev/null); [ -n "$P" ] && pgrep -P "$P" -x ${ cli } >/dev/null 2>&1 && echo "@@ALIVE-$N"; fi`,
     'echo "@@PANE-$N"',
     // Sixty lines: a detached pane is 200x50 now (shell.sh), and a dialog's first lines - the
     // command a permission is about - are at the top of it.
-    'if tmux has-session -t "mc-$ID" 2>/dev/null; then tmux capture-pane -p -t "mc-$ID" | tail -n 60; else echo "@@NOPANE-$N"; fi',
+    'if tmux has-session -t "=mc-$ID" 2>/dev/null; then tmux capture-pane -p -t "=mc-$ID:" | tail -n 60; else echo "@@NOPANE-$N"; fi',
   ];
 }

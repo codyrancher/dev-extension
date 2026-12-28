@@ -353,7 +353,7 @@ test('the chat\'s send again asks the conversation before it types anything, and
 
   assert.ok(resend.indexOf('askSent(') > 0, 'resend asks');
   assert.ok(resend.indexOf('resendPlan(') > resend.indexOf('askSent('), 'and decides on the answer');
-  assert.ok(resend.indexOf('await send()') > resend.indexOf('if (!plan.send)'), 'and sends only past the refusal');
+  assert.ok(resend.indexOf('await send(copy.text)') > resend.indexOf('if (!plan.send)'), 'and sends only past the refusal');
   // The refusal is said where a read does not wipe it: every good read clears `error`, and the read after the check
   // is usually the one that draws the message, so a note in `error` was gone before anybody could see it (live, 2026-12-03).
   assert.match(resend, /sayNotice\(plan\.note\)/);

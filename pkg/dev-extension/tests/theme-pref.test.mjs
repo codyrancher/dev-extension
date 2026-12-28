@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  guardedThemeDefinition, normalTheme, themeWriteAllowed, THEMES, GUARDED,
+  guardedThemeDefinition, themeWriteAllowed, THEMES, GUARDED,
 } from '../theme-pref.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -76,12 +76,6 @@ test('guarded once per page, and a missing pref is left to Rancher', () => {
   assert.equal(guardedThemeDefinition(guarded, () => true), null);
   assert.equal(guardedThemeDefinition(undefined, () => true), null);
   assert.equal(guardedThemeDefinition(null, () => true), null);
-});
-
-test('one spelling for the account\'s copy and the cookie\'s', () => {
-  assert.equal(normalTheme('ui-dark'), 'dark');
-  assert.equal(normalTheme('  ui-light '), 'light');
-  assert.equal(normalTheme(undefined), '');
 });
 
 test('nothing in the page re-asserts a per-browser theme or reads the color scheme itself', () => {

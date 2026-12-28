@@ -10,7 +10,7 @@ import {
   machineChatGeneration, machineChatUnnamed, machinePageActions, machinePageEmpty, machineTabs, machineTerminalCloseQuestion,
   machineWorkspaceChats,
 } from '../machine-workspace-page.mjs';
-import { CLI_CHOICES, machineNewChoices, machineNewFace } from '../agent-clis.mjs';
+import { CLI_CHOICES, cliMark, machineNewChoices, machineNewFace } from '../agent-clis.mjs';
 import {
   closedOf, closedLine, closeQuestion, stopQuestion, unmarkMade,
 } from '../conversation-close.mjs';
@@ -68,8 +68,8 @@ export const Tabbed = {
 
 export const Split = {
   name:  'UiSplitButton',
-  props: ['options', 'menu', 'value', 'label', 'testid', 'variant', 'busy', 'disabled', 'block', 'moreSheet', 'moreLabel'],
-  emits: ['pick', 'more'],
+  props: ['options', 'menu', 'value', 'label', 'testid', 'variant', 'busy', 'disabled', 'block', 'moreLabel'],
+  emits: ['pick'],
   render() {
     const options = this.options || [];
     const face = options.find((o) => o.id === this.value) || options[0];
@@ -82,7 +82,6 @@ export const Split = {
       ...rows.map((r) => h('button', {
         'data-row': r.id, 'data-disabled': r.disabled ? '1' : null, 'data-description': r.description || null, onClick: () => this.$emit('pick', r.id),
       }, r.label)),
-      this.moreSheet === '' || this.moreSheet === true ? h('button', { 'data-more': '', onClick: () => this.$emit('more') }) : null,
     ]);
   },
 };
@@ -214,14 +213,6 @@ export function machinePage({
     Spacer:               stub('Spacer'),
     Stack:                stub('Stack'),
     StickyBar:            stub('StickyBar'),
-    UiActionSheet:        {
-      name:  'UiActionSheet',
-      props: ['items', 'title'],
-      emits: ['pick', 'close'],
-      render() {
-        return h('div', { 'data-stub': 'UiActionSheet', title: this.title }, (this.items || []).filter((i) => !i.divider).map((i) => h('button', { 'data-item': i.id, onClick: () => this.$emit('pick', i.id) }, i.label)));
-      },
-    },
     UiBanner:             stub('UiBanner'),
     UiButton:             stub('UiButton', { tag: 'button' }),
     UiDialog:             Dialog,
@@ -338,6 +329,7 @@ export function machinePage({
     focusConversation:    (id) => calls.focused.push(id),
     updateWords:          (kind, held) => `${ kind } held: ${ held.why }`,
     CLI_CHOICES,
+    cliMark,
     machineNewChoices,
     machineNewFace,
     createConversation:   async(ask) => {
@@ -482,7 +474,7 @@ export const b64 = (text) => Buffer.from(text, 'utf8').toString('base64');
 
 export function podTerminal() {
   const calls = {
-    located: 0, sockets: [], probes: 0, heard: 0, attached: 0,
+    located: 0, sockets: [], probes: 0, heard: 0, attached: 0, made: 0,
   };
 
   class Socket {
@@ -567,7 +559,9 @@ export function podTerminal() {
     methods: {
       ...Pod.methods,
       locatePod:        async() => (calls.located++, null),
-      setupTerminal:    async() => {},
+      setupTerminal:    async() => {
+        calls.made++;
+      },
       attachTerminal() {
         calls.attached++;
       },
@@ -640,6 +634,7 @@ export async function realStrip() {
     findIndex:                          (list, test) => list.findIndex(test),
     ...await import('../tab-order.mjs'),
     ...await import('../tab-scroll.mjs'),
+    ...Object.fromEntries(['UiBadge', 'UiButton', 'UiMenu'].map((name) => [name, { render: () => null }])), // The tabs menu: tab-more.test.mjs's.
     ExtensionPoint:                     { TAB: 'Tab' },
     TabLocation:                        { OTHER: 'other' },
     getApplicableExtensionEnhancements: () => [],

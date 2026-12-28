@@ -150,7 +150,7 @@ export default {
 
         if (status === 404) {
           // An older dev-api has no route at all: say so rather than "No such path."
-          this.unset = /no such path/i.test(message) ? 'This Workbench\'s dev-api does not serve the Releases page yet. It comes with the next release.' : message;
+          this.unset = /no such path/i.test(message) ? 'This Workbench\'s dev-api does not serve the Releases page yet. It comes with the next release.' : 'An administrator adds its sources to the ConfigMap dev-system/dev-settings, as releasePlanning.';
         } else {
           this.failed = message;
         }
@@ -290,7 +290,7 @@ export default {
     <UiEmptyState
       v-else-if="unset"
       icon="icon-history"
-      title="There is no Releases page"
+      title="No release plan yet"
       :description="unset"
     />
     <UiBanner

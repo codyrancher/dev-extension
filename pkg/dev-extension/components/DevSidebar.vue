@@ -1,14 +1,6 @@
 <script>
-// The product's navigation: templates as sections, workspaces as rows.
-//
-// It is not Rancher's product nav, because that nav cannot draw these rows: it builds each
-// entry's label itself through `escapeHtml` and its entries have no icon field, so a state dot
-// is impossible, and it has no per-row slot, so a delete control is impossible. Both are on
-// every row of the thing this is a port of.
-//
-// The rows themselves are DevList, which is also the conversation list inside a workspace. What
-// is left here is what is particular to the nav: which sections there are, what a row links to,
-// and the strip of everything that is not a workspace along the foot.
+// What stands beside Workbench's pages: a phone's drawer of them, and the strip of everything that is not a page along
+// a desktop's foot. Mounted on every page, so the browser's own chores are run from here too.
 //
 // On the desktop that strip is one item at the footer's right end (the person, 2026-12-20: "collapse this into a
 // tooltip"), its list the shared browser, the Ranchers, any setup stuck on its Rancher token (footer-status.mjs), and the
@@ -21,7 +13,7 @@ import {
   runHousekeepingFallback,
 } from '../api';
 import {
-  listApps, reconcileUnrendered, releaseTerminating, ensureDefaultApp, RANCHER_SHARE_APP
+  reconcileUnrendered, releaseTerminating, ensureDefaultApp, RANCHER_SHARE_APP
 } from '../apps';
 import {
   LABEL_CLUSTER, APP_INSTANCE, DEV_PRODUCT, BLANK_CLUSTER, TOOLS_ROUTE
@@ -40,94 +32,50 @@ import { ensureCertControllers } from '../certs';
 import DevDestinations from './DevDestinations.vue';
 import UsageMeters from './UsageMeters.vue';
 import DevDialog from './DevDialog.vue';
-import { DEFAULT_RANCHER_VERSION } from '../apps-rancher';
 import HoverCard from './HoverCard.vue';
 import MachineCard from './machines/MachineCard.vue';
 import RemoveMachine from './machines/RemoveMachine.vue';
 import RancherAccess from './rancher/RancherAccess.vue';
-import hoverCard from './hover-card';
 import RancherPicker from './RancherPicker.vue';
+import RoomSign from './room/RoomSign.vue';
 import { NarrowMixin } from '../design/narrow';
-import { headingPromptNow, refreshPromptFacts } from '../drawer-prompts';
-import { promptAgentWith } from '../overlay';
 import {
-  Box, Divider, Spacer, Stack, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiLink, UiNavItem, UiPopover, UiProgressBar, UiSpinner, UiText
+  Box, Divider, Spacer, Stack, UiBanner, UiDot, UiIcon, UiIconButton, UiLink, UiNavItem, UiPopover, UiProgressBar, UiSpinner, UiText
 } from '../ui';
 import { watch, nudge } from '../events';
 import { machinesIn } from '../machines-api';
 import { machineNewKeyUnread } from '../machine-words.mjs';
-import { requireSetup } from '../setup-status';
+import { room, watchRoom } from '../room';
+import { roomSign } from '../room-words.mjs';
 
 const REFRESH_MS = 5000;
 
 /*
- * How often the column reads everything regardless.
- *
- * The workspace list arrives on the event socket, so the five-second timer that used to drive
- * this whole refresh is gone. What is left on a clock is the rest of what the column draws -
- * the clusters, the Apps, the Ranchers, the preferences - which are read through the user's own
- * session from the Rancher store and are not the socket's to push. A minute is the right
- * cadence for a list of Apps; five seconds never was.
+ * How often the clusters, the Ranchers and the preferences are read again: through the person's own session, so not the
+ * event socket's to push, as the workspaces and the machines are.
  */
 const SWEEP_MS = 60_000;
-
-
 
 /** The node's IP out of `<name>.dev-extension.<ip>.sslip.io`, or ''. */
 function nodeIpOf(url) {
   return (url.match(/\.(\d+\.\d+\.\d+\.\d+)\.sslip\.io/) || [])[1] || '';
 }
 
-/** "4m", "1h 12m": how long a new Rancher has been on its way. */
-function elapsed(ms) {
-  return formatElapsedMinutes(ms);
-}
-
-
-// The sidebar is rebuilt on every navigation, because the router-view above it is keyed on the
-// path. Without this the list blinks empty and fills in again on every click, which is the
-// difference between a sidebar and a page element that happens to be on the left.
-// What the sidebar last knew, kept across its own remounts.
-//
-// The shell keys its router-view on the path, so every navigation - one workspace to the next -
-// unmounts this product's page template and this sidebar with it. Fetching everything again
-// on each mount drew an empty column for a second on every click; drawn from here instead, the
-// column comes back exactly as it was and the refresh that follows changes what changed.
 /**
- * What the nav last showed, so that opening it shows something.
- *
- * Two levels. In one page load this is a module object, and moving between Rancher's pages
- * redraws the column from it without a request - that part is old. What is new is the second
- * level: it is also written to localStorage, so a cold load draws the same column before the
- * first read comes back, instead of an empty nav that fills in over a second or two while five
- * calls go out (every workspace, every cluster, every App, the preferences, every Rancher).
- *
- * This is all our own: Installations, AppInstances, clusters and Ranchers out of our own
- * cluster, not somebody else's API we have to be polite to. So the rule is the one the statuses
- * already follow (see workspace-status.ts) - show what was last true, ask behind it, and write
- * the answer back. A row for a workspace somebody deleted in another browser survives until the
- * first refresh lands, which is the same trade the statuses make and the same seconds either
- * way.
- *
- * Guarded at every turn: a browser with storage off gets exactly what it got before any of this
- * existed, which is an empty nav and a wait.
+ * What the list last showed: every navigation rebuilds this (the router-view above it is keyed on the path), and a page
+ * load starts it afresh, so it is drawn from here, then from localStorage, and the read behind it changes what changed.
  */
 const CACHE_KEY = 'dev-extension.nav';
 
 function hydrateCache() {
-  const empty = {
-    workspaces: [], clusters: [], apps: [], ranchers: [], defaultRancher: '',
-  };
+  const empty = { clusters: [], ranchers: [], defaultRancher: '' };
 
   try {
     const stored = JSON.parse(window.localStorage.getItem(CACHE_KEY) || '{}');
 
     return {
-      ...empty,
-      workspaces: Array.isArray(stored.workspaces) ? stored.workspaces : [],
-      clusters:   Array.isArray(stored.clusters) ? stored.clusters : [],
-      apps:       Array.isArray(stored.apps) ? stored.apps : [],
-      ranchers:   Array.isArray(stored.ranchers) ? stored.ranchers : [],
+      clusters:       Array.isArray(stored.clusters) ? stored.clusters : [],
+      ranchers:       Array.isArray(stored.ranchers) ? stored.ranchers : [],
       defaultRancher: typeof stored.defaultRancher === 'string' ? stored.defaultRancher : '',
     };
   } catch {
@@ -137,24 +85,13 @@ function hydrateCache() {
 
 const cache = hydrateCache();
 
-/**
- * The column as it now is, kept for the next cold load.
- *
- * `scroll` is left out on purpose: where this browser had scrolled to is worth keeping for a
- * navigation and not for a page load, where the column has been rebuilt under it anyway. A
- * quota error is nothing to report - the nav works, it just starts empty next time.
- */
+/** Kept for the next page load; a full or refused storage only means the list starts empty then. */
 function rememberCache() {
   try {
-    window.localStorage.setItem(CACHE_KEY, JSON.stringify({
-      workspaces: cache.workspaces,
-      clusters:   cache.clusters,
-      apps:       cache.apps,
-      ranchers:   cache.ranchers,
-      defaultRancher: cache.defaultRancher,
-    }));
-  } catch { /* storage off or full: the nav is live either way */ }
+    window.localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
+  } catch { /* the list is live either way */ }
 }
+
 // Whether this page load has already asked for the default App; see refresh().
 let seeded = false;
 
@@ -179,18 +116,18 @@ export default {
   name: 'DevSidebar',
 
   components: {
-    AddMachineSheet, OpenFolderSheet, Box, Divider, DevDestinations, UsageMeters, Spacer, Stack, DevDialog, RancherPicker, HoverCard, MachineCard, RancherAccess, RemoveMachine, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiLink, UiNavItem, UiPopover, UiProgressBar, UiSpinner, UiText, WorkspaceModal
+    AddMachineSheet, OpenFolderSheet, Box, Divider, DevDestinations, UsageMeters, Spacer, Stack, DevDialog, RancherPicker, HoverCard, MachineCard, RancherAccess, RemoveMachine, RoomSign, UiBanner, UiDot, UiIcon, UiIconButton, UiLink, UiNavItem, UiPopover, UiProgressBar, UiSpinner, UiText, WorkspaceModal
   },
 
-  mixins: [hoverCard, NarrowMixin],
+  mixins: [NarrowMixin],
 
   props: {
     /**
      * Where it is drawn:
      *
-     * - `drawer`: the phone's drawer: Dev's pages and the meters, and the chores.
      * - `footer`: the desktop footer's status item, its list on hover or focus (the shared browser, each Rancher with
-     *   its card, a stuck setup), and the chores.
+     *   its card, a stuck setup, the machines), and the chores.
+     * - `drawer`: the phone's drawer: Dev's pages, the same item over the meters, its list a sheet, and the chores.
      */
     mode: {
       type:      String,
@@ -207,7 +144,6 @@ export default {
 
   data() {
     return {
-      workspaces:   cache.workspaces,
       clusters:     cache.clusters,
       ranchers:     cache.ranchers,
       defaultRancher: cache.defaultRancher,
@@ -217,7 +153,6 @@ export default {
       deletingShares:  [],
       /** Rancher id -> true for the moment after its address was copied. */
       copied:          {},
-      apps:         cache.apps,
       error:        '',
       refreshTimer: null,
       // The event socket's unwatch for the workspace registrar.
@@ -236,7 +171,7 @@ export default {
       announced:    '',
       /** The stuck setup whose workspace is open in its dialog, `{ name, title }`, or null. */
       openSetup:    null,
-      /** The person's machines (GET /me/machines), in the order they were added; the footer's alone reads them. */
+      /** The person's machines (GET /me/machines), in the order they were added. */
       machines:     [],
       /** The machine whose sheet is open (its new password), by id, or ''. */
       machineSheet: '',
@@ -249,6 +184,7 @@ export default {
       machineSaid:    {},
       /** Machine id -> why a Trust was refused (its new key not read): the sheet's error line while that holds. */
       machineRefused: {},
+      room,
     };
   },
 
@@ -273,7 +209,13 @@ export default {
 
     /** The list's rows above the machines', and the machines' (after a rule, with Add a machine under them). */
     statusRows() {
-      return (this.status?.rows || []).filter((row) => row.kind !== 'machine');
+      const sign = this.room.state === 'read' ? roomSign(this.room.capacity) : null;
+      // This Rancher is up however busy it is, so only its row says so; what it is short of, which the row may say, says more.
+      const signed = (row) => (sign && row.rancher?.kind === 'host' && !row.word ? {
+        ...row, tone: sign.tone, word: sign.word, label: `${ row.name }, ${ sign.word.toLowerCase() }`,
+      } : row);
+
+      return (this.status?.rows || []).filter((row) => row.kind !== 'machine').map(signed);
     },
 
     machineRows() {
@@ -332,7 +274,7 @@ export default {
             summary: (cluster.issues || []).join(' · '),
             ...cluster,
           } : null,
-          elapsed:   rancher.since ? elapsed(now - Date.parse(rancher.since)) : '',
+          elapsed:   rancher.since ? formatElapsedMinutes(now - Date.parse(rancher.since)) : '',
           // Not the whole address - it is long and the node's IP is the part that says anything;
           // the address itself is a copy away.
           where:     rancher.kind === 'host' ? host : rancher.phase === 'ready' ? `up · ${ nodeIpOf(rancher.url) || host }` : '',
@@ -379,21 +321,20 @@ export default {
     this.refreshTimer = everyWhileShown(() => this.refresh(), SWEEP_MS);
     // The shared browser is the cluster's, and GET /system/health an administrator's read (multi-user decision 17): the
     // footer's row for it is drawn once the shell says this is an administrator. One read in dev-api for every watcher.
-    if (this.mode === 'footer') {
-      whenAdminKnown().then((admin) => {
-        if (!admin || this.gone) {
-          return;
-        }
-        this.admin = true;
-        this.stopHealth = watch('/system/health', (seen) => {
-          this.health = seen || null;
-        }, { every: 30000 });
-      }).catch(() => undefined);
-      // The person's own machines, on the hub's topic (M11): a state agents-api noticed reaches the row unasked.
-      this.stopMachines = watch('/me/machines', (doc) => {
-        this.machines = machinesIn(doc);
-      }, { every: MACHINES_MS });
-    }
+    whenAdminKnown().then((admin) => {
+      if (!admin || this.gone) {
+        return;
+      }
+      this.admin = true;
+      this.stopHealth = watch('/system/health', (seen) => {
+        this.health = seen || null;
+      }, { every: 30000 });
+    }).catch(() => undefined);
+    // The person's own machines, on the hub's topic (M11): a state agents-api noticed reaches the row unasked.
+    this.stopMachines = watch('/me/machines', (doc) => {
+      this.machines = machinesIn(doc);
+    }, { every: MACHINES_MS });
+    this.stopRoom = watchRoom();
   },
 
   beforeUnmount() {
@@ -403,6 +344,7 @@ export default {
     this.refreshTimer?.();
     this.stopHealth?.();
     this.stopMachines?.();
+    this.stopRoom?.();
     clearTimeout(this.stuckTimer);
   },
 
@@ -414,26 +356,19 @@ export default {
       if (!rows) {
         return;
       }
-      this.workspaces = rows;
-      cache.workspaces = rows;
-      rememberCache();
       workspaceStatuses(rows).catch(() => {});
     },
 
     async refresh() {
       try {
-        const [workspaces, clusters, apps, prefs, ranchers] = await Promise.all([
+        const [workspaces, clusters, prefs, ranchers] = await Promise.all([
           listAllWorkspaces(),
           listClusters().catch(() => this.clusters),
-          listApps(this.$store).catch(() => this.apps),
           readPrefs().catch(() => ({ defaultRancher: '' })),
           listRanchers(this.$store).catch(() => this.ranchers),
         ]);
 
-        this.workspaces = workspaces;
-        // Cheap on every poll: it returns what was last read and refreshes behind the row.
-        // The reads behind the rows - the agents, and any status that is due - which write into the
-        // store the rows are drawn from (`statuses` below). Nothing is copied back.
+        // The agents and any status that is due, for every page that draws one: it answers what was last read, and asks behind it.
         workspaceStatuses(workspaces).catch(() => {});
         this.clusters = clusters;
         this.ranchers = ranchers;
@@ -447,12 +382,7 @@ export default {
         this.defaultRancher = prefs.defaultRancher || '';
         cache.ranchers = ranchers;
         cache.defaultRancher = this.defaultRancher;
-        // Every App, for the seed check below and the sections.
-        this.apps = apps;
-        cache.workspaces = workspaces;
         cache.clusters = clusters;
-        cache.apps = this.apps;
-        // And kept for the next cold load, which is the whole point of writing it down.
         rememberCache();
 
         // A Rancher whose Bundle is missing or rendered from an App that has moved on: the one kind of
@@ -485,23 +415,6 @@ export default {
       } catch { /* the next poll will say if it is more than a blip */ }
     },
 
-    /**
-     * Whether a cluster is running out of room, which is what colours its name.
-     *
-     * The thresholds are what a workspace of this product actually needs rather than a round
-     * number: a checkout, an install and a compile of rancher/dashboard want a few gigabytes of
-     * each, and a cluster under that will take one and then fail in the middle of yarn.
-     */
-
-
-    /**
-     * How much of a bar is lit: how much of the cluster is in use, as a share of its total.
-     *
-     * A resource meter fills as the cluster fills, so the bar is what is used, not what is left.
-     * The data carries what is free; used is the rest. Each cluster is drawn against its own
-     * total rather than against the largest cluster's: the tracks are one width, the fill is that
-     * cluster's own utilisation, and the bar moves with the number beside it.
-     */
     /**
      * The card off a Rancher's row in the footer's list, to the list's left as a cascading menu's.
      *
@@ -568,40 +481,9 @@ export default {
       }
     },
 
-    /** "19 GiB / 62 GiB" used of total, or "unknown" when the total is not known. */
+    /** "19 GiB / 62 GiB", used of its own total, as the bar beside it fills; what is free when the total is not known. */
     amount(free, total) {
       return total ? `${ readableBytes(Math.max(0, total - free)) } / ${ readableBytes(total) }` : readableBytes(free);
-    },
-
-    /**
-     * Open a heading's card: the prompt that makes one of what the section lists, where its `+` was
-     * (make-prompts.mjs). On focus as well as hover, so the suggestion is not the pointer's alone.
-     */
-    showMakePrompt(kind, event) {
-      const made = headingPromptNow(kind, DEFAULT_RANCHER_VERSION);
-
-      this.openCard({ id: `make:${ kind }`, kind, make: made }, event, { label: `New ${ made.what }` });
-      // The person's own top issue, read once My Work's data is in: the card names it rather than a literal (P4, R16).
-      refreshPromptFacts().then(() => {
-        if (this.card?.item?.id === `make:${ kind }`) {
-          this.card.item.make = headingPromptNow(kind, DEFAULT_RANCHER_VERSION);
-        }
-      });
-    },
-
-    /** "prompting an agent": a new conversation in the panel with the card's prompt in its box, ready to send. */
-    async promptAgent(item) {
-      this.dropCard();
-      // ── onboarding: AWS / GitHub OAuth for a Rancher, then the coding agent via promptAgentWith ──
-      if (item?.kind === 'rancher' && !await requireSetup(['aws', 'rancher-oauth'], 'Creating a Rancher provisions an EC2 instance in your AWS account.')) {
-        return;
-      }
-      // ── end onboarding ──
-      try {
-        await promptAgentWith(item.make.prompt, `new-${ item.kind }`, 'Prompting an agent starts your coding agent.');
-      } catch (e) {
-        this.error = e?.message || String(e);
-      }
     },
 
     /** Something was written to a machine: the list is read again now, not at the next poll. */
@@ -779,16 +661,24 @@ export default {
       @conversations="$emit('conversations')"
       @navigate="$emit('navigate')"
     />
+    <template v-if="mode === 'drawer'">
+      <!-- A phone's drawer keeps the mode options and meters at its foot, however few pages are above them (the person, 2026-12-07). -->
+      <Spacer />
+      <slot name="drawer-extra" />
+      <Divider />
+    </template>
 
     <!--
       The footer's one item (the person, 2026-12-20: "collapse this into a tooltip"): the first of its states that
       applies, and above it the list of the shared browser, each Rancher with its card to the left, any stuck setup, and
-      after a rule the person's machines, each with its card, then Add a machine.
+      after a rule the person's machines, each with its card, then Add a machine. A press on a phone opens the list as a
+      sheet, and a row's card as another over it.
     -->
     <UiPopover
-      v-if="mode === 'footer' && status"
+      v-if="status"
       ref="statusList"
       hover
+      :sheet="narrow"
       side="above"
       align="end"
       role="group"
@@ -799,7 +689,7 @@ export default {
       <template #trigger="{ attrs }">
         <UiNavItem
           v-bind="attrs"
-          bar
+          :bar="mode === 'footer'"
           as="button"
           name-max="240px"
           :aria-label="status.label"
@@ -830,7 +720,7 @@ export default {
       <Box
         pad="1"
         min-width="260px"
-        max-width="420px"
+        :max-width="narrow ? '' : '420px'"
       >
         <Stack gap="1">
           <template
@@ -970,8 +860,8 @@ export default {
                   @click="copyRancher(row.rancher)"
                 />
                 <UiIconButton
-                  v-if="row.rancher.kind !== 'host' && row.rancher.phase !== 'removing'"
-                  icon="icon-delete"
+                  v-if="row.rancher.kind !== 'host' && !row.rancher.direct && row.rancher.phase !== 'removing'"
+                  icon="icon-trash"
                   aria-label="Delete this Rancher, with its cluster and node"
                   tone="error"
                   size="sm"
@@ -1080,46 +970,12 @@ export default {
     </UiPopover>
     <!-- Said once when the item's state becomes a problem: the disc alone says nothing to a screen reader. -->
     <UiText
-      v-if="mode === 'footer'"
       sr-only
       role="status"
       data-testid="dev-footer-status-said"
     >
       {{ announced }}
     </UiText>
-
-    <HoverCard
-      v-if="card"
-      :card="card"
-      @keep="keepCard"
-      @hide="hideCard"
-      @drop="dropCard"
-    >
-      <template
-        v-if="card.item.make"
-        #body
-      >
-        <Stack gap="2">
-          <UiText size="sm">
-            To create a new {{ card.item.make.what }} you can try
-            <UiLink
-              href="#"
-              data-testid="dev-make-prompt-agent"
-              @click.prevent="promptAgent(card.item)"
-            >
-              prompting an agent
-            </UiLink>
-            with:
-          </UiText>
-          <UiCopyText
-            :text="card.item.make.prompt"
-            mono
-            label="Copy the prompt"
-            data-testid="dev-make-prompt"
-          />
-        </Stack>
-      </template>
-    </HoverCard>
 
     <DevDialog
       v-if="deletingRancher"
@@ -1144,51 +1000,45 @@ export default {
       @close="openSetup = null"
     />
 
-    <template v-if="mode === 'footer'">
-      <!-- A machine's fixes, outside the list: a card or the list would take a dialog or a sheet with it as it went. -->
-      <RemoveMachine
-        ref="machineAsk"
-        @changed="machinesChanged"
-      />
-      <MachineCard
-        v-if="sheetMachine"
-        mode="sheet"
-        :machine="sheetMachine"
-        :said="sheetRefused"
-        @act="(id, workspace) => machineAct(sheetMachine, id, workspace)"
-        @changed="machinesChanged"
-        @close="machineSheet = ''"
-      />
-      <AddMachineSheet
-        v-if="addingMachine"
-        :machine="addingMachine.machine"
-        :machines="machines"
-        @changed="machinesChanged"
-        @create="openFolder"
-        @close="addingMachine = null"
-      />
-      <OpenFolderSheet
-        v-if="folderMachine"
-        :machine="folderMachine"
-        :machines="machines"
-        @changed="machinesChanged"
-        @close="folderMachine = null"
-      />
-    </template>
+    <!-- A machine's fixes, outside the list: a card or the list would take a dialog or a sheet with it as it went. -->
+    <RemoveMachine
+      ref="machineAsk"
+      @changed="machinesChanged"
+    />
+    <MachineCard
+      v-if="sheetMachine"
+      mode="sheet"
+      :machine="sheetMachine"
+      :said="sheetRefused"
+      @act="(id, workspace) => machineAct(sheetMachine, id, workspace)"
+      @changed="machinesChanged"
+      @close="machineSheet = ''"
+    />
+    <AddMachineSheet
+      v-if="addingMachine"
+      :machine="addingMachine.machine"
+      :machines="machines"
+      @changed="machinesChanged"
+      @create="openFolder"
+      @close="addingMachine = null"
+    />
+    <OpenFolderSheet
+      v-if="folderMachine"
+      :machine="folderMachine"
+      :machines="machines"
+      @changed="machinesChanged"
+      @close="folderMachine = null"
+    />
 
-    <template v-if="mode === 'drawer'">
-      <!-- A phone's drawer keeps the mode options and meters at its foot, however few pages are above them (the person, 2026-12-07). -->
-      <Spacer />
-      <slot name="drawer-extra" />
-      <Divider />
-      <Box
-        gutter
-        pad="2"
-        :shrink="false"
-      >
-        <UsageMeters layout="stack" />
-      </Box>
-    </template>
+    <RoomSign v-if="mode === 'drawer'" />
+    <Box
+      v-if="mode === 'drawer'"
+      gutter
+      pad="2"
+      :shrink="false"
+    >
+      <UsageMeters layout="stack" />
+    </Box>
   </Box>
 </template>
 

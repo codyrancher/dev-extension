@@ -70,6 +70,8 @@ export default {
       /** The link copied a moment ago, for its button to say so. */
       copiedUrl: '',
       error:     '',
+      /** The last read of the shares failed: said until one works, apart from what a press could not do. */
+      readError: '',
       notice:    '',
     };
   },
@@ -169,8 +171,9 @@ export default {
         this.states = states;
         this.builds = await shareStatus(this.workspace.name).catch(() => ({}));
         await this.readBranch();
+        this.readError = '';
       } catch (e) {
-        this.error = e.message || String(e);
+        this.readError = e.message || String(e);
       }
     },
 
@@ -211,6 +214,7 @@ export default {
 
     /** Build again, from the checkout as it is now. The link keeps serving the last build until this one is done. */
     async rebuild(kind, done) {
+      this.error = '';
       try {
         const state = this.stateOf(kind);
         const remote = !!state?.host;
@@ -248,6 +252,7 @@ export default {
     },
 
     async remove(kind, done) {
+      this.error = '';
       try {
         await removePreview(this.$store, this.workspace.name, kind);
         await this.refresh();
@@ -470,9 +475,9 @@ export default {
   >
     <Stack gap="4">
       <UiBanner
-        v-if="error"
+        v-if="error || readError"
         color="error"
-        :label="error"
+        :label="error || readError"
       />
       <!-- What the last press set going, in place as a line rather than an info banner (the notification rules). -->
       <UiText

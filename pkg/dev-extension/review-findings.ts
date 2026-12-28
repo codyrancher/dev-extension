@@ -83,23 +83,6 @@ export function markState(c: Thread): 'todo' | 'good' | '' {
   return '';
 }
 
-/**
- * "1 marked good · 1 to go", or "All 2 marked good", each followed by " · 3 skipped" when any were; `short` for a
- * phone: "1 good · 1 to go". '' with nothing left in play: the skipped row and the shipped line say the rest.
- */
-export function countLine(tally: { all: number; good: number; skipped?: number } | null, short = false): string {
-  if (!tally || !tally.all) {
-    return '';
-  }
-  const skipped = tally.skipped ? ` · ${ tally.skipped } skipped` : '';
-
-  if (tally.good === tally.all) {
-    return `All ${ tally.all } marked good${ skipped }`;
-  }
-
-  return `${ tally.good } ${ short ? 'good' : 'marked good' } · ${ tally.all - tally.good } to go${ skipped }`;
-}
-
 /** "Ship it without comments": the question, naming the pull request and how many findings stay unposted, with the box. */
 export function shipWithoutQuestion(pr: number, findings = 0): { title: string; message: string; confirmLabel: string } & typeof REVIEW_NOTE_BOX {
   if (!findings) {

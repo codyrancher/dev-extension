@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { chatSocketQuery } from '../chat-socket.mjs';
 import { CLAUDE_MODELS } from '../seed/claude-defaults.mjs';
 import { DIE_WITH_PARENT } from './die-with-parent.mjs';
+import { pageTurns } from './page-turns-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RIG = path.join(PKG, 'tests/fixtures/restore-rig');
@@ -34,6 +35,7 @@ let agents;
 
 // As machines-a3-chat.test.mjs's: a master makes its socket and stays while it is there; a client runs its command as
 // the config's User, in that user's home, with its own stdin.
+// Its master ends with this process too: a run cut off left one looping for days.
 const FAKE_SSH = `#!/bin/sh
 for a; do last=$a; done
 sock=; op=; master=; cfg=
@@ -49,7 +51,7 @@ while [ $# -gt 0 ]; do
 done
 if [ "$op" = check ]; then [ -e "$sock" ]; exit $?; fi
 if [ "$op" = exit ]; then rm -f "$sock"; exit 0; fi
-if [ -n "$master" ]; then : > "$sock"; while [ -e "$sock" ]; do sleep 0.1; done; exit 255; fi
+if [ -n "$master" ]; then : > "$sock"; while [ -e "$sock" ] && kill -0 ${ process.pid } 2>/dev/null; do sleep 0.1; done; exit 255; fi
 [ -e "$sock" ] || { echo 'user@host: Permission denied (publickey).' >&2; exit 255; }
 HOME=$HOME/$(sed -n 's/^User //p' "$cfg"); export HOME
 cd "$HOME" || exit 1
@@ -141,7 +143,7 @@ before(async() => {
     fs.writeFileSync(path.join(dir, 'bin', cli), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
     fs.writeFileSync(path.join(machineHome(), '.local/bin', cli), `#!/bin/sh\nexec ${ process.execPath } ${ path.join(RIG, cli) } "$@"\n`, { mode: 0o755 });
   }
-  fs.writeFileSync(path.join(dir, 'bin/tmux'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'bin/tmux'), '#!/bin/sh\necho "no server running on /tmp/tmux-1000/default" >&2\nexit 1\n', { mode: 0o755 });
   fs.writeFileSync(path.join(dir, 'bin/kubectl'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', '', '-f', path.join(dir, 'hostkey')]);
   const hostLine = fs.readFileSync(path.join(dir, 'hostkey.pub'), 'utf8').trim().split(' ').slice(0, 2).join(' ');
@@ -190,9 +192,10 @@ async function pageState(id, cli, adapter, check, what) {
   }) }`;
   const ws = new WebSocket(url, { headers: { 'x-state-token': TOKEN } });
   const states = [];
+  const had = pageTurns();
 
   ws.onmessage = (event) => {
-    const frame = JSON.parse(event.data);
+    const frame = had(JSON.parse(event.data));
 
     frame.kind === 'adapter_state' && states.push(frame.state);
   };
@@ -349,10 +352,11 @@ function chatSocket(id, cli, adapter) {
   const ws = new WebSocket(url, { headers: { 'x-state-token': TOKEN } });
   const frames = [];
   const times = [];
+  const had = pageTurns();
   let openedAt = 0;
 
   ws.onopen = () => (openedAt = Date.now());
-  ws.onmessage = (event) => frames.push(JSON.parse(event.data)) && times.push(Date.now());
+  ws.onmessage = (event) => frames.push(had(JSON.parse(event.data))) && times.push(Date.now());
   ws.onerror = () => {};
 
   return {

@@ -1,6 +1,4 @@
 <script>
-import { listPodEntries } from '../pod';
-import { agentPod } from '../agent';
 import { devApi } from '../http';
 import { installState } from '../install-state';
 import {
@@ -8,7 +6,7 @@ import {
 } from '../fs-listing.mjs';
 import PodFileViewer from './PodFileViewer';
 import {
-  Box, Row, Stack, UiBadge, UiButton, UiChip, UiCode, UiIcon, UiIconButton, UiTable, UiText,
+  Box, Row, Stack, UiBadge, UiButton, UiChip, UiIcon, UiIconButton, UiTable, UiText,
 } from '../ui';
 
 const FS_HEADERS = [
@@ -45,43 +43,22 @@ const FS_HEADERS = [
  * dot-directories, which this lists like any other entry. Back, up, refresh and the breadcrumb
  * stay, because those are how you move, not opinions about where to go.
  *
- * Which pod: the agent's, by default, because that is the one with `/workspaces` - the node's
- * own disk, every workspace, every checkout and the kept artifacts. Point it at another pod and
- * it shows that pod's filesystem instead, which is a different real filesystem, not a view of
- * the same one. The header says which.
+ * It is read by dev-api in the pod that has the node's disk mounted, which its answer names; a file is opened from there.
  */
 export default {
   name: 'FileExplorer',
 
   components: {
-    Box, PodFileViewer, Row, Stack, UiBadge, UiButton, UiChip, UiCode, UiIcon, UiIconButton, UiTable, UiText,
+    Box, PodFileViewer, Row, Stack, UiBadge, UiButton, UiChip, UiIcon, UiIconButton, UiTable, UiText,
   },
-
-  props: {
-    /** The pod whose filesystem this is. Empty means the agent pod, which pod.ts defaults to. */
-    pod:       { type: String, default: '' },
-    container: { type: String, default: undefined },
-    namespace: { type: String, default: undefined },
-    /** Where to open. The root, so nothing is hidden behind a chosen starting point. */
-    start:     { type: String, default: '/' },
-  },
-
-  emits: ['close'],
 
   data() {
     return {
-      /*
-       * Which pod to read, resolved rather than assumed.
-       *
-       * `pod` defaults to empty, and the first version of this took that to mean "the agent
-       * pod, which pod.ts defaults to" - but pod.ts defaults the NAMESPACE and the CONTAINER,
-       * never the pod's name, and a name is the one thing an exec cannot do without. Every
-       * listing went to a URL with an empty name, came back with nothing, and was drawn as an
-       * empty directory: a broken read that looked like an answer, on every path.
-       */
-      resolved: this.pod,
+      /** The pod the listing came from and its namespace, as dev-api names them: a file is opened from there. */
+      pod:       '',
+      namespace: '',
       install: installState,
-      path:    this.start,
+      path:    '/',
       entries: [],
       omitted: 0,
       total:   0,
@@ -95,12 +72,6 @@ export default {
   },
 
   computed: {
-    target() {
-      return {
-        pod: this.resolved, container: this.container, namespace: this.namespace,
-      };
-    },
-
     crumbs() {
       return crumbs(this.path);
     },
@@ -108,7 +79,6 @@ export default {
     headers() {
       return FS_HEADERS;
     },
-
   },
 
   watch: {
@@ -120,39 +90,9 @@ export default {
     },
   },
 
-  mounted() {
-    this.onKey = (event) => {
-      if (event.key === 'Escape' && !this.open) {
-        this.$emit('close');
-      }
-    };
-    window.addEventListener('keydown', this.onKey);
-  },
-
-  beforeUnmount() {
-    window.removeEventListener('keydown', this.onKey);
-  },
-
   methods: {
     humanSize,
     shared,
-
-    /** The agent pod's name, when this was not given one. Nothing can be read without it. */
-    async resolvePod() {
-      if (this.resolved) {
-        return true;
-      }
-      this.resolved = (await agentPod().catch(() => null)) || '';
-
-      if (!this.resolved) {
-        this.loading = false;
-        this.error = 'There is no agent pod running, so there is no filesystem to read. It comes back on its own; the Agents page says what it is doing.';
-
-        return false;
-      }
-
-      return true;
-    },
 
     async read() {
       this.loading = true;
@@ -171,25 +111,15 @@ export default {
       const asked = this.path;
 
       try {
-        let listing;
-
-        if (!this.pod) {
-          listing = await devApi(`/system/fs?path=${ encodeURIComponent(asked) }`);
-          if (listing?.pod) {
-            this.resolved = listing.pod;
-          }
-        } else {
-          if (!await this.resolvePod()) {
-            return;
-          }
-          listing = await listPodEntries(this.target, asked);
-        }
+        const listing = await devApi(`/system/fs?path=${ encodeURIComponent(asked) }`);
 
         // The directory may have changed under a slow read: only the answer to the question
         // being asked now is allowed to land.
         if (this.path !== asked) {
           return;
         }
+        this.pod = listing.pod || '';
+        this.namespace = listing.namespace || '';
         this.entries = listing.entries || [];
         this.omitted = listing.omitted || 0;
         this.total = listing.total ?? this.entries.length;
@@ -320,7 +250,10 @@ export default {
         @click="read"
       />
 
-      <Box as="nav">
+      <Box
+        as="nav"
+        aria-label="Path"
+      >
         <Row
           gap="1"
           align="center"
@@ -495,22 +428,13 @@ export default {
       size="xs"
       tone="muted"
     >
-      <template v-if="!pod">
-        Read-only view from this Rancher's node filesystem (administrators only).
-      </template>
-      <template v-else-if="resolved">
-        Read live from <UiCode>{{ resolved }}</UiCode> in <UiCode>{{ namespace || 'dev-agents' }}</UiCode>, which has the node's own disk mounted.
-      </template>
-      <template v-else>
-        Looking for the agent pod…
-      </template>
+      Read-only view from this Rancher's node filesystem (administrators only).
     </UiText>
 
     <PodFileViewer
       v-if="open"
-      :pod="resolved"
-      :container="container"
-      :namespace="namespace"
+      :pod="pod"
+      :namespace="namespace || undefined"
       :path="open"
       @close="open = ''"
     />

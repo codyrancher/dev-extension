@@ -105,8 +105,12 @@ export function sync(home, { gates, tools = TOOLS, sinks = SINKS } = {}) {
     now[cli] = Object.keys(next);
     if (!same(next, servers)) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      // In place, so claude's own file keeps its owner and mode; one made here is 0600, an adopted env being in it.
-      fs.writeFileSync(file, `${ JSON.stringify({ ...cfg, mcpServers: next }, null, 2) }\n`, { mode: 0o600 });
+      // Renamed into place: a CLI starting meanwhile reads the old one or the new. 0600, an adopted env being in it.
+      const to = fs.existsSync(file) ? fs.realpathSync(file) : file;
+      const tmp = `${ to }.${ process.pid }.tmp`;
+
+      fs.writeFileSync(tmp, `${ JSON.stringify({ ...cfg, mcpServers: next }, null, 2) }\n`, { mode: 0o600 });
+      fs.renameSync(tmp, to);
     }
   }
   fs.writeFileSync(stateFile(home), JSON.stringify(state), { mode: 0o600 });
@@ -156,9 +160,10 @@ async function syncCommand(home, quick) {
 
   if (!quick) {
     const { personStoreData, personStoreValue } = await import('./person-store.mjs');
-    const store = personStoreData();
+    const store = personStoreData({ unread: null });
 
-    gates = Object.fromEntries(Object.entries(TOOLS).map(([name, { secret }]) => [name, Boolean(personStoreValue(secret, store))]));
+    // Not read (dev-api restarts with each release) is not without a key: the last answer stands, as in a quick pass.
+    gates = store && Object.fromEntries(Object.entries(TOOLS).map(([name, { secret }]) => [name, Boolean(personStoreValue(secret, store))]));
   }
   const now = sync(home, { gates });
 

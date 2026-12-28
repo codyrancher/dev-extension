@@ -73,7 +73,7 @@ something inside it that scrolls.
 
 ```vue
 <Row gap="4">
-  <span>This workspace is stopped.</span>
+  <span>This workspace is paused.</span>
   <RcButton>Start it</RcButton>
 </Row>
 ```

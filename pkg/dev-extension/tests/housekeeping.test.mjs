@@ -952,7 +952,7 @@ test('the pod: restoring a pane needs its tree, and leaving a terminal detaches 
   assert.ok(shell.indexOf('is gone"') > -1 && shell.indexOf('is gone"') < shell.indexOf('# Recorded, so that a pod restart'), 'refused before the record is rewritten');
   assert.match(terminal, /this\.detachClient\(\);\s+this\.socket\?\.disconnect\(\);/);
   assert.match(terminal, /addEventListener\('pagehide', this\.detachClient\)/);
-  assert.match(sessions, /rm -f "\$\(dirname "\$SESSIONS"\)\/\.queue\/\$ID"/);
+  assert.match(sessions, /rm -f "\$QUEUE_DIR\/\$ID" "\$QUEUE_DIR\/\.\$ID\.said"/);
 });
 
 /**

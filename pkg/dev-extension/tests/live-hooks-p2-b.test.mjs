@@ -11,14 +11,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
-import { faceRuleOf, nextUpRowActions } from '../next-up.mjs';
+import { faceRuleOf, nextUpRowActions, faceDoes } from '../next-up.mjs';
 import { createHookApi } from '../hooks/api-adapter.ts';
 import { resolveNavBar, resolveWorkbenchMenu } from '../hooks/nav-surface.mjs';
 import {
   probeHookRuntime,
   parseSfc,
   scopeHookCss,
-  compileHookPage,
+  compileHook,
   evaluateHookModule,
   evaluateNavHook,
   createHookErrorBoundary,
@@ -72,15 +72,13 @@ test('LH2.3: ui-aggregator-api allows /me/hooks write routes and stays strictly 
   }
 });
 
-test('LH2.3: faceRuleOf returns hooks-workspace for h- private workspace conversations without regressing p-/agent-', () => {
+test('LH2.3: a private workspace\'s conversation (h-) opens in the agent drawer, where Hooks opens it', () => {
   const hookCard = { task: 'agent-question', conversation: 'h-hooks-1', cls: 'other' };
 
-  assert.equal(faceRuleOf(hookCard), 'hooks-workspace');
-  assert.equal(nextUpRowActions(hookCard).primary.id, 'open-hooks-workspace');
-
-  const hookWsCard = { task: 'agent-report', workspace: 'h-hooks-2', data: { said: 'Done' } };
-
-  assert.equal(faceRuleOf(hookWsCard), 'hooks-workspace');
+  assert.equal(faceRuleOf(hookCard), 'drawer');
+  assert.equal(nextUpRowActions(hookCard).primary.id, 'open-drawer');
+  // Its own rule had no case in Next up's press: the face was drawn, and pressing it did nothing.
+  assert.equal(faceDoes(hookCard), 'opens its conversation in the agent drawer');
 
   // Non-hook cards unchanged.
   assert.equal(faceRuleOf({ task: 'agent-question', conversation: 'agent-1', cls: 'other' }), 'drawer');
@@ -180,7 +178,7 @@ test('LH2.4 / U-1: lazy @vue/compiler-dom compiles fixture module, nav, and page
     `,
   };
 
-  const compiled = compileHookPage(pageHook, {
+  const compiled = compileHook(pageHook, {
     vue:     fakeVue,
     api,
     modules: { format: formatModule },
@@ -200,7 +198,7 @@ test('LH2.4 / U-1: lazy @vue/compiler-dom compiles fixture module, nav, and page
   assert.throws(() => parseSfc('<script setup>const a = 1;</script>'), /script setup/i);
   assert.throws(() => parseSfc('<script lang="ts">export default {}</script>'), /TypeScript/i);
 
-  assert.throws(() => compileHookPage({
+  assert.throws(() => compileHook({
     id: 'future', kind: 'page', apiVersion: 2, source: '<template><div/></template>',
   }, { vue: fakeVue, api }), (err) => err.apiVersionMismatch === true && err.requiredApiVersion === 2);
 

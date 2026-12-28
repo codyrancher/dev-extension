@@ -27,6 +27,7 @@ import type { ConversationOrigin } from './agent';
 import { sessionPane } from './agent';
 import { askWorkspace, prepareWorkspaceNow } from './workspace-service';
 import type { WorkspaceAnswer, WorkspaceRequest } from './workspace-service';
+import type { RoomLine } from './room';
 import { ciFromRest } from './ci-runs.mjs';
 import {
   rerunFailed, setIssueStatus, githubReadNow, githubLogin
@@ -295,22 +296,6 @@ async function gh(method: string, path: string, body?: Json, item?: { repo: stri
 }
 
 /**
- * Approve the PR now. Pending local comments are discarded on the way, as the harness does:
- * approving is saying there is nothing more to say.
- */
-export async function approvePr(num: number, body = '', repo = DEFAULT_REPO): Promise<{ url: string; discarded: number }> {
-  const pending = (await listComments(num, repo)).filter((c) => !c.submitted_at);
-
-  for (const c of pending) {
-    await deleteComment(num, c.id, repo);
-  }
-
-  const review = await gh('POST', `/repos/${ repo }/pulls/${ num }/reviews`, { event: 'APPROVE', ...(body ? { body } : {}) });
-
-  return { url: review?.html_url || '', discarded: pending.length };
-}
-
-/**
  * Post every approved local comment to GitHub as one review, as comments (the default), as a
  * request for changes, or as an approval with the comments on it.
  *
@@ -352,7 +337,6 @@ export async function approveWithNothing(num: number, repo = DEFAULT_REPO, body 
   return { url: review?.html_url || null, unsent };
 }
 
-/** Reply to a comment on GitHub. There is no draft for a reply: it lands in the thread now. */
 /**
  * Change or drop a review comment on GitHub, yours, wherever it is in its thread.
  *
@@ -363,23 +347,14 @@ export async function approveWithNothing(num: number, repo = DEFAULT_REPO, body 
  *
  * `id` is the comment's, not the pull request's: `/pulls/comments/:id` is addressed by comment
  * across the repository, which is why the number here is nothing like the one in the paths above.
+ * `num` is the pull request the comment is on: the path does not say, and the store has to be told.
  */
-/** `num` is the pull request the comment is on: the path does not say, and the store has to be told. */
 export async function editReviewComment(id: number, body: string, repo = DEFAULT_REPO, num = 0): Promise<void> {
   await gh('PATCH', `/repos/${ repo }/pulls/comments/${ id }`, { body }, num ? { repo, number: num } : null);
 }
 
 export async function deleteReviewComment(id: number, repo = DEFAULT_REPO, num = 0): Promise<void> {
   await gh('DELETE', `/repos/${ repo }/pulls/comments/${ id }`, undefined, num ? { repo, number: num } : null);
-}
-
-/** A reply an agent drafted into a thread, as dev-api keeps it (`/my-work/pr/<n>/reply-draft`). */
-export interface ReplyDraft {
-  id: number;
-  inReplyTo: number;
-  body: string;
-  /** Marked good in the panel ('approved'), which every draft must be before they are sent together. */
-  status?: 'pending' | 'approved';
 }
 
 /** What another review would have to read: commits and others' comments or reviews since the last one (dev-api's review-scope.mjs). */
@@ -420,6 +395,7 @@ export async function discardReplyDraft(num: number, id: number, repo = DEFAULT_
   await api(prPath(repo, num, `/reply-drafts/${ id }`), { method: 'DELETE' });
 }
 
+/** Reply to a comment on GitHub. There is no draft for a reply: it lands in the thread now. */
 export async function replyToComment(num: number, commentId: number, body: string, repo = DEFAULT_REPO): Promise<{ id: number; url: string }> {
   const reply = await gh('POST', `/repos/${ repo }/pulls/${ num }/comments/${ commentId }/replies`, { body });
 
@@ -453,10 +429,10 @@ export function quoted(body: string): string {
 }
 
 /**
- * Squash-merge, after checking CI is not red or still running: the newest run of each check, as the
+ * The pull request's head, once CI is not red or still running: the newest run of each check, as the
  * CI beside the button and GitHub's own page read it (ci-runs.mjs), not every run the commit has had.
  */
-export async function mergePr(num: number, repo = DEFAULT_REPO): Promise<{ sha: string }> {
+async function headToMerge(num: number, repo: string): Promise<Json> {
   const meta = await gh('GET', `/repos/${ repo }/pulls/${ num }`);
   const sha = meta.head?.sha;
 
@@ -475,25 +451,35 @@ export async function mergePr(num: number, repo = DEFAULT_REPO): Promise<{ sha: 
     }
   }
 
-  const result = await gh('PUT', `/repos/${ repo }/pulls/${ num }/merge`, { merge_method: 'squash', sha });
+  return meta.head;
+}
 
-  return { sha: result?.sha || '' };
+function squash(num: number, repo: string, sha: string): Promise<Json> {
+  return gh('PUT', `/repos/${ repo }/pulls/${ num }/merge`, { merge_method: 'squash', sha });
+}
+
+/** Squash-merge, unless its checks say not to. */
+export async function mergePr(num: number, repo = DEFAULT_REPO): Promise<void> {
+  await squash(num, repo, (await headToMerge(num, repo))?.sha);
 }
 
 export interface MergeStep { step: string; ok: boolean; note?: string }
 
-/** Approve, squash-merge, delete the branch: the harness's "Approve & merge" for a bot PR. */
+/**
+ * Approve, squash-merge, delete the branch: the harness's "Approve & merge" for a bot PR. The checks are read before
+ * the approval, so one that cannot be merged is not left approved in the person's name.
+ */
 export async function approveAndMerge(num: number, repo = DEFAULT_REPO): Promise<{ steps: MergeStep[] }> {
   const steps: MergeStep[] = [];
-  const meta = await gh('GET', `/repos/${ repo }/pulls/${ num }`);
+  const head = await headToMerge(num, repo);
 
   await gh('POST', `/repos/${ repo }/pulls/${ num }/reviews`, { event: 'APPROVE' });
   steps.push({ step: 'approve', ok: true });
-  await mergePr(num, repo);
+  await squash(num, repo, head?.sha);
   steps.push({ step: 'merge', ok: true });
 
-  const branch = meta.head?.ref;
-  const fork = meta.head?.repo?.full_name && meta.head.repo.full_name !== repo;
+  const branch = head?.ref;
+  const fork = head?.repo?.full_name && head.repo.full_name !== repo;
 
   if (branch && !fork) {
     try {
@@ -744,17 +730,23 @@ async function creationValues(store: Store | undefined, request: WorkspaceReques
   return ask ? defaultRancherValues(store) : lastRancherValues();
 }
 
+/** Called with what a start came to, for a caller that is answered only the name or the conversation. */
+type HearsLine = (answer: { line?: RoomLine | null }) => void;
+
 /**
  * The workspace this work needs, made if it is not there - by dev-api, which is the one place
  * workspaces are made (workspace-service.ts). `repo` is written into its Installation, and that is
  * the whole of what makes a workspace for another repository work: everything downstream reads it
- * from there, and nothing can infer it, because `pr-1208` says a number and not whose.
+ * from there, and nothing can infer it, because `pr-1208` says a number and not whose. `onAnswer` hears whether it
+ * waits in line.
  */
-export async function ensureWorkspace(store: Store, name: string, title = '', repo = DEFAULT_REPO, ask = true, context: WorkspaceRequest['context'] = undefined, more: Pick<WorkspaceRequest, 'role' | 'branch' | 'branchRepo'> = {}): Promise<string> {
+export async function ensureWorkspace(store: Store, name: string, title = '', repo = DEFAULT_REPO, ask = true, context: WorkspaceRequest['context'] = undefined, more: Pick<WorkspaceRequest, 'role' | 'branch' | 'branchRepo'> = {}, onAnswer: HearsLine = () => {}): Promise<string> {
   const request: WorkspaceRequest = {
     name, title, repo, ...(context ? { context } : {}), ...more,
   };
   const answer = await askWorkspace({ ...request, ...(await creationValues(store, request, ask)) });
+
+  onAnswer(answer);
 
   // The name dev-api made or found it under (step 17): another repository's workspace of the same
   // number means a name of its own, so the name asked for is not always the one there is.
@@ -783,39 +775,44 @@ async function handleOf(answer: WorkspaceAnswer, cli = ''): Promise<ProjectConve
  * started, the message seen taken. Nothing here waits for any of that, so a page closed the moment
  * after the button was pressed loses nothing.
  */
-async function startWork(store: Store | undefined, request: WorkspaceRequest & { ask?: boolean }): Promise<{ workspace: string; conversation: ProjectConversation | null; created: boolean; reused: boolean; deferred: boolean }> {
+async function startWork(store: Store | undefined, request: WorkspaceRequest & { ask?: boolean }): Promise<Started> {
   const { ask = true, ...asked } = request;
   const answer = await askWorkspace({
     ...asked, ...(asked.create === false ? {} : await creationValues(store, asked, ask)),
   });
 
   return {
-    workspace: answer.name, conversation: await handleOf(answer, asked.message?.cli || ''), created: answer.created, reused: !!answer.conversation?.reused, deferred: answer.deferred,
+    workspace: answer.name, conversation: await handleOf(answer, asked.message?.cli || ''), created: answer.created, reused: !!answer.conversation?.reused, deferred: answer.deferred, ...(answer.line ? { line: answer.line } : {}),
   };
 }
 
 /**
- * A conversation to talk in, for a workspace: the one with this title if there is one, else the
+ * A conversation to talk in, for a workspace: the one called that if there is one, else the
  * newest it has, else a new one with nothing said to it - so "Ask the agent" opens on something
  * rather than an empty black rectangle, and never mints a new empty conversation in a workspace
  * that has one. Not the review's own by default: a general question does not belong mid-pass.
  */
-export async function openConversation(workspace: string, title = 'Conversation', onNote?: (note: string) => void, from: ConversationOrigin = ''): Promise<ProjectConversation | null> {
-  void onNote;
-
+export async function openConversation(workspace: string): Promise<ProjectConversation | null> {
   return (await startWork(undefined, {
     name: workspace, create: false, message: {
-      title, prompt: '', find: 'any', from,
+      title: 'Conversation', prompt: '', find: 'any',
     },
   })).conversation;
 }
+
+/** What a run's record says until it begins, on the review panel too: true while it waits in line and after. */
+const NOT_BEGUN_NOTE = 'It starts by itself once its workspace is ready.';
 
 export interface Started {
   workspace: string;
   /** None yet while its first message waits on agents-api (W5): open the workspace, whose setup says so. */
   conversation: ProjectConversation | null;
   created: boolean;
+  /** Its conversation was there already, and was sent the prompt again. */
+  reused?: boolean;
   deferred?: boolean;
+  /** It waits in line and starts by itself (room.ts): there is nothing running to open yet. */
+  line?: RoomLine;
   /**
    * Start fix only: the issue's board status once starting moved it to Working (or found it
    * further along), null when it is on no board with a Working column, and `boardError` when
@@ -855,10 +852,10 @@ export async function startPrReview(store: Store, pr: { number: number; title?: 
   });
 
   if (!started.reused) {
-    await setReviewRun(pr.number, 'starting', 'conversation opened; dev-api is setting up the workspace', started.workspace, repo).catch(() => {});
+    await setReviewRun(pr.number, 'starting', NOT_BEGUN_NOTE, started.workspace, repo).catch(() => {});
   }
 
-  return { workspace: started.workspace, conversation: started.conversation, created: started.created, deferred: started.deferred };
+  return started;
 }
 
 /**
@@ -888,9 +885,7 @@ export async function startIssueFix(store: Store, issue: { number: number; title
     },
   });
 
-  return {
-    workspace: started.workspace, conversation: started.conversation, created: started.created, deferred: started.deferred, ...await boardSoon
-  };
+  return { ...started, ...await boardSoon };
 }
 
 /**
@@ -914,7 +909,7 @@ export async function startIssueDocs(store: Store, issue: { number: number; titl
     },
   });
 
-  return { workspace: started.workspace, conversation: started.conversation, created: started.created, deferred: started.deferred };
+  return started;
 }
 
 /**
@@ -951,11 +946,11 @@ export async function startJiraTriage(store: Store, bug: { key: string; summary?
     await api(`/my-work/jira/${ key }/run/${ action }`, {
       method:  'POST',
       headers: { 'content-type': 'application/json' },
-      body:    JSON.stringify({ state: 'starting', workspace: started.workspace, note: `${ step.label } started from My Work` }),
+      body:    JSON.stringify({ state: 'starting', workspace: started.workspace, note: started.line ? NOT_BEGUN_NOTE : `${ step.label } started from My Work` }),
     }).catch(() => {});
   }
 
-  return { workspace: started.workspace, conversation: started.conversation, created: started.created, deferred: started.deferred };
+  return started;
 }
 
 /**
@@ -995,7 +990,7 @@ export async function startAlertFix(store: Store, group: Json, repo = DEFAULT_RE
     message: { title: `Fix ${ group.packages[0] || group.slug }`, prompt: alertPrompt, from: `alert-${ group.slug || group.packages?.[0] || '' }-fix` },
   });
 
-  return { workspace: started.workspace, conversation: started.conversation, created: started.created, deferred: started.deferred };
+  return started;
 }
 
 /** Review a Dependabot PR: the harness's merge checklist, ending in MERGE or STOP. The skill named in prose, as above. */
@@ -1017,7 +1012,7 @@ export async function startDependabotReview(store: Store, pr: { number: number }
     }),
   }).catch(() => {});
 
-  return { workspace: started.workspace, conversation: started.conversation, created: started.created, deferred: started.deferred };
+  return started;
 }
 
 /**
@@ -1061,10 +1056,9 @@ export async function startCiTriage(store: Store, pr: { number: number; title?: 
     },
   });
 
-  return { workspace: started.workspace, conversation: started.conversation, created: started.created, deferred: started.deferred };
+  return started;
 }
 
-/** The opening prompt of a discussion about one pending comment: the harness's, with this API in it. */
 /**
  * What a discussion opened quietly says where the visible one said "anything after this sentence
  * is their question": the person's messages arrive on their own, after this, as the conversation.
@@ -1077,6 +1071,8 @@ export function quietContext(text: string): string {
 }
 
 /**
+ * The opening prompt of a discussion about one pending comment: the harness's, with this API in it.
+ *
  * Typed to the four fields it reads, so a caller that has a note rather than a comment can pass one.
  *
  * It took a whole `LocalComment`, and one caller had a note rather than a comment - so that call
@@ -1129,8 +1125,7 @@ export function discussPrompt(
   /*
    * A drafted reply is in the harness API's own store (reply-drafts), so unlike a GitHub draft
    * the agent can rewrite it - and must not post it: sending is the person's, from the panel.
-   */
-  /*
+   *
    * A thread already on GitHub is the reviewers' as much as the user's: it can be talked over -
    * whether it holds up, what answering it would take - and the answer is the user's to post.
    */
@@ -1207,14 +1202,18 @@ export function conclusionPrompt(key: string, rec: { action?: string; reason?: s
  * given quietly (stageSessionContext), so the chat opens on nothing but what the person says.
  * `message` is the person's own first words when they typed some before it opened; it is queued
  * as the opening prompt and is all the chat shows of the start. With no message the conversation
- * waits for one, and the context goes with it.
+ * waits for one, and the context goes with it. `onAnswer` hears whether it waits in line.
  */
-export async function startDiscussion(workspace: string, title: string, context: string, from: ConversationOrigin = '', message = ''): Promise<ProjectConversation | null> {
-  return (await startWork(undefined, {
+export async function startDiscussion(workspace: string, title: string, context: string, from: ConversationOrigin = '', message = '', onAnswer: HearsLine = () => {}): Promise<ProjectConversation | null> {
+  const started = await startWork(undefined, {
     name: workspace, create: false, message: {
       title, prompt: message.trim(), context, from, find: 'none',
     },
-  })).conversation;
+  });
+
+  onAnswer(started);
+
+  return started.conversation;
 }
 
 /**

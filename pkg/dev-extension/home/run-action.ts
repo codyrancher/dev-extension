@@ -1,7 +1,7 @@
 // What a row's button does, for every widget on My Work. One place, so every action that starts work
 // asks the setup gate first, every merge asks before it is sent, and every failure comes back to the
 // row that pressed it rather than to a banner at the top of the page.
-import { ACTIONS, needsOf, subjectOf } from '../row-actions.mjs';
+import { ACTIONS, needsOf } from '../row-actions.mjs';
 import { requireSetup } from '../setup-status';
 import { requireAuthor } from '../connect';
 import { skillsGateCheck } from '../skills-gate';
@@ -20,6 +20,8 @@ import {
 } from './home-data';
 import { DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE } from '../config/constants';
 import { linkQuery } from '../workspace-link.mjs';
+import { roomToolNotice } from '../room-words.mjs';
+import type { RoomLine } from '../room';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -30,10 +32,6 @@ export interface ActionContext {
   workspace?: string;
   /** A Jira row's queue, which decides its triage step. */
   cat?: Json;
-  /** A Next up item's advisory group, for a fix of it. */
-  group?: Json;
-  /** A Next up item's rule. */
-  rule?: string;
   /** The dialog on the workspace page the action lands in (workspace-link.mjs), when it has one. */
   view?: { open: string; focus?: string };
   /** Where a link action goes, when it is not the row's own URL. */
@@ -57,6 +55,8 @@ export interface ActionResult {
   error?: string;
   /** The error is about a credential, so the row offers to fix that in place. */
   credential?: 'github' | 'jira' | '';
+  /** What it started waits in line and starts by itself (room.ts): the row says its place, and nothing opens. */
+  line?: RoomLine | null;
 }
 
 /** The route of a workspace's page, opening `view` over it when one is given (workspace-link.mjs). */
@@ -73,10 +73,32 @@ export function credentialOf(message: string, service: 'github' | 'jira' = 'gith
   return /\b401\b|\b403\b|token|unauthori[sz]ed|bad credentials|credential|scope|not configured/i.test(message) ? service : '';
 }
 
+/** What a press that threw comes to. The Rancher picker closed without a choice is the person's no: nothing went wrong. */
+export function startFailure(e: unknown, service: 'github' | 'jira' = 'github'): ActionResult {
+  if ((e as Error)?.name === 'RancherPickCancelled') {
+    return { ok: false, cancelled: true };
+  }
+  const error = (e as Error)?.message || String(e);
+
+  return { ok: false, error, credential: credentialOf(error, service) };
+}
+
 function open(url: string) {
   if (url) {
     window.open(url, '_blank', 'noopener');
   }
+}
+
+/**
+ * What a start came to, for its row: `words` and the workspace it is in, or, in line, its place and no workspace to open.
+ * `tail` is what else has to be said either way.
+ */
+function startedAs(started: { workspace: string; line?: RoomLine | null }, words: string, tail = ''): ActionResult {
+  const line = started.line || null;
+
+  announce(line ? `${ roomToolNotice(line.what, line) }${ tail }` : `${ words } in ${ started.workspace }.${ tail }`, line ? '' : started.workspace);
+
+  return { ok: true, ...(line ? { line } : {}) };
 }
 
 /** The actions whose agent commits and pushes: the first of them confirms the author and the fork. */
@@ -98,7 +120,7 @@ function whyOf(id: string, row: Json): string {
 }
 
 /**
- * Run action `id` on `row` (a pull request, issue, advisory, bot PR, Jira bug or Next up item).
+ * Run action `id` on `row` (a pull request, issue, advisory, bot PR or Jira bug).
  * Never throws: what went wrong is in the answer, for the row to show beside itself.
  */
 export async function runAction(kind: string, id: string, row: Json, ctx: ActionContext): Promise<ActionResult> {
@@ -134,7 +156,6 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
     case 'open-github':
     case 'open-advisory':
     case 'open-jira':
-    case 'url':
       open(ctx.href || row?.url || '');
 
       return { ok: true };
@@ -145,16 +166,9 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
       return { ok: true };
     }
 
-    if (kind === 'next') {
-      return await runNextUp(id, row, ctx, store);
-    }
-
     switch (id) {
     case 'review': {
-      const started = await startPrReview(store, row, repo, '', editedPrompt('full-review', ctx.vars));
-
-      announce(`Reviewing #${ row.number } in ${ started.workspace }.`, started.workspace);
-      break;
+      return startedAs(await startPrReview(store, row, repo, '', editedPrompt('full-review', ctx.vars)), `Reviewing #${ row.number }`);
     }
     case 'fix': {
       const started = await startIssueFix(store, row, repo, editedPrompt('fix-issue', ctx.vars));
@@ -162,16 +176,22 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
       if (started.board && row.projectStatus !== undefined) {
         row.projectStatus = started.board;
       }
-      announce(`Fixing #${ row.number } in ${ started.workspace }.${ started.boardError ? ` Its board status could not be set to Working: ${ started.boardError }` : '' }`, started.workspace);
-      break;
+
+      return startedAs(started, `Fixing #${ row.number }`, started.boardError ? ` Its board status could not be set to Working: ${ started.boardError }` : '');
     }
     case 'start-workspace': {
       const { base, context } = kind === 'issue' ? { base: `issue-${ row.number }`, context: { issue: row.number } } : prWork(row);
-      const name = ctx.workspace || await ensureWorkspace(store, base, row.title || '', repo, true, context);
+      const asked: { line?: RoomLine | null } = {};
+      const name = ctx.workspace || await ensureWorkspace(store, base, row.title || '', repo, true, context, {}, (answer) => {
+        asked.line = answer.line;
+      });
 
       noteWorkspace({
-        name, repo, identity: { kind: context.issue ? 'fix' : 'review', ...context }, createdAt: new Date().toISOString(), state: 'creating', title: row.title || '',
+        name, repo, identity: { kind: context.issue ? 'fix' : 'review', ...context }, createdAt: new Date().toISOString(), state: asked.line ? 'in-line' : 'creating', title: row.title || '',
       });
+      if (asked.line) {
+        return startedAs({ workspace: name, line: asked.line }, '');
+      }
       announce(`Workspace ${ name } is ready, with no agent started.`, name);
       break;
     }
@@ -180,10 +200,7 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
       announce(`Asked GitHub to re-run #${ row.number }'s failed checks.`);
       break;
     case 'fix-ci': {
-      const started = await startCiTriage(store, row, repo, '', editedTemplate('fix-ci', actionsDoc()), ctx.vars || {});
-
-      announce(`Triaging checks on #${ row.number } in ${ started.workspace }.`, started.workspace);
-      break;
+      return startedAs(await startCiTriage(store, row, repo, '', editedTemplate('fix-ci', actionsDoc()), ctx.vars || {}), `Triaging checks on #${ row.number }`);
     }
     case 'merge':
       if (!await confirmAction({ title: `Squash and merge #${ row.number }?`, message: row.title || '', confirmLabel: 'Squash and merge' })) {
@@ -208,16 +225,10 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
       await patchPrefs([{ op: 'remove', path: 'trackedIssues', value: row.key }]);
       break;
     case 'alert-fix': {
-      const started = await startAlertFix(store, row, repo, editedPrompt('alert-fix', ctx.vars));
-
-      announce(`Fixing ${ row.slug || 'the advisory' } in ${ started.workspace }.`, started.workspace);
-      break;
+      return startedAs(await startAlertFix(store, row, repo, editedPrompt('alert-fix', ctx.vars)), `Fixing ${ row.slug || 'the advisory' }`);
     }
     case 'bot-review': {
-      const started = await startDependabotReview(store, row, repo, editedPrompt('bot-review', ctx.vars));
-
-      announce(`Reviewing Dependabot's #${ row.number } in ${ started.workspace }.`, started.workspace);
-      break;
+      return startedAs(await startDependabotReview(store, row, repo, editedPrompt('bot-review', ctx.vars)), `Reviewing Dependabot's #${ row.number }`);
     }
     case 'bot-merge': {
       if (!await confirmAction({ title: `Approve and merge #${ row.number }?`, message: `${ row.title } - approves, squash-merges, then deletes ${ row.branch }.`, confirmLabel: 'Approve and merge' })) {
@@ -237,10 +248,8 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
       break;
     case 'jira-triage': {
       const action = actionForBug(row, ctx.cat);
-      const started = await startJiraTriage(store, row, action, undefined, editedPrompt(`jira-${ action }`, ctx.vars));
 
-      announce(`${ TRIAGE_ACTIONS[action]?.label || 'Triage' } ${ row.key } in ${ started.workspace }.`, started.workspace);
-      break;
+      return startedAs(await startJiraTriage(store, row, action, undefined, editedPrompt(`jira-${ action }`, ctx.vars)), `${ TRIAGE_ACTIONS[action]?.label || 'Triage' } ${ row.key }`);
     }
     default:
       return { ok: false, error: `Nothing here runs "${ id }".` };
@@ -248,72 +257,8 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
 
     return { ok: true };
   } catch (e) {
-    const error = (e as Error)?.message || String(e);
-
-    return { ok: false, error, credential: credentialOf(error, kind === 'jira' ? 'jira' : 'github') };
+    return startFailure(e, kind === 'jira' ? 'jira' : 'github');
   }
-}
-
-/** Next up's verbs, on a queue item rather than a list row. Snooze and Done are kept in the preferences. */
-async function runNextUp(id: string, item: Json, ctx: ActionContext, store: Json): Promise<ActionResult> {
-  const subject = subjectOf(item);
-  const repo = subject.repo || homeRepo();
-
-  switch (id) {
-  case 'review': {
-    const started = await startPrReview(store, { number: subject.pr, title: item.title }, repo, '', editedPrompt('full-review', ctx.vars));
-
-    announce(`Reviewing ${ item.what } in ${ started.workspace }.`, started.workspace);
-    break;
-  }
-  case 'fix': {
-    if (subject.alert && ctx.group) {
-      const started = await startAlertFix(store, ctx.group, repo);
-
-      announce(`Fixing ${ subject.alert } in ${ started.workspace }.`, started.workspace);
-      break;
-    }
-    const started = await startIssueFix(store, { number: subject.issue, title: item.title }, repo, editedPrompt('fix-issue', ctx.vars));
-
-    announce(`Fixing ${ item.what } in ${ started.workspace }.`, started.workspace);
-    break;
-  }
-  case 'fix-ci': {
-    const started = await startCiTriage(store, { number: subject.pr, title: item.title }, repo, '', editedTemplate('fix-ci', actionsDoc()), ctx.vars || {});
-
-    announce(`Triaging checks on ${ item.what } in ${ started.workspace }.`, started.workspace);
-    break;
-  }
-  case 'merge': {
-    if (!await confirmAction({ title: `Squash and merge ${ item.what }?`, message: item.title || '', confirmLabel: 'Squash and merge' })) {
-      return { ok: false, cancelled: true };
-    }
-    if (String(item.key || '').startsWith('bot:')) {
-      const r = await approveAndMerge(subject.pr, repo);
-      const failed = r.steps.find((step) => !step.ok);
-
-      if (failed) {
-        return { ok: false, error: `${ failed.step }: ${ (failed as Json).note || 'failed' }` };
-      }
-    } else {
-      await mergePr(subject.pr, repo);
-    }
-    announce(`${ item.what } merged.`);
-    break;
-  }
-  case 'snooze':
-    await patchPrefs([{ op: 'set', path: `focus.snoozed.${ item.key }`, value: new Date(Date.now() + 24 * 3600 * 1000).toISOString() }]);
-    announce(`${ item.what } comes back tomorrow.`);
-    break;
-  case 'done':
-    await patchPrefs([{ op: 'set', path: `focus.done.${ item.key }`, value: new Date().toISOString() }]);
-    announce(`${ item.what } is off your list.`);
-    break;
-  default:
-    return { ok: false, error: `Nothing here runs "${ id }".` };
-  }
-
-  return { ok: true };
 }
 
 /** The workspace a row's prompt runs in: its own, or the one its kind of work is made in. */
@@ -350,14 +295,14 @@ export async function runPromptAction(kind: string, row: Json, ctx: ActionContex
   }
   try {
     const workspace = await workspaceForRow(kind, row, ctx, repo);
+    const asked: { line?: RoomLine | null } = {};
 
-    await startDiscussion(workspace, sent.title, '', { label: 'my-work-action' }, sent.text);
-    announce(`${ sent.title }: started in ${ workspace }.`, workspace);
+    await startDiscussion(workspace, sent.title, '', { label: 'my-work-action' }, sent.text, (answer) => {
+      asked.line = answer.line;
+    });
 
-    return { ok: true };
+    return startedAs({ workspace, line: asked.line }, `${ sent.title }: started`);
   } catch (e) {
-    const error = (e as Error)?.message || String(e);
-
-    return { ok: false, error, credential: credentialOf(error, kind === 'jira' ? 'jira' : 'github') };
+    return startFailure(e, kind === 'jira' ? 'jira' : 'github');
   }
 }

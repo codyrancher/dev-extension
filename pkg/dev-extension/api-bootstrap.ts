@@ -92,9 +92,7 @@ async function ensureRules(type: string, name: string, body: Json, base = active
       });
       noteInstall(`${ type }/${ name }`, null);
     } catch (e: any) {
-      const why = String(e?.message || e);
-
-      noteInstall(`${ type }/${ name }`, /409|already exists/i.test(why) ? null : why.slice(0, 200));
+      noteFailed(`${ type }/${ name }`, e);
     }
 
     return;
@@ -115,9 +113,7 @@ async function ensureRules(type: string, name: string, body: Json, base = active
       });
       noteInstall(`${ type }/${ name }`, null);
     } catch (e: any) {
-      const why = String(e?.message || e);
-
-      noteInstall(`${ type }/${ name }`, /409/i.test(why) ? null : why.slice(0, 200));
+      noteFailed(`${ type }/${ name }`, e);
     }
   }
 }
@@ -267,6 +263,9 @@ export async function installDevResources(store: Store): Promise<void> {
   // ── end onboarding ──
 }
 
+/** Whether this page asked for the missing record already: once a page, however often it probes. */
+let adoptAsked = false;
+
 /** Check whether dev-api answers /health through Rancher's service proxy. */
 export async function probeDevApiHealth(): Promise<boolean> {
   // Decision 17: a page that is not an administrator's (Rancher's answer, not dev-api's) asks GET /me alone, never /live,
@@ -288,8 +287,22 @@ export async function probeDevApiHealth(): Promise<boolean> {
   // never flash before the gate's `finish` view; asked again on each probe while they wait, which is how it lifts.
   // Since R2 GET /me answers 409 until Finish, with the form in its body (meNow.finish); /system/health's
   // `update.finish` says it too, to an administrator.
-  const me = await readMe(!!installState.finish);
-  const form = meRecordFinishForm(me) || meNow.finish;
+  let me = await readMe(!!installState.finish);
+  let form = meRecordFinishForm(me) || meNow.finish;
+
+  // Set up, with nothing in it and nobody's record: a setup that ended without its last step, which locks everybody out.
+  // Not while another administrator's setup is running, which this page may not know: the shared agent goes to whoever is
+  // adopted first, and nothing puts that right afterwards.
+  if (form === 'setup' && installState.admin && installState.setUp && !installState.setupStartedAt && !adoptAsked) {
+    const { adoptInstaller, setupEnded } = await import('./install-setup');
+
+    if (await setupEnded()) {
+      adoptAsked = true;
+      await adoptInstaller().catch(() => undefined);
+      me = await readMe();
+      form = meRecordFinishForm(me) || meNow.finish;
+    }
+  }
 
   // GET /me refused as well (403, known with no record) is someone with no road to Workbench until phase 5 binds one:
   // the no-access state on every page, and nothing read after it (design review R4-M1). GET /me failing another way
@@ -421,6 +434,16 @@ function noteInstall(what: string, why: string | null) {
   }
 }
 
+/**
+ * Record a write that failed. One somebody else made first (409) is success: installers start together and several
+ * make `dev-system`, so counting it would have every clean install report failures it did not have.
+ */
+function noteFailed(what: string, e: Json) {
+  const why = String(e?.message || e);
+
+  noteInstall(what, Number(e?.status) === 409 || /409|already ?exists/i.test(why) ? null : why.slice(0, 200));
+}
+
 export async function ensureDevNamespace(base = activeBase()): Promise<void> {
   await ensure('namespaces', null, DEV_SYSTEM_NAMESPACE, {
     apiVersion: 'v1',
@@ -453,16 +476,7 @@ async function ensure(type: string, namespace: string | null, name: string, body
       lookForRoom(String(namespace), name, base);
     }
   } catch (e: any) {
-    const why = String(e?.message || e);
-
-    /*
-     * Someone else got there first, which is success.
-     *
-     * `product.ts` starts these concurrently and three of them create `dev-system`, so on a fresh
-     * cluster two will lose that race every time. Recording a 409 as a problem would mean every
-     * clean install reported two failures it did not have.
-     */
-    noteInstall(`${ type }/${ name }`, /409|already exists|alreadyexists/i.test(why) ? null : why.slice(0, 200));
+    noteFailed(`${ type }/${ name }`, e);
   }
 }
 
@@ -947,7 +961,7 @@ async function fitDeployment(namespace: string, name: string, base: string, read
     } else {
       lookForRoom(namespace, name, base);
     }
-  }, (e: Json) => noteInstall(what, String(e?.message || e).slice(0, 200)));
+  }, (e: Json) => noteFailed(what, e));
 }
 
 /**
@@ -1062,11 +1076,7 @@ async function reconcileApiMounts(namespace: string, base = activeBase()): Promi
       markInstallWriting(API_NAME);
       verifyInstallNow();
     }
-  }).catch((e: Json) => {
-    const why = String(e?.message || e);
-
-    noteInstall(what, /409/.test(why) ? null : why.slice(0, 200));
-  });
+  }).catch((e: Json) => noteFailed(what, e));
 }
 
 /** The standing owner R1 and earlier read on dev-api's `api` container, which multi-user R2 takes away (pm B4). */
@@ -1192,6 +1202,7 @@ async function ensureSourceConfigMap(base: string, namespace: string, name: stri
   // Comparing it key by key meant pulling all 489KB to prove nothing had changed.
   if (slim && stamped === OUR_VERSION) {
     sourcesHeld.add(sourceKey(base, namespace, name));
+    noteInstall(`configmaps/${ name }`, null);
 
     return false;
   }
@@ -1210,7 +1221,10 @@ async function ensureSourceConfigMap(base: string, namespace: string, name: stri
       body:   JSON.stringify({
         apiVersion: 'v1', kind: 'ConfigMap', metadata: { namespace, name, labels: { ...labels, [VERSION_LABEL]: OUR_VERSION } }, data,
       }),
-    }).then(() => sourcesHeld.add(sourceKey(base, namespace, name))).catch(() => null);
+    }).then(() => {
+      sourcesHeld.add(sourceKey(base, namespace, name));
+      noteInstall(`configmaps/${ name }`, null);
+    }).catch((e: any) => noteFailed(`configmaps/${ name }`, e));
 
     return false;
   }
@@ -1243,7 +1257,7 @@ async function ensureSourceConfigMap(base: string, namespace: string, name: stri
 
     delete (metadata.annotations || {})['kubectl.kubernetes.io/last-applied-configuration'];
 
-    return devFetch(url, { method: 'PUT', body: JSON.stringify({ ...over, metadata, data }) });
+    return devFetch(url, { method: 'PUT', body: JSON.stringify({ ...over, metadata, data }) }).then(() => noteInstall(`configmaps/${ name }`, null));
   };
 
   // Under a pin naming this release, a later release's stamp over this release's own keys is put right too: the label
@@ -1305,6 +1319,7 @@ async function ensureSourceConfigMap(base: string, namespace: string, name: stri
     // dev-api onto it again on every load is a restart a page for nothing. 0.3.766's source
     // was over the 1 MiB Rancher's proxy accepts and did exactly that, silently.
     console.error(`[dev] ${ name }'s source for ${ OUR_VERSION } could not be written, so ${ name } was left as it is: ${ e?.message || e }`); // eslint-disable-line no-console
+    noteFailed(`configmaps/${ name }`, e);
 
     return false;
   }
@@ -1471,6 +1486,8 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       { apiGroups: ['authorization.k8s.io'], resources: ['subjectaccessreviews'], verbs: ['create'] },
       // Which Rancher user, group or global role binding a workspace's owner or access check names.
       { apiGroups: ['management.cattle.io'], resources: ['users', 'groups', 'globalrolebindings'], verbs: ['get', 'list'] },
+      // The groups one person is in, for somebody given Workbench through a Rancher group. Asked by name, never listed.
+      { apiGroups: ['management.cattle.io'], resources: ['userattributes'], verbs: ['get'] },
       // Multi-user Phase 5: per-person Rancher projects (with manage-namespaces and updatepsa for the namespace webhook) and Workbench project role bindings (P5.1, P5.3).
       {
         apiGroups: ['management.cattle.io'], resources: ['projects'], verbs: ['get', 'list', 'create', 'update', 'patch', 'delete', 'manage-namespaces', 'updatepsa']
@@ -1524,6 +1541,13 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
        * from a caller. Nothing must ever make that untrue.
        */
       { apiGroups: [''], resources: ['pods/exec'], verbs: ['create', 'get'] },
+      // How much of this Rancher is in use (dev-api/capacity.mjs): the nodes, and each kubelet's figures, read from the
+      // kubelet itself. `nodes/stats` and never `nodes/proxy`, which would let its holder run commands in any pod.
+      { apiGroups: [''], resources: ['nodes'], verbs: ['get', 'list'] },
+      { apiGroups: [''], resources: ['nodes/stats'], verbs: ['get'] },
+      // The same module lowers the processor limit of the largest workspaces while the machine is full, and puts it
+      // back: a pod changed in place, not restarted. Cluster-wide, because a workspace's namespace is made at any time.
+      { apiGroups: [''], resources: ['pods/resize'], verbs: ['patch'] },
       // `watch` for the workspace Deployments the registrar reads (step 10).
       {
         apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list', 'watch', 'create', 'patch']
@@ -1598,7 +1622,7 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
   // It binds `edit` into each workspace it makes, and Kubernetes refuses to grant rights the
   // granter does not hold. So it holds them, which is the price of making a workspace whose
   // conversations can manage their own namespace.
-  await ensure('rbac.authorization.k8s.io.clusterrolebindings', null, `${ API_NAME }-edit`, {
+  await ensureApi('rbac.authorization.k8s.io.clusterrolebindings', null, `${ API_NAME }-edit`, {
     apiVersion: 'rbac.authorization.k8s.io/v1',
     kind:       'ClusterRoleBinding',
     metadata:   { name: `${ API_NAME }-edit` },
@@ -1608,7 +1632,7 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
 
   const usersOnPod = nodeUsersOnPod();
 
-  await ensure('apps.deployments', namespace, API_NAME, {
+  await ensureApi('apps.deployments', namespace, API_NAME, {
     apiVersion: 'apps/v1',
     kind:       'Deployment',
     metadata:   { namespace, name: API_NAME, labels },
@@ -1686,7 +1710,7 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
   await reconcileApiMounts(namespace, base);
   await dropSecretOwnerEnv(namespace, base);
 
-  await ensure('services', namespace, API_NAME, {
+  await ensureApi('services', namespace, API_NAME, {
     apiVersion: 'v1',
     kind:       'Service',
     metadata:   { namespace, name: API_NAME, labels },
@@ -1762,9 +1786,7 @@ async function ensureVersioned(type: string, namespace: string | null, name: str
     }
     noteInstall(`${ type }/${ name }`, null);
   } catch (e: any) {
-    const why = String(e?.message || e);
-
-    noteInstall(`${ type }/${ name }`, /409|already exists/i.test(why) ? null : why.slice(0, 200));
+    noteFailed(`${ type }/${ name }`, e);
   }
 }
 
@@ -2037,10 +2059,7 @@ async function ensureTemplate(namespace: string, name: string, body: Json, base 
 
     return true;
   } catch (e: any) {
-    const why = String(e?.message || e);
-
-    // Another tab's write in between (409) is this one's done.
-    noteInstall(`apps.deployments/${ name }`, /409/.test(why) ? null : why.slice(0, 200));
+    noteFailed(`apps.deployments/${ name }`, e);
 
     return false;
   }
@@ -2189,9 +2208,10 @@ export async function ensureGithubBrowser(): Promise<void> {
       body:   JSON.stringify({
         apiVersion: 'v1', kind: 'ConfigMap', metadata: { namespace, name: cmName, labels }, data,
       }),
-    }).catch(() => null);
+    }).then(() => noteInstall(`configmaps/${ cmName }`, null)).catch((e: any) => noteFailed(`configmaps/${ cmName }`, e));
   } else if (existing.data?.['cdp-proxy'] !== GITHUB_BROWSER_CDP_PROXY || existing.data?.['stream-keepalive'] !== GITHUB_BROWSER_KEEPALIVE) {
-    await devFetch(cmUrl, { method: 'PUT', body: JSON.stringify({ ...existing, data }) }).catch(() => null);
+    await devFetch(cmUrl, { method: 'PUT', body: JSON.stringify({ ...existing, data }) })
+      .then(() => noteInstall(`configmaps/${ cmName }`, null)).catch((e: any) => noteFailed(`configmaps/${ cmName }`, e));
   }
 
   await ensure('apps.deployments', namespace, name, {
@@ -2338,10 +2358,7 @@ async function ensureGithubBrowserCurrent(): Promise<void> {
       lookForRoom(DEV_SYSTEM_NAMESPACE, GITHUB_BROWSER_NAME, activeBase());
     }
   } catch (e: any) {
-    const why = String(e?.message || e);
-
-    // Another tab changed it first: the next page load reads what it wrote.
-    noteInstall(what, /409/i.test(why) ? null : why.slice(0, 200));
+    noteFailed(what, e);
   }
 }
 

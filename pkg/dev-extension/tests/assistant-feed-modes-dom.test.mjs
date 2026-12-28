@@ -59,6 +59,23 @@ const Menu = {
   },
 };
 
+/** UiSplitButton's stand-in: its face, then the rows behind its caret as Menu draws them, the icon of each kept. */
+const Split = {
+  name:  'UiSplitButton',
+  props: {
+    options: { type: Array, default: () => [] }, menu: { type: Array, default: () => [] }, testid: { type: String, default: '' }, moreLabel: { type: String, default: '' },
+  },
+  emits: ['pick'],
+  render() {
+    return h('div', { 'data-split': '', 'aria-label': this.moreLabel }, [
+      h('button', { 'data-testid': this.testid, onClick: () => this.$emit('pick', this.options[0].id) }, this.$slots.default()),
+      ...this.menu.map((item) => (item.caption ? h('p', { 'data-caption': '' }, item.caption) : h('button', {
+        type: 'button', 'data-menu': item.id, 'data-icon': item.icon || null, 'data-note': item.note || null, 'aria-label': item.ariaLabel || null, onClick: () => this.$emit('pick', item.id),
+      }, item.label))),
+    ]);
+  },
+};
+
 /** A .vue file as the page builds it: its script, with its imports handed in by name, and its compiled template. */
 function sfc(rel, provide) {
   const { descriptor } = parse(read(rel), { filename: path.basename(rel) });
@@ -91,11 +108,11 @@ const provide = (name, from) => {
   if (from.endsWith('assistant-feed.mjs')) {
     return feedLib[name];
   }
-  if (name === 'UiMenu') {
-    return Menu;
+  if (name === 'AssistantAlongside') {
+    return sfc('components/assistant/AssistantAlongside.vue', provide);
   }
 
-  return primitive(name);
+  return { UiMenu: Menu, UiSplitButton: Split }[name] || primitive(name);
 };
 const Feed = sfc('components/assistant/AssistantFeed.vue', provide);
 const Sources = sfc('components/assistant/AssistantFeedSources.vue', provide);
@@ -162,15 +179,14 @@ test('a busy source folds by default: one row, its words, See its runs, and no O
 test('a row\'s menu names the source, marks the mode in force and the default, and a choice is said for the source', async() => {
   const feed = mountFeed([cost(3), cost(2), cost(1)], {});
   const rows = feed.all('assistant-message-automation-run');
-  const menu = rows[0].querySelector('[data-testid="assistant-message-mode"]');
+  const menu = rows[0].querySelector('[data-split]');
 
   assert.equal(rows.length, 3, 'three a day: each its own row, as before');
-  assert.match(menu.querySelector('[data-caption]').textContent, /From workspace-costs/);
-  assert.deepEqual([...menu.querySelectorAll('[data-menu]')].map((b) => [b.textContent, b.getAttribute('data-on'), b.getAttribute('data-note')]), [
-    ['Show each', 'true', 'default'], ['One row a day', null, null], ['Only what needs me', null, null],
+  assert.equal(menu.querySelector('[data-caption]').textContent, 'Show in your feed');
+  assert.deepEqual([...menu.querySelectorAll('[data-menu]')].map((b) => [b.textContent, b.getAttribute('data-icon'), b.getAttribute('data-note')]), [
+    ['Dismiss', null, null], ['Show each', 'icon-checkmark', 'default'], ['One row a day', null, null], ['Only what needs me', null, null],
   ]);
   assert.equal(menu.querySelector('[data-menu="mode:each"]').getAttribute('aria-label'), 'Show each, in use, the default');
-  assert.equal(menu.querySelector('[data-testid="assistant-message-mode-toggle"]').getAttribute('aria-label'), 'How workspace-costs shows in your feed');
   await click(menu.querySelector('[data-menu="mode:quiet"]'));
   assert.deepEqual(feed.emitted, [['mode', 'automation:workspace-costs', 'quiet']]);
   feed.state.modes = { 'automation:workspace-costs': 'quiet' };
@@ -185,14 +201,14 @@ test('a failure keeps its own row and is offered no mode', async() => {
 
   assert.equal(rows.length, 1);
   assert.match(rows[0].querySelector('[data-slot="meta"]').textContent, /failed/);
-  assert.equal(rows[0].querySelector('[data-testid="assistant-message-mode"]'), null);
+  assert.equal(rows[0].querySelector('[data-menu^="mode:"]'), null);
   feed.unmount();
 });
 
 test('dismissing a folded row dismisses it as a whole', async() => {
   const feed = mountFeed([cost(2), cost(1)], { 'automation:workspace-costs': 'day' });
 
-  await click(feed.all('assistant-message-group')[0].querySelector('[data-testid="assistant-message-dismiss"]'));
+  await click(feed.all('assistant-message-group')[0].querySelector('[data-menu="dismiss"]'));
   assert.equal(feed.emitted[0][0], 'dismiss');
   assert.match(feed.emitted[0][1], /^group:automation:workspace-costs\|2026-12-09\|$/);
   feed.unmount();

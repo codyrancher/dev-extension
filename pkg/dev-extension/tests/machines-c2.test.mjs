@@ -127,7 +127,7 @@ test('a chat is asked for with the workspace\'s name, which POST /conversations 
   const source = read('conversations.ts');
 
   assert.match(source, /export interface ConversationAsk \{[\s\S]*?\n {2}machineWorkspace\?: string;[\s\S]*?\n\}/);
-  assert.match(source, /export async function createConversation\(ask: ConversationAsk\)[\s\S]*?body: {6}JSON\.stringify\(\{ \.\.\.ask, from: locationSlug\(ask\.from \|\| ''\) \}\)/);
+  assert.match(source, /export async function createConversation\(ask: ConversationAsk\)[\s\S]*?body: {6}JSON\.stringify\(\{ \.\.\.ask, from: locationSlug\(ask\.from \|\| ''\), /);
 });
 
 // ── PodTerminal on a machine chat (C12) ───────────────────────────────────────────────────────────────────────────

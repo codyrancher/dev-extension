@@ -8,7 +8,6 @@ import {
   CONNECTIONS,
   CONNECTION_AGENT_ONLY,
   CONNECTION_ADMIN_ONLY,
-  CONNECTION_ADOPTED_ONLY,
   connectionGroups,
   connectionSharedRow,
   connectionRemoveText,
@@ -19,7 +18,6 @@ import {
   inboxItems,
   INBOX_ADMIN_ONLY,
   INBOX_AGENT_ONLY,
-  INBOX_ADOPTED_ONLY,
 } from '../inbox-items.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -34,9 +32,9 @@ test('P4.8 inbox-items honors audience: admins on announcements and gates VPN to
     { id: 'admins-note', title: 'Admins only note', body: 'Admin body', since: '0.3.917', audience: 'admins', action: { label: 'Open', route: 'settings' } },
   ];
 
-  const forNonAdmin = inboxItems({ install: { admin: false }, announcements, agentOwn: true, adopted: false });
-  const forNonAdminFlag = inboxItems({ isAdmin: false, announcements, agentOwn: true, adopted: false });
-  const forAdmin = inboxItems({ install: { admin: true }, announcements, agentOwn: true, adopted: false });
+  const forNonAdmin = inboxItems({ install: { admin: false }, announcements, agentOwn: true });
+  const forNonAdminFlag = inboxItems({ isAdmin: false, announcements, agentOwn: true });
+  const forAdmin = inboxItems({ install: { admin: true }, announcements, agentOwn: true });
 
   assert.ok(forNonAdmin.some((i) => i.id === 'announcement-everyone-note'));
   assert.ok(!forNonAdmin.some((i) => i.id === 'announcement-admins-note'), 'audience: admins hidden for non-admin');
@@ -47,7 +45,6 @@ test('P4.8 inbox-items honors audience: admins on announcements and gates VPN to
   // Phase 4: browser signin is per person with an agent; VPN is admin-only. Live having changes is not an item at all
   // since 2026-12-20 (inbox-no-live.test.mjs): the menu button's pulse says it.
   assert.deepEqual(INBOX_AGENT_ONLY, ['cli', 'github-signin', 'ask-github-signin']);
-  assert.deepEqual(INBOX_ADOPTED_ONLY, []);
   assert.ok(INBOX_ADMIN_ONLY.test('vpn'));
   assert.ok(INBOX_ADMIN_ONLY.test('ask-vpn'));
 
@@ -82,9 +79,7 @@ test('P4.8 tour-play.ts persists playedTours per person in prefs with adopted-on
 
   assert.match(src, /import \{ readPrefs, patchPrefs \} from '\.\/prefs';/);
   assert.match(src, /export async function syncPlayedTours/);
-  assert.match(src, /prefs\?\.playedTours/);
-  assert.match(src, /me\?\.adopted === true/);
-  assert.match(src, /patchPrefs\(\[\{ op: 'set', path: 'playedTours', value:/);
+  assert.match(src, /if \(meRecordAdopted\(await readMe\(\), meNow\.known\) === true\) \{/);
   assert.doesNotMatch(src, /window\.localStorage\.setItem\(PLAYED_KEY/, 'does not write playedTours to shared localStorage');
 });
 
@@ -114,12 +109,11 @@ test('P4.9 browser-session.mjs and connections.mjs use per-person "your agents" 
 
   assert.deepEqual(CONNECTION_AGENT_ONLY, ['agent', 'browser']);
   assert.deepEqual(CONNECTION_ADMIN_ONLY, ['vpn']);
-  assert.deepEqual(CONNECTION_ADOPTED_ONLY, []);
 
   // Non-admin with own agent (not adopted): sees browser, does NOT see VPN.
   const nonAdminGroups = connectionGroups(
     { github: { set: true }, agent: { set: true }, browser: { set: false }, vpn: { set: false } },
-    { admin: false, lab: true, agentOwn: true, adopted: false },
+    { admin: false, lab: true, agentOwn: true },
   );
   const nonAdminIds = [...nonAdminGroups.yours, ...nonAdminGroups.fold, ...nonAdminGroups.shared, ...nonAdminGroups.lab].map((r) => r.id);
 
@@ -129,7 +123,7 @@ test('P4.9 browser-session.mjs and connections.mjs use per-person "your agents" 
   // Admin: sees VPN when lab is on.
   const adminGroups = connectionGroups(
     { github: { set: true }, agent: { set: true }, browser: { set: false }, vpn: { set: false } },
-    { admin: true, lab: true, agentOwn: true, adopted: false },
+    { admin: true, lab: true, agentOwn: true },
   );
   const adminIds = [...adminGroups.yours, ...adminGroups.fold, ...adminGroups.shared, ...adminGroups.lab].map((r) => r.id);
 

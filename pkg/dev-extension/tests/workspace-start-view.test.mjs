@@ -71,7 +71,7 @@ test('A: the line is the first that is true, and "stopped while idle" is never s
     name: NAME, verdict, now: NOW, ...extra,
   }).line;
 
-  assert.equal(line({ autoStarted: true, createdAt: new Date(NOW - 60_000).toISOString() }), 'It was stopped. Opening it starts it again.');
+  assert.equal(line({ autoStarted: true, createdAt: new Date(NOW - 60_000).toISOString() }), 'It was paused. Opening it starts it again.');
   assert.equal(line({ createdAt: new Date(NOW - 60_000).toISOString() }), 'Its first start downloads what it needs, so it can take a few minutes.');
   assert.equal(line({ createdAt: new Date(NOW - 20 * 60_000).toISOString() }), 'Its pod stopped, so it\'s starting again.');
   // W8, with the idle stop removed: no state, fixture or variant says it.
@@ -129,9 +129,9 @@ test('C: after dev-api\'s one restart, an info line with the 12-hour time and th
   assert.equal(iso.rows[0].trail, '· 4 s');
 });
 
-test('D: each cause, its sentence, the failed row quoting the cluster, Ask the agent as the face, and Restart it and Stop it in the caret', () => {
+test('D: each cause, its sentence, the failed row quoting the cluster, Ask the agent as the face, and Restart it and Pause it in the caret', () => {
   const cases = {
-    'no-room':     ['schedule', 'No node has room for it right now.', '0/1 nodes are available: 1 Insufficient memory.'],
+    'no-room':     ['schedule', 'There is no room for it right now.', '0/1 nodes are available: 1 Insufficient memory.'],
     image:         ['images', 'One of its images can\'t be downloaded.', 'lscr.io/linuxserver/chromium:latest: Back-off pulling image'],
     crash:         ['containers', 'Its container keeps stopping as it starts.', 'line 1\nline 2\nline 3'],
     'stuck-twice': ['containers', 'It got stuck twice, so Workbench stopped trying.', ''],
@@ -151,7 +151,7 @@ test('D: each cause, its sentence, the failed row quoting the cluster, Ask the a
     assert.equal(view.rows[at].quote, quote, cause);
     assert.ok(view.rows.slice(0, at).every((r) => r.state === 'ok') && view.rows.slice(at + 1).every((r) => r.state === 'idle'), cause);
     assert.deepEqual(view.action.face, { id: 'ask', label: 'Ask the agent to fix it' }, cause);
-    assert.deepEqual(view.action.menu.map((m) => m.label), ['Restart it', 'Stop it'], cause);
+    assert.deepEqual(view.action.menu.map((m) => m.label), ['Restart it', 'Pause it'], cause);
   }
   const noRoom = startViewOfStart({
     name: NAME, verdict: {
@@ -236,12 +236,30 @@ test('F: waiting for an answer, then after 5 minutes a warning that says the pag
   assert.equal(late.rows[0].fix, 'If Rancher itself is restarting, this page catches up once it\'s back.');
 });
 
-test('G: stopped, with Start it and no caret', () => {
+test('G: paused, with Start it and no caret', () => {
   const view = startViewOfStopped({ name: NAME });
 
-  assert.equal(view.heading, 'issue-18062 is stopped');
-  assert.equal(view.line, 'It isn\'t running. Start it to work in it.');
+  assert.equal(view.heading, 'issue-18062 is paused');
+  assert.equal(view.line, 'Start it to work in it.');
   assert.deepEqual(view.action, { face: { id: 'start', label: 'Start it' }, menu: [], about: NAME });
+});
+
+test('D and H with no room: Make room first where something can be paused, and how long it has waited in the trail', () => {
+  const verdict = { state: 'cannot', cause: 'no-room', step: 'schedule', since: NOW };
+  const labels = (canMake) => {
+    const { action } = startView({ kind: 'start', name: NAME, verdict, canMake }, NOW);
+
+    return [action.face, ...action.menu].map((row) => row.label);
+  };
+
+  assert.deepEqual(labels(true), ['Make room', 'Ask the agent to fix it', 'Restart it', 'Pause it']);
+  assert.deepEqual(labels(false), ['Ask the agent to fix it', 'Restart it', 'Pause it']);
+  const line = { place: 3, for: 'room', level: 'full', since: new Date(NOW - 12 * 60_000).toISOString(), mayTakeOut: true };
+  const view = startView({ kind: 'room', name: NAME, line }, NOW);
+
+  assert.deepEqual([view.heading, view.action.about], ['issue-18062 is 3rd in line', NAME]);
+  assert.deepEqual(view.rows, [{ step: 'room', state: 'waiting', label: 'Waiting for room', trail: '· 12 min' }]);
+  assert.deepEqual(startView({ kind: 'room', name: NAME, held: { level: 'full' } }, NOW).rows, []);
 });
 
 test('the poll: every 2 s for the first 3 minutes of a start, then every 5 s (W1); every 10 s while it can\'t start, can\'t be read or its dev server comes up', () => {
@@ -342,16 +360,16 @@ test('the page: the start view in place of the old notice, Restart sent as manua
   assert.match(page, /<WorkspaceStart\n\s+v-if="startInput"\n\s+:input="startInput"\n\s+:busy="busy"\n\s+@pick="pickStart"\n\s+\/>/);
   assert.match(page, /<Box\n\s+v-if="serverInput"\n\s+inset\n\s+flush-bottom\n\s+>\n\s+<WorkspaceStart/);
   // Restart: stop as before, then a start sent as the person's own.
-  const restart = page.slice(page.indexOf('    restartWorkspace() {'), page.indexOf('    /** D\'s Stop it'));
+  const restart = page.slice(page.indexOf('    restartWorkspace() {'), page.indexOf('    /** D\'s Pause it'));
 
-  assert.match(restart, /await setWorkspaceRunning\(this\.wsName, false\);\n\s+await setWorkspaceRunningVia\(this\.wsName, true, \{ manual: true \}\)/);
-  assert.match(read('workspace-service.ts'), /const payload: Record<string, Json> = \{ running \};\n\n\s+if \(manual\) \{\n\s+payload\.manual = true;\n\s+\}\n\s+if \(reason\) \{\n\s+payload\.reason = reason;\n\s+\}[\s\S]{0,240}body:\s+JSON\.stringify\(payload\)/);
+  assert.match(restart, /await setWorkspaceRunning\(this\.wsName, false\);\n\s+await setWorkspaceRunningVia\(this\.wsName, true, \{ manual: true, room: 'now' \}\)/);
+  assert.match(read('workspace-service.ts'), /const payload: Record<string, Json> = \{ running, [^\n]+\};\n\n\s+if \(manual\) \{\n\s+payload\.manual = true;\n\s+\}\n\s+if \(reason\) \{\n\s+payload\.reason = reason;\n\s+\}[\s\S]{0,240}body:\s+JSON\.stringify\(payload\)/);
   // A refused start is said, from the visit's start and from a press.
-  assert.match(page, /setWorkspaceRunning\(this\.wsName, true, this\.workspace\.cluster\)\n\s+\.then\(\(\) => this\.startAsked\(\), \(e\) => this\.startRefused\(e\)\)/);
+  assert.match(page, /await startWorkspaceVia\(this\.wsName, how\)\.then\(\(answer\) => this\.startTook\(answer\), \(e\) => this\.startRefused\(e\)\)/);
   assert.match(page, /startRefused\(e\) \{\n\s+this\.refused = \{ message: e\?\.message \|\| String\(e\) \};/);
-  // Stop it holds this open's own start off.
-  assert.match(page, /stopWorkspace\(\) \{\n\s+this\.heldStopped = true;/);
-  assert.match(page, /if \(!this\.autoStarted && !this\.heldStopped && !this\.startPreview && !this\.isSharedViewer && this\.workspace\?\.state === 'stopped' && !this\.startWait\) \{/);
+  // Pause it holds this open's own start off, once nothing more is asked.
+  assert.match(page, /pauseWorkspace\(\) \{[\s\S]{0,200}this\.heldStopped = true;/);
+  assert.match(page, /if \(!this\.autoStarted && !this\.heldStopped && !this\.startPreview && !ROOM_PREVIEW && !this\.roomLine && !this\.isSharedViewer && this\.workspace\?\.state === 'stopped' && !this\.startWait\) \{/);
   // Presence went with the idle stop.
   assert.doesNotMatch(page, /sayShowing|stopShowing|SHOWING_MS|everyWhileShown|\/presence/);
   assert.doesNotMatch(read('workspace-service.ts'), /sayShowing|\/presence/);
@@ -435,7 +453,7 @@ test('StickyBar: its scroller is the one position: sticky uses, and a bottom sen
 
   assert.ok(observe.indexOf('this.pull =') > 0 && observe.indexOf('this.pull =') < observe.indexOf('if (!this.sticky'), 'read before the sticky check');
   assert.match(observe, /this\.pull = this\.edge === 'bottom' && this\.\$refs\.sentinel \? parseFloat\(getComputedStyle\(this\.\$refs\.sentinel\.parentElement\)\.rowGap\) \|\| 0 : 0;/);
-  assert.match(sticky, /v-if="edge === 'bottom'"\n\s+ref="sentinel"\n\s+class="sticky-bar__sentinel"\n\s+:style="pull \? \{ marginTop: `\$\{ -pull \}px` \} : undefined"/);
+  assert.match(sticky, /v-if="edge === 'bottom'"\n\s+ref="sentinel"\n\s+class="sticky-bar__sentinel"\n\s+:class="\{ 'sticky-bar__sentinel--foot': !tone \}"\n\s+:style="pull \? \{ marginTop: `\$\{ -pull \}px` \} : undefined"/);
 });
 
 test('a roll: a remembered pod, not ready, whose start reads starting, slow or cannot is the start view; running is E', () => {

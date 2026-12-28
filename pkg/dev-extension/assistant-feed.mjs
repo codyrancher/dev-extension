@@ -14,8 +14,8 @@ import { agoSpaced } from './time-format.mjs';
 
 const DAY = 86_400_000;
 const PRESSING = ['asking', 'needs'];
-/** The board's sections that are not the person's to move now: someone else's, an agent's at work, snoozed. */
-export const HELD_SECTIONS = ['theirs', 'moving', 'snoozed'];
+/** The board's sections that are not the person's to move now: someone else's, an agent's at work or in line, snoozed. */
+export const HELD_SECTIONS = ['theirs', 'moving', 'in-line', 'snoozed'];
 
 // ── Quiet repeats (quiet-runs spec v2, 2026-12-09) ─────────────────────────────────────────────────────────────
 // Today was 76 rows of `workspace-costs`, burying everything else. Routine messages from one source on one day can show as

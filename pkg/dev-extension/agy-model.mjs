@@ -40,17 +40,6 @@ export function agyFooter(screen) {
   return null;
 }
 
-/**
- * The same three from agy's own status (`<pane>.agy.json`, agy-state.mjs's agyStatusOf), for when the
- * footer is not on screen - a panel over it, a dialog, a pane not read yet. Null when it says nothing.
- * The status names a mode only when it is not `default`, and an effort only for a model with several.
- */
-export function agyStatusFooter(status) {
-  const name = String(status?.model?.name || '').replace(/\s*\((?:Low|Medium|High|XHigh|Max)\)$/i, '');
-
-  return name ? { mode: status.mode || 'default', model: name, effort: String(status.model.effort || '') } : null;
-}
-
 /** `agy models` as families, and a family's id at an effort: launch-options.mjs's, which dev-api shares. */
 export { agyFamilies as agyModels, agyFamilyId as agyModelId } from './launch-options.mjs';
 

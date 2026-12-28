@@ -8,23 +8,32 @@
 // next thing, whether its agent is working or asking, whether it holds memory on the node (running, resting or
 // stopped), when it last moved and, quietly, what it has cost. What needs you is first; then agents at work; then
 // what waits on somebody else. The stage, the tones and the rank are the nav's own (workspace-status.ts,
-// stage-derive.mjs); the layout's rules are workspace-inventory.mjs.
+// stage-derive.mjs); the layout's rules are workspace-inventory.mjs. One that waits in line for room on this Rancher
+// (designs/capacity) is in a group of its own, and `?room-preview=line-13` draws thirteen that are not there.
 import {
-  Page, Row, Stack, UiActionSheet, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading,
+  Page, Row, Stack, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading,
   UiLink, UiLinkAction, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText,
 } from '../ui';
 import ask from '../components/ask';
+import RoomAction from '../components/room/RoomAction.vue';
 import MembersSheet from '../components/MembersSheet.vue';
 import OpenFolderSheet from '../components/machines/OpenFolderSheet.vue';
+import TitleWords from '../components/TitleWords.vue';
 import WorkspacesFilterBar from '../components/WorkspacesFilterBar.vue';
 import { CREATE_WORKSPACE_PROMPT } from '../make-prompts.mjs';
 import { promptAgentWith } from '../overlay';
 import { NarrowMixin } from '../design/narrow';
 import { subscribeNow } from '../now';
+import { everyWhileShown } from '../read-pacing.mjs';
 import {
   listAllWorkspaces, listWorkspacesAll, listSharedWorkspaces, markWorkspaceSeen,
-  takeRegistrar, registrarState, deleteWorkspace, setWorkspaceRunning, meNow, readMe,
+  takeRegistrar, registrarState, deleteWorkspace, meNow, readMe,
 } from '../api';
+import { pause, room, ROOM_PREVIEW, startAnswered, watchRoom, workspaceLine } from '../room';
+import {
+  ROOM_PAUSE, ROOM_TAKEN_OUT, ROOM_UNPAUSE, roomEntryAction, roomInLine, roomPlaceHint,
+} from '../room-words.mjs';
+import { startWorkspaceVia } from '../workspace-service';
 import { installState } from '../install-state';
 import { meRecordKeeps } from '../me-record.mjs';
 import { listApps } from '../apps';
@@ -63,6 +72,12 @@ const CLOCK_MS = 60_000;
 /** How often the machines are read with no socket to hear them on, as the footer reads them. */
 const MACHINES_MS = 15_000;
 
+/** In line on a phone: this many, then a press for the rest, since each is a card with a button as wide as the page. */
+const LINE_ROWS = 3;
+
+/** How often Shared with me and All are read while on show: the socket carries the person's own list only. */
+const SCOPE_MS = 15_000;
+
 /** A workspace's status tone as the soft palette's tone (UiDot and UiText): one color for its disc and its stage. */
 const TONE = {
   green: 'done', asking: 'asking', attention: 'attention', waiting: 'waiting', working: 'working', muted: 'muted',
@@ -84,7 +99,7 @@ export default {
   name: 'DevWorkspacesPage',
 
   components: {
-    MembersSheet, OpenFolderSheet, Page, Row, Stack, UiActionSheet, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading,
+    MembersSheet, OpenFolderSheet, Page, RoomAction, Row, Stack, TitleWords, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading,
     UiLink, UiLinkAction, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText, WorkspacesFilterBar,
   },
 
@@ -94,7 +109,6 @@ export default {
     return {
       workspaces:       registrarState.list?.workspaces || [],
       sharedWorkspaces: [],
-      sharedLoaded:     false,
       allWorkspaces:    [],
       allLoaded:        false,
       scope:            'mine',
@@ -111,11 +125,9 @@ export default {
       search:       '',
       /** Workspace name -> the action in flight on it, so its button spins and cannot be pressed twice. */
       busy:         {},
-      /** Names whose delete was asked for, drawn as deleting until the list drops them. */
+      /** Names whose delete was asked for, each with the list ('mine' or 'all') it is drawn as deleting in until that list drops it. */
       deleting:     {},
       error:        '',
-      /** The workspace whose actions are open as a phone's sheet, or ''. */
-      sheetFor:     '',
       now:          Date.now(),
       /** SETTLE_WAIT_MS has passed: draw the rows with what there is. */
       waited:       false,
@@ -125,6 +137,8 @@ export default {
       folderMachine: null,
       /** Machine workspace names whose remove was asked for, drawn as going until the list drops them. */
       machineRemoving: {},
+      /** Every waiting workspace is drawn on a phone, not only the first few. */
+      lineAll:      false,
     };
   },
 
@@ -168,26 +182,39 @@ export default {
       return PREVIEW === 'loading' || !this.listed || !this.appsRead || (!grouped && !this.waited && this.workspaces.length > 0);
     },
 
+    appsById() {
+      return new Map(this.apps.map((app) => [app.id, app]));
+    },
+
+    /** Every conversation, or null while dev-api has not said. */
+    conversations() {
+      return this.heard ? (this.heard.conversations || []) : null;
+    },
+
     mineRows() {
       if (PREVIEW === 'none') {
         return [];
       }
-      const apps = new Map(this.apps.map((app) => [app.id, app]));
-      const conversations = this.heard ? (this.heard.conversations || []) : null;
 
       return [
         ...this.workspaces
-          .filter((workspace) => meRecordKeeps(meNow.record, workspace.owner, this.install?.admin !== false) && isWorkspaceRow(workspace, apps, LEGACY_WORKSPACE_APPS))
-          .map((workspace) => this.rowOf(workspace, conversations, false)),
+          .filter((workspace) => meRecordKeeps(meNow.record, workspace.owner, this.install?.admin !== false) && isWorkspaceRow(workspace, this.appsById, LEGACY_WORKSPACE_APPS))
+          .concat(this.previewRows)
+          .map((workspace) => this.rowOf(workspace, this.conversations, false)),
         ...this.machineRows,
       ];
     },
 
+    /** `?room-preview=`'s waiting workspaces, which no list has. */
+    previewRows() {
+      return ROOM_PREVIEW ? (room.capacity?.line || []).filter((line) => line.kind === 'workspace').map((line) => ({
+        name: line.workspace, title: line.about || line.what, state: 'stopped', createdAt: line.since, owner: meNow.record?.owner || '', line,
+      })) : [];
+    },
+
     /** The machine workspaces, in Mine only: no one else's machine is on this page (R1); grouped by their chats (C11). */
     machineRows() {
-      const conversations = this.heard ? (this.heard.conversations || []) : [];
-
-      return machineWorkspaceRows(this.machines, { removing: this.machineRemoving, conversations }).map((row) => ({
+      return machineWorkspaceRows(this.machines, { removing: this.machineRemoving, conversations: this.conversations || [] }).map((row) => ({
         ...row,
         signal:  this.agentSignal(row.agent),
         moved:   row.movedAt ? ago(new Date(Math.min(row.movedAt, this.now)).toISOString()) : '',
@@ -210,7 +237,7 @@ export default {
         { id: 'on-a-machine', caption: 'On a machine' },
         ...this.machines.map((machine) => ({
           id:          `machine:${ machine.id }`,
-          label:       `Create workspace on ${ machine.name }`,
+          label:       machine.name,
           disabled:    machine.state !== 'connected',
           description: machine.state === 'connected' ? '' : `${ machine.name } is not connected`,
         })),
@@ -221,25 +248,21 @@ export default {
       if (PREVIEW === 'none') {
         return [];
       }
-      const apps = new Map(this.apps.map((app) => [app.id, app]));
-      const conversations = this.heard ? (this.heard.conversations || []) : null;
       const source = this.allLoaded ? this.allWorkspaces : this.workspaces;
 
       return source
-        .filter((workspace) => isWorkspaceRow(workspace, apps, LEGACY_WORKSPACE_APPS))
-        .map((workspace) => this.rowOf(workspace, conversations, true));
+        .filter((workspace) => isWorkspaceRow(workspace, this.appsById, LEGACY_WORKSPACE_APPS))
+        .map((workspace) => this.rowOf(workspace, this.conversations, true));
     },
 
     sharedRows() {
       if (PREVIEW === 'none') {
         return [];
       }
-      const apps = new Map(this.apps.map((app) => [app.id, app]));
-      const conversations = this.heard ? (this.heard.conversations || []) : null;
 
       return this.sharedWorkspaces
-        .filter((workspace) => isWorkspaceRow(workspace, apps, LEGACY_WORKSPACE_APPS))
-        .map((workspace) => this.rowOf(workspace, conversations, false, true));
+        .filter((workspace) => isWorkspaceRow(workspace, this.appsById, LEGACY_WORKSPACE_APPS))
+        .map((workspace) => this.rowOf(workspace, this.conversations, false, true));
     },
 
     /** Every workspace in the active scope (Mine, Shared with me, or All for administrators). */
@@ -262,57 +285,12 @@ export default {
 
     /** The groups that have rows: attention groups in Mine, owner groups in Shared with me and All. */
     groups() {
-      if (this.scope === 'shared') {
-        const byOwner = new Map();
-
-        for (const row of this.shown) {
-          const key = String(row.workspace.owner || row.ownerName || 'unknown');
-          const displayOwner = String(row.workspace.ownerDisplayName || row.ownerName || row.workspace.owner || 'Unknown').trim() || 'Unknown';
-          const roleWord = row.ownerRemoved
-            ? 'no longer has access'
-            : (row.shareRole === 'collaborator' ? 'Collaborator' : 'Viewer');
-
-          if (!byOwner.has(key)) {
-            byOwner.set(key, {
-              id:      key,
-              label:   `${ displayOwner } · ${ roleWord }`,
-              sortKey: displayOwner.toLowerCase(),
-              rows:    [],
-            });
-          }
-          byOwner.get(key).rows.push(row);
-        }
-
-        return [...byOwner.values()]
-          .sort((a, b) => a.sortKey.localeCompare(b.sortKey))
-          .map((g) => ({ ...g, rows: g.rows.sort(inventoryOrder) }));
-      }
-      if (this.isAdmin && this.scope === 'all') {
-        const byOwner = new Map();
-
-        for (const row of this.shown) {
-          const key = row.isMine ? '__you__' : String(row.workspace.owner || row.ownerName || 'unknown');
-          const displayOwner = String(row.workspace.ownerDisplayName || row.ownerName || row.workspace.owner || 'Unknown').trim() || 'Unknown';
-
-          if (!byOwner.has(key)) {
-            byOwner.set(key, {
-              id:      key,
-              label:   row.isMine ? 'You' : (row.ownerRemoved ? `${ displayOwner } · no longer has access` : displayOwner),
-              isMine:  row.isMine,
-              sortKey: row.isMine ? '' : displayOwner.toLowerCase(),
-              rows:    [],
-            });
-          }
-          byOwner.get(key).rows.push(row);
-        }
-
-        return [...byOwner.values()]
-          .sort((a, b) => (a.isMine === b.isMine ? a.sortKey.localeCompare(b.sortKey) : (a.isMine ? -1 : 1)))
-          .map((g) => ({ ...g, rows: g.rows.sort(inventoryOrder) }));
+      if (this.scope === 'shared' || (this.isAdmin && this.scope === 'all')) {
+        return this.ownerGroups();
       }
 
       return INVENTORY_GROUPS
-        .map((group) => ({ ...group, rows: this.shown.filter((row) => row.group === group.id).sort(inventoryOrder) }))
+        .map((group) => ({ ...group, rows: this.shown.filter((row) => row.group === group.id).sort(group.id === 'in-line' ? (a, b) => a.line.place - b.line.place : inventoryOrder) }))
         .filter((group) => group.rows.length);
     },
 
@@ -345,7 +323,7 @@ export default {
     },
 
     head() {
-      return this.narrow ? [] : ['Workspace', 'Stage', 'State', 'Last moved', this.scope === 'shared' ? 'Your chats' : 'Chats', ''];
+      return this.narrow ? [] : ['Workspace', 'Stage', 'State', 'Last moved', this.scope === 'shared' ? 'Your cost' : 'Cost', ''];
     },
 
     /** Placeholder rows while the list comes, the height of real ones. */
@@ -362,26 +340,11 @@ export default {
       return { name: MY_WORK_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
     },
 
-    sheetRow() {
-      if (this.sheetFor === 'create') {
-        // The phone's sheet names the group on its first row, as UiActionSheet draws a caption.
-        const rows = this.createMenu.filter((item) => !item.caption);
-
-        return { key: 'create', title: 'Create workspace', actions: rows.map((item, i) => (i ? item : { ...item, caption: 'On a machine' })) };
-      }
-
-      return this.sheetFor ? this.rows.find((row) => row.key === this.sheetFor) || null : null;
-    },
   },
 
   watch: {
-    scope(next) {
-      if (next === 'all' && this.isAdmin) {
-        this.readAll();
-      }
-      if (next === 'shared') {
-        this.readShared();
-      }
+    scope() {
+      this.readScope();
     },
   },
 
@@ -393,6 +356,7 @@ export default {
     if (this.$route?.query?.tab === 'shared') {
       this.scope = 'shared';
     }
+    this.stopRoom = watchRoom();
     this.stopHeard = onConversations((answer) => {
       this.heard = answer;
     });
@@ -402,6 +366,7 @@ export default {
     // The list arrives on the event socket; with none, the same path is read every five seconds.
     this.stopRegistrar = watch('/registrar', (doc) => this.takeList(doc), { every: REFRESH_MS });
     this.stopMachines = watch('/me/machines', (doc) => this.takeMachines(doc), { every: MACHINES_MS });
+    this.stopScope = everyWhileShown(() => this.readScope(), SCOPE_MS);
     this.read();
     this.readShared();
     listApps(this.$store).then((apps) => {
@@ -419,8 +384,10 @@ export default {
 
   beforeUnmount() {
     clearTimeout(this.settleTimer);
+    this.stopRoom?.();
     this.stopHeard?.();
     this.stopRegistrar?.();
+    this.stopScope?.();
     this.stopMachines?.();
     this.stopClock?.();
   },
@@ -447,16 +414,27 @@ export default {
       this.workspaces = rows;
       this.listed = true;
       workspaceStatuses(rows).catch(() => {});
-      // Gone from the list: a delete that finished.
-      this.deleting = Object.fromEntries(Object.entries(this.deleting).filter(([name]) => rows.some((w) => w.name === name)));
+      this.dropDeleted('mine', rows);
+    },
+
+    /** Gone from the list it was deleted from: a delete that finished. */
+    dropDeleted(list, rows) {
+      this.deleting = Object.fromEntries(Object.entries(this.deleting).filter(([name, from]) => from !== list || rows.some((w) => w.name === name)));
     },
 
     async read() {
       try {
         this.take(await listAllWorkspaces());
       } catch { /* the watch says so on its next frame */ }
-      if (this.isAdmin && this.scope === 'all') {
+      await this.readScope();
+    },
+
+    /** What the scope on show lists beside the person's own. */
+    async readScope() {
+      if (this.scope === 'all' && this.isAdmin) {
         await this.readAll();
+      } else if (this.scope === 'shared') {
+        await this.readShared();
       }
     },
 
@@ -466,6 +444,7 @@ export default {
 
         this.allWorkspaces = rows;
         this.allLoaded = true;
+        this.dropDeleted('all', rows);
         workspaceStatuses(rows).catch(() => {});
       } catch { /* keep last known list */ }
     },
@@ -475,7 +454,6 @@ export default {
         const rows = await listSharedWorkspaces();
 
         this.sharedWorkspaces = rows;
-        this.sharedLoaded = true;
         workspaceStatuses(rows).catch(() => {});
         if (this.scope === 'shared' && !rows.length) {
           this.scope = 'mine';
@@ -551,6 +529,26 @@ export default {
       }
     },
 
+    /** The rows on show under who owns them, the person's own first; what they are to the person where the scope is shared. */
+    ownerGroups() {
+      const groups = new Map();
+
+      for (const row of this.shown) {
+        const id = row.isMine ? '__you__' : String(row.workspace.owner || row.ownerName);
+
+        if (!groups.has(id)) {
+          const role = this.scope === 'shared' ? (row.shareRole === 'collaborator' ? 'Collaborator' : 'Viewer') : '';
+
+          groups.set(id, {
+            id, name: row.isMine ? '' : row.ownerName.toLowerCase(), label: row.isMine ? 'You' : [row.ownerName, row.ownerRemoved ? 'no longer has access' : role].filter(Boolean).join(' · '), rows: [],
+          });
+        }
+        groups.get(id).rows.push(row);
+      }
+
+      return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name)).map((g) => ({ ...g, rows: g.rows.sort(inventoryOrder) }));
+    },
+
     /** A row's agent, said only when out of the ordinary: at work, or waiting on you. Idle is every other row. */
     agentSignal(agent) {
       return agent === 'working' || agent === 'input' ? { words: agentLabel(agent), tone: agent === 'input' ? 'asking' : 'working' } : null;
@@ -575,15 +573,19 @@ export default {
         ? String(s || '').replace(/\bYour pass\b/g, `${ ownerFirst }'s pass`).replace(/\bYour review\b/g, `${ ownerFirst }'s review`)
         : String(s || '');
       const stage = ownWords(rawStage);
-      const run = this.deleting[name] ? { state: 'removing', live: [] } : runStateOf(workspace, conversations);
-      const movedAt = lastMovedAt(workspace, status, conversations);
+      const line = this.deleting[name] ? null : workspaceLine(name, workspace.line);
+      // Taken out of line before it was made: there is nothing to pause or start, and its page has Make it now.
+      const unmade = !this.deleting[name] && !line && workspace.takenOut === true;
+      const run = this.deleting[name] ? { state: 'removing', live: [] } : runStateOf({ ...workspace, line, ...(unmade ? { state: 'stopped' } : {}) }, conversations);
+      // One in line last moved when it was asked for.
+      const movedAt = line ? Date.parse(line.since) || 0 : lastMovedAt(workspace, status, conversations);
       const cost = inSharedScope && typeof workspace.yourCost === 'number'
         ? { known: workspace.yourCost > 0, usd: workspace.yourCost }
         : (this.heard ? workspaceCostIn(this.heard, name) : null);
       const isMine = !inSharedScope && meRecordKeeps(meNow.record, workspace.owner, this.install?.admin !== false);
       // A workspace's lifecycle colors its disc where it is not up (stopped quiet, failing or going red); otherwise the
       // disc and the stage share what the work wants of you (attentionTone).
-      const lifecycle = { stopped: 'muted', removing: 'error', error: 'error' }[run.state];
+      const lifecycle = { stopped: 'muted', removing: 'error', error: 'error', 'in-line': 'waiting' }[run.state];
       const tone = lifecycle || (status ? TONE[attentionTone({ ...status, agent })] || 'muted' : (agent === 'working' ? 'working' : 'muted'));
       let actions = inventoryActions(run);
 
@@ -597,10 +599,7 @@ export default {
               description: 'Your conversation is kept and wakes when you open it',
             });
           }
-          actions.push({
-            id:    run.state === 'stopped' ? 'start' : 'stop',
-            label: run.state === 'stopped' ? 'Start the workspace' : 'Stop the workspace',
-          });
+          actions.push(run.state === 'stopped' ? ROOM_UNPAUSE : ROOM_PAUSE);
         } else {
           actions = [];
         }
@@ -609,11 +608,14 @@ export default {
           actions = [];
         } else {
           actions = [
-            { id: run.state === 'stopped' ? 'admin-start' : 'admin-stop', label: run.state === 'stopped' ? 'Start the workspace…' : 'Stop the workspace…' },
+            run.state === 'stopped' ? { id: 'admin-start', label: `${ ROOM_UNPAUSE.label }…` } : { id: 'pause', label: `${ ROOM_PAUSE.label }…` },
             { id: 'admin-div', divider: true },
             { id: 'admin-delete', label: 'Delete the workspace…', danger: true },
           ];
         }
+      }
+      if (unmade) {
+        actions = actions.filter((action) => action.danger);
       }
 
       return {
@@ -622,31 +624,32 @@ export default {
         workspace,
         status,
         title,
-        stage,
+        line,
+        stage:        line || unmade ? '' : stage,
         isMine,
         inSharedScope,
         shareRole,
         ownerName,
         ownerRemoved,
-        next:         ownWords(rawNext),
+        next:         line || unmade ? '' : ownWords(rawNext),
         tone,
-        dotTitle:     lifecycle ? RUN_STATES[run.state].what : (status ? attentionReason({ ...status, agent }) : ''),
-        signal:       this.agentSignal(agent),
+        dotTitle:     lifecycle ? (unmade && ROOM_TAKEN_OUT) || RUN_STATES[run.state].what : (status ? attentionReason({ ...status, agent }) : ''),
+        signal:       line ? null : this.agentSignal(agent),
         fresh:        inSharedScope ? workspace.seen === false : !!(this.seenLoaded && unread(name, status)),
         refs:         workRefs(status?.links),
         repo:         workspaceRepoOf(workspace, status),
         cluster:      workspace.cluster && workspace.cluster !== 'local' ? workspace.cluster : '',
         role:         roleOf(workspace),
-        group:        inventoryGroup(status, agent),
-        rank:         attentionRank(status ? { ...status, agent } : { agent }),
+        group:        line ? 'in-line' : inventoryGroup(status, agent),
+        rank:         attentionRank({ ...status, agent, line }),
         run,
-        runLabel:     RUN_STATES[run.state]?.label || '',
+        runLabel:     (line && roomInLine(line)) || (unmade && 'Not made') || RUN_STATES[run.state]?.label || '',
         runTone:      RUN_STATES[run.state]?.tone || 'muted',
-        runWhat:      runStateWhat(run, workspace),
+        runWhat:      (line && roomPlaceHint(room.capacity)) || (unmade && 'It was taken out of line before it was made.') || runStateWhat(run, workspace),
         movedAt,
         moved:        movedAt ? ago(new Date(Math.min(movedAt, this.now)).toISOString()) : '',
         movedOn:      movedAt ? new Date(movedAt).toLocaleString() : '',
-        cost:         cost?.known ? `$${ cost.usd.toFixed(2) }` : '',
+        cost:         cost?.known && !line ? `$${ cost.usd.toFixed(2) }` : '',
         actions,
         // A conversation that waits for the agent's restart: Open lands on its tab (design review of phase 3, 3.3).
         to:           {
@@ -677,10 +680,6 @@ export default {
     },
 
     pick(row, id) {
-      this.sheetFor = '';
-      if (row.key === 'create') {
-        return this.createPicked(id);
-      }
       if (id === 'open') {
         return this.open(row);
       }
@@ -690,69 +689,53 @@ export default {
       if (id === 'rest') {
         return this.rest(row);
       }
-      if (id === 'stop' || id === 'start') {
-        return this.run(row, () => setWorkspaceRunning(row.name, id === 'start'));
+      if (id === ROOM_PAUSE.id) {
+        return this.pauseRow(row);
+      }
+      if (id === ROOM_UNPAUSE.id) {
+        return this.run(row, async() => startAnswered(await startWorkspaceVia(row.name, 'wait')));
       }
       if (id === 'delete') {
         return this.remove(row);
       }
-      if (id === 'admin-stop' || id === 'admin-start' || id === 'admin-delete') {
+      if (id === 'admin-start' || id === 'admin-delete') {
         return this.adminAct(row, id);
       }
     },
 
     /** Admin-with-reason action on another person's workspace (design.md §7.3, F18.6). */
     async adminAct(row, actionId) {
-      const owner = String(row.workspace?.ownerDisplayName || row.ownerName || row.workspace?.owner || 'this person').trim() || 'this person';
+      const owner = row.ownerName;
       const first = owner.split(/\s+/)[0] || owner;
+      const question = {
+        'admin-start': {
+          title:        `Start ${ owner }'s workspace?`,
+          message:      `${ row.title } starts again. ${ first } sees that you started it, and why.`,
+          confirmLabel: 'Start it',
+          work:         async(r) => startAnswered(await startWorkspaceVia(row.name, 'wait', r)),
+        },
+        'admin-delete': {
+          title:        `Delete ${ owner }'s workspace?`,
+          message:      `${ row.title } is deleted; its pull request and ${ first }'s transcripts stay. ${ first } sees that you deleted it, and why.`,
+          confirmLabel: 'Delete',
+          danger:       true,
+          work:         (r) => deleteWorkspace(this.$store, row.name, r),
+        },
+      }[actionId];
 
       this.error = '';
       try {
-        if (actionId === 'admin-stop') {
-          const reason = await this.askText({
-            title:        `Stop ${ owner }'s workspace?`,
-            message:      `${ row.title } stops; its conversations are kept and wake when ${ first } opens it. ${ first } sees that you stopped it, and why.`,
-            input:        true,
-            inputLabel:   'Why',
-            placeholder:  `${ first } sees this`,
-            confirmLabel: 'Stop it',
-            work:         (r) => setWorkspaceRunning(row.name, false, undefined, r),
-          });
+        const reason = await this.askText({
+          ...question, input: true, inputLabel: 'Why', placeholder: `${ first } sees this`,
+        });
 
-          if (reason !== null) {
-            await this.read();
-          }
-        } else if (actionId === 'admin-start') {
-          const reason = await this.askText({
-            title:        `Start ${ owner }'s workspace?`,
-            message:      `${ row.title } starts again. ${ first } sees that you started it, and why.`,
-            input:        true,
-            inputLabel:   'Why',
-            placeholder:  `${ first } sees this`,
-            confirmLabel: 'Start it',
-            work:         (r) => setWorkspaceRunning(row.name, true, undefined, r),
-          });
-
-          if (reason !== null) {
-            await this.read();
-          }
-        } else if (actionId === 'admin-delete') {
-          const reason = await this.askText({
-            title:        `Delete ${ owner }'s workspace?`,
-            message:      `${ row.title } is deleted; its pull request and ${ first }'s transcripts stay. ${ first } sees that you deleted it, and why.`,
-            input:        true,
-            inputLabel:   'Why',
-            placeholder:  `${ first } sees this`,
-            confirmLabel: 'Delete',
-            danger:       true,
-            work:         (r) => deleteWorkspace(this.$store, row.name, r),
-          });
-
-          if (reason !== null) {
-            this.deleting = { ...this.deleting, [row.name]: true };
-            await this.read();
-          }
+        if (reason === null) {
+          return;
         }
+        if (actionId === 'admin-delete') {
+          this.deleting = { ...this.deleting, [row.name]: 'all' };
+        }
+        await this.read();
       } catch (e) {
         this.error = `${ row.title }: ${ e?.message || e }`;
       }
@@ -769,6 +752,23 @@ export default {
       } finally {
         this.busy = Object.fromEntries(Object.entries(this.busy).filter(([name]) => name !== row.name));
       }
+    },
+
+    /** Pause it, asked first when something of it would be lost, and with a reason when it is somebody else's. */
+    pauseRow(row) {
+      const target = { workspace: row.name, what: row.title, owner: row.ownerName.split(/\s+/)[0], needsReason: !row.isMine && !row.inSharedScope };
+
+      return this.run(row, () => pause(target, (question) => this.askText(question)));
+    },
+
+    /** The rows of a group that are drawn: on a phone only the first few in line, until all are asked for. */
+    drawn(group) {
+      return this.narrow && group.id === 'in-line' && !this.lineAll ? group.rows.slice(0, LINE_ROWS) : group.rows;
+    },
+
+    /** Whether a row's button is what can be done about its place in line, rather than Open. */
+    waits(row) {
+      return !!row.line && !!roomEntryAction(row.line);
     },
 
     /**
@@ -797,7 +797,7 @@ export default {
         const gone = await this.askQuestion({ ...deleteQuestion(row.name), work: () => deleteWorkspace(this.$store, row.name) });
 
         if (gone) {
-          this.deleting = { ...this.deleting, [row.name]: true };
+          this.deleting = { ...this.deleting, [row.name]: 'mine' };
           await this.read();
         }
       } catch (e) {
@@ -830,10 +830,8 @@ export default {
         more-label="Create workspace on a machine"
         :busy="creating"
         :block="narrow"
-        :more-sheet="narrow"
         testid="dev-workspaces-create"
         @pick="createPicked"
-        @more="sheetFor = 'create'"
       >
         Create workspace
       </UiSplitButton>
@@ -1007,7 +1005,7 @@ export default {
           <UiRowTable
             :columns="columns"
             :head="i === 0 ? head : []"
-            :rows="group.rows"
+            :rows="drawn(group)"
             :label="group.label"
             press
             @press="open"
@@ -1042,7 +1040,7 @@ export default {
                       size="lg"
                       weight="medium"
                     >
-                      {{ row.title }}
+                      <TitleWords :text="row.title" />
                     </UiText>
                   </UiLink>
                   <UiText
@@ -1051,7 +1049,7 @@ export default {
                   >
                     Something new you have not seen.
                   </UiText>
-                  <!-- A phone: the stage and the next thing, then one quiet line with the actions at its end. -->
+                  <!-- A phone: the stage and the next thing, one quiet line, then the actions as wide as the row. -->
                   <template v-if="narrow">
                     <UiText
                       v-if="row.phoneState"
@@ -1089,36 +1087,34 @@ export default {
                         · {{ row.signal.words }}
                       </UiText>
                     </Row>
-                    <Row
-                      gap="2"
-                      align="center"
-                      justify="between"
+                    <UiText
+                      size="xs"
+                      tone="muted"
                     >
-                      <UiText
-                        size="xs"
-                        tone="muted"
-                      >
-                        {{ metaOf(row) }}
-                      </UiText>
-                      <UiSplitButton
-                        variant="secondary"
-                        small
-                        fit
-                        more-sheet
-                        :options="[{ id: 'open', label: 'Open' }]"
-                        value="open"
-                        :menu="row.actions"
-                        :label="`Open ${ row.title }`"
-                        :more-label="`More for ${ row.title }`"
-                        :busy="!!busy[row.name]"
-                        :pulse="row.fresh"
-                        :testid="`dev-workspaces-actions-${ row.key }`"
-                        @pick="(id) => pick(row, id)"
-                        @more="sheetFor = row.key"
-                      >
-                        Open
-                      </UiSplitButton>
-                    </Row>
+                      {{ metaOf(row) }}
+                    </UiText>
+                    <RoomAction
+                      v-if="waits(row)"
+                      :line="row.line"
+                      @done="read"
+                      @failed="error = $event"
+                    />
+                    <UiSplitButton
+                      v-else
+                      variant="secondary"
+                      block
+                      :options="[{ id: 'open', label: 'Open' }]"
+                      value="open"
+                      :menu="row.actions"
+                      :label="`Open ${ row.title }`"
+                      :more-label="`More for ${ row.title }`"
+                      :busy="!!busy[row.name]"
+                      :pulse="row.fresh"
+                      :testid="`dev-workspaces-actions-${ row.key }`"
+                      @pick="(id) => pick(row, id)"
+                    >
+                      Open
+                    </UiSplitButton>
                   </template>
                   <!-- A machine workspace: its machine and its folder. -->
                   <UiText
@@ -1204,7 +1200,7 @@ export default {
                 tone="muted"
                 tabular
                 nowrap
-                :title="row.movedOn ? `Last moved ${ row.movedOn }` : ''"
+                :title="row.movedOn ? `${ row.line ? 'In line since' : 'Last moved' } ${ row.movedOn }` : ''"
               >
                 {{ row.moved }}
               </UiText>
@@ -1219,6 +1215,12 @@ export default {
                 {{ row.cost }}
               </UiText>
 
+              <RoomAction
+                v-else-if="waits(row)"
+                :line="row.line"
+                @done="read"
+                @failed="error = $event"
+              />
               <UiSplitButton
                 v-else
                 variant="secondary"
@@ -1237,18 +1239,17 @@ export default {
               </UiSplitButton>
             </template>
           </UiRowTable>
+          <Row v-if="drawn(group).length < group.rows.length">
+            <UiLinkAction
+              data-testid="dev-workspaces-line-more"
+              @click="lineAll = true"
+            >
+              Show {{ group.rows.length - drawn(group).length }} more
+            </UiLinkAction>
+          </Row>
         </Stack>
       </Stack>
     </Stack>
-
-    <!-- A phone's caret: the same actions as a sheet from the bottom. -->
-    <UiActionSheet
-      v-if="sheetRow"
-      :title="sheetRow.title"
-      :items="sheetRow.actions"
-      @pick="(id) => pick(sheetRow, id)"
-      @close="sheetFor = ''"
-    />
 
     <UiDialog
       v-if="asking"

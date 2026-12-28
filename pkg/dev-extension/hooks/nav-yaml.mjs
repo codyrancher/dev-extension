@@ -1,15 +1,15 @@
-// Pure YAML list-form parser, serializer, and runtime evaluator for `nav` hooks (N-7).
+// The list form of a `nav` hook (N-7): read, checked and applied to the bar and the menu, with no YAML library.
 //
-// Browser-safe (zero Node or DOM dependencies) so both `hooks/runtime.ts` and `HookNavEditor.vue`
-// can parse, edit, serialize, and evaluate list-form navigation hooks without pulling a YAML parser.
-import { KEPT_MENU_IDS } from './nav-surface.mjs';
+// One reader for the tab (`hooks/runtime.ts`) and for dev-api's check on save (`dev-api/hooks-validate.mjs`), so what
+// saves is what runs. dev-api packs this file into its one scope: no page imports, and top-level names that say navYaml.
+import { KEPT_MENU_IDS } from './nav-kept.mjs';
 
-const TOP_KEYS = new Set(['kind', 'apiVersion', 'bar', 'menu']);
-const ENTRY_KEYS = new Set(['id', 'label', 'to', 'visible', 'hidden', 'order', 'divider']);
-const ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
-const PATH_RE = /^[a-z0-9:_-]+(?:\/[a-z0-9:_-]+)*$/;
+const NAV_YAML_TOP_KEYS = new Set(['kind', 'apiVersion', 'bar', 'menu']);
+const NAV_YAML_ENTRY_KEYS = new Set(['id', 'label', 'to', 'visible', 'hidden', 'order', 'divider']);
+const NAV_YAML_ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const NAV_YAML_PATH_RE = /^[a-z0-9:_-]+(?:\/[a-z0-9:_-]+)*$/;
 
-function stripYamlComment(line) {
+function navYamlStripComment(line) {
   let quote = '';
 
   for (let i = 0; i < line.length; i++) {
@@ -31,7 +31,7 @@ function stripYamlComment(line) {
   return line;
 }
 
-function parseYamlScalar(raw) {
+function navYamlScalar(raw) {
   const s = String(raw ?? '').trim();
 
   if (!s) {
@@ -60,19 +60,6 @@ function parseYamlScalar(raw) {
   return s;
 }
 
-function formatYamlScalar(value) {
-  if (typeof value === 'boolean' || typeof value === 'number') {
-    return String(value);
-  }
-  const s = String(value ?? '');
-
-  if (/^[A-Za-z0-9._/-]+$/.test(s) && s !== 'true' && s !== 'false' && !/^-?\d+(?:\.\d+)?$/.test(s)) {
-    return s;
-  }
-
-  return JSON.stringify(s);
-}
-
 /** Validate a `to` target in a `nav` YAML entry: Workbench path or `https://` URL. */
 export function isValidNavTarget(to) {
   const s = String(to ?? '').trim();
@@ -88,7 +75,7 @@ export function isValidNavTarget(to) {
   }
   const clean = s.replace(/^\/+|\/+$/g, '');
 
-  return Boolean(clean) && !clean.includes('..') && !clean.includes('//') && PATH_RE.test(clean);
+  return Boolean(clean) && !clean.includes('..') && !clean.includes('//') && NAV_YAML_PATH_RE.test(clean);
 }
 
 /** Return true when `nav` hook source uses the YAML list form rather than JS code form (N-7). */
@@ -96,7 +83,7 @@ export function isNavYaml(source) {
   const lines = String(source ?? '').split(/\r?\n/);
 
   for (const raw of lines) {
-    const line = stripYamlComment(raw).trim();
+    const line = navYamlStripComment(raw).trim();
 
     if (!line) {
       continue;
@@ -114,240 +101,139 @@ export function isNavYaml(source) {
   return false;
 }
 
+/** What is wrong with one entry of `section` as read, in words, one a problem. `seen` holds the section's ids so far. */
+function navYamlEntryErrors(entry, section, seen) {
+  const wrong = [];
+  const id = String(entry.id ?? '').trim();
+
+  if (entry.divider !== true || entry.id !== undefined) {
+    if (!NAV_YAML_ID_RE.test(id)) {
+      wrong.push(`${ section } ${ entry.divider === true ? 'divider' : 'entry' } requires a valid "id".`);
+    } else if (seen.has(id)) {
+      wrong.push(`duplicate id "${ id }" in ${ section }.`);
+    }
+    seen.add(id);
+  }
+  if (entry.label !== undefined && (typeof entry.label !== 'string' || !entry.label.trim())) {
+    wrong.push(`"label" in ${ section } must be a non-empty string.`);
+  }
+  if (entry.to !== undefined && (typeof entry.to !== 'string' || !isValidNavTarget(entry.to))) {
+    wrong.push(`"to" in ${ section } must be a valid Workbench path or https:// URL.`);
+  }
+  for (const key of ['divider', 'visible', 'hidden']) {
+    if (entry[key] !== undefined && typeof entry[key] !== 'boolean') {
+      wrong.push(`"${ key }" in ${ section } must be true or false.`);
+    }
+  }
+  if (entry.order !== undefined && typeof entry.order !== 'number') {
+    wrong.push(`"order" in ${ section } must be a number.`);
+  }
+  if (section === 'menu' && KEPT_MENU_IDS.includes(entry.id) && (entry.hidden === true || entry.visible === false)) {
+    wrong.push(`kept menu entry "${ entry.id }" cannot be hidden.`);
+  }
+
+  return wrong;
+}
+
 /**
  * Parse and validate a `nav` YAML list-form hook (N-7).
- * Returns `{ ok, format: 'list', kind, apiVersion, bar, menu, errors }`.
+ * Returns `{ ok, format: 'list', kind, apiVersion, bar, menu, errors }`, a section it does not name as null and each
+ * error as `{ line, message }`.
  */
 export function parseNavYaml(source) {
-  const lines = String(source ?? '').split(/\r?\n/);
   const errors = [];
   const sections = { bar: null, menu: null };
+  const lineOf = new Map();
+  const wrong = (line, what) => errors.push({ line, message: `Line ${ line }: ${ what }` });
   let kind = 'nav';
-  let apiVersion = 1;
-  let activeSection = '';
-  let currentEntry = null;
+  let active = '';
+  let entry = null;
 
-  for (let idx = 0; idx < lines.length; idx++) {
-    const lineNo = idx + 1;
-    const raw = stripYamlComment(lines[idx]);
+  String(source ?? '').split(/\r?\n/).forEach((written, index) => {
+    const line = index + 1;
+    const raw = navYamlStripComment(written);
+    const text = raw.trim();
 
-    if (!raw.trim()) {
-      continue;
+    if (!text) {
+      return;
     }
-    const indent = raw.length - raw.trimStart().length;
-    const trimmed = raw.trim();
+    if (raw === raw.trimStart()) {
+      const top = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(text);
 
-    if (indent === 0) {
-      const m = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(trimmed);
+      if (!top) {
+        wrong(line, 'expected a top-level YAML key (kind, apiVersion, bar, or menu).');
 
-      if (!m) {
-        errors.push({ line: lineNo, message: `Line ${ lineNo }: expected a top-level YAML key (kind, apiVersion, bar, or menu).` });
-        continue;
+        return;
       }
-      const key = m[1];
-      const rest = m[2].trim();
+      const [, key, value] = top;
 
-      if (!TOP_KEYS.has(key)) {
-        errors.push({ line: lineNo, message: `Line ${ lineNo }: unknown top-level key "${ key }" in nav YAML.` });
-        activeSection = '';
-        currentEntry = null;
-        continue;
-      }
-      if (key === 'kind') {
-        const val = String(parseYamlScalar(rest));
-
-        if (val !== 'nav') {
-          errors.push({ line: lineNo, message: `Line ${ lineNo }: nav YAML "kind" must be "nav", got "${ val }".` });
-        }
-        kind = val;
-        activeSection = '';
-        currentEntry = null;
-      } else if (key === 'apiVersion') {
-        const val = Number(parseYamlScalar(rest));
-
-        if (!Number.isInteger(val) || val !== 1) {
-          errors.push({ line: lineNo, message: `Line ${ lineNo }: unsupported apiVersion "${ rest }"; expected 1.` });
-        } else {
-          apiVersion = val;
-        }
-        activeSection = '';
-        currentEntry = null;
-      } else {
-        if (rest && rest !== '[]') {
-          errors.push({ line: lineNo, message: `Line ${ lineNo }: "${ key }" must be a YAML list of entries.` });
+      active = key in sections ? key : '';
+      entry = null;
+      if (!NAV_YAML_TOP_KEYS.has(key)) {
+        wrong(line, `unknown top-level key "${ key }" in nav YAML.`);
+      } else if (active) {
+        if (value && value !== '[]') {
+          wrong(line, `"${ key }" must be a YAML list of entries.`);
         }
         sections[key] = [];
-        activeSection = key;
-        currentEntry = null;
-      }
-      continue;
-    }
-
-    if (!activeSection) {
-      errors.push({ line: lineNo, message: `Line ${ lineNo }: unexpected indented line outside "bar" or "menu".` });
-      continue;
-    }
-    if (trimmed.startsWith('-')) {
-      const afterDash = trimmed.slice(1).trim();
-      const entry = { _line: lineNo };
-
-      sections[activeSection].push(entry);
-      currentEntry = entry;
-      if (afterDash) {
-        const kv = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(afterDash);
-
-        if (!kv) {
-          errors.push({ line: lineNo, message: `Line ${ lineNo }: expected "key: value" in ${ activeSection } list item.` });
-        } else if (!ENTRY_KEYS.has(kv[1])) {
-          errors.push({ line: lineNo, message: `Line ${ lineNo }: unknown entry field "${ kv[1] }" in ${ activeSection }.` });
-        } else {
-          entry[kv[1]] = parseYamlScalar(kv[2]);
+      } else if (key === 'kind') {
+        kind = String(navYamlScalar(value));
+        if (kind !== 'nav') {
+          wrong(line, `nav YAML "kind" must be "nav", got "${ kind }".`);
         }
+      } else if (!/^1(\.\d+)?$/.test(String(navYamlScalar(value)))) {
+        wrong(line, `unsupported apiVersion "${ value }"; expected 1.`);
       }
-      continue;
-    }
 
-    if (!currentEntry) {
-      errors.push({ line: lineNo, message: `Line ${ lineNo }: expected a list item starting with "-" under "${ activeSection }".` });
-      continue;
+      return;
     }
-    const kv = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(trimmed);
+    if (!active) {
+      wrong(line, 'unexpected indented line outside "bar" or "menu".');
 
-    if (!kv) {
-      errors.push({ line: lineNo, message: `Line ${ lineNo }: expected "key: value" inside ${ activeSection } entry.` });
-      continue;
+      return;
     }
-    if (!ENTRY_KEYS.has(kv[1])) {
-      errors.push({ line: lineNo, message: `Line ${ lineNo }: unknown entry field "${ kv[1] }" in ${ activeSection }.` });
-      continue;
-    }
-    currentEntry[kv[1]] = parseYamlScalar(kv[2]);
-  }
+    const starts = text.startsWith('-');
+    const field = starts ? text.slice(1).trim() : text;
 
-  if (sections.bar === null && sections.menu === null) {
+    if (starts) {
+      entry = {};
+      lineOf.set(entry, line);
+      sections[active].push(entry);
+    }
+    if (!entry) {
+      wrong(line, `expected a list item starting with "-" under "${ active }".`);
+    } else if (field) {
+      const pair = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(field);
+
+      if (!pair) {
+        wrong(line, `expected "key: value" in a ${ active } entry.`);
+      } else if (!NAV_YAML_ENTRY_KEYS.has(pair[1])) {
+        wrong(line, `unknown entry field "${ pair[1] }" in ${ active }.`);
+      } else {
+        entry[pair[1]] = navYamlScalar(pair[2]);
+      }
+    }
+  });
+
+  if (!sections.bar && !sections.menu) {
     errors.push({ line: 1, message: 'Nav YAML list must define a "bar" or "menu" section.' });
   }
+  for (const section of ['bar', 'menu']) {
+    const seen = new Set();
 
-  const normalized = { bar: [], menu: [] };
-
-  for (const secName of ['bar', 'menu']) {
-    const rawList = sections[secName];
-
-    if (!rawList) {
-      continue;
-    }
-    const seenIds = new Set();
-
-    for (const rawEntry of rawList) {
-      const lineNo = rawEntry._line || 1;
-      const isDivider = rawEntry.divider === true;
-
-      if (!isDivider) {
-        const id = String(rawEntry.id ?? '').trim();
-
-        if (!id || !ID_RE.test(id)) {
-          errors.push({ line: lineNo, message: `Line ${ lineNo }: ${ secName } entry requires a valid "id".` });
-        } else if (seenIds.has(id)) {
-          errors.push({ line: lineNo, message: `Line ${ lineNo }: duplicate id "${ id }" in ${ secName }.` });
-        } else {
-          seenIds.add(id);
+    for (const one of sections[section] || []) {
+      navYamlEntryErrors(one, section, seen).forEach((what) => wrong(lineOf.get(one), what));
+      for (const key of ['id', 'label', 'to']) {
+        if (one[key] !== undefined) {
+          one[key] = String(one[key]);
         }
       }
-      if (rawEntry.label !== undefined && (typeof rawEntry.label !== 'string' || !rawEntry.label.trim())) {
-        errors.push({ line: lineNo, message: `Line ${ lineNo }: "label" in ${ secName } must be a non-empty string.` });
-      }
-      if (rawEntry.to !== undefined && (typeof rawEntry.to !== 'string' || !isValidNavTarget(rawEntry.to))) {
-        errors.push({ line: lineNo, message: `Line ${ lineNo }: "to" in ${ secName } must be a valid Workbench path or https:// URL.` });
-      }
-      const hidden = rawEntry.hidden === true || rawEntry.visible === false;
-
-      if (secName === 'menu' && typeof rawEntry.id === 'string' && KEPT_MENU_IDS.includes(rawEntry.id) && hidden) {
-        errors.push({ line: lineNo, message: `Line ${ lineNo }: kept menu entry "${ rawEntry.id }" cannot be hidden.` });
-      }
-
-      const clean = {};
-
-      if (rawEntry.id !== undefined) {
-        clean.id = String(rawEntry.id);
-      }
-      if (rawEntry.label !== undefined) {
-        clean.label = String(rawEntry.label);
-      }
-      if (rawEntry.to !== undefined) {
-        clean.to = String(rawEntry.to);
-      }
-      if (rawEntry.visible !== undefined) {
-        clean.visible = rawEntry.visible;
-      }
-      if (rawEntry.hidden !== undefined) {
-        clean.hidden = rawEntry.hidden;
-      }
-      if (rawEntry.order !== undefined) {
-        clean.order = rawEntry.order;
-      }
-      if (rawEntry.divider !== undefined) {
-        clean.divider = rawEntry.divider;
-      }
-      normalized[secName].push(clean);
     }
   }
 
   return {
-    ok:         errors.length === 0,
-    format:     'list',
-    kind,
-    apiVersion,
-    bar:        sections.bar ? normalized.bar : null,
-    menu:       sections.menu ? normalized.menu : null,
-    errors,
+    ok: !errors.length, format: 'list', kind, apiVersion: 1, ...sections, errors,
   };
-}
-
-/** Serialize a `{ bar?, menu?, apiVersion? }` model into clean nav YAML list form (N-7). */
-export function serializeNavYaml(model = {}) {
-  const lines = [
-    'kind: nav',
-    `apiVersion: ${ Number(model.apiVersion || 1) }`,
-  ];
-
-  const writeSection = (name, list) => {
-    if (!Array.isArray(list)) {
-      return;
-    }
-    if (list.length === 0) {
-      lines.push(`${ name }: []`);
-
-      return;
-    }
-    lines.push(`${ name }:`);
-    for (const entry of list) {
-      if (!entry || typeof entry !== 'object') {
-        continue;
-      }
-      if (entry.divider === true && !entry.id) {
-        lines.push('  - divider: true');
-        continue;
-      }
-      lines.push(`  - id: ${ formatYamlScalar(entry.id) }`);
-      if (entry.label !== undefined && entry.label !== '') {
-        lines.push(`    label: ${ formatYamlScalar(entry.label) }`);
-      }
-      if (entry.to !== undefined && entry.to !== '') {
-        lines.push(`    to: ${ formatYamlScalar(entry.to) }`);
-      }
-      if (entry.hidden === true || entry.visible === false) {
-        lines.push('    hidden: true');
-      }
-      if (typeof entry.order === 'number' && Number.isFinite(entry.order)) {
-        lines.push(`    order: ${ entry.order }`);
-      }
-    }
-  };
-
-  writeSection('bar', model.bar);
-  writeSection('menu', model.menu);
-
-  return `${ lines.join('\n') }\n`;
 }
 
 /**
@@ -373,8 +259,8 @@ export function applyNavList(stockEntries, listEntries, opts = {}) {
     if (!item || typeof item !== 'object') {
       continue;
     }
-    if (item.divider === true && !item.id) {
-      out.push({ id: `divider-${ out.length }`, divider: true, visible: true });
+    if (item.divider === true) {
+      out.push({ id: item.id || `divider-${ out.length }`, divider: true, visible: true });
       continue;
     }
     const id = String(item.id || '').trim();
@@ -443,55 +329,5 @@ export function createNavYamlTransform(source) {
     menu: parsed.menu
       ? (entries) => applyNavList(entries, parsed.menu, { keptIds: KEPT_MENU_IDS })
       : undefined,
-  };
-}
-
-/**
- * Convert the currently rendered bar & menu entries (e.g. from a code-form `nav` hook) into a
- * YAML list model for `"Edit as a list instead"`.
- */
-export function buildNavListFromRendered(stockBar, renderedBar, stockMenu, renderedMenu) {
-  const convert = (stock, rendered, keptIds = []) => {
-    const stockMap = new Map((stock || []).map((e) => [e.id, e]));
-    const kept = new Set(keptIds);
-    const seen = new Set();
-    const list = [];
-
-    for (const item of (rendered || [])) {
-      if (!item || !item.id || seen.has(item.id)) {
-        continue;
-      }
-      seen.add(item.id);
-      const base = stockMap.get(item.id);
-
-      if (base) {
-        const entry = { id: item.id };
-
-        if (!kept.has(item.id) && item.label && item.label !== base.label) {
-          entry.label = item.label;
-        }
-        list.push(entry);
-      } else if (item.to && isValidNavTarget(item.to)) {
-        list.push({
-          id:    item.id,
-          label: item.label || item.id,
-          to:    item.to,
-        });
-      }
-    }
-
-    for (const base of (stock || [])) {
-      if (!seen.has(base.id) && !kept.has(base.id)) {
-        list.push({ id: base.id, hidden: true });
-      }
-    }
-
-    return list;
-  };
-
-  return {
-    apiVersion: 1,
-    bar:        convert(stockBar, renderedBar),
-    menu:       convert(stockMenu, renderedMenu, KEPT_MENU_IDS),
   };
 }

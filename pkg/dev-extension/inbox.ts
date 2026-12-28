@@ -11,8 +11,9 @@
 // Item ids are stable: dev-api, apiservice, service-<id>, setup-<row>, github, github-default, cli, credential,
 // ask-<service>, vpn, github-signin, github-scope, dev-version (onboarding P5: every state of Dev's version, in one
 // slot, replacing release, release-next, release-failed, release-rollback, pin and upgrading), and
-// announcement-<id>. Which items exist is inbox-items.mjs's; what was read and dismissed is inbox-state.mjs's, kept in
-// the person's preferences (`prefs.inbox`) and in this browser until dev-api keeps that field.
+// announcement-<id>, room-late, room-eased and room-failed-<entry> (what waits for room on this Rancher). Which items
+// exist is inbox-items.mjs's; what was read and dismissed is inbox-state.mjs's, kept in the person's preferences
+// (`prefs.inbox`) and in this browser until dev-api keeps that field.
 import { reactive, watch as vueWatch } from 'vue';
 import { installState, retryClusterInstall } from './install-state';
 import {
@@ -29,13 +30,17 @@ import { onPrefs, readPrefs, patchPrefs, PrefsOp } from './prefs';
 import { devApi } from './http';
 import { watch as watchApi } from './events';
 import { readKept, writeKept } from './page-memory.mjs';
+import { scopedKey } from './local-scope.mjs';
 import {
   historyEntryBack, historyEntryIs, historyEntryMark, historyEntryState, historyEntryTop, historyEntryWhenStill,
 } from './history-entry.mjs';
 import { subscribeNow } from './now';
 import {
-  inboxItems, inboxView as viewOf, inboxLater, inboxPreview,
+  inboxItems, inboxView as viewOf, inboxLater, inboxPreview, inboxAskPage, inboxRoomSpell,
 } from './inbox-items.mjs';
+import {
+  openRoom, room, ROOM_PREVIEW, watchRoom,
+} from './room';
 import { inboxStateMerge, inboxStateMark, inboxStateCarryOver, inboxSeen } from './inbox-state.mjs';
 import { liveDiffers } from './live-differs.mjs';
 import { storeScopeRun } from './store-scope.mjs';
@@ -47,10 +52,14 @@ import { VPN_PATH } from './vpn';
 import { GITHUB_SIGNIN_PATH } from './github-signin';
 import { ANNOUNCEMENTS } from './announcements.generated';
 import { dashboardApp } from './dashboard-app';
-import { DEV_PRODUCT, BLANK_CLUSTER, SETUP_ROUTE } from './config/constants';
+import {
+  AGENTS_ROUTE, BLANK_CLUSTER, DEV_PRODUCT, SETUP_ROUTE, TOOLS_ROUTE, WORKSPACE_ROUTE, WORKSPACES_ROUTE,
+} from './config/constants';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
+/** The spell of waiting the bell speaks of (inboxRoomSpell), and what of it started while a tab was on show, by id. */
+type RoomKept = { from?: number; to?: number; watched?: Record<string, 1> };
 type Mark = { fp: string; read?: number; seen?: number; dismissed?: number; at?: number };
 
 /** What the bell draws, and the requests for the prompts DevShell owns. */
@@ -72,9 +81,9 @@ export const inboxState = reactive<{
 const src = reactive<{
   setup: Json; credential: Json; live: Json; asks: Json[]; sessionAsks: Json[]; vpnStatus: Json; signinStatus: Json; pin: string; connections: Json; ends: Json;
   owner: string; local: Record<string, Mark>; prefs: Record<string, Mark> | null; asked: Record<string, { at: string; reason: string }>; now: number;
-  releaseNews: Json[];
+  releaseNews: Json[]; room: RoomKept;
 }>({
-  setup: null, credential: null, live: null, asks: [], sessionAsks: [], vpnStatus: null, signinStatus: null, pin: '', connections: null, ends: null, owner: '', local: {}, prefs: null, asked: {}, now: Date.now(), releaseNews: [],
+  setup: null, credential: null, live: null, asks: [], sessionAsks: [], vpnStatus: null, signinStatus: null, pin: '', connections: null, ends: null, owner: '', local: {}, prefs: null, asked: {}, now: Date.now(), releaseNews: [], room: {},
 });
 
 const listeners = new Set<(view: Json) => void>();
@@ -96,6 +105,10 @@ function seenKey(): string {
 
 function askedKey(): string {
   return `inbox-asked.${ src.owner || 'anyone' }`;
+}
+
+function roomKey(): string {
+  return `inbox-room.${ src.owner || 'anyone' }`;
 }
 
 function readJson(key: string): Json {
@@ -172,10 +185,10 @@ function recompute(): void {
     pin:           src.pin,
     releaseNews:   src.releaseNews,
     announcements: shippedAnnouncements(),
+    room:          room.state === 'read' ? { capacity: room.capacity, from: src.room.from || 0, watched: src.room.watched } : null,
     version:       versionItem(),
     me:            PREVIEW?.me || meNow.record,
     agentOwn:      src.setup ? src.setup.agentOwn : null,
-    adopted:       src.setup ? src.setup.adopted : null,
     now:           src.now,
   });
 
@@ -219,6 +232,42 @@ function rememberAsk(kind: 'vpn' | 'signin', asks: Json[], done: boolean): void 
   }
   src.asked = next;
   writeKept(askedKey(), JSON.stringify(next));
+}
+
+/** Since when this tab has been on show without a break; 0 while it is not. */
+let shownSince = 0;
+
+function noteShown(): void {
+  const shown = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+
+  shownSince = shown ? shownSince || Date.now() : 0;
+}
+
+/**
+ * The reading's spell of waiting, kept in this browser, and what of it started with this tab on show: the page showed
+ * that as it happened, so no tab says it again.
+ */
+function noteRoom(): void {
+  if (!inboxState.ready || room.state !== 'read') {
+    return;
+  }
+  const { capacity } = room;
+  const kept = src.room;
+  const spell = inboxRoomSpell(capacity, kept);
+  // dev-api's clock against this one, for what it says happened when.
+  const ahead = (Date.parse(capacity?.checkedAt || '') || Date.now()) - Date.now();
+  const watched = Object.fromEntries((capacity?.ended || [])
+    .filter((entry: Json) => kept.watched?.[entry.id] || (shownSince && Date.parse(entry.at) - ahead >= shownSince))
+    .map((entry: Json) => [entry.id, 1]));
+  const next = { ...(spell || {}), ...(Object.keys(watched).length ? { watched } : {}) } as RoomKept;
+
+  if (JSON.stringify(next) === JSON.stringify(kept)) {
+    return;
+  }
+  src.room = next;
+  if (!ROOM_PREVIEW) {
+    writeKept(roomKey(), JSON.stringify(next));
+  }
 }
 
 /** Write one mark here at once, and to the person's preferences, which a dev-api older than `prefs.inbox` refuses. */
@@ -287,6 +336,7 @@ function follow(): void {
     src.owner = owner;
     src.local = readJson(localKey());
     src.asked = readJson(askedKey());
+    src.room = ROOM_PREVIEW ? {} : readJson(roomKey());
     seen = readJson(seenKey());
   });
 
@@ -305,10 +355,14 @@ function follow(): void {
   ownerRead.then(() => {
     try {
       window.addEventListener('storage', (event) => {
-        if (event.key === `dev-extension.${ localKey() }`) {
+        const kept = (key: string) => event.key === scopedKey(`dev-extension.${ key }`);
+
+        if (kept(localKey())) {
           src.local = readJson(localKey());
-        } else if (event.key === `dev-extension.${ askedKey() }`) {
+        } else if (kept(askedKey())) {
           src.asked = readJson(askedKey());
+        } else if (kept(roomKey())) {
+          src.room = readJson(roomKey());
         }
       });
     } catch {
@@ -361,6 +415,24 @@ function follow(): void {
       src.sessionAsks = Array.isArray(value?.asks) ? value.asks : [];
     }, { every: 30_000 });
   }, { immediate: true });
+  // What waits for room: anybody's who starts something, so it is not only an administrator's. A dev-api without it
+  // answers 404, and nothing is listed.
+  let watchingRoom = false;
+
+  vueWatch(() => installState.devApiReachable, (reachable) => {
+    if (reachable && !watchingRoom) {
+      watchingRoom = true;
+      watchRoom();
+    }
+  }, { immediate: true });
+  noteShown();
+  try {
+    document.addEventListener('visibilitychange', noteShown);
+  } catch {
+    // No document: nothing is on show.
+  }
+  // Before the list is derived below, so that what started in front of the person is never listed for a frame.
+  vueWatch([() => room.capacity, () => room.state, () => inboxState.ready], noteRoom, { immediate: true });
   const readCredential = () => {
     readAgentCredential().then((c) => {
       src.credential = c;
@@ -377,7 +449,7 @@ function follow(): void {
     src.now = t;
   });
   readMe().catch(() => undefined);
-  vueWatch([() => meNow.known, () => meNow.record, () => installState.admin, () => installState.phase, () => installState.devApiReachable, () => installState.steps.map((s) => `${ s.status }${ s.stuck }`).join(), () => releaseNotice.installed, () => releaseNotice.release, src], recompute, { deep: true });
+  vueWatch([() => meNow.known, () => meNow.record, () => installState.admin, () => installState.phase, () => installState.devApiReachable, () => installState.steps.map((s) => `${ s.status }${ s.stuck }`).join(), () => releaseNotice.installed, () => releaseNotice.release, () => room.capacity, () => room.state, src], recompute, { deep: true });
   // The version item moves with its own reads (release-updates.ts); only a change to what it says is a recompute.
   vueWatch(() => {
     void updates.now;
@@ -574,6 +646,11 @@ export async function runInboxAction(item: Json): Promise<boolean> {
   case 'retry':
     await retryClusterInstall();
     await probeDevApiHealth();
+    recompute();
+    // A row that is fixed leaves the list by itself, so "Done" would only be read on one that is not.
+    if (inboxState.view.shown.some((one: Json) => one.id === item.id)) {
+      throw new Error('Still not working. This goes away by itself once it does.');
+    }
 
     return true;
   case 'setup':
@@ -641,6 +718,22 @@ export async function runInboxAction(item: Json): Promise<boolean> {
     window.location.reload();
 
     return true;
+  case 'room':
+    await closeInbox();
+    openRoom();
+
+    return false;
+  case 'room-open':
+    await closeInbox();
+    await router()?.push({
+      name: ({
+        workspace: WORKSPACE_ROUTE, automations: AGENTS_ROUTE, tools: TOOLS_ROUTE,
+      } as Record<string, string>)[action.page] || WORKSPACES_ROUTE,
+      params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, ...(action.workspace ? { workspace: action.workspace } : {}) },
+      ...(action.run ? { query: { run: action.run } } : {}),
+    }).catch(() => undefined);
+
+    return false;
   case 'route':
     await closeInbox();
     await router()?.push({ name: action.route, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } }).catch(() => undefined);
@@ -651,13 +744,7 @@ export async function runInboxAction(item: Json): Promise<boolean> {
     const targetUrl = String(action.url || '').trim();
 
     if (action.mode === 'route') {
-      if (targetUrl.startsWith('/dashboard/') || targetUrl.startsWith(`/${ DEV_PRODUCT }/`)) {
-        await router()?.push(targetUrl).catch(() => undefined);
-      } else {
-        const clean = targetUrl.replace(/^\/+/, '');
-
-        await router()?.push(`/${ DEV_PRODUCT }/c/${ BLANK_CLUSTER }/${ clean }`).catch(() => undefined);
-      }
+      await router()?.push(`/${ DEV_PRODUCT }/c/${ BLANK_CLUSTER }/${ inboxAskPage(targetUrl) }`).catch(() => undefined);
 
       return false;
     }

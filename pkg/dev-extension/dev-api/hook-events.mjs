@@ -2,9 +2,12 @@
 //
 // Inlined into dev-api/server.mjs by scripts/gen-dev-api.mjs, so every top-level identifier starts
 // with `hookEvents` or `HOOK_EVENTS_`.
-import fsHookEv from 'node:fs';
 import pathHookEv from 'node:path';
 import cryptoHookEv from 'node:crypto';
+import { artifactFs } from './artifacts.mjs';
+import { PERSON_RECORD_MOUNTS } from './person-record.mjs';
+
+const fsHookEv = artifactFs(PERSON_RECORD_MOUNTS.users);
 
 /** Maximum events retained per person in the ring buffer. */
 export const HOOK_EVENTS_MAX = 200;

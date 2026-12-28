@@ -59,6 +59,10 @@ export function rancherStatus(rancher, { clustersKnown = true, steps = 4 } = {})
 
     return row;
   }
+  // Made directly on EC2: up, and never one of this Rancher's clusters.
+  if (rancher.direct && rancher.phase === 'ready') {
+    return row;
+  }
   // Up, and its cluster not among the clusters: it used to draw a spinner, as if it were still being made.
   if (rancher.phase === 'ready' && clustersKnown) {
     return {

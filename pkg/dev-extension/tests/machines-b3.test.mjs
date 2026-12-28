@@ -39,7 +39,7 @@ import {
 } from '../next-up.mjs';
 import { actionsOf } from '../assistant-feed.mjs';
 import { machineWorkspaceRows } from '../workspace-inventory.mjs';
-import { locationSlug } from '../conversation-id.mjs';
+import { conversationProject, locationSlug } from '../conversation-id.mjs';
 import { personIdOf } from '../person-id.mjs';
 import { machineConversationRoute } from './machines-b-rig.mjs';
 
@@ -188,7 +188,7 @@ test('X3, dev-api\'s half: every spelling of the bases outside the seed takes `m
 
   // Next up (next-up.mjs faceRuleOf): a machine chat's face is its workspace's page, never the drawer.
   assert.equal(faceRuleOf({ conversation: 'm-lab-1', task: 'agent-question' }), 'machine-workspace');
-  assert.equal(faceRuleOf({ conversation: 'h-hooks-1', task: 'agent-question' }), 'hooks-workspace');
+  assert.equal(faceRuleOf({ conversation: 'h-hooks-1', task: 'agent-question' }), 'drawer');
   assert.equal(faceRuleOf({ conversation: 'agent-1', task: 'agent-question' }), 'drawer');
   assert.equal(faceRuleOf({ conversation: 'p-m-lab-1', workspace: 'm-lab', task: 'agent-question' }), 'workspace', 'a pod workspace named m-lab is a pod workspace');
   // Mutations: `[ph]` back in any one of the four - its row of the list, and its own asserts; next-up's line gone - the face.
@@ -833,8 +833,8 @@ test('X1: B\'s machine chat stream is refused for A by dev-api\'s guard, behind 
   };
   const people = { [A.owner]: A, [B.owner]: B };
   const { conversationGuardRow } = built({
-    personPodNamespace, conversationDoc: async() => doc, agentsHeld: agentsListingEmpty(), agentsHeldPods: new Map(), agentsListingEmpty, agentsListingKey,
-  }, ['agentPodNamespaceOf', 'listingPodOf', 'conversationRowFor', 'conversationGuardRow'].map((n) => slice(n)).join('\n'), ['conversationGuardRow']);
+    personPodNamespace, conversationDoc: async() => doc, agentsHeld: agentsListingEmpty(), agentsHeldPods: new Map(), agentsListingEmpty, agentsListingKey, conversationProject,
+  }, ['agentPodNamespaceOf', 'listingPodOf', 'conversationRowFor', 'conversationGuardRow', 'conversationGuardMayHold'].map((n) => slice(n)).join('\n'), ['conversationGuardRow']);
   // The chat socket's row of server.mjs's handlerRoutes, as the guard reads it.
   const chatRoute = { method: 'GET', pattern: convRoute('/chat(?:/([A-Za-z0-9_-]+))?'), cls: 'p:conv1' };
 

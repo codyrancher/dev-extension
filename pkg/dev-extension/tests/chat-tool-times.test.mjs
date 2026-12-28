@@ -148,7 +148,7 @@ test('both chats draw it: on every call\'s row, and on a folded run its last cal
   const pane = read('components/ChatPane.vue');
   const turn = read('components/chat/ChatTurn.vue');
 
-  assert.equal(pane.split('<ToolTime :at="t.at" />').length, 3, 'ChatPane: a run\'s rows and a lone call');
+  assert.equal(pane.split('<ChatToolRow\n').length, 3, 'ChatPane: a run\'s rows and a lone call');
   assert.match(pane, /<ToolTime v-if="!groupOpen\(b\.key\)" :at="g\.latest" last \/>/);
   assert.match(turn, /<ToolTime v-if="!cmdsShown\(b\.key\)" :at="b\.group\.latest" last \/>/);
   assert.match(read('components/chat/ChatToolRow.vue'), /<ToolTime :at="call\.at" \/>/);

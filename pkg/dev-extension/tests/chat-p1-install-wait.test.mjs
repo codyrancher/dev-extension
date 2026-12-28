@@ -29,6 +29,7 @@ import {
   setupToConfirm, STEP_NOTES, setupWoken, SETUP_RETRY_MS, SETUP_PENDING_MS,
 } from '../dev-api/workspace-setup.mjs';
 import { conversationProject } from '../conversation-id.mjs';
+import { openCapacity } from './capacity-open.mjs';
 
 const UNTIL_ISO = '2026-12-16T22:10:00.000Z';
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -683,7 +684,7 @@ test('dev-api\'s routes answer a held restart with Retry-After, and every other 
   });
   assert.equal(answered(new Error('FAKE broke')).status, 500);
   // Every route's failure goes this way.
-  assert.match(server, /\} catch \(e\) \{\n {4}return sendFailure\(res, e\);\n {2}\}\n\}\);/);
+  assert.match(server, /\} catch \(e\) \{\n {4}return sendFailure\(res, e\);\n {2}\}\n\}\n/);
   // Mutations: drop the header; drop `notYet` and `retryAfter` from the body; the route catch sends as before.
 });
 
@@ -692,7 +693,8 @@ test('a message for an open conversation that meets a held restart is queued, as
   const { wsConversation } = built({
     conversationsIn:   async() => [{ id: 'p-ws-1', title: 'Review #9' }],
     paneAlive:         async() => true,
-    conversationDoc:   async() => ({ items: { 'p-ws-1': { state: 'working' } } }),
+    conversationRowFor: async() => ({ state: 'working' }),
+    partsPerson:       () => null,
     stageContext:      async() => {},
     queueFirstMessage: async(id, text) => {
       done.push(`queue ${ id } ${ text }`);
@@ -794,6 +796,7 @@ function setupRig(r, record) {
     firstMessageState: async() => 'taken',
     typeIntoPane:      async() => 'SENT',
     unqueueMessage:    async() => {},
+    capacity:          openCapacity,
   };
   const line = (head) => server.split('\n').find((l) => l.startsWith(head));
   const steps = server.slice(server.indexOf('const WS_STEPS = {'), server.indexOf('\n};\n', server.indexOf('const WS_STEPS = {')) + 4);

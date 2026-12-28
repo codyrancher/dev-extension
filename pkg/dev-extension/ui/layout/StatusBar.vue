@@ -8,29 +8,14 @@
  * so a sentence is never squeezed into a column beside the controls. On a phone it was, one or two words a line
  * between "Working for 2m 34s · Stop" and the cursor and "mine" buttons (2026-12-03).
  */
-import { SPACE, spaceVar } from '../tokens';
-
 export default {
   name: 'StatusBar',
 
   props: {
-    /** A step on the space scale between the status and the controls, and between the row and the note. */
-    gap: {
-      type:      [String, Number],
-      default:   2,
-      validator: (v) => SPACE.includes(Number(v)),
-    },
-
     /** Stack controls full-width underneath the status on phone (<= 760px). */
     stackNarrow: {
       type:    Boolean,
       default: false,
-    },
-  },
-
-  computed: {
-    gapStyle() {
-      return { '--ui-status-bar-gap': spaceVar(this.gap) };
     },
   },
 };
@@ -40,7 +25,6 @@ export default {
   <div
     class="ui-status-bar"
     :class="{ 'ui-status-bar--stack-narrow': stackNarrow }"
-    :style="gapStyle"
   >
     <div class="ui-status-bar__row">
       <div class="ui-status-bar__status">
@@ -66,13 +50,13 @@ export default {
 .ui-status-bar {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-status-bar-gap);
+  gap: var(--dev-space-2);
   min-width: 0;
 
   &__row {
     display: flex;
     align-items: center;
-    gap: var(--ui-status-bar-gap);
+    gap: var(--dev-space-2);
     min-width: 0;
   }
 

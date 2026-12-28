@@ -6,6 +6,10 @@
 // shape of the script rather than run it; what running it does is checked by hand in the pod.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 import {
   forkScript, forkTitle, FORK_UUID_RE, PANE_FORK_RESULTS,
@@ -58,6 +62,32 @@ test('the node one-liner reads its first argument as argv[1]', () => {
   // `node -e` has no script path, so argv[1] is the first argument. Getting this wrong read the
   // destination as the source, which fails as NOCOPY and looks like a permissions problem.
   assert.match(claude().join('\n'), /const \[, from, to, id\] = process\.argv;/);
+});
+
+test('run: every record is carried whole, one with a line separator inside it and one larger than a read included', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-fork-'));
+  const src = '11111111-2222-4333-8444-555555555555';
+  const rows = [
+    { uuid: '1', text: 'first' }, { uuid: '2', parentUuid: '1', text: 'a\u2028b\u2029c' }, { uuid: '3', parentUuid: '2', text: 'é'.repeat(200_000) }, { uuid: '4', parentUuid: '3', text: 'last' },
+  ];
+
+  try {
+    fs.mkdirSync(path.join(dir, 'sessions'));
+    fs.mkdirSync(path.join(dir, 'project'));
+    fs.writeFileSync(path.join(dir, 'sessions/p-w-1.id'), src);
+    // The last line has no newline yet: claude was writing.
+    fs.writeFileSync(path.join(dir, `project/${ src }.jsonl`), `${ rows.map((r) => JSON.stringify({ ...r, sessionId: src })).join('\n') }\n{"uuid":"5","te`);
+    const said = execFileSync('sh', ['-c', forkScript({
+      sessions: path.join(dir, 'sessions'), source: 'p-w-1', target: 'p-w-2', uuid: UUID, projectDir: path.join(dir, 'project'),
+    }).join('\n')], { encoding: 'utf8' }).trim();
+    const lines = fs.readFileSync(path.join(dir, `project/${ UUID }.jsonl`), 'utf8').split('\n');
+
+    assert.equal(said, 'FORKED');
+    assert.deepEqual(lines.slice(0, 4).map((l) => JSON.parse(l)), rows.map((r) => ({ ...r, sessionId: UUID })));
+    assert.deepEqual(lines.slice(4), ['{"uuid":"5","te', '']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('an agy conversation copies its brain directory and rewrites nothing', () => {

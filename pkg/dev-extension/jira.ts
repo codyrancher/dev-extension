@@ -12,7 +12,6 @@
 // choice for the same reason, and put it better - "the token never leaves this container".
 import { devApi } from './http';
 import { watch } from './events';
-import { jiraQueueRead } from './jira-queue.mjs';
 import { devSettings } from './dev-settings.mjs';
 
 export {
@@ -70,69 +69,14 @@ export interface JiraQueue {
   reason?: string;
 }
 
-/** One Jira REST call, through dev-api's `/jira/rest/...`, which external-services-api makes with the token. */
-async function jira(pathAndQuery: string): Promise<Record<string, never>> {
-  const { answer } = await devApi(`/jira${ pathAndQuery }`);
-
-  return answer;
-}
-
 /**
- * Business days between then and now.
- *
- * Lifted unchanged: the deadlines in the process are business days, and counting calendar days
- * makes every bug raised on a Thursday look a day worse than it is.
- */
-export function businessDaysSince(iso: string): number {
-  const start = new Date(iso);
-
-  if (Number.isNaN(start.getTime())) {
-    return 0;
-  }
-  const cursor = new Date(start);
-
-  cursor.setHours(0, 0, 0, 0);
-  const end = new Date();
-
-  end.setHours(0, 0, 0, 0);
-  let days = 0;
-
-  while (cursor < end) {
-    cursor.setDate(cursor.getDate() + 1);
-    const day = cursor.getDay();
-
-    if (day !== 0 && day !== 6) {
-      days++;
-    }
-  }
-
-  return days;
-}
-
-/**
- * The whole queue, from dev-api (GET /my-work/jira/queue): `myself` and one search per filter, read
- * there once a minute for every page since step B4b rather than by each page. Five searches rather
- * than one big one, because the filters *are* the buckets - the team maintains them in Jira - and a
- * filter that fails takes only its own row.
- *
- * A dev-api older than the route answers 404, and then the page assembles it itself as it did
- * before, through dev-api's Jira passthrough and the same jira-queue.mjs, so the tab works while a
- * rollout has not reached dev-api yet. A 5xx - dev-api, or external-services-api behind it, not
- * answering - is thrown, so the tab keeps the queue it has and says why (MyWork.vue).
+ * The whole queue, from dev-api: `myself` and one search per filter, read there once a minute for every page. Five
+ * searches rather than one big one, because the filters *are* the buckets (the team maintains them in Jira) and a filter
+ * that fails takes only its own row. `fresh` is a person's Refresh, which reads Jira now. A failure is thrown, so the tab
+ * keeps the queue it has and says why.
  */
 export async function jiraQueue(fresh = false): Promise<JiraQueue> {
-  try {
-    // `fresh`: a person's Refresh, which reads Jira now rather than take the minute-old answer.
-    return await devApi(`/my-work/jira/queue${ fresh ? '?fresh=1' : '' }`);
-  } catch (e) {
-    if (Number((e as { status?: number })?.status) !== 404) {
-      throw e;
-    }
-  }
-
-  return jiraQueueRead({
-    jira, base: jiraBase(), daysSince: businessDaysSince, queue: devSettings().jiraQueue,
-  }) as Promise<JiraQueue>;
+  return devApi(`/my-work/jira/queue${ fresh ? '?fresh=1' : '' }`);
 }
 
 /** Hear the Jira queue each time dev-api reads it with something new, pushed on the page's socket. */
@@ -242,17 +186,6 @@ export interface JiraProposal {
   owner: { name: string; label: string };
 }
 
-/** How far a triage step has got, in the same states a review run uses. */
-export interface JiraRun {
-  key: string;
-  action: string;
-  workspace: string | null;
-  state: 'starting' | 'waiting-for-sidecars' | 'running' | 'idle' | 'complete' | 'failed' | 'cancelled';
-  note: string;
-  startedAt: string;
-  updatedAt: string;
-}
-
 export async function jiraDetail(key: string): Promise<JiraDetail> {
   return devApi(`/my-work/jira/${ encodeURIComponent(key) }/detail`);
 }
@@ -260,10 +193,6 @@ export async function jiraDetail(key: string): Promise<JiraDetail> {
 /** The proposal waiting on a person, what the ticket says today, and the moves it allows. */
 export async function jiraProposal(key: string): Promise<JiraProposal> {
   return devApi(`/my-work/jira/${ encodeURIComponent(key) }/recommendation`);
-}
-
-export async function jiraRun(key: string, action: string): Promise<JiraRun | null> {
-  return (await devApi(`/my-work/jira/${ encodeURIComponent(key) }/run/${ encodeURIComponent(action) }`))?.run || null;
 }
 
 /**
@@ -307,11 +236,6 @@ export async function dismissJiraRecommendation(key: string): Promise<void> {
   await devApi(`/my-work/jira/${ encodeURIComponent(key) }/recommendation/dismiss`, { method: 'POST' });
 }
 
-/** Everything written to Jira from here, newest first: what a rotation has to report. */
-export async function jiraChanges(days = 30): Promise<{ days: number; changes: Record<string, never>[] }> {
-  return devApi(`/my-work/jira/changes?days=${ days }`);
-}
-
 /** What this ticket's fields may be set to, and the moves its own workflow allows. */
 export interface JiraOptions {
   key: string;
@@ -342,11 +266,4 @@ export function jiraEmbed(filename: string, kind = ''): string {
   const image = kind === 'image' || /\.(png|jpe?g|gif|webp)$/i.test(filename);
 
   return image ? `!${ filename }|thumbnail!` : `[^${ filename }]`;
-}
-
-/** Put one file from the bug's workspace onto the ticket. One at a time, deliberately. */
-export async function attachToJira(key: string, path: string, workspace = ''): Promise<{ ok: boolean; filename: string }> {
-  return devApi(`/my-work/jira/${ encodeURIComponent(key) }/attach`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path, workspace }),
-  });
 }

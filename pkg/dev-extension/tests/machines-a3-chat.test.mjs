@@ -44,7 +44,7 @@ while [ $# -gt 0 ]; do
 done
 if [ "$op" = check ]; then [ -e "$sock" ]; exit $?; fi
 if [ "$op" = exit ]; then rm -f "$sock"; exit 0; fi
-if [ -n "$master" ]; then : > "$sock"; while [ -e "$sock" ]; do sleep 0.1; done; exit 255; fi
+if [ -n "$master" ]; then : > "$sock"; while [ -e "$sock" ] && kill -0 ${ process.pid } 2>/dev/null; do sleep 0.1; done; exit 255; fi
 [ -e "$sock" ] || { echo 'user@host: Permission denied (publickey).' >&2; exit 255; }
 HOME=$HOME/$(sed -n 's/^User //p' "$cfg"); export HOME
 cd "$HOME" || exit 1

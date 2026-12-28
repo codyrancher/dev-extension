@@ -767,7 +767,7 @@ test('the page installs in order: its source (rolled only on a write that landed
   const versioned = fn('async function ensureVersioned(');
 
   // On local only, after dev-api's own objects, which do not wait on it.
-  assert.ok(ensureDev.indexOf('ensureUiAggregatorApi()') > ensureDev.indexOf("ensure('services', namespace, API_NAME"));
+  assert.ok(ensureDev.indexOf('ensureUiAggregatorApi()') > ensureDev.indexOf("ensureApi('services', namespace, API_NAME"));
   assert.match(ensureDev, /if \(!cluster \|\| cluster === DEFAULT_CLUSTER\) \{\s+await ensureUiAggregatorApi\(\)\.catch/);
   // Its own source ConfigMap, through the helper every service's source goes through, rolled only when the write landed.
   assert.match(install, /if \(await ensureSourceConfigMap\(base, namespace, UI_AGG_NAME, objects\.labels, \{ 'server\.mjs': UI_AGG_SERVER, version: OUR_VERSION \}\)\) \{\s+await rollDeployment\(namespace, UI_AGG_NAME, base\);\s+\}/);

@@ -373,7 +373,9 @@ function shellStore({ fromHeader = 'true', loggedIn = false } = {}) {
 // fixed when the module is evaluated (in the bundle, when it is compiled).
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'livedev-p2-'));
 
-fs.copyFileSync(path.join(PKG, 'live-tool.mjs'), path.join(scratch, 'live-tool.mjs'));
+for (const file of ['live-tool.mjs', 'node-busy.mjs']) {
+  fs.copyFileSync(path.join(PKG, file), path.join(scratch, file));
+}
 fs.writeFileSync(path.join(scratch, 'channel.mjs'), stripTypeScriptTypes(read('channel.ts')).replace('from \'./live-tool.mjs\'', 'from \'./live-tool.mjs\''));
 fs.writeFileSync(path.join(scratch, 'index.mjs'), stripTypeScriptTypes(read('index.ts'))
   .replace(/^import type [^\n]*\n/m, '')
@@ -387,7 +389,7 @@ async function gateFor(channel) {
   const dir = path.join(scratch, `copy-${ ++copies }`);
 
   fs.mkdirSync(dir);
-  for (const file of ['live-tool.mjs', 'channel.mjs', 'index.mjs']) {
+  for (const file of ['live-tool.mjs', 'node-busy.mjs', 'channel.mjs', 'index.mjs']) {
     fs.copyFileSync(path.join(scratch, file), path.join(dir, file));
   }
   const before = process.env.DEV_CHANNEL;
@@ -1008,7 +1010,7 @@ test('every install and reconciler site of step C4\'s table, and every entry poi
     'api-bootstrap.ts:reconcileApiMounts', 'api-bootstrap.ts:rollDeployment', 'apps-plus.ts:ensureAppsPlusCrds', 'apps.ts:ensureDefaultApp', 'apps.ts:stampRendered',
     'certs.ts:ensureCertController', 'certs.ts:ensureOn', 'ensure.ts:replaceIfStale',
     // P2: the Cluster check and setup's marker on dev-system.
-    'install-readiness.ts:kickWaitingPods', 'install-setup.ts:ensureNamespace', 'install-setup.ts:markSetupDone', 'install-setup.ts:patchMarker', 'install-setup.ts:runClusterCheck',
+    'install-readiness.ts:kickWaitingPods', 'install-setup.ts:adoptInstaller', 'install-setup.ts:ensureNamespace', 'install-setup.ts:markSetupDone', 'install-setup.ts:runClusterCheck', 'install-setup.ts:sendMarker',
     'live-feed.ts:createLivePlugin', 'models/appsplus.io.appinstance.js:applyClusterDocument',
     'models/appsplus.io.appinstance.js:pruneBundles', 'models/appsplus.io.appinstance.js:writeBundle', 'pod.ts:createIfAbsent',
     // Multi-user P3.13 (Q2): ValidatingAdmissionPolicy guarding agent-credential Secrets.
@@ -1124,7 +1126,8 @@ test('index.ts evaluates only channel.ts (and the constants it names); the produ
   assert.equal((index.match(/require\('\.\/main'\)\.default\(plugin(?:,\s*internal)?\)/g) || []).length, 2, 'one start for each build');
   assert.doesNotMatch(index, /require\((?!'\.\/main'\))/);
   assert.deepEqual([...read('channel.ts').matchAll(/^import [^;]*? from '([^']+)';$/gm)].map((m) => m[1]), ['./live-tool.mjs']);
-  assert.doesNotMatch(read('live-tool.mjs'), /^import /m, 'live-tool.mjs imports nothing');
+  assert.deepEqual([...read('live-tool.mjs').matchAll(/^import [^;]*? from '([^']+)';$/gm)].map((m) => m[1]), ['./node-busy.mjs']);
+  assert.doesNotMatch(read('node-busy.mjs'), /^import /m, 'and that imports nothing');
   assert.equal(read('channel.ts').includes('LIVE_SCRIPT_ID = LIVE_LIBRARY'), true, 'the live script\'s id is the UMD name Phase 1 builds');
   // main.ts is the product as index.ts had it: its stylesheets, and the call counter first.
   const main = read('main.ts');

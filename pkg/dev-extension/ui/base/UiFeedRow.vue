@@ -1,7 +1,6 @@
 <script>
 // One row of a list read for decisions: a kind's icon, a title, a place, its state badges, the latest words and an
-// age, on one line whose columns line up from row to row, opened in place to its body. A row that goes somewhere
-// else instead (`go`) has an arrow where the chevron is and no body. On a phone the line stacks: the title and the
+// age, on one line whose columns line up from row to row, opened in place to its body. On a phone the line stacks: the title and the
 // age, then the place and the badges, then the words.
 import { HUES } from '../tokens';
 import UiIcon from './UiIcon.vue';
@@ -58,12 +57,6 @@ export default {
       default: false,
     },
 
-    /** Pressing it goes somewhere else (`go` is emitted) rather than opening it. */
-    go: {
-      type:    Boolean,
-      default: false,
-    },
-
     /** The head's accessible name, when its columns alone would read badly. */
     label: {
       type:    String,
@@ -71,36 +64,26 @@ export default {
     },
   },
 
-  emits: ['update:open', 'go'],
-
-  methods: {
-    press() {
-      if (this.go) {
-        this.$emit('go');
-      } else {
-        this.$emit('update:open', !this.open);
-      }
-    },
-  },
+  emits: ['update:open'],
 };
 </script>
 
 <template>
   <div
     class="ui-feed-row"
-    :class="{ 'ui-feed-row--open': open && !go, 'ui-feed-row--current': current }"
+    :class="{ 'ui-feed-row--open': open, 'ui-feed-row--current': current }"
   >
     <button
       type="button"
       class="ui-feed-row__head"
-      :aria-expanded="go ? undefined : (open ? 'true' : 'false')"
+      :aria-expanded="open ? 'true' : 'false'"
       :aria-label="label || undefined"
-      @click="press"
+      @click="$emit('update:open', !open)"
     >
       <span
         class="ui-feed-row__chev"
         aria-hidden="true"
-      >{{ go ? '→' : open ? '▾' : '▸' }}</span>
+      >{{ open ? '▾' : '▸' }}</span>
       <span class="ui-feed-row__icon">
         <UiIcon
           v-if="icon"
@@ -123,7 +106,7 @@ export default {
       <span class="ui-feed-row__age">{{ age }}</span>
     </button>
     <div
-      v-if="open && !go"
+      v-if="open"
       class="ui-feed-row__body"
     >
       <slot />

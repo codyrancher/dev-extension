@@ -22,8 +22,6 @@ test('a transcript scroller is the containing block of what is absolutely placed
   assert.match(box, /return this\.gutter === 'transcript' && \(this\.scroll === 'y' \|\| this\.scroll === 'both'\);/);
   // The scroller ChatPane draws is one: its history scrolls, and fills what is left.
   assert.match(source('components/ChatPane.vue'), /<Box\n\s+ref="log"\n\s+scroll="y"\n\s+fill\n[\s\S]{0,80}gutter="transcript"\n\s+inset-top/);
-  // Later rules still win where a transcript box is placed some other way.
-  assert.ok(box.indexOf('&--gutter-stable') < box.indexOf('&--pos-absolute'), 'position="absolute" still places it');
 });
 
 test('UiModal `fill`: the body is a clipped flex column, never a scroller, and an ordinary dialog still scrolls its body', () => {

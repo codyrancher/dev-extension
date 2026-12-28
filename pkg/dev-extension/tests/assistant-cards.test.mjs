@@ -10,7 +10,7 @@ import path from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import {
-  TASKS, nextUp, nextUpRowActions, faceDoes, workspaceItems, reviewingItems, startedReviews, reviewFindingsSoFar, workspaceLinkOf,
+  nextUp, nextUpRowActions, faceDoes, workspaceItems, reviewingItems, startedReviews, reviewFindingsSoFar, workspaceLinkOf,
 } from '../next-up.mjs';
 import { nextUpTone } from '../next-up-tone.mjs';
 import { workbenchRank, workbenchOrder, WORKBENCH_SECTIONS } from '../workbench-order.mjs';
@@ -84,6 +84,9 @@ function board(cards, asleep = [], { headless = false, drawn = true } = {}) {
       errors:               {},
       notes:                {},
       busy:                 '',
+      isBusy(item) {
+        return this.busy === item.key;
+      },
       reasons:              [],
       assistantRefIndex:    index(cards),
       assistantAsleepIndex: index(asleep),
@@ -478,7 +481,6 @@ test('the review request gives way to its started review: one card, In progress,
   const stalled = workspaceItems({ statuses: agentStage({ label: '3 findings so far' }), workspaces: reviewWs, conversations: [{ id: 'c', workspace: 'lte-pr-20055', state: 'idle' }] });
 
   assert.deepEqual(reviewingItems(request, [], { workspaceOf: () => 'lte-pr-20055', started: startedReviews(stalled) }), []);
-  assert.equal(TASKS['review-running'].primary.starts, undefined, 'it starts nothing');
   assert.match(read('components/home/widgets/NextUpWidget.vue'), /reviewingItems\(this\.work\.reviewing, this\.work\.assignedPrs, \{\n\s+context, workspaceOf: workspaceOfReview, started: startedReviews\(workspaceCards\), statusesRead: this\.statusesRead,\n\s+\}\)/);
 });
 
@@ -510,7 +512,7 @@ test('a Needs-you message leaves Needs you while its card is someone else\'s, at
   const feed = (of) => feedOf(messages, {}, NOW, { sectionOf: (ref) => of[ref] || '' });
   const byId = (f) => Object.fromEntries(f.sections.map((s) => [s.id, s.items.map((m) => Number(m.key.split('#')[1]))]));
 
-  assert.deepEqual(HELD_SECTIONS, ['theirs', 'moving', 'snoozed']);
+  assert.deepEqual(HELD_SECTIONS, ['theirs', 'moving', 'in-line', 'snoozed']);
   assert.deepEqual(byId(feed(sections)), { now: [1, 2, 3, 7, 8], today: [4, 5, 6] }, 'kept: Your turn, Agents asking, Ready, a message with no card, an agent asking');
   assert.equal(feed(sections).badge.count, 5, 'the badge counts what Needs you holds');
   // The card back on the person's turn: the message is back in Needs you.

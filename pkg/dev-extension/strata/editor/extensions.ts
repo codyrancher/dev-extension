@@ -47,7 +47,7 @@ export const TaskCheckboxNoScroll = Extension.create({
               return;
             }
             event.stopPropagation();
-            const scroller = editorView.dom.closest('.strata-editor-scroll');
+            const scroller = editorView.dom.closest('[data-strata-scroll]');
             const scrollTop = scroller?.scrollTop ?? 0;
 
             try {

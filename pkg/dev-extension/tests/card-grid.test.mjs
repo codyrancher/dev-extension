@@ -38,7 +38,7 @@ test('every work list draws its items as the same card in the same grid', () => 
   // Next up: one ordered list, no groups (the person, 2026-11-27).
   // Next up: one full-width card per row (the person, 2026-11-27); the other widgets keep three across.
   // In sections since 2026-12-01 (workbench-order.mjs): one grid per section, the same card in each.
-  assert.match(next, /v-for="section in sections"[\s\S]*?<UiList\n\s+grid\n\s+:max-cols="1"\n\s+:label="section\.title"/);
+  assert.match(next, /v-for="section in sections"[\s\S]*?<UiList\n\s+v-else\n\s+grid\n\s+:max-cols="1"\n\s+:label="section\.title"/);
   assert.match(next, /<UiItemCard\n\s+v-for="item in section\.shown"/);
   assert.doesNotMatch(next, /v-for="group in groups"/, 'no group is drawn');
   // Each widget's title opens its workspace (or its PR's view) over My Work, as Next up's faces do.
@@ -74,13 +74,13 @@ test('what a card no longer draws is the title\'s hidden description, and never 
   // beside it and not in it (2026-12-01): the lead column's GitHub links, the card's issue over its pull request.
   const lead = card.match(/<template #lead>[\s\S]*?<\/template>/)?.[0] || '';
   // The second (2026-12-01): a docs card's code line under its title, its code pull requests linked to GitHub.
-  const code = card.slice(card.indexOf('v-if="codeOf(item)"\n'), card.indexOf('v-if="reviewOf(item)"\n'));
+  const code = card.slice(card.indexOf('v-if="cardOf(item).code"\n'), card.indexOf('v-if="cardOf(item).review"\n'));
 
   assert.doesNotMatch(card.slice(0, card.indexOf('#figure')).replace(lead, '').replace(code, ''), /<UiButton|<UiLink/);
   assert.doesNotMatch(lead, /<UiButton|@click/, 'the lead column only links to GitHub');
   assert.doesNotMatch(code, /<UiButton|@click/, 'the code line only links to GitHub');
   assert.match(code, /<UiLink\n\s+v-if="c\.url"\n\s+:href="c\.url"\n\s+external/);
-  assert.match(lead, /<UiLink\n\s+v-for="r in refsOf\(item\)"[\s\S]*?:href="r\.url"\n\s+external/);
+  assert.match(lead, /<UiLink\n\s+v-for="r in cardOf\(item\)\.refs"[\s\S]*?:href="r\.url"\n\s+external/);
   assert.match(next, /:id="`next-up-facts-\$\{ idOf\(item\) \}`"\n\s+sr-only\n\s+>\n\s+\{\{ hiddenFacts\(item, groupFor\(item\)\) \}\}/);
   // "The first menu item is ridiculous" (the person, 2026-11-27): no menu or sheet carries the facts or the why.
   assert.doesNotMatch(next, /__facts|factsLine|icon-info/);
@@ -123,7 +123,7 @@ test('the prep line, by type: a review\'s author, a merge\'s approval, an agent\
   assert.equal(prepLineOf({ task: 'dependabot', data: { kind: 'cleared', pr: { packageName: 'vite', fromVersion: '5.4.1', toVersion: '5.4.2' } } }, { approvals: [{ author: 'a', body: '' }] }).text, 'vite 5.4.1 → 5.4.2', 'a bare approval: the bump\'s own line');
   assert.equal(prepLineOf({ task: 'dependabot', data: { kind: 'red' } }, { approvals: [{ author: 'a' }] }), null);
   assert.equal(prepLineOf({ task: 'agent-question', data: { said: 'Which **base** branch?' } }).text, 'Which base branch?');
-  assert.equal(prepLineOf({ task: 'agent-stopped', data: { said: 'Done; see [PR](https://x).' } }).text, 'Done; see PR.');
+  assert.equal(prepLineOf({ task: 'agent-report', data: { said: 'Done; see [PR](https://x).' } }).text, 'Done; see PR.');
   // With nothing to say, nothing is drawn; an agent's card always has a line for its mark, its task's words.
   for (const task of ['pick-up', 'no-pr', 'issue-in-progress', 'jira-bug']) {
     assert.equal(prepLineOf({ task, data: {} }), null, task);

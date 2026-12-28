@@ -527,6 +527,22 @@ test('devFetch against the P1.3 aggregator: reads go through it, either form; de
   fresh();
 });
 
+test('devFetch while the aggregator is away and dev-api names no caller by the service proxy: a read says Workbench is restarting, not that the tab is old', async() => {
+  fresh();
+  const { it, devFetch, UNPROVEN_MESSAGE } = await devFetchRig();
+
+  it.answer = (url) => (url.includes('/devapis/') ? [503, '{}'] : [401, { error: 'the caller is not proven', unproven: true }]);
+  await assert.rejects(devFetch(`${ DEV_API }/registrar`), (e) => e.status === 503 && /restarting/.test(e.message) && e.message !== UNPROVEN_MESSAGE);
+  // A write is held, and goes through once the aggregator is back: here at its second ask.
+  let asked = 0;
+
+  it.answer = (url) => (url.includes('/devapis/') ? (asked++ ? [200, { written: true }] : [503, '{}']) : [401, { unproven: true }]);
+  assert.deepEqual(await devFetch(`${ DEV_API }/strata/notes`, { method: 'POST', body: '{}' }), { written: true });
+  assert.equal(asked, 2);
+  delete globalThis.p13Rig;
+  fresh();
+});
+
 // ── The event stream ────────────────────────────────────────────────────────────────────────────
 
 /** events.ts as it ships, over stubs for the page's API whose byte helper is the real one, loaded fresh for each `name`. */

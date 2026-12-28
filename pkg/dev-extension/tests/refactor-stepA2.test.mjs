@@ -19,7 +19,8 @@ import {
   agentsListingEmpty, agentsListingRow, agentsListingState, agentsListingApply, agentsListingDue, agentsListingRetry, agentsListingUnseen,
   agentsListingOne, agentsListingReborn,
 } from '../dev-api/agents-listing.mjs';
-import { agentsApiSupervisor, agentsApiFrames, AGENTS_API_VERSION } from '../dev-api/agents-api.mjs';
+import { agentsApiSupervisor, AGENTS_API_VERSION } from '../dev-api/agents-api.mjs';
+import { eventStreamFrames } from '../dev-api/event-stream.mjs';
 import { serverPods, serverPodsBlock, serverPodsListing } from './server-pods-rig.mjs';
 // What /seed holds for a source file: an .mjs without its comments (scripts/seed-strip.mjs).
 import { seedCopyOf } from '../../../scripts/seed-strip.mjs';
@@ -196,11 +197,11 @@ function listing({
   };
   const code = [
     line('let agentsHeld ='), line('let listingReadAt ='), serverPodsBlock('const listingWants ='), line('let agentPodSeen ='),
-    line('let watch ='), line('let ticking ='), line('let tickingAgain ='), line('let noAgentPod ='), line('let listingDocHeld ='),
+    line('let watch ='), line('let ticking ='), line('let tickingAgain ='), line('let listingDocHeld ='),
     line('const STALE_MS ='), line('const GONE_TTL_MS ='), line('const ITEM_CAP ='), line('const SETTLED ='),
     slice('listingTick'), slice('agentsOne'), slice('listingWork'), slice('listingFailed'), slice('agentPodNamed'), slice('agentsFrame'),
     slice('foldOne'), slice('absorb'), slice('once'), slice('note'), slice('freshness'), pods.code, perPerson.code,
-    'return { listingTick, agentsFrame, freshness, now: () => ({ agentsHeld, listingReadAt, watch, agentPodSeen }), noPod: () => { noAgentPod = true; } };',
+    'return { listingTick, agentsFrame, freshness, now: () => ({ agentsHeld, listingReadAt, watch, agentPodSeen }) };',
   ].join('\n');
   const names = Object.keys(stubs);
   // eslint-disable-next-line no-new-func
@@ -544,7 +545,7 @@ test('a stream that ends is opened again soon after a good one, and after a doub
 // ── The client's stream ─────────────────────────────────────────────────────────────────────
 
 test('frames are read out of server-sent events; comments and a frame cut short are not frames', () => {
-  const { frames, rest } = agentsApiFrames(': open\n\ndata: {"a":1}\n\n: beat\n\ndata: {"b":2}\r\n\r\ndata: not json\n\ndata: {"c":');
+  const { frames, rest } = eventStreamFrames(': open\n\ndata: {"a":1}\n\n: beat\n\ndata: {"b":2}\r\n\r\ndata: not json\n\ndata: {"c":');
 
   assert.deepEqual(frames, [{ a: 1 }, { b: 2 }]);
   assert.equal(rest, 'data: {"c":');

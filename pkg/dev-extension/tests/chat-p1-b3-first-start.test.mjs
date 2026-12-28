@@ -143,6 +143,9 @@ test('P1-B3: conversations.ts keeps what dev-api\'s start answered it ran, for t
     'const conversationApi = async(p: string, o: any) => { asked.push([p, o.method, JSON.parse(o.body)]); return answer; };',
     conv.slice(conv.indexOf('const startedAs = '), conv.indexOf('\n', conv.indexOf('const startedAs = ')) + 1),
     fnOf(conv, 'export function startedAdapter('),
+    'export const noted: any[] = [];',
+    'const noteChatStart = (id: string, a: any) => { noted.push([id, a]); };',
+    fnOf(conv, 'export async function startInLine('),
     fnOf(conv, 'export async function startConversationPane('),
   ].join('\n'));
   try {
@@ -155,6 +158,7 @@ test('P1-B3: conversations.ts keeps what dev-api\'s start answered it ran, for t
     assert.deepEqual(answers.map(([got]) => got), answers.map(([, want]) => want));
     assert.deepEqual([m.startedAdapter(ID), m.startedAdapter('conv-fake-2'), m.startedAdapter('conv-fake-3')], ['stream-json', '', '']);
     assert.deepEqual(m.asked[0], [`/conversations/${ ID }/start`, 'POST', { cli: 'claude' }]);
+    assert.deepEqual(m.noted[0], [ID, { id: ID, started: true, adapter: 'stream-json' }], 'and whether it waits in line is told to chat-line.ts');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -294,7 +294,7 @@ test('UiAttentionStrip: every box in sight, wrapping, 44 on a phone; condensed f
     assert.match(strip, new RegExp(`--ui-strip-tone: var\\(--status-${ tone }\\);`), tone);
   }
   assert.match(strip, /:aria-current="i === current \? 'true' : null"/);
-  assert.match(strip, /:tabindex="i === focusAt \? 0 : -1"/, 'one tab stop, arrows inside');
+  assert.match(strip, /:tabindex="i === tabAt \? 0 : -1"/, 'one tab stop, arrows inside');
   assert.match(strip, /class="ui-strip__bar"\n\s+:aria-expanded="open \? 'true' : 'false'"/, 'the condensed bar opens the whole grid');
   assert.match(strip, /'ui-strip__seg--current': i === current/);
   assert.match(strip, /:aria-label="barName"/);

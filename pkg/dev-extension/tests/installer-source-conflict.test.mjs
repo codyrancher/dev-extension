@@ -34,6 +34,8 @@ async function installer() {
       'const devFetch = (url, init = {}) => T().fetch(url, init);',
       'const installPinned = async() => false;',
       'const pinnedHere = () => false;',
+      'const noteInstall = (what, why) => T().notes.push([what, why]);',
+      fnFrom(api, 'noteFailed'),
       'const console = { error: (...a) => T().errors.push(a.join(" ")) };',
       'export const sourcesHeld = new Set();',
       fnFrom(api, 'sourceKey'),
@@ -51,7 +53,7 @@ async function installer() {
 function steve({ racers = [] } = {}) {
   let rv = 7;
   let object = { metadata: { namespace: 'dev-system', name: 'dev-api', resourceVersion: String(rv), labels: { app: 'dev-api', [VL]: '0.3.1999' } }, data: { 'server.mjs': 'old', version: '0.3.1999' } };
-  const T = { errors: [], puts: [] };
+  const T = { errors: [], puts: [], notes: [] };
 
   T.fetch = async(url, init) => {
     const method = String(init.method || 'GET').toUpperCase();
@@ -155,4 +157,25 @@ test('any other failure is still said, and nothing is rolled', async() => {
   assert.equal(T.errors.length, 1);
   assert.match(T.errors[0], /dev-api's source for 0\.3\.2000 could not be written, so dev-api was left as it is: HTTP 413/);
   assert.equal(m.sourcesHeld.size, 0);
+  assert.deepEqual(T.notes, [['configmaps/dev-api', 'HTTP 413']], 'and setup and the bell are told, not only the console');
+});
+
+test('a first install whose source could not be made says so; another tab making it first is not a failure', async() => {
+  const m = await installer();
+
+  for (const [status, why] of [[403, 'HTTP 403'], [409, null]]) {
+    const T = steve();
+
+    T.fetch = async(url, init) => {
+      throw Object.assign(new Error(`HTTP ${ init.method ? status : 404 }`), { status: init.method ? status : 404 });
+    };
+    assert.equal(await run(m), false);
+    assert.deepEqual(T.notes, [['configmaps/dev-api', why]]);
+  }
+  // A later pass that finds this release's source there takes the note away.
+  const T = steve();
+
+  T.fetch = async() => ({ metadata: { labels: { [VL]: OURS } } });
+  await run(m);
+  assert.deepEqual(T.notes, [['configmaps/dev-api', null]]);
 });

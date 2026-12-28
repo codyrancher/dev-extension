@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { actionOf, envFile, scriptWrapper } from '../dev-api/automation-rules.mjs';
 import { personIdCanonical } from '../person-id.mjs';
 import { PERSON_RECORD_AGENT_POD } from '../dev-api/person-record.mjs';
+import { openCapacity } from './capacity-open.mjs';
 import { serverPods } from './server-pods-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -130,6 +131,7 @@ function runner(at, person) {
   const pods = serverPods({ person });
   const stubs = {
     ...pods.stubs,
+    capacity:              openCapacity,
     AUTO_NOT_THEIRS:       'not theirs',
     AUTO_DIR_IN_AGENT:     at.auto,
     AGENT_CONTAINER:       'agent',

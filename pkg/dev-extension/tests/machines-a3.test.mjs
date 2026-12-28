@@ -202,7 +202,7 @@ before(async() => {
   // A pane started here would run shell.sh: it leaves a mark, which a machine's conversation must never.
   write(path.join(seed, 'shell.sh'), `#!/bin/sh\necho "$1" >> ${ tmp }/pod-pane\nexit 0\n`);
   write(path.join(seed, 'pty-relay.py'), `import sys\nopen('${ tmp }/pod-pane', 'a').write('relay\\n')\nsys.exit(0)\n`);
-  write(path.join(bin, 'tmux'), '#!/bin/sh\nexit 1\n');
+  write(path.join(bin, 'tmux'), '#!/bin/sh\necho "no server running on /tmp/tmux-1000/default" >&2\nexit 1\n');
   write(path.join(tmp, 'proc/stat'), `cpu 1 2 3\nbtime ${ Math.floor(Date.now() / 1000) - 3600 }\n`);
   write(path.join(tmp, 'token'), TOKEN, 0o600);
 

@@ -36,7 +36,7 @@ export function liveDiffers(record, installed) {
   const fp = `${ String(build.sha || '') }|${ build.dirty ? 'dirty' : 'clean' }`;
 
   if (build.dirty) {
-    return { differs: true, why: 'Live has changes not in stable: its checkout has uncommitted changes.', fp };
+    return { differs: true, why: 'Live has changes that are not released yet.', fp };
   }
   const releaseSha = liveReleaseSha(record?.release, installed);
 

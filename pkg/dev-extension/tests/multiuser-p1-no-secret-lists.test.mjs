@@ -81,7 +81,7 @@ test('no page module lists Secrets: Steve\'s or the apiserver\'s list of Secrets
     // The certificate's Secret, created (POST).
     'certs.ts: await devFetch(`${ base }/v1/secrets`, { method: \'POST\', body: JSON.stringify(secretBody) }).catch(() => null);',
     // An administrator's removal review, which counts the dev-secrets-* stores by name before Workbench is taken off.
-    'install-remove.ts: list(`/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/secrets`, K8S_METADATA_ONLY),',
+    'install-remove.ts: count(list(`/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/secrets`, K8S_METADATA_ONLY)),',
     // The agent credential's create, through Steve as the fallback (storeAgentBearerViaSteve, POST).
     'ranchers.ts: const url = `${ AGENT_BASE }/v1/secrets`;',
   ]);
@@ -125,7 +125,7 @@ test('install-remove.ts: list() sends the Accept it is handed, and the review co
 
   assert.deepEqual(it.calls, [{ url: '/k8s/clusters/local/api/v1/namespaces/dev-system/secrets', accept: METADATA_ONLY }]);
   // The review's own count (readRemovalFacts' `people`), on what the metadata-only list answers.
-  const people = new Function('secrets', `return ${ /people: +(secrets\.filter\(.+\)\.length),/.exec(source)[1].replace(/: Json/g, '') };`);
+  const people = new Function('secrets', `return ${ /people: +people\.length \|\| (secrets\.filter\(.+\)\.length),/.exec(source)[1].replace(/: Json/g, '') };`);
 
   assert.equal(people(stores), 1);
   // Every other list keeps devFetch's own Accept.

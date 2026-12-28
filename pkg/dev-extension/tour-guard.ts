@@ -7,7 +7,8 @@
  *     a person moves between pages and which a tour cannot avoid, and likewise a workspace page's own visit writes
  *     (tour-writes.mjs says which);
  *   - answered as saved, never sent: the Workbench's preferences (a tab, a view, a filter a tour shows), so the page
- *     draws what it would and the person's own are as they were on the next load;
+ *     draws what it would and the person's own are as they were on the next load; but the player's own note that the
+ *     tour was played is sent, or What's new would call it new for ever;
  *   - refused: every other write. The tour's card says one was stopped (`onBlocked`).
  *
  * And this browser's own copy of the person's preferences: what the page writes to those localStorage keys while a
@@ -20,7 +21,7 @@
  */
 
 import {
-  tourWriteRule, tourStorageNote, tourStoragePutBack, tourStorageNotes, tourWriteIsChoice, TOUR_STORAGE_COPIES
+  tourWriteRule, tourStorageNote, tourStoragePutBack, tourStorageNotes, tourWriteIsChoice, tourWriteIsPlayed, TOUR_STORAGE_COPIES
 } from './tour-writes.mjs';
 
 type StorageNotes = Record<string, { before: string | null; wrote: string | null }>;
@@ -65,6 +66,9 @@ function install(): void {
     if (rule === 'echo') {
       const body = typeof init?.body === 'string' ? init.body : '{}';
 
+      if (tourWriteIsPlayed(body)) {
+        return fetchBefore.call(this, input, init);
+      }
       if (tourWriteIsChoice(body)) {
         guard.choices += 1;
       }
