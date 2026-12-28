@@ -267,7 +267,7 @@ export default {
 
     /** The browser card's status for its github.com session, and whether to offer Sign in (browser-session.mjs). */
     sessionLine() {
-      return browserSessionLine(['up', 'down'].includes(this.sessionReading) ? this.browserSession : null);
+      return browserSessionLine(['up', 'down', 'none'].includes(this.sessionReading) ? this.browserSession : null);
     },
 
     /** Where setup's row has the browser: `downloading`, `coming` or `there` (install-messages.mjs). */
@@ -275,7 +275,7 @@ export default {
       return installBrowserPhase(sharedBrowserRow());
     },
 
-    /** What may be said from each read of the browser beside its row: coming, reading, starting, up or down. */
+    /** What may be said from each read of the browser beside its row: coming, reading, starting, up, down or none. */
     contextsReading() {
       return installBrowserReading(sharedBrowserRow(), { value: this.browserContexts, at: this.browserContextsAt }, { upAt: this.browserUpAt, openedAt: this.browserOpenedAt, now: this.browserNow });
     },

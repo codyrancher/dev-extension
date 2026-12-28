@@ -114,15 +114,28 @@ test('a new context that could not be written down is closed again', async() => 
 });
 
 test('a person with no browser yet is signed out, where one that could not be asked is an error', async() => {
-  const at = server.indexOf('async function githubBrowserSession(');
-  const failing = (code, place) => new Function('cdpBase', 'personBrowserPlace', 'fetch', `${ server.slice(at, server.indexOf('\n}\n', at) + 2) }\nreturn githubBrowserSession;`)( // eslint-disable-line no-new-func
-    async() => Promise.reject(Object.assign(new Error(`getaddrinfo ${ code } browser.fake`), { code })), () => place, async() => assert.fail('nothing to ask'),
-  );
-  const none = await failing('ENOTFOUND', { adopted: false })(PERSON);
+  const span = (from) => server.slice(server.indexOf(from), server.indexOf('\n}\n', server.indexOf(from)) + 2);
+  const failing = (code, place) => {
+    const down = async() => Promise.reject(Object.assign(new Error(`getaddrinfo ${ code } browser.fake`), { code }));
+    const deps = {
+      cdpBase: down, browserSession: down, personBrowserPlace: () => place, fetch: async() => assert.fail('nothing to ask'), browserContextRecords: async() => ({}), browserContextsView: () => ({ contexts: [] }), BROWSER_CONTEXT_IDLE_MS: 1,
+    };
 
-  assert.deepEqual([none.signedIn, none.reachable], [false, false]);
-  assert.doesNotMatch(none.detail, /browser\.fake|getaddrinfo/, 'no inner host name');
-  await assert.rejects(failing('EAI_AGAIN', { adopted: false })(PERSON), /EAI_AGAIN/, 'a lookup that failed says nothing of the browser');
-  await assert.rejects(failing('ENOTFOUND', { adopted: true })(PERSON), /ENOTFOUND/, 'the shared browser is always there: gone is a fault');
-  await assert.rejects(failing('ENOTFOUND', null)(), /ENOTFOUND/);
+    return new Function(...Object.keys(deps), `${ between('const BROWSER_NONE =', '/**\n * Whether `person`') }\n${ span('async function githubBrowserSession(') }\n${ span('async function browserContextsList(') }\nreturn { session: githubBrowserSession, contexts: browserContextsList };`)(...Object.values(deps)); // eslint-disable-line no-new-func
+  };
+  const none = failing('ENOTFOUND', { adopted: false });
+  const session = await none.session(PERSON);
+  const contexts = await none.contexts(PERSON);
+
+  assert.deepEqual([session.signedIn, session.reachable, session.none], [false, false, true]);
+  assert.deepEqual([contexts.reachable, contexts.none, contexts.detail], [false, true, session.detail]);
+  assert.doesNotMatch(session.detail, /browser\.fake|getaddrinfo/, 'no inner host name');
+  for (const [other, why] of [
+    [failing('EAI_AGAIN', { adopted: false }), 'a lookup that failed says nothing of the browser'],
+    [failing('ENOTFOUND', { adopted: true }), 'the shared browser is always there: gone is a fault'],
+    [failing('ENOTFOUND', null), 'and so it is for a call with no person'],
+  ]) {
+    await assert.rejects(other.session(PERSON), /getaddrinfo/, why);
+    assert.equal((await other.contexts(PERSON)).none, undefined, why);
+  }
 });

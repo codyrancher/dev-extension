@@ -37,6 +37,8 @@ test('T2: a browser that does not answer before setup\'s row is read is being ch
   assert.equal(installBrowserReading(pending, { value: NOT_ANSWERING, at: opened + INSTALL_BROWSER_ROW_WAIT_MS }, { openedAt: opened, now: opened + INSTALL_BROWSER_ROW_WAIT_MS }), 'down');
   // A browser that answers is up whatever the row says, so a steady fresh load is unchanged.
   assert.equal(installBrowserReading(pending, { value: ANSWERED, at: opened + 1000 }, { openedAt: opened, now: opened + 1000 }), 'up');
+  // Theirs is made by their first sign-in to it: nothing is starting, from the first second on.
+  assert.equal(installBrowserReading(pending, { value: { ...NOT_ANSWERING, none: true }, at: opened + 1000 }, { openedAt: opened, now: opened + 1000 }), 'none');
   // Without openedAt (a caller that does not wait), as before.
   assert.equal(installBrowserReading(pending, read17, { now: opened + 17_000 }), 'down');
   // A row that has been read and is Ready long ago is down, as before: the wait is for an unread row only.

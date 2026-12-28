@@ -513,7 +513,8 @@ export function installBrowserArrived(prev, next) {
  *   `starting` read since, not answering, within INSTALL_BROWSER_ANSWER_MS of its pod starting (`runningSince`, or
  *              `upAt` for a row without one);
  *   `up`       it answered;
- *   `down`     it did not answer, and has had its time: the read's words are a fault.
+ *   `down`     it did not answer, and has had its time: the read's words are a fault;
+ *   `none`     the person has no browser of their own yet (the answer's `none`), so there is none to wait for.
  * `read` is `{ value, at }`, the answer and when it was asked for or arrived; `upAt` is 0 when the page never saw the
  * row arrive; `openedAt` is when the page opened, 0 for no wait.
  */
@@ -526,6 +527,9 @@ export function installBrowserReading(row, read, { upAt = 0, openedAt = 0, now }
   }
   if (read.value.reachable !== false) {
     return 'up';
+  }
+  if (read.value.none) {
+    return 'none';
   }
   const since = row?.runningSince || upAt;
 

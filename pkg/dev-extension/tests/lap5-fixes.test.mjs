@@ -145,7 +145,7 @@ test('R2: Tools reads both again as the browser arrives, forced, and draws only 
   assert.match(tools, /<SharedBrowserState\b[^>]*:starting="browserStarting"\s*\/>/);
   assert.match(tools, /return installBrowserComing\(sharedBrowserRow\(\)\) \|\| this\.browserStarting;/);
   // The session's status and the one warning come only from a read since it came up; the contexts are not drawn.
-  assert.match(tools, /return browserSessionLine\(\['up', 'down'\]\.includes\(this\.sessionReading\) \? this\.browserSession : null\);/);
+  assert.match(tools, /return browserSessionLine\(\['up', 'down', 'none'\]\.includes\(this\.sessionReading\) \? this\.browserSession : null\);/);
   assert.match(tools, /browserBadge\(\) \{\n\s+if \(sharedBrowserRow\(\)\?\.status === 'failed'\) \{\n\s+return \{ label: 'Failed', tone: 'attention' \};\n\s+\}\n\s+if \(this\.browserComing\) \{\n\s+return \{ label: 'Starting', tone: 'muted' \};\n\s+\}\n\s+if \(this\.browserDown\) \{\n\s+return \{ label: 'Not answering'/);
   assert.match(tools, /<template v-if="browserDown">[\s\S]{0,80}<UiStatusLine\n\s+state="warn"\n\s+data-testid="tools-browser-down"\n\s+>\n\s+Your agents' browser is not answering\./);
   assert.match(tools, /browserFace\(\) \{\n\s+if \(this\.browserComing \|\| this\.browserDown\) \{\n\s+return null;\n\s+\}/, 'no Sign in or Open browser beside a browser that does not answer');

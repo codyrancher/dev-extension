@@ -4099,16 +4099,23 @@ async function cdpBase(person = null) {
   return parsed.origin;
 }
 
+/** What is answered (`none`) of a person's own browser before their first sign-in to it, which makes it. */
+const BROWSER_NONE = { reachable: false, none: true, detail: 'Your agents have no browser yet. Sign in to start it.' };
+
+/** Whether a read of `person`'s browser failed for there being none yet: its Service has no address until it is made. */
+function browserNoneYet(error, person) {
+  return error?.code === 'ENOTFOUND' && personBrowserPlace(person)?.adopted === false;
+}
+
 /**
- * Whether `person`'s GitHub browser is signed in to GitHub, asked without loading a page.
+ * Whether `person`'s GitHub browser is signed in to GitHub, asked without loading a page. With no browser yet they are
+ * signed out, which is not the same as one that could not be asked.
  */
 async function githubBrowserSession(person = null) {
-  // A person's own browser is made by their first sign-in to it. Its Service has no address until then, which says that
-  // they are signed out, and not that it could not be asked.
-  const base = await cdpBase(person).catch((e) => (e?.code === 'ENOTFOUND' && personBrowserPlace(person)?.adopted === false ? '' : Promise.reject(e)));
+  const base = await cdpBase(person).catch((e) => (browserNoneYet(e, person) ? '' : Promise.reject(e)));
 
   if (!base) {
-    return { signedIn: false, reachable: false, detail: 'Your agents have no browser yet. Sign in to start it.' };
+    return { signedIn: false, ...BROWSER_NONE };
   }
   const info = await fetch(`${ base }/json/version`, { signal: AbortSignal.timeout(5000) })
     .then((r) => (r.ok ? r.json() : null))
@@ -4498,7 +4505,7 @@ async function browserContextsList(person = null) {
     };
   } catch (e) {
     return {
-      reachable: false, detail: e.message || String(e), idleMs: BROWSER_CONTEXT_IDLE_MS, ...browserContextsView({ records }),
+      ...(browserNoneYet(e, person) ? BROWSER_NONE : { reachable: false, detail: e.message || String(e) }), idleMs: BROWSER_CONTEXT_IDLE_MS, ...browserContextsView({ records }),
     };
   } finally {
     session?.close();
