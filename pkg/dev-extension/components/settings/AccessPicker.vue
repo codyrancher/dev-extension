@@ -156,7 +156,7 @@ export default {
         tone="muted"
         wrap
         :message="none"
-        :action-label="noneAction"
+        :action="noneAction"
         :data-testid="`${ name }-empty`"
         @action="$emit('none')"
       />

@@ -307,7 +307,7 @@ export default {
         as="div"
         tone="muted"
         :message="error || 'Could not read who uses Workbench.'"
-        :action-label="error ? '' : 'Try again'"
+        :action="error ? '' : 'Try again'"
         data-testid="people-error"
         @action="load"
       />

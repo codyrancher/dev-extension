@@ -38,7 +38,7 @@ const UiSplitButton = {
     return Vue.h('span', { 'data-button': this.testid }, [...this.options, ...(this.menu || [])].filter((o) => !o.divider).map((o) => Vue.h('button', { 'data-pick': o.id, disabled: this.faceDisabled, onClick: () => this.$emit('pick', o.id) }, o.label)));
   },
 };
-const UiNoticeRow = { props: ['message', 'actionLabel'], render() { return Vue.h('p', { role: 'status' }, `${ this.message }${ this.actionLabel ? ` [${ this.actionLabel }]` : '' }`); } };
+const UiNoticeRow = { props: ['message', 'action'], render() { return Vue.h('p', { role: 'status' }, `${ this.message }${ this.action ? ` [${ this.action }]` : '' }`); } };
 const Section = { props: ['meta'], render() { return Vue.h('section', [Vue.h('h2', this.meta), this.$slots.actions?.(), this.$slots.default?.()]); } };
 const PersonSheet = { props: ['person'], render() { return Vue.h('aside', this.person.name); } };
 
@@ -238,3 +238,25 @@ for (const [file, call, option] of [
     sheet.unmount();
   });
 }
+
+test('nobody to pick: the button that opens Rancher\'s users is there, in Workbench\'s own row', async() => {
+  const opened = [];
+  const was = window.open;
+
+  window.open = (url) => opened.push(url);
+  const AccessPicker = compile('components/settings/AccessPicker.vue', {
+    ...stubs(['Row', 'Stack', 'UiField', 'UiModal', 'UiResultLine', 'UiText', 'UiCombobox', 'UiSplitButton']),
+    UiNoticeRow: compile('ui/base/UiNoticeRow.vue', {}), NarrowMixin: { data: () => ({ narrow: false }) },
+  });
+  const Sheet = compile('components/settings/GiveAccessSheet.vue', { AccessPicker, searchRancherUsers: async() => [], givePersonAccess: async() => {} });
+  const sheet = mount(() => Vue.h(Sheet));
+
+  await flush();
+  const button = [...sheet.host.querySelectorAll('button')].find((b) => text(b) === 'Open Users in Rancher');
+
+  assert.ok(button, text(sheet.host));
+  click(button);
+  assert.deepEqual(opened, ['/dashboard/c/_/auth/management.cattle.io.user']);
+  window.open = was;
+  sheet.unmount();
+});
