@@ -5,50 +5,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 import { heldBadge, machineHeldTurn } from '../chat-state.mjs';
 import {
   makeRig, flush, socketOf, stateFrame, connected, lineOf,
 } from './chat-p1-page-rig.mjs';
+import { turnsRig } from './chat-turns-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 const chatSource = read('chat-conversation.ts');
 const SENT = 'FAKE sent while it was down';
-const user = (key, text) => ({ key, role: 'user', text });
-const said = (key, text) => ({ key, role: 'assistant', text });
+const user = (key, text) => ({ key, role: 'user', text, tools: [] });
+const said = (key, text) => ({ key, role: 'assistant', text, tools: [] });
 /** What the drawn message carries: queued in both skins, with heldBadge's machine words. */
 const HELD = { structured: true, queued: true, machineHeld: true };
-
-/** The composable's own lines for it, run over the state given: what the page draws from (chat-conversation.ts). */
-async function heldLines() {
-  const mark = /\n( {4}const held = heldOnMachine\.value;\n {4}const said = [^\n]*;\n\n {4}return [^\n]*;)\n/.exec(chatSource);
-
-  assert.ok(mark, 'what is drawn marks the held message');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'machines-c8-'));
-  const file = path.join(dir, 'held.mjs');
-
-  fs.writeFileSync(file, [
-    `import { machineHeldTurn } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-state.mjs')).href) };`,
-    'const computed = (fn) => ({ get value() { return fn(); } });',
-    'export const messages = { value: [] };',
-    'export const state = { value: {} };',
-    'export const pane = { value: { busy: false } };',
-    lineOf(chatSource, '  const working = computed('),
-    lineOf(chatSource, '  const heldOnMachine = computed('),
-    lineOf(chatSource, '  const machineWaiting = computed('),
-    `export const drawn = (extra = []) => {\n${ mark[1] }\n};`,
-    'export { heldOnMachine, machineWaiting };',
-  ].join('\n'));
-  try {
-    return await import(pathToFileURL(file).href);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
+const mark = (turn) => [turn.text, ...Object.keys(HELD).map((key) => !!turn[key])];
+const SENT_AS_ANY = [false, false, false];
 
 test('the held message is the newest of the person\'s, matched as the queue matches; an earlier one or none is not', () => {
   assert.equal(machineHeldTurn([user('u1', 'first'), said('a1', 'done'), user('u2', SENT)], [SENT]), 'u2');
@@ -84,27 +59,28 @@ test('agents-api\'s machineHeld reaches the state, texts only; a pod chat\'s sta
 });
 
 test('while working on a message the machine has not taken, it is drawn queued and the chat waits for the machine', async() => {
-  const c = await heldLines();
+  const { chat, turns, heldOnMachine } = await turnsRig([user('u1', 'first'), said('a1', 'done'), user('u2', SENT)]);
+  const working = { value: true };
+  // eslint-disable-next-line no-new-func
+  const machineWaiting = new Function('computed', 'working', 'heldOnMachine', `${ lineOf(chatSource, '  const machineWaiting = computed(') } return machineWaiting;`)((fn) => fn, working, heldOnMachine);
+  const drawn = () => turns.value.map(mark);
 
-  c.messages.value = [user('u1', 'first'), said('a1', 'done'), user('u2', SENT)];
-  c.state.value = { phase: 'working', machineHeld: [SENT] };
-  c.pane.value = { busy: true };
-  assert.equal(c.heldOnMachine.value, 'u2');
-  assert.equal(c.machineWaiting.value, true);
-  assert.deepEqual(c.drawn(), [...c.messages.value.slice(0, 2), { ...c.messages.value[2], ...HELD }]);
-  assert.equal(c.drawn()[0], c.messages.value[0], 'a message the machine has is drawn as sent');
-  assert.deepEqual(c.drawn([user('q1', 'in the queue')]).slice(2), [{ ...c.messages.value[2], ...HELD }, user('q1', 'in the queue')], 'with what waits after it');
+  chat.state.value = { machineHeld: [SENT], queue: ['in the queue'] };
+  assert.equal(heldOnMachine.value, 'u2');
+  assert.equal(machineWaiting(), true);
+  assert.deepEqual(drawn().slice(0, 3), [['first', ...SENT_AS_ANY], ['done', ...SENT_AS_ANY], [SENT, ...Object.values(HELD)]]);
+  assert.deepEqual(turns.value.slice(3).map((t) => [t.text, t.inQueue]), [['in the queue', true]], 'with what waits after it');
 
   // The machine takes it: working, as any turn.
-  c.state.value = { phase: 'working', machineHeld: [] };
-  assert.equal(c.machineWaiting.value, false);
-  assert.deepEqual(c.drawn(), c.messages.value);
+  chat.state.value = { machineHeld: [] };
+  assert.equal(machineWaiting(), false);
+  assert.deepEqual(drawn(), ['first', 'done', SENT].map((text) => [text, ...SENT_AS_ANY]));
 
   // Held, and not working (the transport ended): queued still, and no waiting row in place of a working one.
-  c.state.value = { phase: 'idle', machineHeld: [SENT] };
-  c.pane.value = { busy: false };
-  assert.equal(c.machineWaiting.value, false);
-  assert.deepEqual(c.drawn()[2], { ...c.messages.value[2], ...HELD });
+  chat.state.value = { machineHeld: [SENT] };
+  working.value = false;
+  assert.equal(machineWaiting(), false);
+  assert.deepEqual(drawn()[2], [SENT, ...Object.values(HELD)]);
 });
 
 test('the status row says it waits for the machine in place of working and Stop, in the waiting token', () => {

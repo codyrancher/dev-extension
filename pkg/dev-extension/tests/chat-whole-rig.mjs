@@ -111,8 +111,8 @@ async function load() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-whole-'));
   const standIns = path.join(dir, 'stand-ins.mjs');
   const names = new Set();
-  // Its own code too: the line a new conversation waits in, and the reading it goes by.
-  const whole = ['./chat-line', './room'];
+  // Its own code too: what it draws of its transcript, the line a new conversation waits in, and the reading that goes by.
+  const whole = ['./chat-line', './chat-turns', './room'];
   const source = (file) => fs.readFileSync(path.join(PKG, `${ file }.ts`), 'utf8').replace(/import\('\.\/workspace-service'\)/g, () => {
     const called = ['workspaceStart', 'setWorkspaceRunningVia'].map((n) => `${ n }: (...args) => globalThis.__chatWhole.call('${ n }', args)`);
 

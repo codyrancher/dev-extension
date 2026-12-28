@@ -3,14 +3,11 @@
 // and drawn when it changes, and agents-api cuts the oldest calls' long outputs as each turn ends.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { compileTemplate } from '@vue/compiler-sfc';
 
+import { turnsRig, worked } from './chat-turns-rig.mjs';
 import {
-  compile, flush, mount, PKG, read, Vue,
+  compile, flush, mount, read, Vue,
 } from './sfc-mount-rig.mjs';
 import { keptMessages } from '../chat-state.mjs';
 import { ADAPTER_EVENT_TYPES, ProviderAdapter } from '../seed/agent/provider-adapter.mjs';
@@ -22,54 +19,30 @@ const turn = (key, tools = [], more = {}) => ({
   key, role: 'assistant', text: `said ${ key }`, tools, thinking: '', images: [], at: '2026-12-27T10:00:00Z', ...more,
 });
 
-/** chat-conversation.ts's `turns` over Vue's own reactivity, and how often each call was worked out. */
+/** The conversation's turns, and how often each call was worked out for them. */
 async function conversation(messages) {
-  const url = (file) => JSON.stringify(pathToFileURL(path.join(PKG, file)).href);
-  const source = read('chat-conversation.ts');
-  const at = source.indexOf('  /** The calls drawn in this transcript');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-long-'));
-  const file = path.join(dir, 'turns.ts');
-  const rig = {
-    computed: Vue.computed, shown: shallowRef(messages), asks: ref({}), pane: ref({ dialog: null }), thumbs: ref({}), worked: [],
+  const rig = await turnsRig(messages);
+
+  return {
+    ...rig,
+    look() {
+      worked.length = 0;
+      const turns = rig.turns.value;
+
+      return { turns, worked: worked.slice() };
+    },
   };
-
-  globalThis.chatLong = rig;
-  fs.writeFileSync(file, [
-    `import { canonicalTool as canonical, turnBlocks } from ${ url('chat-format.mjs') };`,
-    `import { ASKING_TOOLS, askRecord, looseRecord, permissionMark, planKey } from ${ url('chat-ask-record.mjs') };`,
-    `import { callEnded } from ${ url('chat-interrupted.mjs') };`,
-    'type ChatMessage = any; type ChatToolCall = any; type ConversationTurn = any; type AskRecord = any;',
-    'const { computed, shown, asks, pane, thumbs, worked } = (globalThis as any).chatLong;',
-    'const canonicalTool = (t: any) => { worked.push(t.id); return canonical(t); };',
-    'const renderPlain = (t: string) => t; const renderMarkdown = (t: string) => t; const linkPaths = (h: string) => h; const escapeText = (t: string) => String(t);',
-    'const waitsOnWake = () => false; const agyReportNote = () => ({}); const agentWord = () => "Claude";',
-    source.slice(at, source.indexOf('  /** Every command that could be typed here', at)),
-    'export { turns };',
-  ].join('\n'));
-  try {
-    rig.turns = (await import(pathToFileURL(file).href)).turns;
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-  rig.read = () => {
-    rig.worked.length = 0;
-    const turns = rig.turns.value;
-
-    return { turns, worked: rig.worked.slice() };
-  };
-
-  return rig;
 }
 
 test('a turn is worked out again only when it changes, or when what is remembered about it does', async() => {
-  const chat = await conversation([turn('a', [call('a1')]), turn('b', [call('b1')]), turn('c', [call('c1')])]);
-  const first = chat.read();
+  const { chat, look } = await conversation([turn('a', [call('a1')]), turn('b', [call('b1')]), turn('c', [call('c1')])]);
+  const first = look();
 
   assert.deepEqual(first.worked, ['a1', 'b1', 'c1']);
 
   // A streamed word: applyAdapterEvent puts another object in the turn's place and leaves the rest.
-  chat.shown.value = [...chat.shown.value.slice(0, 2), { ...chat.shown.value[2], text: 'said c, and more' }];
-  const second = chat.read();
+  chat.messages.value = [...chat.messages.value.slice(0, 2), { ...chat.messages.value[2], text: 'said c, and more' }];
+  const second = look();
 
   assert.deepEqual(second.worked, ['c1']);
   assert.deepEqual(second.turns.map((t, i) => t === first.turns[i]), [true, true, false]);
@@ -77,26 +50,26 @@ test('a turn is worked out again only when it changes, or when what is remembere
 
   // A permission answered is on its own call's turn alone.
   chat.asks.value.b1 = { asked: true, decision: 'allow', label: 'Allow', turnKey: 'b' };
-  const third = chat.read();
+  const third = look();
 
   assert.equal(third.turns[1].toolRows[0].decided.word, 'Allowed');
   assert.deepEqual([third.turns[0] === second.turns[0], third.turns[2] === second.turns[2]], [true, true]);
   // So every answer is written under its call: a table replaced whole reaches every turn.
-  assert.doesNotMatch(read('chat-conversation.ts'), /\basks\.value = /);
+  assert.doesNotMatch(read('chat-conversation.ts') + read('chat-turns.ts'), /\basks\.value = /);
 });
 
 test('what a turn takes from its place follows the list: a call left open is over once a later turn speaks, a record moves on', async() => {
   const open = turn('a', [call('a1', { result: undefined })]);
-  const chat = await conversation([open]);
+  const { chat, look } = await conversation([open]);
 
   chat.asks.value.gone = { asked: true, decision: 'deny', command: 'git push', turnKey: 'not here' };
-  const [alone] = chat.read().turns;
+  const [alone] = look().turns;
 
   assert.equal(alone.toolRows[0].ended, undefined, 'the last turn may still be running it');
   assert.equal(alone.records.length, 1, 'a record with no turn here is under the last one');
 
-  chat.shown.value = [open, turn('b')];
-  const [was, now] = chat.read().turns;
+  chat.messages.value = [open, turn('b')];
+  const [was, now] = look().turns;
 
   assert.ok(was.toolRows[0].ended, 'the same message, now behind another');
   assert.deepEqual([was.records.length, now.records.length], [0, 1]);

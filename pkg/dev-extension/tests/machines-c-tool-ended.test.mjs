@@ -6,7 +6,7 @@
 // its running mark. A call with an error result is a result, and is drawn as before.
 //
 // The chain is the page's own: adapter turns through chat-conversation.ts's normalizeAdapterTurn (a state frame, live
-// or after a reload, is read by it) and its turns derivation, then drawn by the drawer (ChatPane's tool rows, its own
+// or after a reload, is read by it) and its turns (chat-turns.ts), then drawn by the drawer (ChatPane's tool rows, its own
 // template) and by a workspace page's chat (ChatTurn over ChatToolRow, both compiled), with ui/ stand-ins.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,6 +21,7 @@ import {
   Vue, PKG, read, mount, flush,
 } from './sfc-mount-rig.mjs';
 import { fnOf } from './chat-p1-page-rig.mjs';
+import { turnsOf as turnsDrawn } from './chat-turns-rig.mjs';
 import { callEnded, CALL_ENDED } from '../chat-interrupted.mjs';
 import { toolGroup } from '../chat-state.mjs';
 
@@ -50,27 +51,8 @@ const { normalizeAdapterTurn } = await sliced('normalize', [
   fnOf(chatSource, 'export function normalizeAdapterTurn('),
 ]);
 
-/** The turns the page draws for these messages: its own derivation, sliced from the conversation. */
-async function turnsOf(messages, asks = {}) {
-  const at = chatSource.indexOf('  /** The calls drawn in this transcript');
-
-  return (await sliced('turns', [
-    `import { canonicalTool, turnBlocks } from ${ url('chat-format.mjs') };`,
-    `import { ASKING_TOOLS, askRecord, looseRecord, permissionMark, planKey } from ${ url('chat-ask-record.mjs') };`,
-    `import { callEnded } from ${ url('chat-interrupted.mjs') };`,
-    'type ChatMessage = any; type ChatToolCall = any; type ConversationTurn = any; type AskRecord = any;',
-    'const ref = (value: any) => ({ value });',
-    'const computed = (fn: any) => ({ get value() { return fn(); } });',
-    `const shown = ref(${ JSON.stringify(messages) });`,
-    `const asks = ref(${ JSON.stringify(asks) });`,
-    'const pane = ref({ dialog: null });',
-    'const thumbs = ref({});',
-    'const renderPlain = (t: string) => t; const renderMarkdown = (t: string) => t; const linkPaths = (h: string) => h; const escapeText = (t: string) => String(t);',
-    'const waitsOnWake = () => false; const agyReportNote = () => ({}); const agentWord = () => "Antigravity";',
-    chatSource.slice(at, chatSource.indexOf('  /** Every command that could be typed here', at)),
-    'export { turns };',
-  ])).turns.value;
-}
+/** The turns the page draws for these messages. */
+const turnsOf = (messages, asks = {}) => turnsDrawn(messages, { asks, agent: 'Antigravity' });
 
 /** A state's turns, as an agy chat on a machine has them: the person's message, then a turn running eight steps. */
 const STEP = (n, status = 'in_progress', out) => ({

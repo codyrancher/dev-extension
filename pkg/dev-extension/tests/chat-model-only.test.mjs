@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { turnsRig } from './chat-turns-rig.mjs';
 import { parseClaudeTranscript, noteOf } from '../chat-transcript.mjs';
 import {
   isCliText, MODEL_ONLY, parseEntries, foldQueue, promptRecords,
@@ -66,16 +67,17 @@ test('in a transcript, whichever way they arrive: queued mid-turn, delivered bet
   }
 });
 
-test('the queue lists only what the person typed: an agent\'s message left in it is not "You · in Claude\'s queue"', () => {
+test('the queue lists only what the person typed: an agent\'s message left in it is not "You · in Claude\'s queue"', async() => {
   const entries = parseEntries(fs.readFileSync(FIXTURE, 'utf8').split('\n').filter(Boolean));
   const queue = foldQueue(entries);
 
   // claude writes no dequeue for a message it delivers between turns, so the fold still holds it.
   assert.ok(queue.some((q) => q.includes('<agent-message')));
-  // The chat's queue list leaves it out (chat-conversation.ts, `shown`), and no record counts it.
+  // The chat draws none of it, beside what the person queued, and no record counts it.
   assert.ok(queue.every((q) => isCliText(q)));
-  const source = fs.readFileSync(path.join(here, '..', 'chat-conversation.ts'), 'utf8');
+  const { chat, turns } = await turnsRig([]);
 
-  assert.match(source, /return isCliText\(text\) \|\| noteFrom\(text\) !== null \? null : \{/);
+  chat.state.value = { queue: [...queue, 'Look at the second table too.'] };
+  assert.deepEqual(turns.value.map((t) => [t.text, t.inQueue]), [['Look at the second table too.', true]]);
   assert.deepEqual(promptRecords(entries, null, queue).map((r) => r.key), ['Coordinate the two implementers, please.', 'Why did the chat show an <agent-message> block as mine?']);
 });

@@ -4,17 +4,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 import {
   ASKING_TOOLS, answersIn, askRecord, decisionOf, lastingLabel, looseRecord, permissionMark, planKey, saidIn,
 } from '../chat-ask-record.mjs';
 import { parseClaudeTranscript } from '../chat-transcript.mjs';
 import {
-  makeRig, flush, socketOf, connected, read, chatSource, PKG,
+  makeRig, flush, socketOf, connected, read, chatSource,
 } from './chat-p1-page-rig.mjs';
+import { turnsOf as drawn } from './chat-turns-rig.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REJECTED = 'The user doesn\'t want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file).';
@@ -217,35 +217,8 @@ test('a permission put up here is remembered as asked, with who asked and what; 
   assert.equal(answered.asks.value.toolu_b.stopped, undefined);
 });
 
-/** The turn derivation, sliced from the conversation: what each turn draws for a transcript and what the page chose. */
-async function turnsOf(shownTurns, asks, dialog = null) {
-  const url = (file) => JSON.stringify(pathToFileURL(path.join(PKG, file)).href);
-  const at = chatSource.indexOf('  /** The calls drawn in this transcript');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-ask-record-'));
-  const file = path.join(dir, 'turns.ts');
-
-  fs.writeFileSync(file, [
-    `import { canonicalTool, turnBlocks } from ${ url('chat-format.mjs') };`,
-    `import { ASKING_TOOLS, askRecord, looseRecord, permissionMark, planKey } from ${ url('chat-ask-record.mjs') };`,
-    `import { callEnded } from ${ url('chat-interrupted.mjs') };`,
-    'type ChatMessage = any; type ChatToolCall = any; type ConversationTurn = any; type AskRecord = any;',
-    'const ref = (value: any) => ({ value });',
-    'const computed = (fn: any) => ({ get value() { return fn(); } });',
-    `const shown = ref(${ JSON.stringify(shownTurns) });`,
-    `const asks = ref(${ JSON.stringify(asks) });`,
-    `const pane = ref({ dialog: ${ JSON.stringify(dialog) } });`,
-    'const thumbs = ref({});',
-    'const renderPlain = (t: string) => t; const renderMarkdown = (t: string) => t; const linkPaths = (h: string) => h; const escapeText = (t: string) => String(t);',
-    'const waitsOnWake = () => false; const agyReportNote = () => ({}); const agentWord = () => "Claude";',
-    chatSource.slice(at, chatSource.indexOf('  /** Every command that could be typed here', at)),
-    'export { turns };',
-  ].join('\n'));
-  try {
-    return (await import(pathToFileURL(file).href)).turns.value;
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
+/** What each turn draws for a transcript and what the page chose. */
+const turnsOf = (shownTurns, asks, dialog = null) => drawn(shownTurns, { asks, dialog });
 
 test('a permission\'s row says what was chosen; turned down or stopped, it is muted, not failed', async() => {
   const rows = (result, isError = false) => [turn('t1', [{ id: 'toolu_b', name: 'Bash', input: { command: 'git push' }, result, resultIsError: isError }])];

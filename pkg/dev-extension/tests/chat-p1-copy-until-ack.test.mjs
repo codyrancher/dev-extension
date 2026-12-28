@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {
   read, makeRig, flush, socketOf, stateFrame, turnsOf, connected, typed,
 } from './chat-p1-page-rig.mjs';
+import { turnsRig } from './chat-turns-rig.mjs';
 
 const TEXT = 'make the border thicker';
 /** The adapter's "working" with the person's turn already in it (claude-stream-adapter.mjs, before claude takes it). */
@@ -174,10 +175,14 @@ test('a terminal copy in a chat that became structured is still taken off by its
   assert.deepEqual(mod.pending.value.map((p) => p.key), ['tmux-2']);
 });
 
-test('a kept copy is not waiting: the restart\'s count, InlineChat\'s "waiting to go in" and the transcript skip it', { timeout: 30_000 }, () => {
+test('a kept copy is not waiting: the restart\'s count, InlineChat\'s "waiting to go in" and the transcript skip it', { timeout: 30_000 }, async() => {
   const chat = read('chat-conversation.ts');
 
-  assert.match(chat, /return !hiddenByTurn\(p\) && \(!pk \|\| !queuedKeys\.some\(/, 'the transcript draws the turn, not the copy too');
+  const copies = ['kept', 'on its way'].map((text) => ({ key: text, role: 'user', text, tools: [], queued: true }));
+  const { chat: refs, turns } = await turnsRig([{ key: 'u1', role: 'user', text: 'kept', tools: [] }], { ask: { hiddenByTurn: (p) => p.text === 'kept' } });
+
+  refs.pending.value = copies;
+  assert.deepEqual(turns.value.map((m) => [m.text, m.queued]), [['kept', false], ['on its way', true]], 'the transcript draws the turn, not the copy too');
   assert.match(chat, /pending: pending\.value\.filter\(\(p: any\) => p && !p\.failed && !hiddenByTurn\(p\)\)\.length,/);
   assert.match(read('components/chat/InlineChat.vue'), /const waitingCount = computed\(\(\) => pending\.value\.filter\(\(p\) => !chat\.hiddenByTurn\(p\)\)\.length \+/);
 });

@@ -9,6 +9,7 @@ import { heldBadge } from '../chat-state.mjs';
 import {
   chatSource, makeRig, flush, socketOf, typeInto,
 } from './chat-p1-page-rig.mjs';
+import { turnsRig } from './chat-turns-rig.mjs';
 
 const ID = 'conv-fake-1';
 const FEATURES = ['adapter-at-birth', 'warm'];
@@ -145,7 +146,10 @@ test('waitsOnWake: only a structured message that has left and is not settled, a
   assert.equal(mod.waitsOnWake(copy), false, 'ready');
   assert.equal(mod.wakingCount.value, 0);
   // Both skins draw the badge from the turn, which takes it from here, never from a mark kept on the message.
-  assert.match(chatSource, /\n {6}failed: {3}!!m\.failed,\n {6}waking: {3}waitsOnWake\(m\),\n/);
+  const { chat, turns } = await turnsRig([], { ask: { waitsOnWake: (p) => p.key === copy.key } });
+
+  chat.pending.value = [copy, { ...copy, key: 'marked', text: 'y', waking: true }].map((p) => ({ ...p, role: 'user', tools: [] }));
+  assert.deepEqual(turns.value.map((m) => m.waking), [true, false]);
   assert.match(chatSource, /const wakingCount = computed\(\(\) => pending\.value\.filter\(waitsOnWake\)\.length\);/);
   assert.doesNotMatch(chatSource, /waking: (?:true|false)\b/, 'nothing marks a message waking or not');
   // The words that land after their Enter are sent after the draw, so the box is drawn empty again (not A, B, A).

@@ -4,10 +4,10 @@
 // which calls a listener at once when the list is already loaded (conversations.ts), and the listener reached a
 // `const` declared further down the setup: "Cannot access 'qo' before initialization". The page rig cuts the module
 // into pieces and puts them back in an order of its own, with a `watch` that runs nothing, so it never saw the order.
-// This runs chat-conversation.ts as it is, top to bottom: its .mjs imports are the real modules, Vue is the real Vue
-// (a getter is read when its watch is made, an immediate watch runs at once), `onConversations` fires at once when the
-// list is loaded as the real one does, and the TypeScript modules it imports are stand-ins that answer the way theirs
-// do when nothing has been read yet.
+// This runs chat-conversation.ts as it is, top to bottom, with its part chat-turns.ts: their .mjs imports are the real
+// modules, Vue is the real Vue (a getter is read when its watch is made, an immediate watch runs at once),
+// `onConversations` fires at once when the list is loaded as the real one does, and the other TypeScript modules are
+// stand-ins that answer the way theirs do when nothing has been read yet.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -17,7 +17,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SOURCE = fs.readFileSync(path.join(PKG, 'chat-conversation.ts'), 'utf8');
+/** The composable, and its part that reads what the setup has declared by then. */
+const FILES = Object.fromEntries(['./chat-conversation', './chat-turns'].map((name) => [name, fs.readFileSync(path.join(PKG, `${ name }.ts`), 'utf8')]));
+const SOURCE = FILES['./chat-conversation'];
 const VUE = import.meta.resolve('vue');
 
 // The browser the setup runs in: Vue's DOM runtime reads a document when it loads, so the DOM comes first.
@@ -96,7 +98,7 @@ export const SIGNIN_PREVIEW = '';
 
 let built = null;
 
-/** chat-conversation.ts with its imports pointed at the real .mjs modules, the real Vue, and the stand-ins. */
+/** FILES with their imports pointed at the real .mjs modules, the real Vue, each other, and the stand-ins. */
 async function load() {
   if (built) {
     return built;
@@ -105,7 +107,7 @@ async function load() {
   const standIns = path.join(dir, 'stand-ins.mjs');
 
   fs.writeFileSync(standIns, STAND_INS);
-  const text = SOURCE.replace(/^import\s+(type\s+)?([\s\S]*?)\s+from\s+'([^']+)';$/gm, (whole, typeOnly, what, from) => {
+  const pointed = (source) => source.replace(/^import\s+(type\s+)?([\s\S]*?)\s+from\s+'([^']+)';$/gm, (whole, typeOnly, what, from) => {
     if (typeOnly) {
       return '';
     }
@@ -116,13 +118,14 @@ async function load() {
       return `import ${ what } from ${ JSON.stringify(pathToFileURL(path.join(PKG, from)).href) };`;
     }
 
-    return `import ${ what.replace(/\btype\s+\w+\s*,?/g, '') } from ${ JSON.stringify(pathToFileURL(standIns).href) };`;
+    return `import ${ what.replace(/\btype\s+\w+\s*,?/g, '') } from ${ JSON.stringify(pathToFileURL(FILES[from] ? path.join(dir, `${ from }.ts`) : standIns).href) };`;
   });
-  const file = path.join(dir, 'chat-conversation.ts');
 
-  fs.writeFileSync(file, text);
+  for (const [name, source] of Object.entries(FILES)) {
+    fs.writeFileSync(path.join(dir, `${ name }.ts`), pointed(source));
+  }
   globalThis.__setupRig = { heard: { answer: null }, listeners: new Set() };
-  built = { mod: await import(pathToFileURL(file).href), vue: await import(VUE), rig: globalThis.__setupRig };
+  built = { mod: await import(pathToFileURL(path.join(dir, 'chat-conversation.ts')).href), vue: await import(VUE), rig: globalThis.__setupRig };
 
   return built;
 }

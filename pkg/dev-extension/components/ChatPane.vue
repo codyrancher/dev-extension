@@ -406,7 +406,7 @@ export default {
         if (m.role !== 'assistant' && m.role !== 'note') {
           continue;
         }
-        // Read once a turn: a turn that changes is another object (chat-conversation.ts, turns).
+        // Read once a turn: a turn that changes is another object (chat-turns.ts, turns).
         const waits = this.waitsRead.get(m) || credentialWaitsOf(m.text, m.tools);
 
         this.waitsRead.set(m, waits);
@@ -1013,7 +1013,7 @@ export default {
       }
     },
 
-    /** A turn's blocks (chat-conversation.ts, inOrder); a turn made without them is its rows. */
+    /** A turn's blocks (chat-turns.ts, inOrder); a turn made without them is its rows. */
     blocksOf(m) {
       return m.blocks || (m.toolRows?.length ? [{ key: m.key, text: '', rows: m.toolRows }] : []);
     },

@@ -2,55 +2,23 @@
 //
 // A question's or a plan's call is hidden while it asks, so its turn had nothing left to draw: an empty "CLAUDE just
 // now" bubble sat over the card, and the record jumped into that bubble once the card was answered. The card is now
-// drawn in that turn, where its record goes. The turns are the conversation's own derivation, sliced from
-// chat-conversation.ts and run over a transcript. ChatPane's template is read as Vue's parser reads it.
+// drawn in that turn, where its record goes. The turns are the conversation's own (chat-turns.ts) over a transcript.
+// ChatPane's template is read as Vue's parser reads it.
 //
 // After an answer from inside the card, the card is replaced (the next question) or goes, and the focused button with
 // it. The focus goes to the next card's first answer, else to the message box. ChatPane's watcher and focus method run
 // on a stand-in `this` over a DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { parse } from '@vue/compiler-sfc';
 
-import { read, chatSource, PKG } from './chat-p1-page-rig.mjs';
+import { read } from './chat-p1-page-rig.mjs';
+import { turnsOf as drawn } from './chat-turns-rig.mjs';
 
 /* ── The turn the card is drawn in ────────────────────────────────────────────────────────────────────────────── */
 
-/** The turn derivation, sliced from the conversation: each turn as drawn for `shown` with `dialog` up. */
-async function turnsOf(shown, dialog) {
-  const url = (file) => JSON.stringify(pathToFileURL(path.join(PKG, file)).href);
-  const at = chatSource.indexOf('  /** The calls drawn in this transcript');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-card-in-turn-'));
-  const file = path.join(dir, 'turns.ts');
-
-  fs.writeFileSync(file, [
-    `import { canonicalTool, turnBlocks } from ${ url('chat-format.mjs') };`,
-    `import { ASKING_TOOLS, askRecord, looseRecord, permissionMark, planKey } from ${ url('chat-ask-record.mjs') };`,
-    `import { callEnded } from ${ url('chat-interrupted.mjs') };`,
-    'type ChatMessage = any; type ChatToolCall = any; type ConversationTurn = any; type AskRecord = any;',
-    'const ref = (value: any) => ({ value });',
-    'const computed = (fn: any) => ({ get value() { return fn(); } });',
-    `const shown = ref(${ JSON.stringify(shown) });`,
-    'const asks = ref({});',
-    `const pane = ref({ dialog: ${ JSON.stringify(dialog) } });`,
-    'const thumbs = ref({});',
-    'const renderPlain = (t: string) => t; const renderMarkdown = (t: string) => t; const linkPaths = (h: string) => h; const escapeText = (t: string) => String(t);',
-    'const waitsOnWake = () => false; const agyReportNote = () => ({}); const agentWord = () => "Claude";',
-    chatSource.slice(at, chatSource.indexOf('  /** Every command that could be typed here', at)),
-    'export { turns };',
-  ].join('\n'));
-  try {
-    return (await import(pathToFileURL(file).href)).turns.value;
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
-
+const turnsOf = (shown, dialog) => drawn(shown, { dialog });
 const turn = (key, role, tools = [], text = '') => ({
   key, role, text, tools, thinking: '', images: [], at: '2026-12-20T10:00:00Z',
 });
