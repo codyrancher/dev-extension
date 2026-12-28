@@ -16,11 +16,10 @@
 // and Resource triggers sections of dev-api/server.mjs).
 
 import {
-  devFetch, clusterBase, DEV_SYSTEM_NAMESPACE, currentOwner, readMe, notMovedYet,
+  devFetch, clusterBase, currentOwner, readMe, notMovedYet,
 } from './api';
 import { meRecordPlace } from './me-record.mjs';
 import { devApi } from './http';
-import { notePageWrite } from './page-calls';
 import { withoutReviewAction } from './automation-scripts.mjs';
 import type { RoomLine } from './room';
 
@@ -120,9 +119,6 @@ export interface AgentRun {
 
 const BASE = clusterBase('local');
 const KIND_LABEL = 'dev.rancher.io/kind';
-const AGENT_LABEL = 'dev.rancher.io/agent';
-
-const defName = (name: string) => `dev-agent-${ name }`;
 
 /** What sets an agent off: its list, or the one trigger a definition from before 0.3.17 had. */
 export function triggersOf(def: Pick<AgentDef, 'triggers' | 'trigger'>): Trigger[] {
@@ -300,71 +296,17 @@ export async function getAgent(name: string): Promise<AgentDef | null> {
   return cm ? parseDef(cm) : null;
 }
 
-/**
- * A write dev-api makes since C4b, or the same through Steve while dev-api's route is not there: a 404
- * from it is an older dev-api, which has no such route, and a 503 is none to reach by either road
- * (devFetch tried both). Anything else is dev-api's answer, and is shown.
- */
-async function viaDevApiOrSteve(action: string, name: string, viaDevApi: () => Promise<unknown>, viaSteve: () => Promise<void>): Promise<void> {
-  try {
-    await viaDevApi();
-
-    return;
-  } catch (e: Json) {
-    if (![404, 503].includes(Number(e?.status))) {
-      throw e;
-    }
-    notePageWrite({
-      action, name, path: 'steve', status: Number(e.status), why: `dev-api's ${ action } answered ${ e.status }: ${ e?.message || e }`, at: new Date().toISOString(),
-    });
-  }
-  await viaSteve();
-}
-
+/** Save an automation through dev-api, whose refusal is the caller's to show: nothing reads one written anywhere else. */
 export async function saveAgent(def: AgentDef): Promise<void> {
   if (!validName(def.name)) {
     throw new Error('An agent\'s name is lowercase letters, digits and dashes, up to 40 characters.');
   }
-  await viaDevApiOrSteve('PUT /automations/{name}', def.name, () => byOwner(def.name, '', (path) => devApi(path, { method: 'PUT', body: JSON.stringify(def) })), () => saveAgentViaSteve(def));
-}
-
-/** The definition written through Steve, as before C4b. */
-async function saveAgentViaSteve(def: AgentDef): Promise<void> {
-  const url = `${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/${ defName(def.name) }`;
-  const existing = await devFetch(url).catch(() => null);
-  const now = new Date().toISOString();
-  const body = { ...def, createdAt: def.createdAt || now, updatedAt: now };
-  const data = { 'agent.json': JSON.stringify(body) };
-
-  if (existing) {
-    await devFetch(url, { method: 'PUT', body: JSON.stringify({ ...existing, data }) });
-
-    return;
-  }
-  await devFetch(`${ BASE }/v1/configmaps`, {
-    method: 'POST',
-    body:   JSON.stringify({
-      apiVersion: 'v1',
-      kind:       'ConfigMap',
-      metadata:   {
-        namespace: DEV_SYSTEM_NAMESPACE, name: defName(def.name), labels: { [KIND_LABEL]: 'agent', [AGENT_LABEL]: def.name },
-      },
-      data,
-    }),
-  });
+  await byOwner(def.name, '', (path) => devApi(path, { method: 'PUT', body: JSON.stringify(def) }));
 }
 
 /** Remove an automation: its definition and what was kept beside it, and its runs. dev-api's since C4b. */
 export async function deleteAgent(name: string): Promise<void> {
-  await viaDevApiOrSteve('DELETE /automations/{name}', name, () => byOwner(name, '', (path) => devApi(path, { method: 'DELETE' })), () => deleteAgentViaSteve(name));
-}
-
-/** The same through Steve, as before C4b; the runs were already dev-api's. */
-async function deleteAgentViaSteve(name: string): Promise<void> {
-  await devFetch(`${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/${ defName(name) }`, { method: 'DELETE' }).catch(() => null);
-  await devFetch(`${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/dev-agent-runs-${ name }`, { method: 'DELETE' }).catch(() => null);
-  await devFetch(`${ BASE }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/dev-agent-watch-${ name }`, { method: 'DELETE' }).catch(() => null);
-  await byOwner(name, '/runs', (path) => devApi(path, { method: 'DELETE' })).catch(() => null);
+  await byOwner(name, '', (path) => devApi(path, { method: 'DELETE' }));
 }
 
 // ── Runs ────────────────────────────────────────────────────────────────────────────────────

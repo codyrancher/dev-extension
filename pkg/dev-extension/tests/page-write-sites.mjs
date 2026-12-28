@@ -105,10 +105,8 @@ export const SITES = {
   // Edit actions' Save: the action buttons' one document, and the edits kept before it let go.
   'actions-store.ts:saveActions':                     ['dev-api'],
   'agent-defs.ts:deleteAgent':                        ['dev-api'],
-  'agent-defs.ts:deleteAgentViaSteve':                ['fallback', 'dev-api'],
   'agent-defs.ts:runAutomation':                      ['dev-api'],
   'agent-defs.ts:saveAgent':                          ['dev-api'],
-  'agent-defs.ts:saveAgentViaSteve':                  ['fallback'],
   // Multi-user P3.11: the caller's own agent started or restarted (POST /me/agent/start, /me/agent/restart).
   'agent-now.ts:agentPress':                          ['dev-api'],
   'agent.ts:endAgentSession':                         ['dev-api'],

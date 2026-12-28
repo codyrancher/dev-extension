@@ -1160,7 +1160,7 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
       assert.doesNotMatch(body, /\/v1\/|\/v3\/|\.save\(|\.remove\(\)/, `${ key } writes nothing but through the aggregator`);
     }
     // A fallback that is a function of its own is reached only as the fallback: as the road through
-    // Steve that uiAggKubeWriteOr or viaDevApiOrSteve takes, or from another fallback.
+    // Steve that uiAggKubeWriteOr takes, or from another fallback.
     if (where.length === 1 && where[0] === 'fallback' && file !== 'prefs.ts') {
       const lines = text.split('\n');
       const calls = lines.map((line, i) => [line, i]).filter(([line]) => new RegExp(`\\b${ name }\\(`).test(line) && !new RegExp(`function ${ name }\\(`).test(line));

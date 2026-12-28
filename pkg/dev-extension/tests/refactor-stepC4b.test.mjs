@@ -779,16 +779,32 @@ test('the page\'s wiring: each moved write builds its path, sends the named fiel
   assert.match(read('page-calls.ts'), /path: 'ui-aggregator-api' \| 'dev-api' \| 'steve';/);
 });
 
-test('the page\'s automations: a definition saved and removed through dev-api, through Steve only while dev-api\'s route is absent; `team` is not a name', () => {
+test('the page\'s automations: a definition saved and removed through dev-api alone, and what it refuses is thrown; `team` is not a name', async() => {
   const defs = read('agent-defs.ts');
-
+  const body = ['export async function saveAgent(', 'export async function deleteAgent('].map((head) => `${ fnSlice(defs, head) }\n}`).join('\n')
+    .replace(/export /g, '').replace(/\((def|name): \w+\): Promise<void>/g, '($1)');
+  const asked = [];
+  let answer = null;
+  const devApi = async(at, init) => {
+    asked.push(`${ init.method } ${ at }`);
+    if (answer) {
+      throw answer;
+    }
+  };
   // Since multi-user P2.13 named by its owner (`byOwner`), and by its name alone on a dev-api before phase 2.
-  assert.match(fnSlice(defs, 'export async function saveAgent('), /await viaDevApiOrSteve\('PUT \/automations\/\{name\}', def\.name, \(\) => byOwner\(def\.name, '', \(path\) => devApi\(path, \{ method: 'PUT', body: JSON\.stringify\(def\) \}\)\), \(\) => saveAgentViaSteve\(def\)\);/);
-  assert.match(fnSlice(defs, 'export async function deleteAgent('), /await viaDevApiOrSteve\('DELETE \/automations\/\{name\}', name, \(\) => byOwner\(name, '', \(path\) => devApi\(path, \{ method: 'DELETE' \}\)\), \(\) => deleteAgentViaSteve\(name\)\);/);
-  const fallback = fnSlice(defs, 'async function viaDevApiOrSteve(');
+  // eslint-disable-next-line no-new-func
+  const { saveAgent, deleteAgent } = new Function('validName', 'byOwner', 'devApi', `${ body }\nreturn { saveAgent, deleteAgent };`)(() => true, (name, rest, ask) => ask(`/automations/u-a/${ name }${ rest }`), devApi);
 
-  assert.match(fallback, /if \(!\[404, 503\]\.includes\(Number\(e\?\.status\)\)\) \{\n\s+throw e;/);
-  assert.match(fallback, /path: 'steve'/);
+  await saveAgent({ name: 'review-mine' });
+  await deleteAgent('review-mine');
+  assert.deepEqual(asked, ['PUT /automations/u-a/review-mine', 'DELETE /automations/u-a/review-mine']);
+  // A 503 is dev-api's own answer too, with why ("No GitHub token is set"). Taken for its absence, the page wrote the
+  // definition where nothing reads it and said it was saved.
+  for (const status of [404, 409, 503]) {
+    answer = Object.assign(new Error('No GitHub token is set.'), { status });
+    await assert.rejects(saveAgent({ name: 'review-mine' }), /No GitHub token is set/, `${ status }`);
+    await assert.rejects(deleteAgent('review-mine'), /No GitHub token is set/, `${ status }`);
+  }
   // `defs` since step 10, which is dev-api's list of them (GET /automations/defs).
   assert.match(defs, /const RESERVED = new Set\(\['events', 'status', 'runs', 'mutes', 'team', 'defs'\]\);/);
   // Through the aggregator's devapis/proxy, which forwards them: both routes are on its allowlist.
