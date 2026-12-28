@@ -19,6 +19,7 @@ async function shell({ admin, noAccess = false }) {
   });
   const T = { hosts: 0, moves: [], hooks: [], release: null, tick: null, away: '' };
   const install = { noAccess, checked: true, admin, phase: '' };
+  const me = { record: null, finish: '' };
   const nothing = () => () => undefined;
   const Shell = compile(FILE, {
     ...Object.fromEntries(names.map((n) => [n, Vue[n] || nothing])),
@@ -49,8 +50,10 @@ async function shell({ admin, noAccess = false }) {
         T.tick = null;
       };
     },
+    meNow:              me,
     readMe:             async() => {
       T.away = '';
+      me.record = { owner: 'local---u-dana' };
     },
     // Held, so an administrator's own reads stay out of this.
     whenSetupReleased:  (fn) => {
