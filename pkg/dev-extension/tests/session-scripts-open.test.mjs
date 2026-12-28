@@ -40,7 +40,8 @@ function starts(t, { cli, queued = '', plan }) {
   const file = (name) => path.join(dir, name);
   const stub = (name, text) => fs.writeFileSync(file(`bin/${ name }`), text, { mode: 0o755 });
 
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // The last run kills the script, and what it had started in the background may still be writing here.
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
   for (const d of ['bin', 'queue', 'sessions']) {
     fs.mkdirSync(file(d));
   }
