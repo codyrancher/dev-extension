@@ -175,6 +175,14 @@ export function personScopeFor({
     return { owner: name, userId: personIdOf(name), names: [...known], record: false };
   }
 
+  /** Whether whoever an owner name is had their access removed, so that what is theirs rests until they have it again. */
+  async function removed(owner) {
+    const seen = await read();
+    const id = personIdOf(owner);
+
+    return !!seen?.adopted && seen.all.some((r) => r.state === 'removed' && (r.owner === owner || (id && r.userId === id)));
+  }
+
   /**
    * The person a classified caller acts for (2.2; caller-class.mjs's answer): a person by their user id and names, the
    * agent pod's person (a person's own pod's, by the user id its namespace names), a workspace's person (the one its proof names, else its Installation's owner), and nobody for
@@ -304,6 +312,6 @@ export function personScopeFor({
   }
 
   return {
-    run, now: current, acting, agentLoops, each, people, agent, agentOwner, adopted, byOwner, forCaller, scope, count, report,
+    run, now: current, acting, agentLoops, each, people, agent, agentOwner, adopted, byOwner, removed, forCaller, scope, count, report,
   };
 }

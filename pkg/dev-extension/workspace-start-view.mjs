@@ -191,7 +191,7 @@ function startRows(step, current, { trail = '', quote = '', fix = '', images = n
  * In all of these `title` is what the workspace is called in front of a person, and `name` what an agent looks it up by.
  */
 export function startViewOfStart({
-  name, title = name, verdict, refused = null, autoStarted = false, createdAt = '', waitedAt = 0, canMake = false, now = Date.now(),
+  name, title = name, verdict, refused = null, autoStarted = false, createdAt = '', waitedAt = 0, canMake = false, viewOnly = false, now = Date.now(),
 }) {
   if (refused) {
     const message = clause(refused.message) || 'no reason given';
@@ -238,7 +238,7 @@ export function startViewOfStart({
     return {
       kind:    'cannot',
       heading: `${ identityQuoted(title) } can't start`,
-      line:    `${ START_VIEW_CAUSES[v.cause] || START_VIEW_CAUSES['stuck-twice'] } The agent can find out why and fix it.`,
+      line:    `${ START_VIEW_CAUSES[v.cause] || START_VIEW_CAUSES['stuck-twice'] }${ viewOnly ? '' : ' The agent can find out why and fix it.' }`,
       notice,
       rows:    startRows(v.step, 'error', { quote }),
       action:  { face: ASK, menu: [{ id: 'restart', label: 'Restart it' }, { id: 'pause', label: 'Pause it' }], about: title },
@@ -314,12 +314,19 @@ export function startViewOfWaiting({ name, title = name, since = 0, now = Date.n
   };
 }
 
+/** Why a viewer has no Start: who can, or that nobody can while its owner has no access. */
+function startsIt(owner, ownerRemoved) {
+  return ownerRemoved ? `It can't be started while ${ owner || 'its owner' } has no access to Workbench.` : `${ owner || 'Its owner' } or a collaborator can start it.`;
+}
+
 /** G: paused, with room for it. */
-export function startViewOfStopped({ name, title = name }) {
+export function startViewOfStopped({
+  name, title = name, viewOnly = false, owner = '', ownerRemoved = false,
+}) {
   return {
     kind:    'stopped',
     heading: `${ identityQuoted(title) } is paused`,
-    line:    'Start it to work in it.',
+    line:    viewOnly ? startsIt(owner, ownerRemoved) : 'Start it to work in it.',
     notice:  '',
     rows:    [],
     action:  { face: { id: 'start', label: 'Start it' }, menu: [], about: title },
@@ -345,15 +352,8 @@ export function startViewOfRoom({ name, title = name, now = Date.now(), ...of })
   };
 }
 
-/**
- * The view for what the page knows, one of: `{ kind: 'waiting', since }`, `{ kind: 'stopped' }`, `{ kind: 'room', line,
- * held, takenOut, withAgent, canMake }`, `{ kind: 'server', leased, since, logLine, logSince }`, or `{ kind: 'start',
- * verdict, refused, autoStarted, createdAt, waitedAt, canMake }`; `name` on all, and its `title` where it has one.
- */
-export function startView(input, now = Date.now()) {
-  if (!input) {
-    return null;
-  }
+/** startView, before a viewer's is left without its action. */
+function viewOf(input, now) {
   if (input.kind === 'waiting') {
     return startViewOfWaiting({ ...input, now });
   }
@@ -368,6 +368,21 @@ export function startView(input, now = Date.now()) {
   }
 
   return startViewOfStart({ ...input, now });
+}
+
+/**
+ * The view for what the page knows, one of: `{ kind: 'waiting', since }`, `{ kind: 'stopped' }`, `{ kind: 'room', line,
+ * held, takenOut, withAgent, canMake }`, `{ kind: 'server', leased, since, logLine, logSince }`, or `{ kind: 'start',
+ * verdict, refused, autoStarted, createdAt, waitedAt, canMake }`; `name` on all, and its `title` where it has one.
+ * `viewOnly`, with `owner` and `ownerRemoved`: for a viewer, whom dev-api refuses every action here, so none is offered.
+ */
+export function startView(input, now = Date.now()) {
+  if (!input) {
+    return null;
+  }
+  const view = viewOf(input, now);
+
+  return input.viewOnly ? { ...view, action: null } : view;
 }
 
 /** `?start-preview=` names: each draws a fixture, and nothing on the page writes while one is shown. */

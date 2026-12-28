@@ -404,7 +404,16 @@ before(async() => {
     'idx = sys.argv.index("--") + 1',
     'subprocess.run(sys.argv[idx:])',
   ].join('\n'), 0o755);
-  writeFile(path.join(seed, 'sessions.sh'), '#!/bin/sh\necho OK\n', 0o755);
+  // The panes: a file each in `panes`. `rest` ends one, as sessions.sh does.
+  fs.mkdirSync(path.join(tmp, 'panes'));
+  writeFile(path.join(home, '.local/bin/tmux'), [
+    '#!/bin/sh',
+    `echo "$*" >> "${ tmp }/tmux.log"`,
+    `[ -e "${ tmp }/no-answer" ] && exit 2`,
+    `[ "$1" = display-message ] && exec cat "${ tmp }/panes/$(echo "$4" | sed 's/^=mc-//; s/:$//')"`,
+    `[ "$1" = has-session ] && [ -e "${ tmp }/panes/\${3#=mc-}" ]`,
+  ].join('\n'), 0o755);
+  writeFile(path.join(seed, 'sessions.sh'), `#!/bin/sh\n[ "$1" = rest ] && [ ! -e "${ tmp }/stays" ] && rm -f "${ tmp }/panes/$2"\necho OK\n`, 0o755);
   writeFile(path.join(tmp, 'proc/stat'), `cpu 1 2 3\nbtime ${ Math.floor(Date.now() / 1000) - 3600 }\n`);
   writeFile(path.join(tmp, 'token'), TOKEN, 0o600);
 
@@ -421,6 +430,7 @@ before(async() => {
       STATE_API_AGENT_ROOT:    w,
       STATE_API_WORKSPACES:    path.join(tmp, 'workspaces'),
       STATE_API_PROC:          path.join(tmp, 'proc'),
+      STATE_API_TERMINAL_STOP_MS: '1000',
       KUBERNETES_SERVICE_HOST: '10.43.0.1',
       KUBERNETES_SERVICE_PORT: '443',
     },
@@ -679,6 +689,192 @@ test('state-api.mjs: active structured adapter reports alive=true on /conversati
   assert.equal(pane.alive, true, 'structured adapter conversation reports alive=true');
   assert.equal(pane.agent, true, 'structured adapter conversation reports agent=true');
 
+  chat.ws.close();
+});
+
+test('state-api.mjs: a chat whose terminal runs is given no second agent, by any tab, message or start, until it is brought back to Chat', async() => {
+  const id = 'agent-9';
+  const pane = path.join(tmp, 'panes', id);
+  const registry = path.join(w, 'sessions/.structured-active.json');
+  const agent = () => fs.existsSync(registry) && !!JSON.parse(fs.readFileSync(registry, 'utf8')).sessions[id];
+  const post = async(route, body) => {
+    const res = await fetch(`http://127.0.0.1:${ port }${ route }`, {
+      method: 'POST', headers: { 'x-state-token': TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ id, ...body }),
+    });
+
+    return res.json();
+  };
+  const open = async() => {
+    const chat = chatClient(chatUrl(id, { adapter: 'stream-json', cli: 'claude' }));
+    const first = await chat.first((f) => ['adapter_state', 'error'].includes(f.kind), 'the first state');
+
+    return { chat, first };
+  };
+
+  fs.mkdirSync(path.join(w, 'sessions', id), { recursive: true });
+  const { chat: one, first } = await open();
+  const { chat: other } = await open();
+
+  assert.equal(first.state.phase, 'idle');
+  assert.equal(agent(), true);
+  // One tab goes to the terminal, whose pane starts.
+  one.send({ cmd: 'handoff_to_tmux', cmdId: 'h1' });
+  await one.first((f) => f.kind === 'adapter_ack' && f.cmdId === 'h1', 'the handoff');
+  writeFile(pane, '4100\n');
+
+  // The other tab's message is refused in words a person reads, and so is its warm, with the chat at rest and not waking.
+  other.send({ cmd: 'send_turn', cmdId: 's1', text: 'from the other tab' });
+  const refused = await other.first((f) => f.kind === 'adapter_ack' && f.cmdId === 's1', 'the refusal');
+
+  // The page goes by the code, and has its own words; an older one draws these.
+  assert.deepEqual([refused.ok, refused.code, refused.error], [false, 'in-terminal', 'Not sent. This chat\'s agent is running in the terminal.']);
+  const said = other.frames[other.frames.indexOf(refused) - 1];
+
+  assert.deepEqual([said.kind, said.state?.resting, said.state?.terminal], ['adapter_state', true, true], 'its state before the ack: it has not heard of the terminal');
+  other.send({ cmd: 'warm', cmdId: 'w1' });
+  const cold = await other.first((f) => f.kind === 'adapter_ack' && f.cmdId === 'w1', 'the refused warm');
+
+  assert.deepEqual([cold.ok, cold.code], [false, 'in-terminal']);
+  const last = other.frames.findLast((f) => f.kind === 'adapter_state').state;
+
+  assert.deepEqual([last.resting, !!last.waking, last.terminal], [true, false, true]);
+
+  // A tab opened now shows the chat and starts nothing.
+  const { chat: late, first: opened } = await open();
+
+  // It says that the terminal is why, and is a structured chat's still: a page from before `terminal` reads no pane.
+  assert.deepEqual([opened.state?.resting, opened.state?.terminal, opened.state?.adapter, opened.state?.phase], [true, true, 'stream-json', 'gone'], JSON.stringify(opened));
+  assert.equal(agent(), false);
+
+  // A message by HTTP goes to the pane, and a start leaves the pane as it is.
+  await post('/conversations/type', { text: 'typed' });
+  assert.match(fs.readFileSync(path.join(tmp, 'tmux.log'), 'utf8'), /^(?!has-session).*=mc-agent-9:/m, 'typed into the pane');
+  assert.equal((await post('/conversations/start', { adapter: 'stream-json' })).adapter, 'tmux');
+  assert.equal(agent(), false);
+
+  // Back to Chat: the terminal is stopped, and the chat's own agent answers in every tab.
+  late.send({ cmd: 'handoff_to_adapter', cmdId: 'h2', adapter: 'stream-json' });
+  assert.equal((await late.first((f) => f.kind === 'adapter_ack' && f.cmdId === 'h2', 'the way back')).ok, true);
+  assert.equal(fs.existsSync(pane), false);
+  other.send({ cmd: 'send_turn', cmdId: 's2', text: 'again' });
+  assert.equal((await other.first((f) => f.kind === 'adapter_ack' && f.cmdId === 's2', 'the message')).ok, true);
+  assert.equal(agent(), true);
+
+  // One put to rest, with no terminal, does not say so.
+  assert.equal((await post('/conversations/rest', {})).ok, true);
+  const { chat: rested, first: atRest } = await open();
+
+  assert.deepEqual([atRest.state?.resting, 'terminal' in atRest.state], [true, false], JSON.stringify(atRest));
+  [one, other, late, rested].forEach((chat) => chat.ws.close());
+});
+
+test('state-api.mjs: a chat takes over from its terminal only once that is sure to have stopped', async() => {
+  const id = 'agent-11';
+  const session = 'session-of-eleven';
+  const pane = path.join(tmp, 'panes', id);
+  const flag = path.join(w, 'sessions', `${ id }.adapter`);
+  const lock = path.join(home, '.gemini/antigravity-cli/presence', `${ session }.lock`);
+  // One process of the pane's session, as /proc has it.
+  const proc = (pid, name, state = 'S') => writeFile(path.join(tmp, 'proc', String(pid), 'stat'), `${ pid } (${ name }) ${ state } 1 ${ pid } 4200 34816 -1 0\n`);
+  const chat = chatClient(chatUrl(id, { adapter: 'stream-json', cli: 'claude' }));
+  let asked = 0;
+  const tell = async(cmd, extra = {}) => {
+    const cmdId = `${ cmd }-${ ++asked }`;
+
+    chat.send({ cmd, cmdId, ...extra });
+    const { ok, code } = await chat.first((f) => f.kind === 'adapter_ack' && f.cmdId === cmdId, `${ cmdId }'s ack`);
+
+    return [ok, code];
+  };
+  const back = () => tell('handoff_to_adapter', { adapter: 'stream-json' });
+  const NO = [false, 'terminal-not-stopped'];
+
+  fs.mkdirSync(path.join(w, 'sessions', id), { recursive: true });
+  await chat.first((f) => f.kind === 'adapter_state', 'the first state');
+  assert.deepEqual(await back(), [true, undefined], 'nothing to stop: the chat has it already');
+  await tell('handoff_to_tmux');
+  writeFile(flag, 'tmux\n');
+  writeFile(pane, '4200\n');
+  proc(4200, 'claude-session');
+  proc(4201, 'claude');
+  proc(4202, 'mcp-server');
+
+  // Its session does not end, though `rest` says ok.
+  writeFile(path.join(tmp, 'stays'), '');
+  assert.deepEqual(await back(), NO);
+  assert.equal(fs.readFileSync(flag, 'utf8'), 'tmux\n', 'the flag is as it was');
+  fs.rmSync(path.join(tmp, 'stays'));
+
+  // It ends, and the agent in it does not. Neither a second press nor a message starts one beside it.
+  assert.deepEqual(await back(), NO);
+  assert.equal(fs.existsSync(pane), false);
+  assert.deepEqual(await back(), NO, 'no pane is left to ask');
+  proc(4200, 'claude-session', 'Z');
+  assert.deepEqual(await back(), NO, 'the pane has ended, and its claude has not');
+  assert.deepEqual(await tell('send_turn', { text: 'hello' }), [false, 'in-terminal']);
+  fs.rmSync(path.join(tmp, 'proc/4201'), { recursive: true });
+
+  // agy's lock, held by a process: this one.
+  writeFile(path.join(w, 'sessions', `${ id }.id`), session);
+  writeFile(lock, '');
+  const holder = fs.openSync(lock, 'r');
+
+  assert.deepEqual(await back(), NO);
+  fs.closeSync(holder);
+
+  // tmux that does not answer: it may run.
+  writeFile(path.join(tmp, 'no-answer'), '');
+  assert.deepEqual(await back(), NO);
+  assert.deepEqual(await tell('warm'), [false, 'in-terminal']);
+  fs.rmSync(path.join(tmp, 'no-answer'));
+  fs.rmSync(path.join(w, 'sessions', `${ id }.id`));
+  assert.equal(fs.readFileSync(flag, 'utf8'), 'tmux\n');
+
+  // All of it over: what the agent left running, and a lock that nobody holds, are in nobody's way.
+  assert.deepEqual(await back(), [true, undefined]);
+  assert.equal(fs.readFileSync(flag, 'utf8'), 'stream-json\n');
+  assert.deepEqual(await tell('send_turn', { text: 'hello' }), [true, undefined]);
+  chat.ws.close();
+});
+
+test('state-api.mjs: a chat asked back to Chat while its agy holds its own lock goes on with that agy', async() => {
+  const id = 'agent-12';
+
+  fs.mkdirSync(path.join(w, 'sessions', id), { recursive: true });
+  const chat = chatClient(chatUrl(id, { adapter: 'acp' }));
+
+  await chat.first((f) => f.kind === 'adapter_state', 'the first state');
+  // The conversation's session, which is the lock's name.
+  writeFile(path.join(w, 'sessions', `${ id }.id`), 'acp-sess-1');
+  // The stand-in writes its lock; agy keeps it open too.
+  const holder = fs.openSync(path.join(home, '.gemini/antigravity-cli/presence/acp-sess-1.lock'), 'r');
+
+  chat.send({ cmd: 'handoff_to_adapter', cmdId: 'h1', adapter: 'acp' });
+  const back = await chat.first((f) => f.kind === 'adapter_ack' && f.cmdId === 'h1', 'the ack');
+
+  fs.closeSync(holder);
+  assert.deepEqual([back.ok, back.error], [true, undefined]);
+  chat.ws.close();
+});
+
+test('state-api.mjs: a terminal just opened counts as running before its pane does', async() => {
+  const id = 'agent-10';
+
+  fs.mkdirSync(path.join(w, 'sessions', id), { recursive: true });
+  const chat = chatClient(chatUrl(id, { adapter: 'stream-json', cli: 'claude' }));
+
+  await chat.first((f) => f.kind === 'adapter_state', 'the first state');
+  // The rig's shell.sh starts no pane at all, so has-session says no throughout.
+  writeFile(path.join(seed, 'pty-relay.py'), 'import time\ntime.sleep(30)\n');
+  const terminal = new WebSocket(`ws://127.0.0.1:${ port }/conversations/terminal?id=${ id }&mode=claude&cols=80&rows=24`, {
+    protocols: ['base64.channel.k8s.io'], headers: { 'x-state-token': TOKEN },
+  });
+
+  terminal.onerror = () => {};
+  await until(() => terminal.readyState === WebSocket.OPEN, 'the terminal to open');
+  chat.send({ cmd: 'send_turn', cmdId: 's1', text: 'meanwhile' });
+  assert.equal((await chat.first((f) => f.kind === 'adapter_ack' && f.cmdId === 's1', 'the refusal')).ok, false);
+  terminal.close();
   chat.ws.close();
 });
 

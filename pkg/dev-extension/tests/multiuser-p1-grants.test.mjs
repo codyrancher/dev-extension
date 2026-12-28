@@ -21,7 +21,7 @@ function fn(name) {
 
 test('a workspace\'s namespace gets its account and nothing in dev-system (Phase 6 S31 dropped ClusterRole/edit)', async() => {
   const made = [];
-  const run = new Function('deps', `const { create, k8s, NAMESPACE, AGENT_NAMESPACE, AGENT_SEED_MAP, WS_SA, WS_TERMINAL_FILES, WS_TERMINAL_MAP, TITLE_ANNOTATION, INSTANCES, treeVolumesNamespacePatch, personProjectIsExcludedNamespace, treeVolumesEnsure } = deps;\n${ fn('wsFinishNamespace') }\nreturn wsFinishNamespace;`)({
+  const run = new Function('deps', `const { create, k8s, NAMESPACE, AGENT_NAMESPACE, AGENT_SEED_MAP, WS_SA, WS_TERMINAL_FILES, WS_TERMINAL_MAP, TITLE_ANNOTATION, INSTANCES, treeVolumesNamespacePatch, projectMembersPlaceNew, treeVolumesEnsure } = deps;\n${ fn('wsFinishNamespace') }\nreturn wsFinishNamespace;`)({
     create:                           async(p, body) => made.push([p, body.kind, body.metadata.namespace, body.metadata.name, body.roleRef?.name || '']),
     k8s:                              async(p) => (p === '/api/v1/namespaces/dev-lte-a' ? { metadata: { name: 'dev-lte-a' } } : null),
     NAMESPACE:                        'dev-system',
@@ -33,7 +33,7 @@ test('a workspace\'s namespace gets its account and nothing in dev-system (Phase
     TITLE_ANNOTATION:                 'x',
     INSTANCES:                        '/apis/appsplus.io/v1alpha1/appinstances',
     treeVolumesNamespacePatch:        () => ({ metadata: {} }),
-    personProjectIsExcludedNamespace: () => true,
+    projectMembersPlaceNew:           async() => {},
     treeVolumesEnsure:                async() => {},
   });
 

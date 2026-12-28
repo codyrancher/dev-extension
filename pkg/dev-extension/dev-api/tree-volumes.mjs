@@ -8,7 +8,7 @@
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with
 // `treeVolumes` or `TREE_VOLUMES_`.
 import { ADMISSION_CONFIG_MANAGED_BY_LABEL, ADMISSION_CONFIG_MANAGED_BY_VALUE, ADMISSION_CONFIG_WORKSPACE_LABEL } from './admission-config.mjs';
-import { personProjectIsExcludedNamespace, PERSON_PROJECT_ANNOTATION } from './person-project.mjs';
+import { personProjectIsExcludedNamespace } from './person-project.mjs';
 
 export const TREE_VOLUMES_ROOT = '/var/lib/rancher/dev-workspaces';
 export const TREE_VOLUMES_CACHES = ['yarn', 'npm', 'cypress', 'playwright'];
@@ -131,23 +131,16 @@ export function treeVolumesPodSpec(workspace, { caches = true, objects = true, s
 }
 
 /**
- * Metadata patch for a workspace or tool namespace: Workbench provenance (S29), and
- * `field.cattle.io/projectId` when the namespace is not excluded by S16 (`dev-system`, `dev-agents`,
- * `dev-u-*`, `dev-lte-live*`, `dev-*-rancher`). `baseline` is not in it: whether a namespace may carry that
- * depends on the pod its workspace runs, which treeVolumesBaselineFixes reads.
+ * Metadata patch for a workspace's namespace: Workbench provenance (S29). Its Rancher project is projectMembersPlace's, and
+ * whether it may carry `baseline` depends on the pod its workspace runs, which treeVolumesBaselineFixes reads.
  */
-export function treeVolumesNamespacePatch({ workspace, namespace = `dev-${ workspace }`, projectId = '' }) {
-  const excluded = personProjectIsExcludedNamespace(namespace);
-  const labels = {
-    [ADMISSION_CONFIG_MANAGED_BY_LABEL]: ADMISSION_CONFIG_MANAGED_BY_VALUE,
-    [ADMISSION_CONFIG_WORKSPACE_LABEL]:  String(workspace || ''),
-  };
-  const annotations = projectId && !excluded ? { [PERSON_PROJECT_ANNOTATION]: String(projectId) } : {};
-
+export function treeVolumesNamespacePatch({ workspace }) {
   return {
     metadata: {
-      labels,
-      ...(Object.keys(annotations).length ? { annotations } : {}),
+      labels: {
+        [ADMISSION_CONFIG_MANAGED_BY_LABEL]: ADMISSION_CONFIG_MANAGED_BY_VALUE,
+        [ADMISSION_CONFIG_WORKSPACE_LABEL]:  String(workspace || ''),
+      },
     },
   };
 }

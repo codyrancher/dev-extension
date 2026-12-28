@@ -112,7 +112,7 @@ test('home/next-up-run.ts creates workspaces for review-again and for issue/Jira
 test('AgentPanel omits global conversation tabs and New conversation button on mobile (narrow)', () => {
   const panel = read('components/AgentPanel.vue');
 
-  assert.match(panel, /<Box v-if="agentOwn && !narrow">\s*<SplitButton\s+label="New conversation"/);
+  assert.match(panel, /<Box v-if="agentOwn && !narrow && !refused">\s*<SplitButton\s+label="New conversation"/);
   assert.match(panel, /<template v-if="!narrow">\s*<Tab\s+v-for="\(session, i\) in orderedSessions"/);
 });
 

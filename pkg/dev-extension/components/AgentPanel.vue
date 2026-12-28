@@ -35,7 +35,7 @@
 // Whose the agent is (multi-user P2.7, design B3, design review R2-B2): the panel is today's only for the person whose
 // record names the agent pod (GET /me's `agentPod`). Anyone else gets the Assistant tab with one line, the options
 // menu and ×, and mints nothing; with no record naming the agent, a waiting line with Finish the update.
-// `?drawer-preview=waiting` and `waiting-setup` draw the waiting line's two forms and read nothing.
+// `?drawer-preview=waiting` draws the waiting line and reads nothing.
 // ---------------------------------------------------------------------------
 import PodTerminal from './PodTerminal';
 import ConversationModal from './ConversationModal.vue';
@@ -52,7 +52,7 @@ import ConversationTabbed from './tabbed/ConversationTabbed.vue';
 import ConversationTab from './tabbed/ConversationTab.vue';
 import { readPrefs, onPrefs } from '../prefs';
 import {
-  Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIcon, UiIconButton, UiLinkAction, UiNoticeRow, UiSplitButton as SplitButton, UiStatusLine, UiText,
+  Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiHeading, UiIcon, UiIconButton, UiLinkAction, UiNoticeRow, UiSplitButton as SplitButton, UiStatusLine, UiText,
 } from '../ui';
 import SetupAction from './setup/SetupAction.vue';
 import { meNow, readMe } from '../api';
@@ -158,7 +158,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIcon, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText, SetupAction, AgentStateBody, PodTerminal, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, AssistantFeedSources, WorkbenchCards, ConversationModal, ConversationViewSwitch,
+    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiHeading, UiIcon, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText, SetupAction, AgentStateBody, PodTerminal, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, AssistantFeedSources, WorkbenchCards, ConversationModal, ConversationViewSwitch,
   },
 
   /** The tab strip is the header its conversation's Terminal/Chat switch goes in (conversation-head.ts). */
@@ -373,6 +373,11 @@ export default {
      */
     agentLine() {
       return this.agentOwn ? agentStartView(this.agentNow.agent, { now: this.agentNow.now, admin: this.admin, pressed: this.agentNow.pressed }) : null;
+    },
+
+    /** Their agent is not theirs to open anymore: nothing here that starts something (Q24), and no sign-in to it. */
+    refused() {
+      return this.agentLine?.state === 'refused';
     },
 
     /** A conversation tab's body while the agent is not up (4.2, 3.4): drawer conversations are in no workspace. */
@@ -1129,7 +1134,7 @@ export default {
      */
     async askAssistant(ask) {
       this.assistantError = '';
-      if (!await requireSetup(['agent'], 'An ask starts a conversation with your coding agent.')) {
+      if (!await requireSetup(['agent', 'github'], 'Suggested work is picked from your pull requests and issues on GitHub.')) {
         return;
       }
       this.assistantBusy = true;
@@ -1488,7 +1493,7 @@ export default {
       </template>
       <template #tab-row-extras>
         <!-- New conversation and the Terminal/Chat switch are the agent's own: absent for anyone else (design B3) and on mobile where global conversations live in their own overlay. -->
-        <Box v-if="agentOwn && !narrow">
+        <Box v-if="agentOwn && !narrow && !refused">
           <SplitButton
             label="New conversation"
             :value="defaultCli"
@@ -1602,7 +1607,7 @@ export default {
               <Stack gap="3">
                 <UiStatusLine
                   :state="agentLine.glyph"
-                  :strong="agentLine.glyph === 'error'"
+                  :strong="['error', 'info'].includes(agentLine.glyph)"
                 >
                   {{ agentLine.text }}
                   <template
@@ -1634,27 +1639,23 @@ export default {
               (R12). What the feed has to say stays.
             -->
             <Box
-              v-if="signedOut"
+              v-if="signedOut && !refused"
               pad="4"
             >
-              <Row
+              <Stack
                 gap="3"
-                align="center"
-                justify="between"
-                wrap
                 data-testid="agent-panel-signin"
               >
                 <UiText as="p">
                   {{ signinCopy.line }}
                 </UiText>
-                <UiButton
-                  variant="primary"
-                  data-testid="agent-panel-signin-button"
-                  @click="signIn"
-                >
-                  {{ signinCopy.action }}
-                </UiButton>
-              </Row>
+                <SetupAction
+                  bare
+                  :face="{ id: 'sign-in', label: signinCopy.action }"
+                  testid="agent-panel-signin-button"
+                  @pick="signIn"
+                />
+              </Stack>
             </Box>
             <!--
               No composer while the agent failed: nothing sent could go anywhere (4.2). Signed out it is hidden and not
@@ -1721,7 +1722,7 @@ export default {
               sending. "What should I work on first?" is the Assistant's own now, so it is not offered twice.
             -->
             <Box
-              v-if="!signedOut"
+              v-if="!signedOut && !refused"
               pad="4"
               data-testid="agent-panel-start"
             >

@@ -20,28 +20,28 @@ function firstName(displayName) {
   return s ? s.split(/\s+/)[0] : 'This person';
 }
 
-function stockRoleLabel(kind) {
-  if (kind === 'stock-owner') {
-    return "Rancher's Owner role";
-  }
-  if (kind === 'stock-readonly') {
-    return "Rancher's Read-only role";
-  }
+/**
+ * Rancher's own roles in a project, the strongest first, and what each does to the owner's workspace pods: `alone`, `also`
+ * beside a role of Workbench's, and `lost` once it is taken away.
+ */
+const STOCK_ROLES = [
+  { kind: 'stock-owner', label: "Rancher's Owner role", alone: () => 'full control of', also: (first) => `gives ${ first } full control of`, lost: 'full control of' },
+  { kind: 'stock-member', label: "Rancher's Member role", alone: () => 'a shell in', also: (first) => `gives ${ first } a shell in`, lost: 'shell in' },
+  { kind: 'stock-readonly', label: "Rancher's Read-only role", alone: (first) => `lets ${ first } read`, also: (first) => `lets ${ first } read`, lost: 'view of' },
+];
 
-  return "Rancher's Member role";
+/** The strongest of Rancher's own roles that somebody has, undefined for none. */
+function stockRoleOf(member) {
+  return STOCK_ROLES.find((role) => member.stockRoles?.some((one) => one.kind === role.kind));
 }
 
-function stockRoleSentence(kind, name) {
-  const first = firstName(name);
+/** Whether they have a role of Workbench's, so that they see the workspaces. */
+function isMember(member) {
+  return ['collaborator', 'viewer'].includes(member.role);
+}
 
-  if (kind === 'stock-owner') {
-    return `Rancher's Owner role gives ${ first } no Workbench access, but full control of your workspace pods.`;
-  }
-  if (kind === 'stock-readonly') {
-    return `Rancher's Read-only role gives ${ first } no Workbench access, but lets ${ first } read your workspace pods.`;
-  }
-
-  return `Rancher's Member role gives ${ first } no Workbench access, but a shell in your workspace pods.`;
+function nameOf(member) {
+  return member.displayName || member.username || member.login || member.userId;
 }
 
 function formatRancherError(err) {
@@ -356,86 +356,69 @@ export default {
       }
     },
 
-    isStockRow(member) {
-      return Array.isArray(member.stockRoles) && member.stockRoles.length > 0;
-    },
-
-    primaryStockRole(member) {
-      return member.stockRoles?.[0] || null;
-    },
-
     rowMeta(member) {
       const handle = member.username || member.login || '';
       const login = handle ? `@${ handle }` : '';
 
-      if (this.isStockRow(member)) {
-        const label = stockRoleLabel(this.primaryStockRole(member)?.kind);
-
-        return login ? `${ login } · ${ label }` : label;
+      if (!isMember(member)) {
+        return [login, stockRoleOf(member)?.label].filter(Boolean).join(' · ');
       }
       const roleWord = member.role === 'collaborator' ? 'Collaborator' : 'Viewer';
-      const parts = [login, roleWord].filter(Boolean);
 
-      if (member.hasWorkbenchAccess === false) {
-        parts.push('no Workbench access');
-      }
-
-      return parts.join(' · ');
+      return [login, roleWord, member.hasWorkbenchAccess === false ? 'no Workbench access' : ''].filter(Boolean).join(' · ');
     },
 
+    /** What one of Rancher's own roles does, '' for somebody without one. */
     rowDetail(member) {
-      if (!this.isStockRow(member)) {
+      const role = stockRoleOf(member);
+      const first = firstName(nameOf(member));
+
+      if (!role) {
         return '';
       }
 
-      return stockRoleSentence(this.primaryStockRole(member)?.kind, member.displayName || member.username || member.login);
+      return isMember(member) ? `${ role.label } also ${ role.also(first) } your workspace pods.` : `${ role.label } gives ${ first } no Workbench access, but ${ role.alone(first) } your workspace pods.`;
+    },
+
+    /** What a row does, the likeliest first: Rancher's own role goes from beside one of Workbench's, else a role is given. */
+    rowActions(member) {
+      const viewer = { id: 'viewer', label: 'Make viewer' };
+      const collaborator = { id: 'collaborator', label: 'Make collaborator' };
+      const role = stockRoleOf(member);
+
+      if (isMember(member)) {
+        return [...(role ? [{ id: 'remove-stock', label: 'Remove Rancher\'s role' }] : []), member.role === 'collaborator' ? viewer : collaborator];
+      }
+
+      return role?.kind === 'stock-readonly' ? [viewer, collaborator] : [collaborator, viewer];
     },
 
     rowSplitOptions(member) {
       const done = this.rowDone[member.userId];
 
-      if (done) {
-        return [{ id: 'done', label: done }];
-      }
-      if (this.isStockRow(member)) {
-        const isReadonly = this.primaryStockRole(member)?.kind === 'stock-readonly';
-
-        return [isReadonly
-          ? { id: 'viewer', label: 'Make viewer' }
-          : { id: 'collaborator', label: 'Make collaborator' }];
-      }
-
-      return [member.role === 'collaborator'
-        ? { id: 'viewer', label: 'Make viewer' }
-        : { id: 'collaborator', label: 'Make collaborator' }];
+      return [done ? { id: 'done', label: done } : this.rowActions(member)[0]];
     },
 
     rowSplitMenu(member) {
-      const items = [];
+      const more = this.rowActions(member).slice(1);
 
-      if (this.isStockRow(member)) {
-        const isReadonly = this.primaryStockRole(member)?.kind === 'stock-readonly';
-
-        items.push(isReadonly
-          ? { id: 'collaborator', label: 'Make collaborator' }
-          : { id: 'viewer', label: 'Make viewer' });
-      }
-      if (items.length) {
-        items.push({ divider: true });
-      }
-      items.push({ id: 'remove', label: 'Remove from your workspaces', danger: true });
-
-      return items;
+      return [...more, ...(more.length ? [{ divider: true }] : []), { id: 'remove', label: 'Remove from your workspaces', danger: true }];
     },
 
     onRowAction(member, actionId) {
       if (actionId === 'done' || this.rowBusy) {
         return;
       }
-      const name = member.displayName || member.username || member.login || member.userId;
+      const name = nameOf(member);
       const first = firstName(name);
       const count = Number(member.activeConversations || 0);
+      const stock = stockRoleOf(member);
 
+      if (actionId === 'remove-stock') {
+        this.removeStockRoles(member);
+
+        return;
+      }
       if (actionId === 'collaborator') {
         this.confirmDialog = {
           kind:         'collaborator',
@@ -465,16 +448,20 @@ export default {
 
           return;
         }
-        this.changeMemberRole(member, 'workbench-viewer');
+        this.changeMemberRole(member, 'workbench-viewer').then(() => this.focusFirst(this.buttonOf(member), ['unread', 'button']));
 
         return;
       }
       if (actionId === 'remove') {
-        const msg = count > 0
+        const sees = count > 0
           ? (count === 1
             ? `${ first } stops seeing your workspaces within a minute, and ${ first }'s conversation in them ends. ${ first } keeps the transcript.`
             : `${ first } stops seeing your workspaces within a minute, and ${ first }'s ${ count } conversations in them end. ${ first } keeps the transcripts.`)
           : `${ first } stops seeing your workspaces within a minute.`;
+        // Somebody with Rancher's role alone never saw them in Workbench: what they lose is what that role gave.
+        const msg = isMember(member)
+          ? `${ sees }${ stock ? ` ${ stock.label } goes too.` : '' }`
+          : `This takes away ${ stock.label }, and with it ${ first }'s ${ stock.lost } your workspace pods.`;
 
         this.confirmDialog = {
           kind:         'remove',
@@ -509,10 +496,43 @@ export default {
       this.focusFirst(this.buttonOf(dlg.member), ['removed', 'button']);
     },
 
-    async changeMemberRole(member, roleTemplateName) {
+    /** Rancher's own roles go and nothing else: what they are in Workbench stays, so nobody is told. */
+    async removeStockRoles(member) {
+      await this.writeRow(member, 'Removed', async() => {
+        for (const { bindingName } of member.stockRoles) {
+          await deleteMemberBinding({ backingNamespace: this.backingNamespace, bindingName });
+        }
+        // With nobody named, dev-api reads the project again and writes no notice.
+        await notifyMembers().catch(() => {});
+      });
+      this.focusFirst(this.buttonOf(member), ['unread', 'button']);
+    },
+
+    /** One change to a row's person, on that row's button: busy, then `done` for a moment. A refusal is said over the list. */
+    async writeRow(member, done, write) {
       this.rowBusy = member.userId;
       this.addError = '';
       try {
+        await write();
+        this.rowDone = { ...this.rowDone, [member.userId]: done };
+        await this.load();
+        this.$emit('changed');
+        setTimeout(() => {
+          const { [member.userId]: _gone, ...rest } = this.rowDone;
+
+          this.rowDone = rest;
+        }, 1800);
+      } catch (e) {
+        this.addError = formatRancherError(e);
+        // Part of it may be written by now, and the next press starts from what is there.
+        await this.load();
+      } finally {
+        this.rowBusy = '';
+      }
+    },
+
+    async changeMemberRole(member, roleTemplateName) {
+      await this.writeRow(member, 'Changed', async() => {
         const bindings = Array.isArray(member.bindings) ? member.bindings : [];
 
         if (bindings.length > 0 && this.backingNamespace) {
@@ -528,7 +548,7 @@ export default {
             await deleteMemberBinding({
               backingNamespace: this.backingNamespace,
               bindingName:      bindings[i].name,
-            }).catch(() => {});
+            });
           }
         } else {
           await createMemberBinding({
@@ -538,20 +558,9 @@ export default {
             roleTemplateName,
           });
         }
-        await notifyMembers({ action: 'change', userId: member.userId, roleTemplateName }).catch(() => {});
-        this.rowDone = { ...this.rowDone, [member.userId]: 'Changed' };
-        await this.load();
-        this.$emit('changed');
-        setTimeout(() => {
-          const { [member.userId]: _gone, ...rest } = this.rowDone;
-
-          this.rowDone = rest;
-        }, 1800);
-      } catch (e) {
-        this.addError = formatRancherError(e);
-      } finally {
-        this.rowBusy = '';
-      }
+        // Rancher's own role showed them no workspace, so these are new to them.
+        await notifyMembers({ action: isMember(member) ? 'change' : 'add', userId: member.userId, roleTemplateName }).catch(() => {});
+      });
     },
 
     async removeMember(member) {
@@ -566,8 +575,9 @@ export default {
             bindingName:      b.name,
           });
         }
-        await notifyMembers({ action: 'remove', userId: member.userId }).catch(() => {});
-        const name = member.displayName || member.username || member.login || member.userId;
+        // Somebody who never saw the workspaces is not told that they were removed from them.
+        await notifyMembers(isMember(member) ? { action: 'remove', userId: member.userId } : {}).catch(() => {});
+        const name = nameOf(member);
         const count = Number(member.activeConversations || 0);
         const roleTemplateName = member.role === 'collaborator' ? 'workbench-collaborator' : 'workbench-viewer';
 
@@ -578,7 +588,7 @@ export default {
           roleTemplateName,
           message: count > 0 ? `${ name } was removed. ${ ended }` : `${ name } was removed.`,
           // One of Rancher's own roles gave no access to Workbench, so this gives more than they had.
-          action:  ['collaborator', 'viewer'].includes(member.role) ? 'Add back' : 'Add back as viewer',
+          action:  isMember(member) ? 'Add back' : 'Add back as viewer',
         };
         await this.load();
         this.$emit('changed');
@@ -731,22 +741,27 @@ export default {
           <UiListRow
             v-for="m in filteredMembers"
             :key="m.userId"
-            :state="isStockRow(m) ? 'warn' : ''"
+            :state="rowDetail(m) ? 'warn' : ''"
             :data-testid="`member-row-${ m.userId }`"
           >
             <template #title>
               {{ m.displayName || m.username || m.login || m.userId }}
             </template>
             <template #meta>
-              {{ rowMeta(m) }}
-            </template>
-            <template
-              v-if="rowDetail(m)"
-              #detail
-            >
-              <UiText tone="muted">
-                {{ rowDetail(m) }}
-              </UiText>
+              <Stack gap="1">
+                <UiText
+                  size="sm"
+                  tone="muted"
+                >
+                  {{ rowMeta(m) }}
+                </UiText>
+                <UiText
+                  v-if="rowDetail(m)"
+                  tone="muted"
+                >
+                  {{ rowDetail(m) }}
+                </UiText>
+              </Stack>
             </template>
             <template #actions>
               <UiSplitButton

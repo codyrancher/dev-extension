@@ -36,7 +36,7 @@ function answers() {
 const visited = { pageVisit: () => ({ visited: () => true }), statusNote: () => ({ error: '' }) };
 
 test('what an action said is still there after the reads that follow it', async() => {
-  const page = railWith(['refreshStatus', 'readStatus', 'noteError'], { ...visited, readStatusNow: async() => {} }, {});
+  const page = railWith(['refreshStatus', 'readStatus', 'noteError'], { ...visited, readStatusNow: async() => {} }, { viewsOnly: () => false });
 
   page.noteError('Not marked skipped: 502');
   await page.refreshStatus(true);
@@ -49,7 +49,7 @@ test('what an action said is still there after the reads that follow it', async(
 });
 
 test('the note about the API restarting stays while it still does not answer', async() => {
-  const page = railWith(['refreshStatus', 'readStatus', 'noteError'], { ...visited, statusNote: () => ({ error: 'dev-api is not answering' }), readStatusNow: async() => {} }, {});
+  const page = railWith(['refreshStatus', 'readStatus', 'noteError'], { ...visited, statusNote: () => ({ error: 'dev-api is not answering' }), readStatusNow: async() => {} }, { viewsOnly: () => false });
 
   page.noteError(new Error('no endpoints available for service "dev-api"'));
   await page.refreshStatus(true);
@@ -58,7 +58,7 @@ test('the note about the API restarting stays while it still does not answer', a
 
 test('a read of GitHub asked for while another read runs is made after it, once, and its callers wait for it', async() => {
   const { asked, read } = answers();
-  const page = railWith(['refreshStatus', 'readStatus'], { ...visited, readStatusNow: read }, {});
+  const page = railWith(['refreshStatus', 'readStatus'], { ...visited, readStatusNow: read }, { viewsOnly: () => false });
 
   page.refreshStatus(false);
   let settled = 0;
@@ -92,7 +92,7 @@ function column(sections, failed = {}) {
       return sections;
     },
   }, {
-    status: { stage: 'triage' }, shown: 'triage', steps: [], readSeq: 0, evidenceStage: 'triage', evidenceRetry: 5, evidence: [{ id: 'bug-proposal' }, { id: 'bug-report' }], refreshStatus: async() => {}, prPending: null,
+    status: { stage: 'triage' }, shown: 'triage', steps: [], readSeq: 0, evidenceStage: 'triage', evidenceRetry: 5, evidence: [{ id: 'bug-proposal' }, { id: 'bug-report' }], refreshStatus: async() => {}, prPending: null, viewsOnly: () => false,
   });
 }
 

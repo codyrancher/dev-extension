@@ -11,7 +11,9 @@
 // Item ids are stable: dev-api, apiservice, service-<id>, setup-<row>, github, github-default, cli, credential,
 // ask-<service>, vpn, github-signin, github-scope, dev-version (onboarding P5: every state of Dev's version, in one
 // slot, replacing release, release-next, release-failed, release-rollback, pin and upgrading), and
-// announcement-<id>, room-late, room-eased and room-failed-<entry> (what waits for room on this Rancher). Which items
+// announcement-<id>, room-late, room-eased and room-failed-<entry> (what waits for room on this Rancher),
+// hook-admin-<notice> (what an administrator did to the person's things), member-stock-<user> (Members), and
+// hook-upgrade-<hook> and hooks-upgrade (hooks a release broke; the second has the marks of its hooks). Which items
 // exist is inbox-items.mjs's; what was read and dismissed is inbox-state.mjs's, kept in the person's preferences
 // (`prefs.inbox`) and in this browser until dev-api keeps that field.
 import { reactive, watch as vueWatch } from 'vue';
@@ -41,6 +43,7 @@ import {
 import {
   openRoom, room, ROOM_PREVIEW, watchRoom,
 } from './room';
+import { hookUpgradeInboxItems } from './hooks/ui-state.mjs';
 import { inboxStateMerge, inboxStateMark, inboxStateCarryOver, inboxSeen } from './inbox-state.mjs';
 import { liveDiffers } from './live-differs.mjs';
 import { storeScopeRun } from './store-scope.mjs';
@@ -81,9 +84,9 @@ export const inboxState = reactive<{
 const src = reactive<{
   setup: Json; credential: Json; live: Json; asks: Json[]; sessionAsks: Json[]; vpnStatus: Json; signinStatus: Json; pin: string; connections: Json; ends: Json;
   owner: string; local: Record<string, Mark>; prefs: Record<string, Mark> | null; asked: Record<string, { at: string; reason: string }>; now: number;
-  releaseNews: Json[]; room: RoomKept;
+  releaseNews: Json[]; room: RoomKept; members: Json[]; notices: Json[]; hookItems: Json[];
 }>({
-  setup: null, credential: null, live: null, asks: [], sessionAsks: [], vpnStatus: null, signinStatus: null, pin: '', connections: null, ends: null, owner: '', local: {}, prefs: null, asked: {}, now: Date.now(), releaseNews: [], room: {},
+  setup: null, credential: null, live: null, asks: [], sessionAsks: [], vpnStatus: null, signinStatus: null, pin: '', connections: null, ends: null, owner: '', local: {}, prefs: null, asked: {}, now: Date.now(), releaseNews: [], room: {}, members: [], notices: [], hookItems: [],
 });
 
 const listeners = new Set<(view: Json) => void>();
@@ -91,6 +94,19 @@ let started = false;
 /** `?inbox-preview=` (inbox-items.mjs inboxPreview): one of phase 2's items from fixtures, for captures. Its press does nothing. */
 const PREVIEW = inboxPreview(typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('inbox-preview') || '');
 let carried = false;
+
+/** What was dismissed while this browser alone kept that, before these marks were kept with the rest: still dismissed. */
+function dismissedBefore(key: string): Set<string> {
+  try {
+    const ids = JSON.parse(window.localStorage.getItem(key) || '[]');
+
+    return new Set(Array.isArray(ids) ? ids.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+const noticesDismissed = dismissedBefore('dev.hooks.adminNoticeDismissed');
 
 function localKey(): string {
   return `inbox.${ src.owner || 'anyone' }`;
@@ -187,6 +203,10 @@ function recompute(): void {
     announcements: shippedAnnouncements(),
     room:          room.state === 'read' ? { capacity: room.capacity, from: src.room.from || 0, watched: src.room.watched } : null,
     version:       versionItem(),
+    members:       src.members,
+    notices:       src.notices,
+    noticesDismissed,
+    hookItems:     src.hookItems,
     me:            PREVIEW?.me || meNow.record,
     agentOwn:      src.setup ? src.setup.agentOwn : null,
     now:           src.now,
@@ -270,14 +290,19 @@ function noteRoom(): void {
   }
 }
 
-/** Write one mark here at once, and to the person's preferences, which a dev-api older than `prefs.inbox` refuses. */
-function mark(item: Json, kind: 'read' | 'dismissed' | 'restored'): void {
-  const merged = inboxStateMerge(src.prefs || {}, src.local) as Record<string, Mark>;
-  const next = inboxStateMark(merged[item.id], item, kind, Date.now());
-
-  src.local = { ...src.local, [item.id]: next };
+/** Write marks here at once, and to the person's preferences, which a dev-api older than `prefs.inbox` refuses. */
+function keepMarks(next: Record<string, Mark>): void {
+  src.local = { ...src.local, ...next };
   writeKept(localKey(), JSON.stringify(src.local));
-  patchPrefs([{ op: 'set', path: `inbox.${ item.id }`, value: next }]).catch(() => undefined);
+  patchPrefs(Object.entries(next).map(([id, value]) => ({ op: 'set', path: `inbox.${ id }`, value }) as PrefsOp)).catch(() => undefined);
+}
+
+/** An item's next marks: its own, or one for each of what it stands for (`parts`, inbox-items.mjs). */
+function marksOf(item: Json, ...kinds: ('read' | 'seen' | 'dismissed' | 'restored')[]): Record<string, Mark> {
+  const merged = inboxStateMerge(src.prefs || {}, src.local) as Record<string, Mark>;
+  const now = Date.now();
+
+  return Object.fromEntries((item.parts || [item]).map((part: Json) => [part.id, kinds.reduce((mark, kind) => inboxStateMark(mark, part, kind, now) as Mark, merged[part.id])]));
 }
 
 /** On the first load that can, the marks kept in this browser go into the person's preferences once (criterion 13c). */
@@ -414,6 +439,14 @@ function follow(): void {
     watchApi('/me/session-asks', (value: Json) => {
       src.sessionAsks = Array.isArray(value?.asks) ? value.asks : [];
     }, { every: 30_000 });
+    // What an administrator did to the person's things comes with their hooks, which the loader follows at this beat.
+    watchApi('/me/hooks', (value: Json) => {
+      src.notices = Array.isArray(value?.notices) ? value.notices : [];
+    }, { every: 5000 });
+    // Pushed when a role in the person's project changes: whom to look at in Members is not only for whoever opens it.
+    watchApi('/members', (value: Json) => {
+      src.members = Array.isArray(value?.stockMembers) ? value.stockMembers : [];
+    }, { every: 300_000 });
   }, { immediate: true });
   // What waits for room: anybody's who starts something, so it is not only an administrator's. A dev-api without it
   // answers 404, and nothing is listed.
@@ -459,6 +492,18 @@ function follow(): void {
   }, recompute);
   vueWatch(() => src.prefs, carryOver);
   recompute();
+}
+
+let stopHooks: (() => void) | undefined;
+
+/** The hooks a release broke, from hooks/loader.ts's state. It hands that over: it imports this file, not the reverse. */
+export function followHooks(state: Json): void {
+  stopHooks?.();
+  storeScopeRun(() => {
+    stopHooks = vueWatch(() => hookUpgradeInboxItems(state, OUR_VERSION), (items) => {
+      src.hookItems = items;
+    }, { immediate: true });
+  });
 }
 
 export function inboxView(): Json {
@@ -583,7 +628,7 @@ export function closeInbox(): Promise<void> {
 
 export function dismissInboxItem(item: Json): void {
   if (item?.dismissible) {
-    mark(item, 'dismissed');
+    keepMarks(marksOf(item, 'dismissed'));
     const id = String(item?.id || '');
 
     if (id.startsWith('session-ask-')) {
@@ -597,7 +642,7 @@ export function dismissInboxItem(item: Json): void {
 }
 
 export function restoreInboxItem(item: Json): void {
-  mark(item, 'restored');
+  keepMarks(marksOf(item, 'restored'));
 }
 
 /**
@@ -607,27 +652,18 @@ export function restoreInboxItem(item: Json): void {
  * Kept like `read`, here and in the person's preferences, in one write.
  */
 export function markInboxRead(): void {
-  const merged = inboxStateMerge(src.prefs || {}, src.local) as Record<string, Mark>;
   const next: Record<string, Mark> = {};
-  const now = Date.now();
 
   for (const item of inboxState.view.shown || []) {
-    if (!item.unseen && !(item.group === 'fyi' && item.unread)) {
-      continue;
+    if (item.group === 'fyi' && (item.unseen || item.unread)) {
+      Object.assign(next, marksOf(item, 'seen', 'read'));
+    } else if (item.unseen) {
+      Object.assign(next, marksOf(item, 'seen'));
     }
-    let value = inboxStateMark(merged[item.id], item, 'seen', now) as Mark;
-
-    if (item.group === 'fyi') {
-      value = inboxStateMark(value, item, 'read', now) as Mark;
-    }
-    next[item.id] = value;
   }
-  if (!Object.keys(next).length) {
-    return;
+  if (Object.keys(next).length) {
+    keepMarks(next);
   }
-  src.local = { ...src.local, ...next };
-  writeKept(localKey(), JSON.stringify(src.local));
-  patchPrefs(Object.entries(next).map(([id, value]) => ({ op: 'set', path: `inbox.${ id }`, value }) as PrefsOp)).catch(() => undefined);
 }
 
 function router(): Json {

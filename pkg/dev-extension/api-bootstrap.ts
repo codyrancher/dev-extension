@@ -1566,8 +1566,8 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       },
       // A person's private namespace (dev-api/person-namespace.mjs, multi-user P1.6 and phase 2's 2.1): its two reader
       // Roles and their bindings, made, and put right when they differ. `create` cannot be narrowed by name; the rest
-      // is. No `escalate` or `bind`: both Roles grant only reads this role grants dev-api cluster-wide (ConfigMaps get,
-      // list and watch, Secrets get), so the apiserver lets it make and bind them. With `escalate` on those names it
+      // is. No `escalate` or `bind`: both Roles grant only what this role and `edit` grant dev-api cluster-wide (reads,
+      // and the proxy to the person's browser), so the apiserver lets it make and bind them. With `escalate` on those names it
       // could write anything into a Role called `person-reader` in any namespace, and grant it.
       { apiGroups: ['rbac.authorization.k8s.io'], resources: ['roles'], verbs: ['create'] },
       {

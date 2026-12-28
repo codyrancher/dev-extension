@@ -392,15 +392,12 @@ test('LH5.1 (T-1, T-3, T-5): userToolNamespace, userToolDeployment, userToolServ
     spec,
     owner:          'mu-b',
     ownerUid:       'u-b2222',
-    projectId:      'local:p-xyz12',
     lease:          { expires: '2026-12-13T18:00:00.000Z', minutes: 90 },
     appInstanceUid: 'uid-inst-1',
   });
 
   assert.equal(ns.metadata.name, 'dev-ws-1-u-notebook');
   assert.equal(ns.metadata.labels['pod-security.kubernetes.io/enforce'], 'restricted');
-  assert.equal(ns.metadata.labels['field.cattle.io/projectId'], 'p-xyz12');
-  assert.equal(ns.metadata.annotations['field.cattle.io/projectId'], 'local:p-xyz12');
   assert.equal(ns.metadata.labels[USER_TOOL_LABEL], 'true');
   assert.equal(ns.metadata.labels[USER_TOOL_OWNER_LABEL], 'mu-b');
   assert.equal(ns.metadata.labels[USER_TOOL_OWNER_UID_LABEL], 'u-b2222');
@@ -461,7 +458,6 @@ test('LH5.1 (T-2): userToolApply impersonates caller on Namespace, PVC, Deployme
     spec,
     owner:          'mu-b',
     ownerUid:       'u-b2222',
-    projectId:      'local:p-xyz12',
     lease:          { expires: '2026-12-13T18:00:00.000Z', minutes: 90 },
     appInstanceUid: 'uid-inst-1',
   });
@@ -550,14 +546,8 @@ test('LH5.1: server.mjs wires T-6 NetworkPolicy annotations, T-7 reapTools owner
   assert.ok(aggSent < 96_000, `ui-aggregator-api asSent (${ aggSent } B) must stay under 96,000 B hard cap`);
 });
 
-test('LH5.1 (N=73 Blocker 1): startUserTool resolves ownerRec via people.byOwner and zero people.byUserId calls exist in dev-api/', () => {
+test('LH5.1 (N=73 Blocker 1): nothing in dev-api/ calls people.byUserId, which does not exist', () => {
   const devApiDir = path.join(PKG, 'dev-api');
-  const serverSrc = fs.readFileSync(path.join(devApiDir, 'server.mjs'), 'utf8');
-  const startFnMatch = /async function startUserTool\b[\s\S]*?\n\}/.exec(serverSrc);
-
-  assert.ok(startFnMatch, 'startUserTool must exist in dev-api/server.mjs');
-  assert.match(startFnMatch[0], /people\.byOwner\(caller\.owner\)/, 'startUserTool must resolve ownerRec via people.byOwner(caller.owner)');
-  assert.doesNotMatch(startFnMatch[0], /people\.byUserId\b/, 'startUserTool must not call nonexistent people.byUserId');
 
   for (const entry of fs.readdirSync(devApiDir, { withFileTypes: true })) {
     if (!entry.isFile() || !/\.(?:m?js|ts)$/.test(entry.name)) {

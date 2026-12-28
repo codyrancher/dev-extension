@@ -16,7 +16,7 @@ import { installCreates, installAccessObjects, INSTALL_APPS } from './install-ob
 import { WORKBENCH_DEFAULTS_EDITOR, WORKBENCH_USER } from './ui-aggregator-install.mjs';
 import {
   REMOVAL_ANNOTATION, FOLDERS_KEPT_ANNOTATION, removalRows, removalForeign, removalKeepTypes, removalEc2, removalTokenIsDev, removalStays, removalDoneWords,
-  removalStateOf, removalCleanupScript, removalFoldersRecord,
+  removalStateOf, removalCleanupScript, removalKeyFolders, removalKeysScript, REMOVAL_KEPT_RUNNING,
 } from './install-removal.mjs';
 import { installQuote } from './install-messages.mjs';
 import { PLUGIN_PATH } from './install-setup';
@@ -282,6 +282,24 @@ async function until(gone: () => Promise<boolean>, ms: number): Promise<boolean>
   return gone().catch(() => false);
 }
 
+/**
+ * What the next setup reads on the node: that an earlier Workbench left its folders there, or nothing once they are
+ * deleted. Tried for a few seconds, and no reason to stop a removal: without it a setup brings them back and only says less.
+ */
+async function noteFolders(kept: boolean): Promise<void> {
+  await until(async() => {
+    const node = (await list('/api/v1/nodes'))[0]?.metadata?.name;
+
+    await devFetch(`${ LOCAL }/api/v1/nodes/${ node }`, {
+      method:  'PATCH',
+      headers: { 'Content-Type': 'application/merge-patch+json' },
+      body:    JSON.stringify({ metadata: { annotations: { [FOLDERS_KEPT_ANNOTATION]: kept ? JSON.stringify({ at: new Date().toISOString() }) : null } } }),
+    });
+
+    return true;
+  }, 10_000);
+}
+
 class Stall extends Error {
   failure: Json;
 
@@ -347,6 +365,85 @@ async function removeAdmissionPolicies(): Promise<void> {
 }
 
 /** Each row's work. Throws a Stall with a person's words when it cannot finish. */
+const nodePodPath = (name: string): string => `/api/v1/namespaces/default/pods/${ name }`;
+
+/**
+ * Start a short-lived pod that runs `script` over the folders on the node. One still running, from before a reload or a
+ * Retry, is waited for rather than started over.
+ */
+async function startNodePod(name: string, script: string, row: Json): Promise<void> {
+  const node = (await list('/api/v1/nodes'))[0]?.metadata?.name;
+  const path = nodePodPath(name);
+  const found = await get(path);
+
+  if (found?.status?.phase === 'Running') {
+    row.startedAt = Date.parse(found.status.startTime) || row.startedAt;
+
+    return;
+  }
+  await del(path);
+  await until(async() => !(await get(path)), 30_000);
+  await devFetch(`${ LOCAL }/api/v1/namespaces/default/pods`, {
+    method: 'POST',
+    body:   JSON.stringify({
+      apiVersion: 'v1',
+      kind:       'Pod',
+      metadata:   { name, namespace: 'default', labels: { app: name } },
+      spec:       {
+        restartPolicy: 'Never',
+        ...(node ? { nodeName: node } : {}),
+        containers:    [{
+          name: 'remove', image: 'alpine:3.20', command: ['/bin/sh', '-c', script], volumeMounts: [{ name: 'host', mountPath: '/host/var/lib/rancher' }],
+        }],
+        volumes: [{ name: 'host', hostPath: { path: '/var/lib/rancher', type: 'Directory' } }],
+      },
+    }),
+  });
+}
+
+/** How that pod ended and what it printed, once it did; it has three minutes to start and `ms` in all. It is gone then. */
+async function nodePodEnded(name: string, ms: number): Promise<{ pod: Json; log: string }> {
+  const path = nodePodPath(name);
+  const startBy = Date.now() + 3 * 60_000;
+  let pod: Json = null;
+
+  await until(async() => {
+    pod = await get(path);
+
+    return !pod || ['Succeeded', 'Failed'].includes(pod.status?.phase) || (pod.status?.phase !== 'Running' && Date.now() >= startBy);
+  }, ms);
+  // The log is text, not JSON, so it is read with fetch itself (devFetch parses JSON), and with no Accept: Kubernetes answers
+  // 406 to one that asks for text/plain.
+  const log = await fetch(`${ LOCAL }${ path }/log`).then((r) => (r.ok ? r.text() : '')).catch(() => '');
+
+  await del(path);
+
+  return { pod, log: String(log || '') };
+}
+
+/**
+ * The keys and passwords saved for people's machines, deleted from folders that are kept. The machines are left by now
+ * (leaveMachines), which needs them, and the pods that write them are gone. What could not be deleted is said in the last
+ * card, by its place, and holds nothing up.
+ */
+async function deleteMachineKeys(row: Json): Promise<void> {
+  const name = 'dev-remove-machine-keys';
+
+  removalState.facts.machineKeysLeft = removalKeyFolders();
+  try {
+    await startNodePod(name, removalKeysScript(), row);
+    const { pod, log } = await nodePodEnded(name, 5 * 60_000);
+    const left = [...log.matchAll(/^left (.+)$/gm)].map((m) => m[1]);
+
+    // One that ended says what is left. One that did not, or failed without a word, may have deleted nothing.
+    if (pod?.status?.phase === 'Succeeded' || (pod?.status?.phase === 'Failed' && left.length)) {
+      removalState.facts.machineKeysLeft = left;
+    }
+  } catch {
+    // Said in the last card, with every place they can be in.
+  }
+}
+
 const STEPS: Record<string, (row: Json) => Promise<string>> = {
   async clouds() {
     if (removalState.choices.cloudsChoice !== 'delete') {
@@ -505,81 +602,32 @@ const STEPS: Record<string, (row: Json) => Promise<string>> = {
   },
 
   async folders(row) {
-    const nodes = await list('/api/v1/nodes');
-    const node = nodes[0]?.metadata?.name;
-
-    if (removalState.choices.keepFolders) {
-      if (node) {
-        await devFetch(`${ LOCAL }/api/v1/nodes/${ node }`, {
-          method:  'PATCH',
-          headers: { 'Content-Type': 'application/merge-patch+json' },
-          body:    JSON.stringify({ metadata: { annotations: { [FOLDERS_KEPT_ANNOTATION]: removalFoldersRecord({ conversations: removalState.facts.conversations || 0, bytes: 0, at: new Date().toISOString() }) } } }),
-        }).catch(() => undefined);
-      }
-
-      return '';
-    }
     const name = 'dev-remove-folders';
-    const path = `/api/v1/namespaces/default/pods/${ name }`;
 
-    // One still deleting, from before a reload or a Retry, is waited for rather than started over.
     try {
-      const found = await get(path);
-
-      if (found?.status?.phase === 'Running') {
-        row.startedAt = Date.parse(found.status.startTime) || row.startedAt;
-      } else {
-        await del(path);
-        await until(async() => !(await get(path)), 30_000);
-        await devFetch(`${ LOCAL }/api/v1/namespaces/default/pods`, {
-          method: 'POST',
-          body:   JSON.stringify({
-            apiVersion: 'v1',
-            kind:       'Pod',
-            metadata:   { name, namespace: 'default', labels: { app: name } },
-            spec:       {
-              restartPolicy: 'Never',
-              ...(node ? { nodeName: node } : {}),
-              containers:    [{
-                name: 'remove', image: 'alpine:3.20', command: ['/bin/sh', '-c', removalCleanupScript()], volumeMounts: [{ name: 'host', mountPath: '/host/var/lib/rancher' }],
-              }],
-              volumes: [{ name: 'host', hostPath: { path: '/var/lib/rancher', type: 'Directory' } }],
-            },
-          }),
-        });
-      }
+      await startNodePod(name, removalCleanupScript(), row);
     } catch (e: Json) {
       throw new Stall({
         id: 'cleanup', what: 'Workbench couldn\'t start the pod that deletes the folders on the node.', quote: installQuote(e?.message || e), fix: 'Press Retry removal, or choose Finish without deleting the folders. They are under /var/lib/rancher.',
       });
     }
-    // Three minutes to start. Once it runs it is given what it needs: a node much used took longer than three (V37).
-    const startBy = Date.now() + 3 * 60_000;
-    let pod: Json = null;
-
-    await until(async() => {
-      pod = await get(path);
-
-      return !pod || ['Succeeded', 'Failed'].includes(pod.status?.phase) || (pod.status?.phase !== 'Running' && Date.now() >= startBy);
-    }, 60 * 60_000);
-    // The log is text, not JSON, so it is read with fetch itself (devFetch parses JSON), and with no Accept: Kubernetes answers
-    // 406 to one that asks for text/plain.
-    const log = await fetch(`${ LOCAL }${ path }/log`).then((r) => (r.ok ? r.text() : '')).catch(() => '');
-    const freed = Number((/freed (\d+)/.exec(String(log || '')) || [])[1] || 0);
+    // Once it runs it is given what it needs: a node much used took longer than three minutes (V37).
+    const { pod, log } = await nodePodEnded(name, 60 * 60_000);
+    const freed = Number((/freed (\d+)/.exec(log) || [])[1] || 0);
     const phase = pod?.status?.phase;
 
-    await del(path);
     if (phase !== 'Succeeded') {
       const waits = pod?.status?.containerStatuses?.[0]?.state?.waiting;
 
       throw new Stall({
         id:    'cleanup',
         what:  phase === 'Pending' ? 'Workbench couldn\'t start the pod that deletes the folders on the node.' : 'The folders on the node are not all deleted.',
-        quote: installQuote(waits?.message || waits?.reason || pod?.status?.message || String(log).trim().split('\n').pop() || (phase === 'Running' ? 'Still deleting after an hour.' : 'The pod that deletes them ended early.')),
+        quote: installQuote(waits?.message || waits?.reason || pod?.status?.message || log.trim().split('\n').pop() || (phase === 'Running' ? 'Still deleting after an hour.' : 'The pod that deletes them ended early.')),
         fix:   'Press Retry removal, or choose Finish without deleting the folders. They are under /var/lib/rancher.',
       });
     }
     removalState.facts.folderBytes = freed;
+    await noteFolders(false);
 
     return '';
   },
@@ -635,7 +683,13 @@ async function run(): Promise<void> {
       if (row.status === 'ready') {
         continue;
       }
+      // The folders: the only row beside the extension's that is ever kept.
       if (row.keep && row.id !== 'extension') {
+        Object.assign(row, {
+          status: 'running', startedAt: Date.now(), failure: null, running: REMOVAL_KEPT_RUNNING,
+        });
+        await noteFolders(true);
+        await deleteMachineKeys(row);
         row.status = 'ready';
         row.words = removalDoneWords(row, removalState.facts);
         await record();

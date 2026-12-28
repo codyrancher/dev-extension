@@ -145,6 +145,11 @@ export default {
       return agentStartView(this.agentNow.agent, { now: this.agentNow.now, admin: installState.admin === true, pressed: this.agentNow.pressed });
     },
 
+    /** Their agent is not theirs to open anymore (Q24): no New conversation, and no list to wait for. */
+    refused() {
+      return this.agentLine?.state === 'refused';
+    },
+
     agentBody() {
       return agentStartBody(this.agentNow.agent, { now: this.agentNow.now, pressed: this.agentNow.pressed });
     },
@@ -577,7 +582,7 @@ export default {
         >
           <UiStatusLine
             :state="agentLine.glyph"
-            :strong="agentLine.glyph === 'error'"
+            :strong="['error', 'info'].includes(agentLine.glyph)"
           >
             {{ agentLine.text }}
             <template
@@ -622,7 +627,7 @@ export default {
         </UiText>
         <!-- The rows' places while the agent pod is read, as many as last time, so the list lands where they stood. -->
         <Stack
-          v-if="(loading || unread) && !sessions.length"
+          v-if="(loading || unread) && !sessions.length && !refused"
           gap="3"
           aria-busy="true"
           data-testid="conversations-loading"
@@ -635,7 +640,7 @@ export default {
           />
         </Stack>
         <UiText
-          v-else-if="!activeSessions.length && !endedShareGroups.length"
+          v-else-if="!activeSessions.length && !endedShareGroups.length && !refused"
           as="p"
           size="sm"
           tone="muted"
@@ -702,6 +707,7 @@ export default {
           {{ startHeld }}
         </UiText>
         <UiSplitButton
+          v-if="!refused"
           variant="secondary"
           block
           label="New conversation"

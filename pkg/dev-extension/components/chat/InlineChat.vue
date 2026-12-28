@@ -84,7 +84,7 @@ async function actOnLine(): Promise<void> {
   }
 }
 // A message the conversation has as a turn is drawn as that turn while it waits for its ack (hiddenByTurn): not waiting.
-const waitingCount = computed(() => pending.value.filter((p) => !chat.hiddenByTurn(p)).length + (Array.isArray(state.value?.queue) ? state.value.queue.length : 0));
+const waitingCount = computed(() => pending.value.filter((p) => !p.failed && !chat.hiddenByTurn(p)).length + (Array.isArray(state.value?.queue) ? state.value.queue.length : 0));
 /** Whose conversation it is, for the turns' own words ("in Claude's queue"). */
 const agentName = computed(() => (chat.cli.value === 'agy' ? 'Antigravity' : 'Claude'));
 
@@ -218,6 +218,21 @@ function onCode(text: string): void {
         />
       </Box>
 
+      <!-- Its terminal has it: why a message here is refused, and the way on, as the drawer's status row has them. -->
+      <Row v-if="state?.terminal" gap="2" align="center" wrap role="status" data-testid="chat-in-terminal">
+        <UiText size="xs" tone="muted">{{ agentName }} is running in the terminal.</UiText>
+        <UiButton
+          v-if="chat.canBringBack.value"
+          variant="link"
+          size="xs"
+          :busy="chat.connecting.value"
+          :title="`Stops the terminal and what ${ agentName } is doing in it, and goes on in this chat`"
+          data-testid="chat-bring-back"
+          @click="chat.bringBack()"
+        >
+          Stop it and go on here
+        </UiButton>
+      </Row>
       <Row
         v-if="error && (canForceSend || forcing)"
         gap="2"

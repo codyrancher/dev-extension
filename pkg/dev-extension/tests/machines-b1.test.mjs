@@ -55,6 +55,11 @@ function cluster({ leaky = false } = {}) {
     let m;
 
     calls.push({ path: p, method });
+    if (/^\/api\/v1\/namespaces\/[^/]+\/configmaps$/.test(p) && method === 'GET') {
+      assert.match(init.headers?.accept || '', /as=PartialObjectMetadataList/, 'every ConfigMap there: by its metadata alone');
+
+      return { items: [...store.values()].filter((c) => c.metadata.namespace === p.split('/')[4]).map((c) => ({ metadata: structuredClone(c.metadata) })) };
+    }
     if ((m = /^\/api\/v1\/namespaces\/([^/]+)\/configmaps\?labelSelector=(.+)$/.exec(p))) {
       const [key, value] = decodeURIComponent(m[2]).split('=');
 
@@ -206,7 +211,7 @@ test('server.mjs serves each machine route once, under its op and class p:me, an
     assert.equal(serving[0].op, route.op, `${ route.method } ${ route.path } runs ${ route.op }`);
     assert.equal(serving[0].cls, 'p:me', 'the caller\'s own');
     // The id or name the path names, and the body for the routes that take one.
-    assert.equal(serving[0].args, `${ /\{(id|name)\}/.test(route.path) ? ', m[1]' : '' }${ /\{tab\}/.test(route.path) ? ', m[2]' : '' }${ ['add', 'pin', 'password', 'check', 'workspaceAdd', 'terminalAdd', 'terminalRename'].includes(route.op) ? ', body' : '' }${ route.op === 'folders' ? ', url.searchParams.get(\'folder\') || \'\'' : '' }`, route.op);
+    assert.equal(serving[0].args, `${ /\{(id|name)\}/.test(route.path) ? ', m[1]' : '' }${ /\{tab\}/.test(route.path) ? ', m[2]' : '' }${ ['add', 'pin', 'password', 'check', 'workspaceAdd', 'terminalAdd', 'terminalRename'].includes(route.op) ? ', body' : '' }${ route.op === 'folders' ? ', url.searchParams.get(\'folder\') || \'\'' : '' }${ route.op === 'list' ? ', url.searchParams.has(\'whole\')' : '' }`, route.op);
   }
   // The service's every route has a row, so nothing it can do is unguarded; chatPlace is POST /conversations' own, under
   // MACHINES_CHAT's rights there (tests/machines-b3.test.mjs).
@@ -301,6 +306,49 @@ test('another person gets 404 for A\'s machine and its workspace from every rout
 
   assert.ok(asked.length >= 10);
   assert.ok(asked.every((c) => c.path.startsWith(`/api/v1/namespaces/dev-u-${ B }/`) && c.method === 'GET'), JSON.stringify(asked.filter((c) => !c.path.includes(B))));
+});
+
+test('asked, the list says whether it is every machine on record: not while one does not read, or the cluster gave no list (V72)', async() => {
+  const r = rig();
+  const { id } = await connected(r);
+  const at = `dev-u-${ A }/machine-${ id }`;
+  const record = r.store.get(at);
+  const asked = async(who = A) => {
+    const { machines, whole } = await r.service.list(r.who(who), true);
+
+    return [machines.length, whole];
+  };
+
+  await r.service.workspaceAdd(r.who(A), id, { name: 'home-server', folder: '~/home-server' });
+  r.store.set(`dev-u-${ A }/prefs`, { metadata: { namespace: `dev-u-${ A }`, name: 'prefs' }, data: {} });
+  assert.deepEqual(await asked(), [1, true], 'its workspace and the person\'s other ConfigMaps are no machines');
+  assert.deepEqual(await asked(B), [0, true], 'none is an answer too, and A\'s are not B\'s');
+  assert.equal('whole' in await r.service.list(r.who(A)), false, 'a page, which asks every few seconds, reads no more than before');
+
+  for (const [why, change] of [
+    ['a newer version\'s, which holds its id elsewhere', { data: { v: '2', machine: JSON.stringify({ id }) } }],
+    ['one edited by hand', { data: { ...record.data, id: 'Home' } }],
+    ['one that lost its label', { metadata: { ...record.metadata, labels: {} } }],
+    ['one with no data', { data: undefined }],
+  ]) {
+    r.store.set(at, { ...record, ...change });
+    assert.deepEqual(await asked(), [0, false], why);
+  }
+  r.store.set(at, record);
+  r.store.set(`dev-u-${ A }/box`, { ...record, metadata: { ...record.metadata, name: 'box' } });
+  assert.deepEqual(await asked(), [1, false], 'one by its label, under another name');
+  r.store.delete(`dev-u-${ A }/box`);
+  assert.deepEqual(await asked(), [1, true]);
+
+  // An answer that is no list, for either read.
+  for (const [accept, machines] of [[true, 1], [false, 0]]) {
+    const service = machinesService({
+      randomId: nextId, k8s: async(p, init) => (!!init?.headers?.accept === accept && !/kind%3Dmachine-workspace/.test(p) ? {} : r.k8s(p, init)),
+    });
+    const got = await service.list(r.who(A), true);
+
+    assert.deepEqual([got.machines.length, got.whole], [machines, false]);
+  }
 });
 
 test('an administrator\'s list holds none of anybody else\'s, even from a list that returns them (D7, X2)', async() => {

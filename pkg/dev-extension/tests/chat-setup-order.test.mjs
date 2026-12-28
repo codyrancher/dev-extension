@@ -4,7 +4,7 @@
 // which calls a listener at once when the list is already loaded (conversations.ts), and the listener reached a
 // `const` declared further down the setup: "Cannot access 'qo' before initialization". The page rig cuts the module
 // into pieces and puts them back in an order of its own, with a `watch` that runs nothing, so it never saw the order.
-// This runs chat-conversation.ts as it is, top to bottom, with its part chat-turns.ts: their .mjs imports are the real
+// This runs chat-conversation.ts as it is, top to bottom, with its parts chat-adapter.ts and chat-turns.ts: their .mjs imports are the real
 // modules, Vue is the real Vue (a getter is read when its watch is made, an immediate watch runs at once),
 // `onConversations` fires at once when the list is loaded as the real one does, and the other TypeScript modules are
 // stand-ins that answer the way theirs do when nothing has been read yet.
@@ -17,8 +17,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-/** The composable, and its part that reads what the setup has declared by then. */
-const FILES = Object.fromEntries(['./chat-conversation', './chat-turns'].map((name) => [name, fs.readFileSync(path.join(PKG, `${ name }.ts`), 'utf8')]));
+/** The composable, and its parts. */
+const FILES = Object.fromEntries(['./chat-conversation', './chat-adapter', './chat-turns'].map((name) => [name, fs.readFileSync(path.join(PKG, `${ name }.ts`), 'utf8')]));
 const SOURCE = FILES['./chat-conversation'];
 const VUE = import.meta.resolve('vue');
 

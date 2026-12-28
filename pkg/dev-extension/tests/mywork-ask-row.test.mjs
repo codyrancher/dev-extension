@@ -1,7 +1,7 @@
 // My Work's row for a structured claude chat waiting on its person (verifier's run on a test Rancher, 2026-12-20): with
 // an AskUserQuestion open it showed claude's last words before the question, because a structured chat's question
 // reaches its transcript only with its answer. The row now says what the adapter's open request asks, read as the
-// chat's card reads it (chat-conversation.ts dialogFromAdapterRequests): the question's text, a permission's command
+// chat's card reads it (chat-adapter.ts dialogFromAdapterRequests): the question's text, a permission's command
 // or description from `toolCall.rawInput`, and "Plan ready" for a plan. Each request here is the one
 // claude-stream-adapter.mjs makes of claude's can_use_tool. It travels state-api.mjs's adapterFactOverlay, then the
 // listing's record (agent-conversations.mjs), then dev-api's row (agents-listing.mjs), then the conversations document

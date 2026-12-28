@@ -773,9 +773,9 @@ test('every page site that writes the preferences makes one patchPrefs per save,
     // gone since onboarding P3: Claude Code is the default, and Settings' Agent CLI is where it changes.)
     // Kept in this browser first (answered.ts); a dev-api older than `setupLater` refuses the PATCH, which changes nothing.
     'setup-status.ts': [/await patchPrefs\(\[\{ op: 'add', path: 'setupLater', value: id \}\]\)\.catch\(\(\) => undefined\);/],
-    // The inbox's marks, one key each (the notifications work), the open panel's seen marks in one save, a key per item
-    // (nextup-cards-v3.md §4.3), and this browser's carried over once after the release.
-    'inbox.ts': [/patchPrefs\(\[\{ op: 'set', path: `inbox\.\$\{ item\.id \}`, value: next \}\]\)\.catch\(/, /patchPrefs\(Object\.entries\(next\)\.map\(\(\[id, value\]\) => \(\{ op: 'set', path: `inbox\.\$\{ id \}`, value \}\) as PrefsOp\)\)\.catch\(/, /patchPrefs\(ops\)\.catch\(\(\) => \{/],
+    // The inbox's marks in one save, a key each: one item's, or all that the open panel showed (nextup-cards-v3.md §4.3).
+    // And this browser's, carried over once after the release.
+    'inbox.ts': [/patchPrefs\(Object\.entries\(next\)\.map\(\(\[id, value\]\) => \(\{ op: 'set', path: `inbox\.\$\{ id \}`, value \}\) as PrefsOp\)\)\.catch\(/, /patchPrefs\(ops\)\.catch\(\(\) => \{/],
     'pages/Strata.vue': [
       /const saved = patchPrefs\(\[\{ op: 'set', path: 'notesBackup', value: enable \? 'enabled' : 'disabled' \}\]\);/,
     ],

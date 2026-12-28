@@ -76,5 +76,5 @@ test('neither the desktop\'s pane nor the phone\'s list calls the workspace empt
   assert.deepEqual(says, [
     'v-if="isViewer && conversationsRead === \'ok\' && !railConversations.length && !closedConversations.length"', 'v-else-if="!railConversations.length"',
   ]);
-  assert.match(rail, /v-if="conversationsRead === 'failed'"[\s\S]{0,600}<Box\n\s+v-else-if="!conversationsRead && !railConversations\.length"[\s\S]{0,300}<UiEmptyState\n\s+v-else-if="!railConversations\.length"/);
+  assert.match(rail, /v-if="conversationsRead === 'failed'"[\s\S]{0,600}<Box\n\s+v-else-if="!conversationsRead && !railConversations\.length"[\s\S]{0,600}<UiEmptyState\n\s+v-else-if="!railConversations\.length"/);
 });

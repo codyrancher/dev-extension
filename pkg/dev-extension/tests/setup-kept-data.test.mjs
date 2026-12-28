@@ -209,7 +209,7 @@ test('two administrators are asked at once: whoever is second hears whose they a
     await dana.setup.answerKept(true);
     // By their own press, or found by the page while it asked.
     await (answers ? kai.setup.answerKept(true) : kai.probe());
-    assert.equal(kai.line(), 'Dana Shah said these are theirs. You start with your own.');
+    assert.equal(kai.line(), 'Dana Shah said the notes and conversations from before are theirs. You start with your own.');
     assert.equal(kai.view(), 'ready');
     kai.installState.readyCard = false;
     await kai.probe();
@@ -299,6 +299,39 @@ test('an answer dev-api refused is not lost: its row says why, and Retry setup a
   assert.deepEqual(row(), ['pending', 'Waiting for your answer']);
 });
 
+test('an answer that did not get through waits for another press, and nothing says that it is on its way', async() => {
+  // In a setup, and for the next administrator of a Rancher that was set up long ago.
+  for (const setUp of [false, true]) {
+    const at = rancher();
+
+    if (setUp) {
+      at.records.set('u-bo', true);
+    }
+    const { installState, pass, probe, setup, row, view } = page(at, 'u-dana', { setUp });
+    const look = setUp ? probe : pass;
+
+    await look();
+    for (const status of [503, 0]) {
+      at.fails = refused(status, 'no answer');
+      assert.equal(await setup.answerKept(true), false);
+      await look();
+      assert.deepEqual([row(), installState.finish, view()], [['pending', 'Waiting for your answer'], 'whose', 'progress']);
+    }
+    at.fails = null;
+    assert.equal(await setup.answerKept(true), true);
+    assert.deepEqual([at.first, installState.finish, view()], ['u-dana', '', setUp ? '' : 'ready']);
+  }
+
+  // One that was refused did get through: its row says why.
+  const at = rancher();
+  const { pass, setup, row } = page(at, 'u-dana');
+
+  await pass();
+  at.fails = refused(500, 'no space left on device');
+  assert.equal(await setup.answerKept(true), true);
+  assert.equal(row()[0], 'failed');
+});
+
 test('a Rancher that was locked opens at an administrator\'s page, by the update alone', async() => {
   const at = rancher({ earlier: 'u-dana' });
 
@@ -369,10 +402,10 @@ function card(installState, props = {}) {
     probeDevApiHealth: async() => asked.push('probe'),
     answerKept:        (mine) => new Promise((resolve) => asked.push(mine, resolve)),
     SetupAction:       {
-      props:  ['face', 'menu', 'busy', 'pulse', 'testid'],
+      props:  ['face', 'menu', 'busy', 'pulse', 'testid', 'about'],
       emits:  ['pick'],
       render() {
-        return Vue.h('div', { 'data-testid': this.testid, 'data-busy': String(this.busy), 'data-pulse': String(this.pulse) }, [this.face, ...this.menu].filter((one) => one.id).map((one) => Vue.h('button', { onClick: () => this.$emit('pick', one.id) }, one.label)));
+        return Vue.h('div', { 'data-testid': this.testid, 'data-busy': String(this.busy), 'data-pulse': String(this.pulse), 'data-about': this.about }, [this.face, ...this.menu].filter((one) => !one.divider).map((one) => Vue.h('button', { onClick: () => this.$emit('pick', one.id) }, one.label)));
       },
     },
   };
@@ -401,6 +434,44 @@ test('the question stands in place of the heading, filled, with the honest no in
   buttons(host, 'dev-setup-whose')[0].click();
   await flush();
   assert.deepEqual([asked[0], asked.length, action.dataset.busy, action.dataset.pulse], [false, 2, 'true', 'false'], 'one answer, though pressed twice');
+});
+
+test('while it asks there is the question and its button alone; an answer that did not get through is said until the next press', async(t) => {
+  const { installState, pass, state } = page(rancher(), 'u-dana');
+
+  await pass();
+  const { host, asked, unmount } = card(installState);
+  const drawn = () => ['[data-testid="dev-setup-counter"]', '[data-stub="UiProgressBar"]', '[data-stub="SetupRows"]'].map((one) => !!host.querySelector(one));
+  const lost = () => host.querySelector('[data-testid="dev-setup-answer-lost"]');
+
+  t.after(unmount);
+  assert.deepEqual([drawn(), lost()], [[false, false, false], null]);
+  assert.equal(host.querySelector('[data-testid="dev-setup-whose"]').dataset.about, 'Notes and conversations from before');
+
+  buttons(host, 'dev-setup-whose')[0].click();
+  await flush();
+  asked[1](false);
+  await flush();
+  assert.equal(lost().getAttribute('state'), 'warn');
+  assert.equal(lost().textContent.trim(), 'Your answer did not get through. Press it again.');
+  assert.equal(host.querySelector('[data-testid="dev-setup-whose"]').dataset.busy, 'false');
+  buttons(host, 'dev-setup-whose')[0].click();
+  await flush();
+  assert.equal(lost(), null, 'not beside an answer on its way');
+  asked[3](true);
+  await flush();
+  assert.equal(lost(), null);
+
+  // A service in trouble can be why: its row is there to say so.
+  assert.deepEqual(buttons(host, 'dev-setup-whose').map((b) => b.textContent), ['They\'re mine', 'They\'re not mine']);
+  state.setInstallStep('devApi', 'failed', 'It stopped.');
+  await flush();
+  assert.deepEqual(drawn(), [true, true, true]);
+  assert.deepEqual(buttons(host, 'dev-setup-whose').map((b) => b.textContent), ['They\'re mine', 'They\'re not mine', 'Retry setup'], 'which the row says to press');
+  state.setInstallStep('devApi', 'ready');
+  installState.finish = '';
+  await flush();
+  assert.deepEqual(drawn(), [true, true, true], 'the rows are back after the answer');
 });
 
 test('its row says what it waits for, and stands out', async(t) => {
@@ -441,7 +512,13 @@ test('the last card says what became of them; the card for anyone else asks for 
   const done = card(installState);
 
   t.after(done.unmount);
-  assert.match(done.host.querySelector('[data-testid="dev-setup-kept"]').textContent, /^\s*Dana Shah's notes and conversations are kept/);
+  const kept = () => done.host.querySelector('[data-testid="dev-setup-kept"]');
+
+  assert.match(kept().textContent, /^\s*Dana Shah's notes and conversations are kept/);
+  assert.equal(kept().getAttribute('state'), 'ok');
+  installState.kept = { how: 'said', name: 'Dana Shah' };
+  await flush();
+  assert.equal(kept().getAttribute('state'), 'info', 'news, not something that went well');
   assert.match(done.host.textContent, /Set up in/);
 
   const member = page(rancher(), 'u-kai', { admin: false, setUp: true });
@@ -456,12 +533,13 @@ test('the last card says what became of them; the card for anyone else asks for 
 });
 
 test('its previews draw it, and the consent card says before the setup what comes back, and to whom', () => {
-  for (const id of ['progress-whose', 'progress-failed-kept', 'ready-kept-back', 'ready-kept-theirs', 'ready-kept-left', 'ready-kept-said', 'down-whose']) {
+  for (const id of ['progress-whose', 'progress-whose-lost', 'progress-whose-slow', 'progress-failed-kept', 'ready-kept-back', 'ready-kept-theirs', 'ready-kept-left', 'ready-kept-said', 'down-whose']) {
     assert.ok(SETUP_PREVIEWS.includes(id), id);
     assert.ok(gateView({ preview: id }), id);
   }
   assert.deepEqual(previewSetupRows('whose').at(-1).said, 'Waiting for your answer');
+  assert.deepEqual(previewSetupRows('whose-lost').at(-1).said, 'Waiting for your answer');
   assert.equal(previewSetupRows('failed-kept').at(-1).status, 'failed');
   assert.ok(previewSetupRows('progress').every((r) => r.id !== 'kept'));
-  assert.equal(installLeftover({ keptFolders: { conversations: 3 } }).line.text, 'Notes and conversations from an earlier Workbench are still here. Setup brings them back for whoever they belong to.');
+  assert.equal(installLeftover({ keptFolders: { at: 'then' } }).line.text, 'Notes and conversations from an earlier Workbench are still here. Setup brings them back for whoever they belong to.');
 });

@@ -424,7 +424,7 @@ export class AgyAcpAdapter extends CliAdapter {
       // cancels a prompt it is answering when asked to resume (a holder's frames on 0.3.10044: a second initialize and
       // session/resume answered, then the prompt `cancelled`). What it said at its initialize is kept with the prompt.
       // Waited for as an initialize's answer would be, so a machine out of reach fails the start as it did, in the same
-      // words (the page's ER-4, chat-conversation.ts ADAPTER_OWN_WORDS), asking agy nothing.
+      // words (the page's ER-4, chat-adapter.ts ADAPTER_OWN_WORDS), asking agy nothing.
       const live = this._activePrompt?.handed && await Promise.race([this.proc.live, new Promise((_, no) => setTimeout(no, this.rpcTimeoutMs, new Error(`ACP RPC "initialize" timed out after ${ this.rpcTimeoutMs }ms`)).unref?.())]);
 
       // A new agy in its place instead (the holder's ended while no agents-api had it): the prompt went with the old one.
@@ -848,7 +848,7 @@ export class AgyAcpAdapter extends CliAdapter {
     const stopReason = result?.stopReason || 'end_turn';
 
     // `cancelled` when Stop asked for it, else `interrupted`: a turn agy ended by itself, which the page says
-    // (chat-conversation.ts normalizeAdapterTurn) rather than going quietly idle.
+    // (chat-adapter.ts normalizeAdapterTurn) rather than going quietly idle.
     endTurn(turn, stopReason !== 'cancelled' ? 'completed' : (active.stop ? 'cancelled' : 'interrupted'));
     turn.stopReason = stopReason;
     this.state.usage = result?.usage || result?._meta?.usage || this.state.usage;

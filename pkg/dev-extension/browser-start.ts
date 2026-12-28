@@ -1,10 +1,9 @@
 // The person's own agents' browser, up before anyone is asked to sign in to it. A person's browser is made at their
 // first use of it and rests when nothing uses it (dev-api's /me/browser), so a sign-in made without this met no browser
 // and could only fail. The two prompts and the connect sheet all start it here.
-import { devFetch, DEV_API, meNow } from './api';
+import { devFetch, DEV_API } from './api';
 import { GITHUB_SIGNIN_PATH } from './github-signin';
 import { INSTALL_BROWSER_ANSWER_MS } from './install-messages.mjs';
-import { meRecordAdopted } from './me-record.mjs';
 
 /** How often a browser on its way is asked after. */
 const POLL_MS = 3000;
@@ -18,10 +17,14 @@ interface PersonBrowser {
   adopted?: boolean;
   state?: 'stopped' | 'starting' | 'running' | 'failed' | 'no-room';
   since?: string;
-  desktopUrl?: string;
+  desktopUrl: string;
 }
 
-/** What a start came to: `why` is '' once a sign-in can be made, else what to tell the person. */
+/**
+ * What a start came to: `why` is '' once a sign-in can be made, else what to tell the person. `desktopUrl` is where dev-api
+ * serves this person's own browser, and '' while it is not up: a page opens that address or none, since any other is
+ * somebody else's browser, signed in to GitHub as them.
+ */
 export interface BrowserStart {
   why: string;
   desktopUrl: string;
@@ -32,33 +35,22 @@ const pause = () => new Promise((resolve) => setTimeout(resolve, POLL_MS));
 
 /**
  * Starts the person's browser where it is not up, and waits until it answers. `onWait` hears that there is something to
- * wait for, with the address of the browser's desktop, and `gone` says whoever asked has left, which ends the wait.
- * Throws when dev-api could not be asked.
+ * wait for, and `gone` says whoever asked has left, which ends the wait. The first administrator's is the shared one,
+ * which setup keeps up, so it is never started here. Throws when dev-api could not be asked.
  */
-export async function startPersonBrowser({ onWait = () => {}, gone = () => false }: { onWait?: (desktopUrl: string) => void; gone?: () => boolean } = {}): Promise<BrowserStart> {
-  let desktopUrl = '';
-
-  // The first administrator's is the shared one, which setup keeps up.
-  if (meRecordAdopted(meNow.record, meNow.known) === true) {
-    return { why: '', desktopUrl };
-  }
-  const waiting = () => gone() || onWait(desktopUrl);
-  const heard = (answer: PersonBrowser) => {
-    desktopUrl = answer?.desktopUrl || desktopUrl;
-
-    return answer;
-  };
-  let browser = heard(await devFetch(`${ DEV_API }/me/browser`));
+export async function startPersonBrowser({ onWait = () => {}, gone = () => false }: { onWait?: () => void; gone?: () => boolean } = {}): Promise<BrowserStart> {
+  const waiting = () => gone() || onWait();
+  let browser: PersonBrowser = await devFetch(`${ DEV_API }/me/browser`);
   let answersBy = (Date.parse(browser?.since || '') || 0) + INSTALL_BROWSER_ANSWER_MS;
 
   if (!isUp(browser)) {
     waiting();
-    browser = heard(await devFetch(`${ DEV_API }/me/browser/start`, { method: 'POST', body: '{}' }));
+    browser = await devFetch(`${ DEV_API }/me/browser/start`, { method: 'POST', body: '{}' });
     let fineAt = Date.now();
 
     while (!gone() && !isUp(browser)) {
       if (Date.now() - fineAt >= FAILING_MS) {
-        return { why: browser?.state === 'no-room' ? BROWSER_NO_ROOM : BROWSER_NOT_STARTED, desktopUrl };
+        return { why: browser?.state === 'no-room' ? BROWSER_NO_ROOM : BROWSER_NOT_STARTED, desktopUrl: '' };
       }
       waiting();
       await pause();
@@ -67,7 +59,7 @@ export async function startPersonBrowser({ onWait = () => {}, gone = () => false
       if (next?.state === 'starting') {
         fineAt = Date.now();
       }
-      browser = heard(next || browser);
+      browser = next || browser;
     }
     answersBy = Date.now() + INSTALL_BROWSER_ANSWER_MS;
   }
@@ -82,5 +74,5 @@ export async function startPersonBrowser({ onWait = () => {}, gone = () => false
     await pause();
   }
 
-  return { why: '', desktopUrl };
+  return { why: '', desktopUrl: browser.desktopUrl };
 }

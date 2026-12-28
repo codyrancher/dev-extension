@@ -74,7 +74,7 @@ test('the rail reads the link once on arrival, over the kept view, and takes it 
   // A host's link (the workspace modal) or the page's address: one path, and only the address is taken off.
   assert.match(rail, /takeLink\(\) \{\n\s+const given = this\.link \|\| null;\n\s+const link = linkOf\(given \|\| this\.\$route\?\.query\);/);
   assert.match(rail, /if \(given \|\| this\.embedded\) \{\n\s+return;\n\s+\}/);
-  assert.match(rail, /if \(link\.modal\) \{\n\s+this\.modal = link\.modal;\n\s+this\.prFocus = link\.prFocus \|\| '';/);
+  assert.match(rail, /if \(link\.modal\) \{\n\s+this\.modal = this\.mayOpen\(link\.modal\);\n\s+this\.prFocus = link\.prFocus \|\| '';/);
   assert.match(rail, /delete query\.open;\n\s+delete query\.focus;\n\s+delete query\.tab;\n\s+this\.\$router\.replace\(\{ query, hash: this\.\$route\.hash \}\)/);
   // A section or a conversation opens once it has arrived, or settles when its wait is over.
   assert.match(rail, /if \(section\) \{\n\s+this\.openCameBack\(section\);\n\s+announce\(sectionTitle\(section\)\);/, 'the section, said by its title');

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
-  PKG, chatSource, makeRig, flush, socketOf, stateFrame, connected,
+  PKG, chatSource, makeRig, read, flush, socketOf, stateFrame, connected,
 } from './chat-p1-page-rig.mjs';
 
 const ER4 = (agent) => `Something went wrong reaching ${ agent }. Try again in a moment.`;
@@ -54,7 +54,7 @@ test('finding 7: a CLI that exits at start never shows its stderr, on its first 
     socketOf(mod).say({ ...stateFrame({ phase: 'gone', resting: true, error: 'n2 forced exit' }), adapter });
     await flush();
     assert.deepEqual([mod.error.value, mod.state.value.error], ['', ''], `${ cliName }: then resting`);
-    // Its error event, gone or with no phase on a gone snapshot.
+    // Its error event, on a gone snapshot.
     socketOf(mod).say({ ...stateFrame({ phase: 'gone' }), adapter });
     socketOf(mod).say({ kind: 'adapter_event', adapter, event: { type: 'error', error: 'n2 forced exit' } });
     await flush();
@@ -81,8 +81,9 @@ test('a gone state\'s error is never drawn, whatever it is; a live one\'s is a c
           await flush();
           assert.equal(mod.error.value, line, `state, ${ what }`);
           assert.equal(mod.state.value.error, line, `state, status row, ${ what }`);
-          socketOf(mod).say({ ...stateFrame(), adapter });
-          socketOf(mod).say({ kind: 'adapter_event', adapter, event: { type: 'error', error: text, phase, ...(code ? { code } : {}) } });
+          // The state says the phase, and its event the words again.
+          socketOf(mod).say({ ...stateFrame({ phase }), adapter });
+          socketOf(mod).say({ kind: 'adapter_event', adapter, event: { type: 'error', error: text, ...(code ? { code } : {}) } });
           await flush();
           assert.equal(mod.error.value, line, `event, ${ what }`);
           assert.equal(mod.state.value.error, line, `event, status row, ${ what }`);
@@ -103,7 +104,7 @@ test('ER-6 to ER-8: a known code is the designer\'s words; any other code is sai
   const mod = await makeRig({ adapter: 'stream-json', cliName: 'claude' });
 
   await connected(mod);
-  assert.deepEqual(Object.keys(mod.ADAPTER_CODE_WORDS).sort(), Object.keys(CODES).sort(), 'claude\'s RESULT_CODES that end on a limit');
+  assert.deepEqual(Object.keys(mod.ADAPTER_CODE_WORDS).sort(), [...Object.keys(CODES), 'in-terminal', 'terminal-not-stopped'].sort(), 'claude\'s RESULT_CODES that end on a limit, and a chat its terminal has (chat-adapter-handoff)');
   for (const [code, words] of Object.entries(CODES)) {
     assert.equal(mod.adapterErrorLine('FAKE claude words', 'Claude', code), words('Claude'), code);
     assert.equal(mod.adapterErrorLine('Session not found: eb5e0553-1c2d-4e5f-8a9b-0c1d2e3f4a5b', 'Claude', code), words('Claude'), `${ code }, raw words`);
@@ -124,11 +125,14 @@ test('ER-6 to ER-8: a known code is the designer\'s words; any other code is sai
 });
 
 test('the one rule: every road draws an adapter\'s `error` through adapterErrorOf', () => {
-  const calls = (name) => [...chatSource.matchAll(new RegExp(`\\b${ name }\\(`, 'g'))].length;
+  const calls = (source, name) => [...source.matchAll(new RegExp(`\\b${ name }\\(`, 'g'))].length;
+  const adapter = read('chat-adapter.ts');
 
-  // projectAdapterState, the state frame, the event path and a refused send's ack; and its own definition.
-  assert.equal(calls('adapterErrorOf'), 5);
-  assert.equal(calls('adapterErrorLine'), 2, 'its definition, and adapterErrorOf');
-  assert.equal(calls('saidByStatusRow'), 2, 'its definition, and adapterErrorOf');
-  assert.doesNotMatch(chatSource, /error\.value = [^;\n]*(snap|src|ev)\??\.error\b/, 'no red line set from an adapter\'s words but through it');
+  // projectAdapterState, which a state and an event both go through, and its own definition; and a refused send's ack.
+  assert.equal(calls(adapter, 'adapterErrorOf'), 2);
+  assert.equal(calls(chatSource, 'adapterErrorOf'), 1);
+  assert.equal(calls(adapter, 'adapterErrorLine'), 2, 'its definition, and adapterErrorOf');
+  assert.equal(calls(adapter, 'saidByStatusRow'), 2, 'its definition, and adapterErrorOf');
+  assert.doesNotMatch(chatSource, /adapterErrorLine|saidByStatusRow/);
+  assert.doesNotMatch(chatSource, /error\.value = [^;\n]*(snap|said|src|ev|event|adapterSnapshot)\??\.error\b/, 'no red line set from an adapter\'s words but through it');
 });

@@ -40,7 +40,7 @@ test('an upload that finds the browser signed out asks, in both places it can fi
   assert.match(server, /function githubSigninWho\(file\) \{\n\s+return \(\/\\\/workspaces\\\/\(\[a-z0-9\]\[a-z0-9-\]\*\)\\\/\/\.exec/);
 });
 
-test('every Dev page shows the prompt for a new ask, the VPN\'s first, and it opens the shared browser', () => {
+test('every Dev page shows the prompt for a new ask, the VPN\'s first', () => {
   const shell = read('pages/DevShell.vue');
 
   assert.match(shell, /this\.stopGithubSignin = watchApi\(GITHUB_SIGNIN_PATH, \(value\) => \{/);
@@ -50,7 +50,6 @@ test('every Dev page shows the prompt for a new ask, the VPN\'s first, and it op
   assert.match(shell, /<GithubSignin\n\s+v-if="githubPrompt && !vpnPrompt"/);
   const prompt = read('components/GithubSignin.vue');
 
-  assert.match(prompt, /window\.open\(this\.browserDesktopUrl \|\| globalBrowserUrl\(\), '_blank', 'noopener'\);/);
   assert.match(prompt, /await githubSigninDismiss\(\)\.catch\(\(\) => \{\}\);/);
   assert.match(prompt, /notifyGithubSigninDone\(\);/);
   assert.match(prompt, /notifyGithubSigninCancelled\(\);/);

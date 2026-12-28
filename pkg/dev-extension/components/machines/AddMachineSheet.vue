@@ -14,7 +14,7 @@
 // A sheet closed after the first step leaves the machine in the list as `Not set up`, and its card's Finish adding opens
 // this again (`machine`): before the pin, at the key; after it, at the sign-in.
 import {
-  Row, Stack, UiCode, UiField, UiInput, UiModal, UiResultLine, UiSecretInput, UiSplitButton, UiText,
+  Box, Row, Stack, UiCode, UiField, UiIconButton, UiInput, UiModal, UiResultLine, UiSecretInput, UiSplitButton, UiText,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
 import {
@@ -36,7 +36,7 @@ export default {
   name: 'AddMachineSheet',
 
   components: {
-    Row, Stack, UiCode, UiField, UiInput, UiModal, UiResultLine, UiSecretInput, UiSplitButton, UiText,
+    Box, Row, Stack, UiCode, UiField, UiIconButton, UiInput, UiModal, UiResultLine, UiSecretInput, UiSplitButton, UiText,
   },
 
   mixins: [NarrowMixin],
@@ -132,26 +132,25 @@ export default {
     },
 
     caret() {
-      const back = { id: 'back', label: 'Back' };
-
-      if (this.step === 'where') {
-        return [];
-      }
       if (this.step === 'connected') {
         return [{ id: 'create', label: 'Create workspace' }];
       }
-      if (this.step === 'key') {
-        return [back];
+      if (this.step !== 'sign-in') {
+        return [];
       }
       if (this.using === 'password') {
-        return [{ id: 'use-key', label: 'Use a key instead' }, back];
+        return [{ id: 'use-key', label: 'Use a key instead' }];
       }
 
       return [
         ...(sshTakesPassword(this.methods) ? [{ id: 'use-password', label: 'Use a password instead' }] : []),
         { id: 'copy-key', label: 'Copy only the key line' },
-        back,
       ];
+    },
+
+    /** Back is in the header, beside the title: it is not another way to do what the face does. */
+    goesBack() {
+      return ['key', 'sign-in'].includes(this.step);
     },
 
     faceDisabled() {
@@ -438,11 +437,45 @@ export default {
 <template>
   <UiModal
     :title="title"
-    :subtitle="subtitle"
+    :subtitle="narrow ? '' : subtitle"
     width="sm"
     testid="add-machine-sheet"
     @close="$emit('close')"
   >
+    <template #title>
+      <UiIconButton
+        v-if="goesBack"
+        icon="icon-chevron-left"
+        aria-label="Back"
+        :disabled="busy"
+        data-testid="add-machine-back"
+        @click="pick('back')"
+      />
+      <Box
+        min-width="0"
+        fill
+      >
+        <Stack gap="0">
+          <UiText
+            size="lg"
+            weight="bold"
+            truncate
+          >
+            {{ title }}
+          </UiText>
+          <!-- On a phone the address has no room beside the title. -->
+          <UiText
+            v-if="narrow && subtitle"
+            size="sm"
+            tone="muted"
+            truncate
+            data-testid="add-machine-address"
+          >
+            {{ subtitle }}
+          </UiText>
+        </Stack>
+      </Box>
+    </template>
     <Stack
       gap="5"
       :data-step="step"

@@ -80,10 +80,8 @@ test('the machine\'s state is whichever came last, the page\'s own read or the l
   assert.deepEqual(p.vm().machine.detail, { why: 'timeout' }, 'the page\'s own read');
 });
 
-// W3: a phone with nothing open said nothing above its New row. It says what 1440 says, with no action of its own.
-const before = (a, b) => !!(a.compareDocumentPosition(b) & 4);
-
-test('a phone with nothing open: "Nothing open yet" and where to open one, above the New row, with no action of its own (W3)', async(t) => {
+// W3: a phone with nothing open said nothing at all. It says what 1440 says, and the bar at the foot is how to act on it (R16).
+test('a phone with nothing open: "Nothing open yet" and what to start, with no action of its own (W3)', async(t) => {
   const m = found();
   const p = machinePage({ doc: page(m), machines: [m], narrow: true });
 
@@ -94,10 +92,10 @@ test('a phone with nothing open: "Nothing open yet" and where to open one, above
   assert.ok(empty);
   assert.equal(empty.getAttribute('title'), 'Nothing open yet');
   assert.equal(empty.getAttribute('icon'), 'icon-terminal');
-  assert.equal(empty.getAttribute('description'), 'Open a terminal or a chat on home, in ~/home-server, from New.');
+  assert.equal(empty.getAttribute('description'), 'Start a conversation or a terminal in ~/home-server on home.');
   assert.equal(empty.hasAttribute('fill'), false);
   assert.equal(empty.querySelector('button, [data-stub="UiSplitButton"]'), null, 'no action of its own');
-  assert.ok(before(empty, p.$('[data-testid="machine-terminal-new-phone"]')), 'above the New row');
+  assert.equal(p.$$('[data-face]').length, 1, 'one button on the page: the bar\'s');
   assert.equal(p.$('[data-testid="machine-workspace-empty"]'), null, 'not the 1440 one');
   assert.ok(!p.$('[role="list"]').contains(empty), 'not a row of the list');
 });
@@ -114,7 +112,7 @@ test('with only closed chats, the phone says what is kept, and Open is the close
 
   assert.equal(empty.getAttribute('description'), '1 closed conversation. Everything said in it is kept.');
   assert.equal(p.$('[data-testid="machine-chat-reopen"]'), null);
-  assert.ok(before(empty, p.$('[data-testid="machine-chat-closed-phone"]')));
+  assert.ok(empty.compareDocumentPosition(p.$('[data-testid="machine-chat-closed-phone"]')) & 4, 'above the closed chats\' row');
 });
 
 test('the phone\'s empty state goes once something is open, and a desktop never draws it', async(t) => {

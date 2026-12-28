@@ -11,7 +11,7 @@
  * here as it moves. See dev-api/workspace-setup.mjs.
  */
 import { reactive } from 'vue';
-import { devFetch, workspaceNamespace } from './api';
+import { adminReasonHeaders, devFetch, workspaceNamespace } from './api';
 import { devApi } from './http';
 import type { DevApiInit } from './http';
 import { watch } from './events';
@@ -197,6 +197,17 @@ export function watchSetup(name: string, onChange: (setup: WorkspaceSetup | null
   }, { every: 15_000 });
 }
 
+/** One workspace's setup asked for now, for a page whose workspace no list has yet; null when it has none. */
+export async function readSetup(name: string): Promise<WorkspaceSetup | null> {
+  const answer = await call(`/workspaces/${ encodeURIComponent(name) }/setup`, { timeoutMs: 5000 }).catch(() => null);
+
+  if (answer?.setup) {
+    setups.take(answer.setup);
+  }
+
+  return workspaceSetups.byName[name] || null;
+}
+
 /** Watch every setup. */
 export function watchSetups(onChange?: (setups: WorkspaceSetup[]) => void): () => void {
   return watch('/workspaces/setup', (value: Json) => {
@@ -263,7 +274,7 @@ export async function setWorkspaceRunningVia(name: string, running: boolean, { m
 
   return call(`/workspaces/${ encodeURIComponent(name) }/running`, {
     method:  'POST',
-    headers: reason ? { 'x-dev-admin-reason': reason } : undefined,
+    headers: reason ? adminReasonHeaders(reason) : undefined,
     body:    JSON.stringify(payload),
     ...(pause ? { timeoutMs: 120_000 } : {}),
   });
@@ -336,7 +347,7 @@ export async function deleteWorkspaceVia(name: string, tree = true, reason = '')
   return call(`/workspaces/${ encodeURIComponent(name) }${ tree ? '?tree=1' : '' }`, {
     method:    'DELETE',
     timeoutMs: 300_000,
-    headers:   reason ? { 'x-dev-admin-reason': reason } : undefined,
+    headers:   reason ? adminReasonHeaders(reason) : undefined,
     ...(reason ? { body: JSON.stringify({ reason }) } : {}),
   });
 }

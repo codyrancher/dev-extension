@@ -24,13 +24,19 @@ test('a row on time has no object\'s name; a slow or failed one links it, under 
     now:  NOW,
     rows: [
       row('ready', { status: 'ready', tookMs: 5_000 }), row('starting'), row('waiting', { status: 'pending', startedAt: 0 }),
-      row('slow', { startedAt: NOW - 20 * 60_000 }), row('failed', { status: 'failed', failure: { what: 'It did not start.', quote: '', fix: 'Press Retry setup.' } }),
+      row('slow', { startedAt: NOW - 20 * 60_000, reason: 'Back-off restarting failed container' }), row('failed', { status: 'failed', failure: { what: 'It did not start.', quote: '', fix: 'Press Retry setup.' } }),
     ],
   }));
 
   t.after(unmount);
   assert.deepEqual([...host.querySelectorAll('a')].map((a) => a.textContent.trim()), ['deployment/slow', 'deployment/failed']);
-  assert.equal(host.querySelectorAll('[data-testid="dev-setup-row-failure"]').length, 2);
+  assert.equal(host.querySelectorAll('[data-testid="dev-setup-row-failure"]').length, 1);
+  // That it is slow stands beside its name; under it is why, and what to do.
+  const slow = host.querySelector('[data-stub="Stack"][data-testid="dev-setup-row-slow"]');
+
+  assert.match(slow.textContent, /^\s*Back-off restarting failed container\s*It may still finish\. Open deployment\/slow to see what it is waiting for, or press Retry setup\.\s*$/);
+  assert.equal(host.querySelector('[data-testid="dev-setup-row-slow"] [data-stub="UiStatusLine"]'), null);
+  assert.equal(host.textContent.match(/longer than usual/gi).length, 1);
 });
 
 test('the heading is a setup\'s from its first step until it is done, on the setup page too, and then a report', () => {

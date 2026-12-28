@@ -102,6 +102,7 @@ export const WORKBENCH_ADMISSION_CM = 'workbench-admission';
 /** S28 ValidatingAdmissionPolicy name and refusal wording (design.md §4.5, Designer §2.3). */
 export const WORKBENCH_ROLES_POLICY = 'workbench-roles.dev.rancher.io';
 export const WORKBENCH_ROLES_REFUSAL = 'This is a Workbench project, so it shares only through Workbench roles. Choose Workbench viewer or Workbench collaborator.';
+export const WORKBENCH_ELSEWHERE_REFUSAL = 'A Workbench project is shared from its own namespace only. Use Members in Workbench instead.';
 
 /** S29 ValidatingAdmissionPolicy name and refusal wording. */
 export const WORKBENCH_NAMESPACES_POLICY = 'workbench-namespaces.dev.rancher.io';
@@ -385,7 +386,7 @@ function workbenchRoleTemplate(name, displayName, description, rules) {
 }
 
 /** A ValidatingAdmissionPolicy on what those resources are created or changed into. */
-function workbenchPolicy(name, { apiGroups, apiVersions, resources }, variables, validation) {
+function workbenchPolicy(name, { apiGroups, apiVersions, resources }, variables, ...validations) {
   return {
     apiVersion: 'admissionregistration.k8s.io/v1',
     kind:       'ValidatingAdmissionPolicy',
@@ -399,7 +400,7 @@ function workbenchPolicy(name, { apiGroups, apiVersions, resources }, variables,
         }],
       },
       variables,
-      validations:      [validation],
+      validations,
     },
   };
 }
@@ -428,6 +429,16 @@ const WORKBENCH_WORKS = [
   { apiGroups: [''], resources: ['pods/exec'], verbs: ['create', 'get'] },
   WORKBENCH_READS[1],
   { apiGroups: ['apps'], resources: ['deployments/scale'], verbs: ['get', 'update', 'patch'] },
+  // The page of a tool or of the workspace itself, which the apiserver serves with every method the page uses. A rule
+  // here can't name the services, each called after its workspace; `pods/exec` above reaches what is behind them anyway.
+  { apiGroups: [''], resources: ['services/proxy'], verbs: ['get', 'create', 'update', 'patch', 'delete'] },
+];
+/**
+ * What the owner does beside: share, as themselves (V76). Rancher writes a rule for this one resource into the project's
+ * own namespace, where its bindings are, and into the workspaces' as any other. The policy below holds it to the first.
+ */
+const WORKBENCH_SHARES = [
+  { apiGroups: ['management.cattle.io'], resources: ['projectroletemplatebindings'], verbs: ['get', 'list', 'create', 'patch', 'delete'] },
 ];
 
 /**
@@ -446,7 +457,7 @@ export function workbenchAccessObjects({ namespace = 'dev-system' } = {}) {
       WORKBENCH_COLLABORATOR_ROLE, 'Workbench collaborator',
       'Works in the owner\'s workspaces as themselves, and can change the code the owner\'s commands run, so can act with the owner\'s GitHub and Rancher access through it.', WORKBENCH_WORKS,
     ),
-    workbenchOwnerRoleTemplate: workbenchRoleTemplate(WORKBENCH_OWNER_ROLE, 'Workbench owner', 'The person this project belongs to. Not for anyone else.', WORKBENCH_WORKS),
+    workbenchOwnerRoleTemplate: workbenchRoleTemplate(WORKBENCH_OWNER_ROLE, 'Workbench owner', 'The person this project belongs to. Not for anyone else.', [...WORKBENCH_WORKS, ...WORKBENCH_SHARES]),
     workbenchRolesPolicy:       workbenchPolicy(WORKBENCH_ROLES_POLICY, { apiGroups: ['management.cattle.io'], apiVersions: ['v3'], resources: ['projectroletemplatebindings'] }, [
       { name: 'rawPid', expression: "has(object.projectName) ? object.projectName : ''" },
       { name: 'pid', expression: "variables.rawPid.contains(':') ? variables.rawPid.split(':')[1] : variables.rawPid" },
@@ -460,6 +471,11 @@ export function workbenchAccessObjects({ namespace = 'dev-system' } = {}) {
     ], {
       expression: "!variables.isWorkbench || (variables.role in ['workbench-viewer', 'workbench-collaborator']) || (variables.isOwner && (variables.role in ['project-owner', 'workbench-owner'])) || (variables.isSystem && variables.isOwner)",
       message:    WORKBENCH_ROLES_REFUSAL,
+    }, {
+      // Rancher's own check asks what the maker holds in the project the binding names, not where it is written: a
+      // collaborator could pass on a project that isn't theirs from their own. An update can't change what it names.
+      expression: "request.operation != 'CREATE' || !(variables.role in ['workbench-viewer', 'workbench-collaborator', 'workbench-owner']) || request.namespace in [variables.pid, variables.rawPid.replace(':', '-')]",
+      message:    WORKBENCH_ELSEWHERE_REFUSAL,
     }),
     workbenchRolesBinding:     workbenchPolicyBinding(WORKBENCH_ROLES_POLICY, namespace),
     workbenchNamespacesPolicy: workbenchPolicy(WORKBENCH_NAMESPACES_POLICY, { apiGroups: [''], apiVersions: ['v1'], resources: ['namespaces'] }, [

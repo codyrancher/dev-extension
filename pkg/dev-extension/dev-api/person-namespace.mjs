@@ -13,9 +13,9 @@
 //
 // Phase 2 (plan 2.1) keeps the person's secret store and person record here too. The same Role then lets the service
 // `get` the store and the record, each by name. A second Role, `person-reader`, is the person's own: bound to their
-// Rancher user, it lets their page get, list and watch the ConfigMaps here (their layout, later their hooks) and get
-// their store by name, and nothing else. Nobody else is bound to either (S25), and neither grants a write: every write
-// here is dev-api's, made after its own check.
+// Rancher user, it lets their page get, list and watch the ConfigMaps here (their layout, later their hooks), get their
+// store by name and open their browser's desktop, and nothing else. Nobody else is bound to either (S25), and neither
+// grants a write of an object: every one here is dev-api's, made after its own check.
 //
 // What needs dev-api's ClusterRole (api.ts): `create` on namespaces; `create` on Roles; `get` and `update` on these
 // Roles and RoleBindings by name, and `create` and `delete` on RoleBindings. `update` on Secrets comes with its `edit`
@@ -34,6 +34,11 @@ import {
 export const PERSON_NAMESPACE_READER = 'workspace-token-reader';
 /** The Role, and its binding, that let the person themselves read here (plan 2.1). */
 export const PERSON_NAMESPACE_PERSON_READER = 'person-reader';
+/**
+ * Their browser's desktop as its address names it (person-browser.mjs, `desktopPath`): the apiserver holds a Role's
+ * `resourceNames` against the path's own text, scheme and port included. No other port or service opens with it.
+ */
+export const PERSON_NAMESPACE_DESKTOP = 'http:browser:3000';
 /** What a private namespace says it is. Phase 2's person record finds it by the same labels. */
 export const PERSON_NAMESPACE_KIND = 'person';
 /** The Secret's kind label. */
@@ -97,6 +102,8 @@ export function personNamespaceObjects({ userId, owner = '', reader }) {
         apiGroups: [''], resources: ['configmaps'], verbs: ['get', 'list', 'watch'],
       }, {
         apiGroups: [''], resourceNames: [PERSON_ID_STORE_SECRET], resources: ['secrets'], verbs: ['get'],
+      }, {
+        apiGroups: [''], resourceNames: [PERSON_NAMESPACE_DESKTOP], resources: ['services/proxy'], verbs: ['get', 'create'],
       }],
     },
     personRoleBinding: {

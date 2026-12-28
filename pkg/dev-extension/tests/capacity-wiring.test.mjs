@@ -52,7 +52,8 @@ test('each start asks, and the loops run', () => {
   assert.equal((server.match(/capacity\.runSaid/g) || []).length, 4, 'the runs\' three reads and the Assistant\'s');
   assert.match(body('async function startAutoRun('), /capacity\.admit\(\{\s+kind: 'run'/);
   assert.match(body('async function settleAutoRuns('), /if \(run\.inLine\)/);
-  assert.match(server, /capacity\.start\(m\[1\], body/);
+  assert.match(body('async function wsRunningAsked('), /capacity\.start\(name, body/);
+  assert.match(server, /= await wsRunningAsked\(m\[1\], body\)/);
   assert.match(server, /capacity\.tool\(m\[1\], m\[2\], body/);
   assert.match(server, /capacity\.tool\('', m\[1\], body/);
   assert.match(server, /setInterval\(\(\) => capacity\.look\(\), CAPACITY_READ_MS\)/);

@@ -906,6 +906,7 @@ export const OPENAPI = {
         operationId: 'listMyMachines',
         summary:     'The caller\'s machines: `{ machines: [{ id, name, host, port, user, signIn, publicKey?, pinned, state, detail, tools, signedOut, made, workspaces }] }`.',
         description: 'No secret of any kind. `state` is `new` (not pinned), `connecting`, `connected`, `key-refused`, `password-refused`, `host-key-changed` or `unreachable`, as the last check said or as the agent pod noticed since, whichever is newer; `tools` has `tmux`, `claude` and `agy`, each its version, false when not found, or null when no check read it. `signedOut` names the CLIs (`claude`, `agy`) whose last chat turn on the machine ended for want of their sign-in there; a turn that goes through clears it. `workspaces` are `[{ name, folder, made, url }]`. Only the caller\'s, whoever the caller is. The agent pod may call this.',
+        parameters:  [{ name: 'whole', in: 'query', schema: { type: 'boolean' }, description: 'Answer `whole` too: whether that is every machine on record, false when a record does not read.' }],
         responses:   { 200: { description: 'The caller\'s.' } },
       },
       post: {
@@ -3054,6 +3055,13 @@ export const OPENAPI = {
         operationId: 'searchMembers',
         summary:     'Fallback Rancher user search excluding internal system accounts (P6.4, Q2a).',
         responses:   { 200: { description: 'Matching Rancher users.' } },
+      },
+    },
+    '/members/project': {
+      post: {
+        operationId: 'makeMemberProject',
+        summary:     'The caller\'s own Rancher project, made when they have none, for their first share.',
+        responses:   { 200: { description: '`{ projectId }`.' } },
       },
     },
     '/members/notify': {

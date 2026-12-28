@@ -128,7 +128,7 @@ function syncRun(c, { instancesFail = () => false, peopleFail = () => false } = 
   const start = SERVER.indexOf('const projectMembersSyncRun = singleFlight(async() => {');
   const source = SERVER.slice(start, SERVER.indexOf('\n});\n', start) + 4);
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'members-read-'));
-  const it = { ended: [], home };
+  const it = { ended: [], home, told: [] };
   const free = {
     singleFlight:                (fn) => fn,
     people:                      {
@@ -157,6 +157,11 @@ function syncRun(c, { instancesFail = () => false, peopleFail = () => false } = 
     accessPeopleOwnerDisplayNames: () => new Map(),
     projectMembersLoadAll,
     projectMembersSync,
+    projectMembersPlace:         async() => {},
+    projectMembersPlacing:       () => ({}),
+    projectMembersSaid:          () => {},
+    kubeList:                    () => null,
+    toolNamespacesNow:           async() => [],
     projectMembersState:         { current: null, synced: null },
     fs,
     path,
@@ -168,6 +173,8 @@ function syncRun(c, { instancesFail = () => false, peopleFail = () => false } = 
     personPodNamespace:          () => 'dev-u-u-fakeb',
     agentsApiOwn:                { of: () => ({ call: async(route, opts) => (it.ended.push(JSON.parse(opts.body).id), {}) }) },
     agentsApiClient:             null,
+    // What it shows a page then: whoever watches /members reads the memberships put in place just now.
+    hubPublish:                  (wanted) => ['/members', '/registrar'].filter(wanted).forEach((topic) => it.told.push([topic, it.state.current.byOwner.get(OWNER)?.collaborators.length])),
     console:                     { log: () => {}, error: () => {} },
   };
 
@@ -204,6 +211,7 @@ test('the sync: a failed read revokes nobody; a read that leaves B out removes B
 
   assert.deepEqual(waited, { skipped: 'installations', revocations: [] });
   assert.equal(s.state.current.byOwner.get(OWNER).collaborators.length, 0, 'the guard refuses B at once');
+  assert.deepEqual(s.told, [['/members', 1], ['/members', 1], ['/members', 0]], 'and A\'s open pages see it, whatever else could not be read');
   assert.deepEqual(s.ended, []);
 
   // Read whole: B is left out, so B is removed, and what B ran in A's workspace is ended.

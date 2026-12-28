@@ -843,6 +843,11 @@ export const MU_P3_USER_ROUTES = [
     from: ['workspace-service.ts:handRancherToken'],
   },
   {
+    // Its path is built from a variable (`${ path }/claim`), which the scan does not see.
+    call: 'POST /workspaces/{x}/rancher-token/claim', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
+    from: ['workspace-service.ts:handRancherToken'],
+  },
+  {
     call: 'POST /workspaces/{x}/review/deepen', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
     from: ['workspace-service.ts:deepenReviewVia'],
   },
@@ -950,11 +955,15 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'GET /members', now: 'p:me', where: 'Members sheet', decision: 'own',
-    from: ['api-members.ts:listMembers'],
+    from: ['api-members.ts:listMembers', 'inbox.ts:follow (hub)'],
   },
   {
     call: 'GET /members/search', now: 'p:me', where: 'Members sheet', decision: 'own',
     from: ['api-members.ts:searchMembers'],
+  },
+  {
+    call: 'POST /members/project', now: 'p:me', where: 'Members sheet', decision: 'own',
+    from: ['api-members.ts:createMemberBinding'],
   },
   {
     call: 'POST /members/notify', now: 'p:me', where: 'Members sheet', decision: 'own',
@@ -975,7 +984,7 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'GET /me/hooks', now: 'p:me', where: 'every page: DevShell (Live Hooks)', decision: 'own',
-    from: ['api-hooks.ts:listMyHooks', 'hooks/loader.ts:startHooksLoader (hub)'],
+    from: ['api-hooks.ts:listMyHooks', 'hooks/loader.ts:startHooksLoader (hub)', 'inbox.ts:follow (hub)'],
   },
   {
     call: 'GET /me/hooks/context', now: 'p:me', where: 'Hooks manager and editor (Chat blocks context budget)', decision: 'own',

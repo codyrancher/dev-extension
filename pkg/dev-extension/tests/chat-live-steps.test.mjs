@@ -15,13 +15,13 @@ test('a step heard as an event has the time it started, while it runs and once i
   await settle();
   const [socket] = rig.sockets;
   const step = (type, more) => socket.say({
-    kind: 'adapter_event', adapter: 'stream-json', event: { type, turnId: 'a1', toolCall: { toolCallId: 'c1', name: 'Bash', rawInput: { command: 'sleep 20' }, ...more } },
+    kind: 'adapter_event', adapter: 'stream-json', event: { type, turnId: 'a1', toolCall: { toolCallId: 'c1', name: 'Bash', rawInput: { command: 'sleep 20' }, startedAt: START, ...more } },
   });
   const row = () => open.chat.turns.value.at(-1).toolRows[0];
 
   socket.open();
   socket.say({ kind: 'adapter_state', adapter: 'stream-json', state: { phase: 'working', activeRequests: [], turns: [{ id: 'u1', role: 'user', text: 'Wait a little' }, { id: 'a1', role: 'assistant', text: '', status: 'working' }] } });
-  step('tool_call', { status: 'in_progress', startedAt: START });
+  step('tool_call', { status: 'in_progress' });
   assert.equal(row().at, new Date(START).toISOString());
   step('tool_result', { status: 'completed', rawOutput: 'done' });
   assert.deepEqual([row().at, row().result], [new Date(START).toISOString(), 'done']);

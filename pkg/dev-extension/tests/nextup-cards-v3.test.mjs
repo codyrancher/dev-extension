@@ -244,7 +244,7 @@ test('the bell: every shown item is unseen until the open panel has shown it at 
   const inbox = read('inbox.ts');
 
   // One write for every item the panel showed, kept here and in the person's preferences.
-  assert.match(inbox, /let value = inboxStateMark\(merged\[item\.id\], item, 'seen', now\) as Mark;/);
+  assert.match(inbox, /Object\.assign\(next, marksOf\(item, 'seen'\)\);[\s\S]*?keepMarks\(next\);/);
   assert.match(inbox, /patchPrefs\(Object\.entries\(next\)\.map\(/);
   const button = read('ui/base/UiIconButton.vue');
 

@@ -39,10 +39,11 @@ import { linkOf } from '../workspace-link.mjs';
 import { readKept, writeKept } from '../page-memory.mjs';
 import { prTabs, focusTab } from '../components/pr/pr-view.mjs';
 import { appsPlusAvailable, workspaceInstance } from '../apps';
+import { adminAnswer } from '../admin-hold.mjs';
 import { workspaceLookupRefused } from '../workspace-lookup.mjs';
 import { devServerState, startDevServer, stopDevServer } from '../workspace-tools';
 import {
-  getWorkspace, takeRegistrar, setWorkspaceRunning, workspacePod, workspaceLogTail, setCluster, activeCluster, workspaceFromInstance, missingCluster, workspaceIdentity, workspaceStartPieces,
+  getWorkspace, takeRegistrar, setWorkspaceRunning, workspacePod, workspaceLogTail, setCluster, activeCluster, workspaceFromInstance, workspaceFromSetup, missingCluster, workspaceIdentity, workspaceStartPieces,
   registrarState, meNow, readMe, markWorkspaceSeen, listSharedWorkspaces,
 } from '../api';
 import { meRecordKeeps } from '../me-record.mjs';
@@ -53,7 +54,7 @@ import {
 import { identityOf, identityQuoted } from '../workspace-identity.mjs';
 import { knownStatus, noteRole, workspaceTitle } from '../workspace-status';
 import {
-  retrySetup, setupActive, workspaceSetups, setWorkspaceRunningVia, startWorkspaceVia, workspaceStart
+  readSetup, retrySetup, setupActive, workspaceSetups, setWorkspaceRunningVia, startWorkspaceVia, workspaceStart
 } from '../workspace-service';
 import { promptAgentWith } from '../overlay';
 import {
@@ -122,6 +123,8 @@ export default {
       pointedAtCluster: undefined,
       /** Its cluster is not registered here any more: there is no pod to wait for. */
       clusterGone: false,
+      /** Not an administrator: all of it is dev-api's to say, since Kubernetes shows them nothing of it (V74). */
+      member:      false,
       /** The role its Installation asks for, over the one its name implies. See LABEL_ROLE. */
       role:        '',
       /** Whose it is (LABEL_OWNER), from its Installation or its row in the list; '' for nobody, or not read yet. */
@@ -193,15 +196,10 @@ export default {
     },
 
     sharedMeta() {
-      const fromShared = this.sharedRecord?.name === this.wsName ? this.sharedRecord : null;
-      const fromWs = this.workspace?.name === this.wsName ? this.workspace : null;
-      const fromReg = (registrarState.list?.workspaces || []).find((w) => w.name === this.wsName) || null;
-      const candidate = fromShared
-        || ((fromWs?.shareRole || fromWs?.role) ? fromWs : null)
-        || ((fromReg?.shareRole || fromReg?.role) ? fromReg : null);
-      const r = candidate?.shareRole || candidate?.role || '';
+      const shared = (w) => (w?.name === this.wsName && ['collaborator', 'viewer'].includes(w.shareRole || w.role) ? w : null);
 
-      return (r === 'collaborator' || r === 'viewer') ? candidate : null;
+      // The list's row first: it moves while the page is open, where the others stay as they were first read (V74).
+      return shared(this.listed) || shared(this.sharedRecord) || shared(this.workspace);
     },
 
     isSharedWorkspace() {
@@ -216,6 +214,11 @@ export default {
       return Boolean(this.sharedMeta.ownerRemoved || this.sharedMeta.ownerState === 'removed' || (this.sharedMeta.shareRole || this.sharedMeta.role) === 'viewer');
     },
 
+    /** Shared with someone who may only look: dev-api refuses them its start, and Rancher every command in its pod. */
+    viewsOnly() {
+      return this.member && this.isSharedViewer;
+    },
+
     /**
      * Someone else's, from Finish on (P2.13 part 2, me-record.mjs meRecordKeeps): its owner is set and is not the
      * viewer (and it is not shared with the viewer as collaborator or viewer). Drawn as one that is not here, and
@@ -228,7 +231,8 @@ export default {
       if (asked === NOT_YOURS_PREVIEW) {
         return true;
       }
-      if (this.isSharedWorkspace) {
+      // A person's own and what is shared with them are on their list, so with no owner known it hasn't been read yet.
+      if (this.isSharedWorkspace || (this.member && !this.owner)) {
         return false;
       }
 
@@ -380,7 +384,7 @@ export default {
 
     /** H: in line, not started for want of room, or taken out before it was made (room-words.mjs roomWorkspaceView). */
     roomInput() {
-      const of = { kind: 'room', name: this.wsName, title: this.title, canMake: this.canMakeRoom };
+      const of = { kind: 'room', ...this.startOf, canMake: this.canMakeRoom };
 
       if (this.roomPreview) {
         return { ...of, ...this.roomPreview };
@@ -430,12 +434,21 @@ export default {
       return this.slowed && !this.startInput ? ROOM_SLOWED : '';
     },
 
+    /** What every start view is told: whose it is, and that a viewer has nothing to press. */
+    startOf() {
+      const it = { name: this.wsName, title: this.title };
+
+      return this.viewsOnly ? {
+        ...it, viewOnly: true, owner: String(this.sharedMeta?.ownerDisplayName || '').split(/\s+/)[0], ownerRemoved: !!this.sharedMeta?.ownerRemoved,
+      } : it;
+    },
+
     /**
      * What WorkspaceStart draws in place of the rail (A to D and F to H), or null while the rail is drawn: no room for
      * it, a refused start, a paused workspace, one the page can't read, or one with no running pod yet.
      */
     startInput() {
-      const it = { name: this.wsName, title: this.title };
+      const it = this.startOf;
 
       if (this.startPreview) {
         return this.startPreview.kind === 'server' ? null : this.startPreview;
@@ -471,7 +484,7 @@ export default {
       }
 
       return {
-        kind: 'server', name: this.wsName, title: this.title, leased: !this.fromBeforeLeasing, since: (this.start?.state === 'running' && this.start.runningSince) || this.podSeenAt, logLine: this.logTail, logSince: this.logSince,
+        kind: 'server', ...this.startOf, leased: !this.fromBeforeLeasing, since: (this.start?.state === 'running' && this.start.runningSince) || this.podSeenAt, logLine: this.logTail, logSince: this.logSince,
       };
     },
 
@@ -726,14 +739,55 @@ export default {
       const name = this.wsName;
       const start = await startRead({
         ask:       () => workspaceStart(name),
-        pieces:    () => workspaceStartPieces(name),
+        pieces:    () => (this.member ? null : workspaceStartPieces(name)),
         replicas:  this.workspace?.replicas || 0,
         startedAt: this.startAskedAt,
       }).catch(() => null);
 
       if (!this.gone && name === this.wsName) {
-        this.start = start;
+        // A person has only dev-api to ask, so one read it did not answer says nothing new.
+        this.start = this.member && start?.fallback ? this.start : start;
       }
+    },
+
+    /** Its running pod's name, '' for none. A person's is up once it is ready, or once its start says that it runs. */
+    async podNow() {
+      if (!(this.workspace.replicas > 0)) {
+        return '';
+      }
+      if (!this.member) {
+        return await workspacePod(this.wsName).catch(() => '') || '';
+      }
+      if (!(this.workspace.ready > 0)) {
+        await this.readStart();
+      }
+
+      return this.workspace?.ready > 0 || this.start?.state === 'running' ? this.wsName : '';
+    },
+
+    /** The last line its container printed, '' for none, or while Rancher doesn't let the person read it. */
+    async lastLogLine() {
+      const pod = this.member ? await workspacePod(this.wsName).catch(() => '') : this.pod;
+
+      return pod ? workspaceLogTail(this.wsName, pod) : '';
+    },
+
+    /**
+     * A person's workspace that the list was read without. One made a moment ago has its setup before dev-api's list has
+     * it, and is drawn as starting; any other is not here, or not theirs.
+     */
+    async notListed(over) {
+      // One shared with them that isn't any more has nothing to ask about.
+      const setup = this.setup || (this.isSharedWorkspace ? null : await readSetup(this.wsName));
+
+      if (over()) {
+        return;
+      }
+      this.workspace = setupActive(setup) ? workspaceFromSetup(setup) : null;
+      this.restarting = false;
+      // What this read saw, so that the next push that has its row reads again, though the row is the one from before.
+      this.listedAs = 'null';
+      this.pollWhileStarting();
     },
 
     async resolveShared() {
@@ -772,15 +826,20 @@ export default {
       const over = () => this.gone || this.reading !== read;
 
       this.reading = read;
+      this.member = await adminAnswer() === false;
+      if (over()) {
+        return;
+      }
       // Until the workspace is known, BASE may be pointed at the wrong cluster - a downstream
       // workspace is not in `local` - so resolve the cluster from the Installation first, and keep
       // trying each poll until it is known (the first read of the Installation list can miss).
       // Once the workspace is loaded, the setCluster below keeps BASE on its cluster.
-      if (!this.workspace?.cluster || this.clusterGone) {
+      // A person's row says its cluster, its owner and whether it is shared, so theirs starts with the row below.
+      if (!this.member && (!this.workspace?.cluster || this.clusterGone)) {
         await this.resolveCluster();
       }
 
-      if (this.resolveShared && !this.isSharedWorkspace && this.sharedChecked !== this.wsName && (this.notYours || !this.owner)) {
+      if (this.resolveShared && !this.member && !this.isSharedWorkspace && this.sharedChecked !== this.wsName && (this.notYours || !this.owner)) {
         await this.resolveShared();
       }
 
@@ -798,10 +857,26 @@ export default {
         return;
       }
 
-      const fresh = await getWorkspace(this.wsName);
+      // It throws only for a person, when the list itself could not be read: no answer, which is not "not here".
+      const fresh = await getWorkspace(this.wsName).catch(() => undefined);
 
       if (over()) {
         return;
+      }
+      if (fresh === undefined) {
+        this.restarting = true;
+        this.pollWhileStarting();
+
+        return;
+      }
+      if (this.member) {
+        if (!fresh) {
+          await this.notListed(over);
+
+          return;
+        }
+        this.owner = fresh.owner || this.owner;
+        noteRole(this.wsName, fresh.role || '');
       }
       const resolved = fresh
         ? (this.sharedMeta ? {
@@ -901,7 +976,7 @@ export default {
       }
 
       // Only ask for the pod when there could be one: a stopped workspace has none.
-      const foundPod = this.workspace.replicas > 0 ? await workspacePod(this.wsName).catch(() => '') || '' : '';
+      const foundPod = await this.podNow();
 
       if (over()) {
         return;
@@ -921,7 +996,10 @@ export default {
       const following = this.workspace.replicas > 0 && (!this.pod || !(this.workspace.ready > 0));
 
       if (following) {
-        await this.readStart();
+        // A person's was read for their pod, above.
+        if (!this.member) {
+          await this.readStart();
+        }
       } else {
         this.start = null;
         this.startAskedAt = 0;
@@ -931,7 +1009,7 @@ export default {
       // The log's last line, only while the workspace is still coming up: quoted when the dev
       // server or the dependencies stall, and once the workspace is running it is the terminal's
       // job rather than this page's.
-      const logTail = this.starting && this.pod ? await workspaceLogTail(this.wsName, this.pod) : '';
+      const logTail = this.starting && this.pod ? await this.lastLogLine() : '';
 
       if (logTail !== this.logTail || !this.logSince) {
         this.logSince = Date.now();
@@ -940,7 +1018,7 @@ export default {
       // Only while it looks unready, and not on every poll: one exec answers whether the dev
       // server was stopped on purpose, which is the difference between a workspace that cannot
       // be used and one that simply is not serving a page.
-      if (!(this.workspace.ready > 0) && this.pod && document.visibilityState !== 'hidden' && Date.now() - this.devPausedAt > 15000) {
+      if (!(this.workspace.ready > 0) && this.pod && !this.viewsOnly && document.visibilityState !== 'hidden' && Date.now() - this.devPausedAt > 15000) {
         this.devPausedAt = Date.now();
         this.devPaused = await devServerState(this.wsName).then((d) => d.paused).catch(() => false);
       } else if (this.workspace.ready > 0) {

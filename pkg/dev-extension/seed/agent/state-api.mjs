@@ -189,6 +189,8 @@ const WATCHDOG_MS = 5 * 60_000;
  * one exec for that one read.
  */
 const WAIT_MS = Number(process.env.STATE_API_WAIT_MS) || 8_000;
+/** How long a terminal stopped for its chat has to end, with its agent, before the chat says that it did not. */
+const TERMINAL_STOP_MS = Number(process.env.STATE_API_TERMINAL_STOP_MS) || 10_000;
 /**
  * How old an answer can be before a request waits for a newer one.
  *
@@ -2297,7 +2299,9 @@ const LOCATION = /^[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?$/;
 const ADAPTER_MODE = /^(tmux|acp|stream-json)$/;
 /** Failures answered by name (`code`), for the page to word: agy-acp-adapter.mjs's RESUME_FAILED. */
 // `not-sent`: claude exited before taking the message, on its start and on one more (the stream-json adapter's).
-const FAILURE_CODES = new Set(['resume-failed', 'not-sent', 'start-failed']);
+// `in-terminal`: the chat's terminal runs, and its agent there (wake). `terminal-not-stopped`: it was to stop for the
+// chat, and it is not sure that it did (stopTerminal).
+const FAILURE_CODES = new Set(['resume-failed', 'not-sent', 'start-failed', 'in-terminal', 'terminal-not-stopped']);
 
 function failureCode(e) {
   return FAILURE_CODES.has(e?.code) ? { code: e.code } : {};
@@ -2712,6 +2716,8 @@ const WRITES = [
 
 /** machine-ssh.mjs's service for this pod's `<agent root>/.machines`, made once, when first wanted; null when the seed lacks it. */
 let machinesServed = null;
+/** How often a machine that has no record any more is looked for (machine-ssh.mjs, tidy). */
+const MACHINES_TIDY_MS = Number(process.env.STATE_API_MACHINES_TIDY_MS) || 10 * 60_000;
 
 function machinesOf() {
   machinesServed ||= seedModule('machine-ssh.mjs').then((lib) => {
@@ -2721,7 +2727,7 @@ function machinesOf() {
       return null;
     }
 
-    return lib.machinesService({ root: `${ AGENT_ROOT }/.machines`, seed: SEED, log: say });
+    return lib.machinesService({ root: `${ AGENT_ROOT }/.machines`, seed: SEED, log: say, records: lib.machinesOnRecord });
   });
 
   return machinesServed;
@@ -2865,7 +2871,7 @@ async function paneType(input) {
     if (!active) {
       const flag = readAdapterFlag(id, SESSIONS_DIR);
 
-      if (isStructuredMode(flag)) {
+      if (isStructuredMode(flag) && !await terminalRuns(id)) {
         const mgr = await getAdapterManager();
 
         if (mgr && mgr.hasFactory(flag)) {
@@ -3053,6 +3059,10 @@ async function paneStart(input) {
 
     if (decided.ignored) {
       say(`start ${ id }: asked for ${ adapter }, which is ignored: ${ decided.ignored }`);
+    }
+    if (isStructuredMode(decided.adapter) && await terminalRuns(id)) {
+      // shell.sh leaves a running pane as it is.
+      decided = { adapter: 'tmux', write: false, ignored: '' };
     }
     if (isStructuredMode(decided.adapter)) {
       const mgr = await getAdapterManager();
@@ -4257,6 +4267,15 @@ let mcpPass = null;
 let mcpSaid = '';
 const MCP_EVERY_MS = Number(process.env.STATE_API_MCP_MS) || 60_000;
 
+/** An earlier release's browser tunnels ended (tunnel-browser.sh): their loop outlives an update, which never restarts this pod. */
+async function endBrowserTunnels() {
+  const script = `${ SEED }/tunnel-browser.sh`;
+  const got = fs.existsSync(script) ? await runOnce(['/bin/sh', script, AGENT_ROOT], 10_000) : { ok: true, text: '' };
+  const line = got.ok ? got.text.trim().split('\n').join(', ') : `not looked for: ${ got.error }`;
+
+  line && say(`browser tunnels: ${ line }`);
+}
+
 /**
  * Every CLI's MCP config in step with Workbench's tools (mcp-sync.mjs), as the pane user so the files stay theirs:
  * with the person's store read, or, `quick` before a chat starts, with its last answer and any hand change since. One
@@ -4685,47 +4704,115 @@ async function getAdapterManager() {
   return adapterManagerLoading;
 }
 
-async function waitForLockRelease(id, home = PANE_HOME, sessionsDir = SESSIONS_DIR, timeoutMs = 5_000) {
-  const candidates = [id];
-
-  try {
-    const uuid = fs.readFileSync(`${ sessionsDir }/${ id }.id`, 'utf8').trim();
-
-    if (uuid && !candidates.includes(uuid)) {
-      candidates.push(uuid);
-    }
-  } catch { /* no id file yet */ }
-  const locks = candidates.map((name) => `${ home }/.gemini/antigravity-cli/presence/${ name }.lock`);
-  const deadline = Date.now() + timeoutMs;
-
-  while (Date.now() < deadline) {
-    if (locks.every((f) => !fs.existsSync(f))) {
-      return true;
-    }
-    await new Promise((r) => setTimeout(r, 50));
-  }
-
-  return locks.every((f) => !fs.existsSync(f));
-}
-
-async function stopTmuxForHandoff(id, home = PANE_HOME, sessionsDir = SESSIONS_DIR) {
-  try {
-    await runWrite(['rest', id]);
-  } catch (e) {
-    say(`handoff ${ id }: rest failed: ${ e?.message || e }`);
-  }
-  await waitForLockRelease(id, home, sessionsDir);
-}
-
 /** When a command last came for a conversation, on any socket: the idle pass's clock, which an open socket does not move. */
 const commandAt = new Map();
 /** One start per conversation, whoever asks (CC-4): a send during a warm waits on the warm's start, for one CLI. */
 const wakes = new Map();
 const running = (a) => (a && !a.closed && !a.paused && !a._exited ? a : null);
 
+/** Panes stopped for a chat, by the pid that leads each one's session, until the agent in them has ended too. */
+const panesLeft = new Map();
+
+/** Whether the agent of a pane that was stopped still runs: it keeps the pane's session after tmux has let that go. */
+function agentLeft(id) {
+  const panes = panesLeft.get(id);
+  const left = !!panes && fs.readdirSync(PROC).filter((pid) => /^\d+$/.test(pid)).some((pid) => {
+    let stat = '';
+
+    try {
+      stat = fs.readFileSync(`${ PROC }/${ pid }/stat`, 'utf8');
+    } catch { /* it ended meanwhile */ }
+    const [, name, state, session] = /\((.*)\) (\S) \S+ \S+ (\S+)/s.exec(stat) || [];
+
+    return panes.includes(session) && !/[ZX]/.test(state) && (pid === session || /^(claude|agy)$/.test(name));
+  });
+
+  left || panesLeft.delete(id);
+
+  return left;
+}
+
+/** Whether tmux has a conversation's session. 1 is its no, 127 that there is no tmux; no answer may be a yes, and counts as one. */
+const hasPane = async(id) => ![1, 127].includes((await runScript(asPaneUser(['tmux', 'has-session', '-t', `=mc-${ id }`]), WAIT_MS).catch(() => ({}))).code);
+
+const terminalOpen = (id) => [...terminals].some((term) => term.id === id);
+
+/**
+ * Whether a conversation's terminal runs, open on a page or left there: its agent is on the conversation then, and a
+ * structured one beside it would write into the same one.
+ */
+const terminalRuns = async(id) => terminalOpen(id) || await hasPane(id) || agentLeft(id);
+
+/**
+ * A conversation's terminal stopped for its chat: its pane gone, the agent that ran in it ended, and agy's lock let go,
+ * unless the chat's own agent is what holds it (`chatHas`). Throws when any of that is not so, or cannot be told, and the
+ * chat then starts nothing.
+ */
+async function stopTerminal(id, home, sessions, chatHas) {
+  const until = Date.now() + TERMINAL_STOP_MS;
+  const names = [id, readSessionId(id, sessions)].filter(Boolean);
+  const held = (await seedModule('agy-acp-adapter.mjs'))?.isPresenceLockHeld || fs.existsSync;
+  let stopped = '';
+  let why = '';
+
+  try {
+    for (;;) {
+      if (await hasPane(id)) {
+        const pane = (await runScript(asPaneUser(['tmux', 'display-message', '-p', '-t', `=mc-${ id }:`, '#{pane_pid}']), WAIT_MS)).out.trim();
+
+        if (!/^\d+$/.test(pane)) {
+          throw new Error('its process is not known');
+        }
+        if (pane !== stopped) {
+          stopped = pane;
+          panesLeft.set(id, [...(panesLeft.get(id) || []), pane]);
+          why = (await runWrite(['rest', id])).error || '';
+        }
+      } else if (!terminalOpen(id) && !agentLeft(id) && (chatHas || !names.some((name) => held(`${ home }/.gemini/antigravity-cli/presence/${ name }.lock`)))) {
+        return;
+      }
+      if (Date.now() > until) {
+        throw new Error(why || 'it runs still');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  } catch (e) {
+    say(`terminal ${ id }: not stopped for its chat: ${ e?.message || e }`);
+    throw Object.assign(new Error('The terminal did not stop, so nothing was started here. Try again in a moment.'), { code: 'terminal-not-stopped' });
+  }
+}
+
+/**
+ * handoff_to_adapter: the terminal stopped, then the chat's agent started. The one start there is (`wakes`), so a second
+ * tab's press and a message wait on it. `flag`, the chat's from now on, is written once the terminal has stopped.
+ */
+async function bringToChat(mgr, id, { home, sessions, flag, opts }) {
+  await wakes.get(id)?.catch(() => {});
+  if (!wakes.has(id)) {
+    wakes.set(id, (async() => mgr.handoffToAdapter(id, {
+      ...(await opts()),
+      stopTmux: async() => {
+        await stopTerminal(id, home, sessions, mgr.starting(id) || running(mgr.get(id)));
+        flag && writeAdapterFlag(id, flag, sessions);
+      },
+    }))().finally(() => wakes.delete(id)));
+  }
+
+  return wakes.get(id);
+}
+
 function wake(mgr, id, opts) {
   if (!wakes.has(id)) {
-    wakes.set(id, (async() => mgr.starting(id) || running(mgr.get(id)) || mgr.attach(id, opts))().finally(() => wakes.delete(id)));
+    wakes.set(id, (async() => {
+      const now = mgr.starting(id) || running(mgr.get(id));
+
+      // Refused, not stopped: it may be in the middle of a turn. Going back to Chat stops it (handoff_to_adapter).
+      if (!now && await terminalRuns(id)) {
+        throw Object.assign(new Error('Not sent. This chat\'s agent is running in the terminal.'), { code: 'in-terminal' });
+      }
+
+      return now || mgr.attach(id, opts);
+    })().finally(() => wakes.delete(id)));
   }
 
   return wakes.get(id);
@@ -4928,7 +5015,9 @@ function openAdapterChat(socket, head, {
 
     (wakes.has(id) || was?.started && (!running(was) || mgr.starting(id))) && waking();
   };
-  const restingFile = `${ sessions }/${ id }.resting`;
+  // Null unless the chat is at rest. No agent is started for one whose terminal runs either: opened, it shows what was
+  // said, and its state has `terminal`, by which the page offers the way back to Chat.
+  const atRest = async() => (await terminalRuns(id) ? { terminal: true } : fs.existsSync(`${ sessions }/${ id }.resting`) && {}) || null;
   // CC-3: a resting chat, as its transcript has it, with no agent started for it. A machine chat's is the cache its
   // agent read it from, named from its folder there, so the machine is not asked. Its end at once, then all of it.
   const restHistory = async() => {
@@ -4943,17 +5032,29 @@ function openAdapterChat(socket, head, {
       whole: async() => (file ? lib.claudeHistory(file, { ...at, upTo: lib.beyondTail(file) }) : []),
     };
   };
-  const restState = (turns) => shared.chatSocketAdapterState(id, {
-    id, adapter: activeMode, phase: 'gone', resting: true, closedReason: 'rest', turns,
+  const restState = (turns, rest) => shared.chatSocketAdapterState(id, {
+    id, adapter: activeMode, phase: 'gone', resting: true, ...rest, closedReason: 'rest', turns,
   });
-  const rested = async() => {
+  // After a start that was refused or failed, before its ack, so the chat's last state is not the waking one: at rest
+  // still, or gone.
+  const notStarted = async(e) => {
+    const rest = await atRest();
+
+    send(rest ? restState((await restHistory()).tail, rest) : shared.chatSocketAdapterState(id, {
+      id, adapter: activeMode, phase: 'gone', error: String(e?.message || e),
+    }));
+    throw e;
+  };
+  const rested = async(rest) => {
     const { tail, whole } = await restHistory();
 
-    send(restState(tail));
+    send(restState(tail, rest));
     // Not waited for: a message sent meanwhile wakes the chat, whose agent reads its own.
-    whole().then((turns) => {
-      if (turns.length > tail.length && chat.alive && !mgr.get(id) && !mgr.starting(id) && !wakes.has(id) && fs.existsSync(restingFile)) {
-        send(restState(turns));
+    whole().then(async(turns) => {
+      const still = turns.length > tail.length && await atRest();
+
+      if (still && chat.alive && !mgr.get(id) && !mgr.starting(id) && !wakes.has(id)) {
+        send(restState(turns, still));
       }
     });
   };
@@ -4976,8 +5077,10 @@ function openAdapterChat(socket, head, {
         send(msg);
       }
     });
-    if (!mgr.get(id) && !mgr.starting(id) && !wakes.has(id) && fs.existsSync(restingFile)) {
-      return rested();
+    const rest = !mgr.get(id) && !mgr.starting(id) && !wakes.has(id) && await atRest();
+
+    if (rest) {
+      return rested(rest);
     }
     woken();
     // Prepared only if this starts it: a chat opened on a running agent is handed it as it is (Surprise 8). One in a
@@ -5018,15 +5121,7 @@ function openAdapterChat(socket, head, {
           return ack(true, { already: true });
         }
         waking();
-        try {
-          send(shared.chatSocketAdapterState(id, (await live()).snapshot()));
-        } catch (e) {
-          // A state before the ack, so the chat's last is not the waking one: at rest still, or gone.
-          send(fs.existsSync(restingFile) ? restState((await restHistory()).tail) : shared.chatSocketAdapterState(id, {
-            id, adapter: activeMode, phase: 'gone', error: String(e?.message || e),
-          }));
-          throw e;
-        }
+        send(shared.chatSocketAdapterState(id, (await live().catch(notStarted)).snapshot()));
 
         return ack(true);
       }
@@ -5037,7 +5132,13 @@ function openAdapterChat(socket, head, {
       if (!['interrupt', 'handoff_to_tmux', 'handoff_to_adapter', 'set_adapter'].includes(got.cmd)) {
         await pending;
         woken();
-        await live();
+        // A tab opened before the terminal was learns of it here, and has the way back to offer.
+        await live().catch((e) => {
+          if (e?.code === 'in-terminal') {
+            return notStarted(e);
+          }
+          throw e;
+        });
         // Its page took this socket for lost meanwhile (no ack in its SEND_TURN_ACK_MS) and sends it again on the next.
         if (!chat.alive) {
           return;
@@ -5091,16 +5192,11 @@ function openAdapterChat(socket, head, {
       }
       if (got.cmd === 'handoff_to_adapter') {
         const targetMode = got.adapter || activeMode;
-
-        if (got.adapter) {
-          writeAdapterFlag(id, got.adapter, sessions);
-          activeMode = got.adapter;
-        }
-        const resumed = await mgr.handoffToAdapter(id, {
-          ...(await attachOpts(targetMode)),
-          stopTmux: () => stopTmuxForHandoff(id, home, sessions),
+        const resumed = await bringToChat(mgr, id, {
+          home, sessions, flag: got.adapter, opts: () => attachOpts(targetMode),
         });
 
+        activeMode = targetMode;
         if (chat.alive) {
           send(shared.chatSocketAdapterState(id, resumed.snapshot()));
           ack(true, { adapter: targetMode });
@@ -5496,31 +5592,22 @@ function openChat(socket, head, {
           if (!isStructuredMode(targetMode)) {
             return ack(false, { error: 'No structured adapter mode selected for handoff.' });
           }
-          if (got.adapter) {
-            writeAdapterFlag(id, got.adapter, sessions);
-          }
           const mgr = await getAdapterManager();
 
           if (!mgr || !mgr.hasFactory(targetMode)) {
             return ack(false, { error: `Adapter "${ targetMode }" is not available in this pod.` });
           }
-          const attachOptions = await buildStructuredAttachOpts(id, {
-            adapter:     targetMode,
-            cli,
-            home,
-            sessionsDir: sessions,
-            proj,
-          });
-          const resumed = await mgr.handoffToAdapter(id, {
-            ...attachOptions,
-            stopTmux: () => stopTmuxForHandoff(id, home, sessions),
+          const resumed = await bringToChat(mgr, id, {
+            home, sessions, flag: got.adapter, opts: () => buildStructuredAttachOpts(id, {
+              adapter: targetMode, cli, home, sessionsDir: sessions, proj,
+            }),
           });
 
           if (chat.alive) {
             send(shared.chatSocketAdapterState(id, resumed.snapshot()));
             ack(true, { adapter: targetMode });
           }
-        })().catch((e) => ack(false, { error: String(e?.message || e) }));
+        })().catch((e) => ack(false, { error: String(e?.message || e), ...failureCode(e) }));
       } else {
         ack(false, { error: 'Conversation is using legacy tmux transport.' });
       }
@@ -5781,6 +5868,10 @@ server.listen(PORT, '0.0.0.0', () => {
   say(`version ${ VERSION } listening on ${ PORT }${ token ? '' : ' (no token yet; serving nothing until one appears)' }`);
   restoreStructuredSessions().catch((e) => say(`restore structured: ${ e?.message || e }`));
   machinesOf().then((service) => service?.restore()).catch((e) => say(`restore machines: ${ e?.message || e }`));
+  setInterval(() => {
+    machinesOf().then((service) => service?.tidy()).catch((e) => say(`tidy machines: ${ e?.message || e }`));
+  }, MACHINES_TIDY_MS).unref?.();
+  endBrowserTunnels();
   // The pod's boot used to start this (mcp-refresh.mjs); here it changes with every release, not with the pod.
   syncMcpTools();
   setInterval(syncMcpTools, MCP_EVERY_MS).unref?.();

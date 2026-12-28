@@ -156,7 +156,7 @@ async function finishing(seedFiles, heldFiles) {
     TITLE_ANNOTATION:                 'dev.rancher.io/title',
     INSTANCES:                        '/apis/appsplus.io/v1alpha1/appinstances',
     treeVolumesNamespacePatch:        () => ({ metadata: {} }),
-    personProjectIsExcludedNamespace: () => true,
+    projectMembersPlaceNew:           async() => {},
     treeVolumesEnsure:                async() => {},
   };
   const names = Object.keys(deps);

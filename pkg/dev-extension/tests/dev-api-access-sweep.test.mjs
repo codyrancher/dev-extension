@@ -61,7 +61,7 @@ function rig({
       return attributeOf(url.split('/').pop());
     }
     if (url.includes('/configmaps/')) {
-      if (method === 'PUT') {
+      if (method === 'PUT' && JSON.parse(JSON.parse(body).data['person.json']).state === 'removed') {
         removed.push(url.split('/')[4]);
       }
 

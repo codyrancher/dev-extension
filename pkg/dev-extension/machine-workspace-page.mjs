@@ -15,7 +15,7 @@ export function machinePageActions(machine) {
   const name = machine?.name || 'the machine';
   const open = { id: 'open', label: `Open ${ name }` };
   const check = { id: 'check', label: 'Check again' };
-  const divider = { id: 'divider', divider: true };
+  const divider = { divider: true };
   const remove = { id: 'remove', label: 'Remove the workspace…', danger: true };
   const fix = (face) => ({ face, fix: true, caret: [check, open, divider, remove] });
   const checkHere = { face: check, fix: true, caret: [open, divider, remove] };
@@ -36,11 +36,24 @@ export function machinePageActions(machine) {
   }
 }
 
+/**
+ * A phone's one bar (R16): New conversation with `newFace` of + New's rows (`choices`), or the fix when the machine
+ * needs one, and everything else in its caret, + New's rows first.
+ */
+export function machinePhoneBar(machine, choices, newFace) {
+  const { face, fix, caret } = machinePageActions(machine);
+
+  return {
+    face: fix ? face : { id: newFace, label: 'New conversation' },
+    menu: [...choices.filter((row) => fix || row.id !== newFace), { divider: true }, ...(fix ? [] : [face]), ...caret],
+  };
+}
+
 /** The body with no tab open. */
 export function machinePageEmpty(machine, folderShown) {
   return {
     title: 'Nothing open yet',
-    text:  `Open a terminal or a chat on ${ machine?.name || 'the machine' }, in ${ folderShown }, from New.`,
+    text:  `Start a conversation or a terminal in ${ folderShown } on ${ machine?.name || 'the machine' }.`,
   };
 }
 

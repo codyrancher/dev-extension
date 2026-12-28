@@ -876,8 +876,8 @@ test('the page reads each row\'s identity: the nav group, the search, My Work\'s
   // Where each reader reads it.
   // The search, the Workspaces page's (workspace-inventory.mjs since 2026-12-05).
   assert.match(read('workspace-inventory.mjs'), /const is = identityOf\(workspace\);\n\n\s+return \[\n\s+is\.issue,\n\s+is\.pr,/);
-  assert.match(read('workspace-rail.ts'), /export async function gatherEvidence\(workspace: string, status: WorkspaceStatus, stage: Stage, onUpdate\?: \(sections: EvidenceSection\[\], done: boolean\) => void, out\?: \{ failed: Failed \}, issue = 0\)/);
-  assert.match(read('components/WorkspaceRail.vue'), /\}, out, this\.issue\);/);
+  assert.match(read('workspace-rail.ts'), /export async function gatherEvidence\(workspace: string, status: WorkspaceStatus, stage: Stage, onUpdate\?: \(sections: EvidenceSection\[\], done: boolean\) => void, out\?: \{ failed: Failed \}, issue = 0, checkout = true\)/);
+  assert.match(read('components/WorkspaceRail.vue'), /\}, out, this\.issue, !this\.viewsOnly\(\)\);/);
   assert.match(read('pages/WorkspaceDetail.vue'), /identity\(\) \{\n\s+return this\.workspace \? identityOf\(this\.workspace\) : workspaceIdentity\(this\.wsName\);/);
   assert.match(read('api-workspaces.ts'), /identity: instance \? identityRow\(identityOf\(instance\)\) : workspaceIdentity\(name\)/);
   assert.match(read('api-workspaces.ts'), /identity:  identityRow\(identityOf\(instance\)\),/);

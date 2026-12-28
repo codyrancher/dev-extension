@@ -129,7 +129,7 @@ test('P4: one reading everywhere: a downloading browser is not stuck, does not m
   const tools = read('pages/Tools.vue');
 
   assert.match(tools, /browserBadge\(\) \{\n\s+if \(sharedBrowserRow\(\)\?\.status === 'failed'\) \{\n\s+return \{ label: 'Failed', tone: 'attention' \};\n\s+\}\n\s+if \(this\.browserComing\) \{\n\s+return \{ label: 'Starting', tone: 'muted' \};\n\s+\}\n\s+if \(this\.browserDown\) \{\n\s+return \{ label: 'Not answering'/, 'no "not answering" beside "still downloading"');
-  assert.match(tools, /browserDown\(\) \{\n\s+return this\.contextsReading === 'down';/, 'down is never while the row is coming (lap5-fixes.test.mjs)');
+  assert.match(tools, /browserDown\(\) \{\n\s+return !this\.browserSaid && this\.contextsReading === 'down';/, 'down is never while the row is coming (lap5-fixes.test.mjs)');
   assert.match(tools, /browserFace\(\) \{\n\s+if \(this\.browserComing \|\| this\.browserDown\) \{\n\s+return null;\n\s+\}/, 'no sign-in for a browser not there yet');
   assert.match(tools, /<UiStatusLine\n\s+v-else-if="!browserComing && sessionLine\.text"/, 'nor its signed-out line');
   // Its line is installBrowserToolsLine's, through the account Settings reads too (lap 4's N1, lap4-fixes.test.mjs).

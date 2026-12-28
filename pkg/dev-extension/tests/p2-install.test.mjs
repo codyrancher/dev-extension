@@ -220,10 +220,10 @@ test('R31, R34: what an earlier Dev left: services, a newer release, a removal t
   assert.equal(held.kind, 'terminating');
   assert.equal(held.line.quote, 'held by APIService v1.x');
   assert.equal(held.line.fix, 'Remove everything first finishes it. Then set Workbench up as new.');
-  const folders = installLeftover({ keptFolders: { conversations: 14, bytes: 2.1e9 } });
+  const folders = installLeftover({ keptFolders: { at: '2026-01-02T03:04:05Z' } });
 
   assert.equal(folders.kind, 'folders');
-  assert.equal(folders.line.quote, '14 conversations · 2.1 GB');
+  assert.equal(folders.line.quote, '', 'nobody counts what is in them');
 });
 
 // ── R12, R31, A2, A5: the situation a page decides from ─────────────────────────────────────────────
@@ -407,7 +407,7 @@ test('A2, R28: the removal\'s record lives on the UIPlugin; the end screen and i
   assert.equal(removalDoneWords({ id: 'types' }, { keepTypes: true }), 'Kept · Apps Plus still uses them');
   assert.equal(removalDoneWords({ id: 'namespaces' }, { namespaces: ['dev-agents', 'dev-system'] }), 'Removed · dev-agents, dev-system');
   assert.equal(removalDoneWords({ id: 'extension', keep: true }, {}), 'Kept · you are reinstalling');
-  assert.equal(removalFoldersOf({ metadata: { annotations: { 'dev.rancher.io/folders-kept': '{"conversations":3}' } } }).conversations, 3);
+  assert.equal(removalFoldersOf({ metadata: { annotations: { 'dev.rancher.io/folders-kept': '{"at":"then"}' } } }).at, 'then');
   assert.equal(previewRemovalRows('removing-stuck').find((r) => r.status === 'failed').failure.fix.length > 10, true);
   for (const id of ['notice', 'remove-review', 'removed', 'ready', 'consent']) {
     assert.ok(SETUP_PREVIEWS.includes(id), id);

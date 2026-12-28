@@ -174,13 +174,31 @@ export default {
         v-if="under(row)"
         #detail
       >
+        <Stack
+          v-if="row.status !== 'failed' && !under(row).what"
+          gap="1"
+          data-testid="dev-setup-row-slow"
+        >
+          <UiText
+            v-if="under(row).quote"
+            size="xs"
+            tone="muted"
+            mono
+          >
+            {{ under(row).quote }}
+          </UiText>
+          <UiText size="sm">
+            {{ under(row).fix }}
+          </UiText>
+        </Stack>
         <UiStatusLine
+          v-else
           :state="row.status === 'failed' ? 'error' : 'warn'"
           :spoken="''"
           strong
           data-testid="dev-setup-row-failure"
         >
-          {{ under(row).what || (row.status === 'failed' ? 'This step failed.' : `${ row.label } is taking longer than usual.`) }}
+          {{ under(row).what || 'This step failed.' }}
           <template
             v-if="under(row).quote"
             #quote

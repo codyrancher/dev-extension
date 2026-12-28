@@ -187,7 +187,7 @@ test('a SetupAction keeps its bar only as the last thing in a Card; in a row, no
     'components/setup/InstallNotice.vue', 'components/setup/RemoveDevSection.vue', 'components/version/DevVersionSection.vue',
     'components/version/StopConversationsSheet.vue', 'components/version/WhatChangedSheet.vue',
   ]);
-  assert.equal(all.filter((u) => u.bare).length, 13);
+  assert.equal(all.filter((u) => u.bare).length, 14);
 });
 
 test('the rule\'s reader finds a SetupAction\'s parent and whether it is last', () => {

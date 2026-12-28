@@ -518,6 +518,7 @@ test('a roll: a remembered pod, not ready, whose start reads starting, slow or c
 
   assert.match(page, /notReady\(\) \{[\s\S]{0,200}startStandsIn\(\{ pod: this\.pod, ready: this\.workspace\.ready, verdict: this\.start \}\)/);
   assert.match(page, /serverComing\(\) \{[\s\S]{0,200}!!this\.pod && !this\.stopped && !this\.notReady && !\(this\.workspace\.ready > 0\)/);
-  assert.match(page, /const following = this\.workspace\.replicas > 0 && \(!this\.pod \|\| !\(this\.workspace\.ready > 0\)\);\n\n\s+if \(following\) \{\n\s+await this\.readStart\(\);/);
+  assert.match(page, /const following = this\.workspace\.replicas > 0 && \(!this\.pod \|\| !\(this\.workspace\.ready > 0\)\);\n\n\s+if \(following\) \{\n[^\n]*\n\s+if \(!this\.member\) \{\n\s+await this\.readStart\(\);/);
+  assert.match(page, /if \(!\(this\.workspace\.ready > 0\)\) \{\n\s+await this\.readStart\(\);/, 'a member\'s start is read for their pod');
   assert.doesNotMatch(page, /this\.start\?\.state === 'running'\)\) \{/, 'a running answer no longer stops the reads');
 });

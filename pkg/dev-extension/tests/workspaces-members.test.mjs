@@ -11,7 +11,7 @@ const people = Array.from({ length: 11 }, (_, i) => ({ userId: `u-${ i }`, displ
 async function sheet({ members = people, search = async() => [] } = {}) {
   const Sheet = compile('components/MembersSheet.vue', {
     ...Object.fromEntries(names.map((n) => [n, stub(n, { slots: ['footer', 'title', 'meta', 'actions'] })])),
-    NarrowMixin: {}, currentUserId: async() => 'u-me', formatRancherError: String, stockRoleLabel: String, stockRoleSentence: String, firstName: String,
+    NarrowMixin: {}, currentUserId: async() => 'u-me', formatRancherError: String, firstName: String,
     listMembers: async() => ({ members }), searchMembers: search, notifyMembers: async() => {},
     createMemberBinding: async() => {}, patchMemberBinding: async() => {}, deleteMemberBinding: async() => {},
   });

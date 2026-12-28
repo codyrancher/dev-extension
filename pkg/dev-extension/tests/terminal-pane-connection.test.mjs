@@ -26,7 +26,9 @@ function pane(t, props = { session: 'conv-fake-1' }) {
 test('a tab come back to opens one connection, though the browser says so twice', async(t) => {
   const p = pane(t);
 
+  p.calls.listing = { conversations: [{ id: 'conv-fake-1' }] };
   p.vm().state = 'closed';
+  p.vm().reconnectIfDropped();
   p.vm().reconnectIfDropped();
   await flush();
   p.vm().reconnectIfDropped();
@@ -73,6 +75,38 @@ test('a conversation that has moved off its terminal is not taken back to it by 
   p.find();
   await flush();
   assert.equal(p.calls.sockets.length, 0);
+});
+
+test('a terminal whose chat no listing had named is asked about before a look at the tab opens it again', async(t) => {
+  // dev-api did not answer when the tab loaded on its terminal, and another tab has brought the chat back since.
+  const p = pane(t);
+  const look = async() => {
+    p.vm().reconnectIfDropped();
+    await flush();
+    p.find();
+    await flush();
+
+    return p.calls.sockets.length;
+  };
+
+  p.vm().state = 'closed';
+  assert.equal(await look(), 0, 'no answer yet: it may be such a chat');
+  p.calls.listing = { conversations: [{ id: 'conv-fake-1', adapter: 'stream-json' }] };
+  assert.equal(await look(), 0);
+  assert.equal(p.vm().state, 'closed');
+
+  // A terminal's own chat is known from the listing its tab loaded with, and is not asked about again.
+  const own = mountPod({ session: 'conv-fake-2' }, { own: true, listing: { conversations: [{ id: 'conv-fake-2' }] } });
+
+  t.after(() => own.unmount());
+  await flush();
+  const heard = own.calls.heard;
+  let again = 0;
+
+  own.vm().reconnect = () => again++;
+  own.vm().state = 'closed';
+  own.vm().reconnectIfDropped();
+  assert.deepEqual([again, own.calls.heard - heard], [1, 0]);
 });
 
 test('a terminal is made when one is wanted: not for a chat', async(t) => {

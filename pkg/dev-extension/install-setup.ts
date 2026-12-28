@@ -223,14 +223,24 @@ async function keptEnded(answer: Json, mine: boolean | undefined, asked: boolean
   installState.readyCard ||= how === 'said' && !setupRunning();
 }
 
-/** The administrator's answer to whose the kept notes and conversations are. A tab that followed another's setup ends it. */
-export async function answerKept(mine: boolean): Promise<void> {
+/**
+ * The administrator's answer to whose the kept notes and conversations are. A tab that followed another's setup ends it.
+ * False when it did not get through: nothing sends it again, so the question waits for another press. A refusal is the row's.
+ */
+export async function answerKept(mine: boolean): Promise<boolean> {
   const answered = await adoptInstaller(mine).then(() => true, () => false);
 
   if (answered && setupRunning()) {
     installState.following = false;
     await verifyInstallNow();
   }
+  const lost = !answered && installState.finish === 'whose' && keptRow()?.status === 'running';
+
+  if (lost) {
+    markKept('pending');
+  }
+
+  return !lost;
 }
 
 let markingDone: Promise<void> | null = null;

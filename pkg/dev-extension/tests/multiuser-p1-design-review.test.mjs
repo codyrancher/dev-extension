@@ -92,6 +92,8 @@ async function pageRefresh() {
     'const appsPlusAvailable = (...a) => stubs.appsPlusAvailable(...a);',
     'const workspaceFromInstance = (i) => ({ name: i.metadata.name, cluster: \'\' });',
     'const setCluster = () => {};',
+    // An administrator's page; a member's asks dev-api's list (own-workspace-page.test.mjs).
+    'const adminAnswer = async() => true;',
     `export const methods = {\n${ refresh }};`,
   ].join('\n'));
 

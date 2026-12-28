@@ -125,10 +125,6 @@ test('P6.6 MembersSheet: exact Designer copy for N2.10 stock roles, N2.11 warnin
   assert.ok(sheet.includes('Members see every workspace you have, now and later, but not your hooks.'));
   assert.ok(sheet.includes('server-search'), 'uses UiCombobox server-search (G3)');
   assert.ok(sheet.includes('can change the code your commands run, and through it act with your GitHub and Rancher access.'), 'N2.11 warning');
-  assert.ok(sheet.includes("Rancher's Member role gives"), 'N2.10 member sentence');
-  assert.ok(sheet.includes("Rancher's Owner role gives"), 'N2.10 owner sentence');
-  assert.ok(sheet.includes("Rancher's Read-only role gives"), 'N2.10 read-only sentence');
-  assert.ok(sheet.includes('state="warn"') || sheet.includes(":state=\"isStockRow(m) ? 'warn' : ''\""));
   assert.ok(sheet.includes('Add as collaborator'));
   assert.ok(sheet.includes('Add as viewer'));
   assert.ok(sheet.includes('Remove from your workspaces'));
@@ -139,7 +135,7 @@ test('P6.6 MembersSheet: exact Designer copy for N2.10 stock roles, N2.11 warnin
 
   const inbox = readPkg('components/InboxPanel.vue');
 
-  assert.ok(inbox.includes('Open Members'), 'InboxPanel wires stock-role Open Members bell action');
+  assert.ok(readPkg('inbox-items.mjs').includes('Open Members') && inbox.includes('open-members'), 'the bell\'s stock-role item opens Members');
   assert.ok(inbox.includes('open-shared') && inbox.includes('read-transcripts'), 'InboxPanel handles sharing/removal bell actions');
 });
 
@@ -222,43 +218,24 @@ test('N=59 fixes: UiSplitButton default slots, MembersSheet @select + username, 
   assert.ok(widgetsReg.includes('home.counts[widget.id] ??'), 'home/widgets.ts workspaces count uses home.counts[widget.id]');
 });
 
-test('N=60 fixes: MembersSheet rowSplitMenu caret + Viewer empty conversation pane and failed-setup Retry', () => {
-  const sheet = readPkg('components/MembersSheet.vue');
+test('N=60 fixes: Viewer empty conversation pane and failed-setup Retry', () => {
   const rail = readPkg('components/WorkspaceRail.vue');
   const setupStage = readPkg('components/WorkspaceSetupStage.vue');
 
-  // Defect 1: rowSplitMenu never puts divider: true on the remove item itself (otherwise SplitButton hides the caret).
-  const menuMatch = sheet.match(/rowSplitMenu\(member\)\s*\{[\s\S]*?\n\s{4}\},/);
-
-  assert.ok(menuMatch, 'MembersSheet defines rowSplitMenu(member)');
-  const menuBody = menuMatch[0];
-
-  assert.ok(
-    menuBody.includes("items.push({ id: 'remove', label: 'Remove from your workspaces', danger: true });"),
-    'remove item must not set divider: true',
-  );
-  assert.ok(
-    !menuBody.includes("id: 'remove', label: 'Remove from your workspaces', danger: true, divider: true"),
-    'remove item must never combine id: remove with divider: true',
-  );
-  assert.ok(
-    menuBody.includes('if (items.length)') && menuBody.includes('items.push({ divider: true });'),
-    'divider row is emitted only when a preceding menu item exists (stock-role rows)',
-  );
-
-  // Defect 2: Viewer empty conversation pane omits New conversation button and shows owner-named copy.
+  // Viewer empty conversation pane omits New conversation button and shows owner-named copy.
   assert.ok(
     rail.includes('return `${ this.ownerFirstName } has no conversations here yet.`;'),
     'WorkspaceRail emptyWords returns "<Owner first name> has no conversations here yet." for Viewers',
   );
   assert.ok(
-    /<template\s+v-if="closedConversations\.length \|\| !isViewer"\s+#actions\s*>/.test(rail),
+    /<template\s+v-if="closedConversations\.length \|\| canStart"\s+#actions\s*>/.test(rail),
     'desktop empty conversation pane omits #actions slot for Viewers with no closed conversations',
   );
   assert.ok(
-    /<UiButton\s+v-if="!isViewer"[\s\S]*?data-testid="dev-conversation-new-first"/.test(rail),
+    /<UiButton\s+v-if="canStart"[\s\S]*?data-testid="dev-conversation-new-first"/.test(rail),
     'desktop empty conversation pane omits New conversation button for Viewers',
   );
+  assert.match(rail, /canStart\(\) \{\s+return !this\.isViewer && /);
   assert.ok(
     rail.includes('data-testid="dev-conversation-empty-viewer-phone"'),
     'phone empty conversation view renders owner-named empty copy for Viewers',

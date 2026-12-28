@@ -61,6 +61,7 @@ export default {
         <UiSpinner
           v-if="notice.spinner"
           size="sm"
+          :tone="notice.tone"
         />
         <UiText
           size="sm"

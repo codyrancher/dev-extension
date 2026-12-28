@@ -9,6 +9,7 @@ import { devApi, devApiUrl } from './http';
 import { DEFAULT_LEASE_MINUTES, TOOL_KINDS, ToolKind } from './config/constants';
 import { SHARED_BROWSER_USE } from './browser-session.mjs';
 import { ROOM_NONE, roomInLine } from './room-words.mjs';
+import { installState } from './install-state';
 import type { RoomLine } from './room';
 import type { WorkspaceRequest } from './workspace-service';
 
@@ -196,9 +197,17 @@ export function toolLogsHref(workspace: string, kind: AnyToolKind): string {
   return `${ window.location.origin }${ devApiUrl(`/tools/${ encodeURIComponent(workspace) }/${ encodeURIComponent(kind) }/logs`) }`;
 }
 
-/** Where a person opens it: this Rancher, then the proxy path dev-api worked out. */
+/**
+ * Why this person has no Open on a tool, '' when they do: a Rancher's pod is privileged, so its namespace is in nobody's
+ * project and its page answers administrators only (V74).
+ */
+export function toolShut(tool: Pick<Tool, 'kind'>): string {
+  return tool.kind === 'rancher' && installState.admin === false ? 'Only an administrator can open it for now.' : '';
+}
+
+/** Where a person opens it: this Rancher, then the proxy path dev-api worked out. '' for one they cannot open. */
 export function toolHref(tool: Tool): string {
-  return tool.proxy ? `${ window.location.origin }${ tool.proxy }` : '';
+  return tool.proxy && !toolShut(tool) ? `${ window.location.origin }${ tool.proxy }` : '';
 }
 
 /** How much of the lease is left, in the fewest words that are still true. */

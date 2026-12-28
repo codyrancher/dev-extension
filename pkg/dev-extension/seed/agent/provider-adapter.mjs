@@ -801,7 +801,7 @@ const CUT_TURNS_KEPT = 20;
 
 /** How long a message kept through a restart is still sent after it. */
 const FOLLOW_UP_KEPT_MS = 24 * 60 * 60_000;
-/** What a start fails with when its chat is closed meanwhile, in words the page knows (chat-conversation.ts ADAPTER_EXIT_WORDS). */
+/** What a start fails with when its chat is closed meanwhile, in words the page knows (chat-adapter.ts ADAPTER_EXIT_WORDS). */
 export const closedError = (mode) => new Error(mode === 'acp' ? 'ACP session closed' : 'Claude stream session closed');
 /** How many submitted messages are remembered by name, over all chats: a page asks again within minutes. */
 const SUBMITTED_KEPT = 1000;

@@ -14,6 +14,8 @@ import {
 import { runStateOf, RUN_STATES, runSummary } from '../workspace-inventory.mjs';
 import { goBackAgentsStopList, goBackAgentsStops } from '../go-back-agents.mjs';
 import { agentItems, factsOf } from '../next-up.mjs';
+import { AGENT_GATE_SAID } from '../dev-api/agent-gate.mjs';
+import { compile, flush, mount, stub, Vue } from './sfc-mount-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -93,6 +95,30 @@ test('review 3.2 and 3.4: a conversation\'s body for each state; the restart\'s 
   assert.equal(agentStartView(agent({ state: 'failed', reason: 'image' }), { now: NOW, pressed: 'restart' }).text, 'Your agent didn\'t restart: its image couldn\'t be downloaded.');
 });
 
+test('Q24: an agent its person may no longer open says why, whole, with nothing to press, no red and no clock', async() => {
+  const refused = agent({ state: 'refused', message: AGENT_GATE_SAID.no });
+  const view = agentStartView(refused, { now: NOW, admin: true });
+
+  assert.equal(`${ view.text } ${ view.fix }`, AGENT_GATE_SAID.no);
+  assert.match(view.text, /, and you aren't one anymore\.$/, 'why, first');
+  assert.deepEqual([view.state, view.glyph, view.quote, view.action, view.composer], ['refused', 'info', '', null, false]);
+  // A conversation's tab.
+  const { h } = Vue;
+  const said = [];
+  const spy = (name) => ({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => (said.push([name, attrs.state, attrs.title, attrs.description]), h('div', Object.values(slots).map((slot) => slot()))) });
+  const Body = compile('components/agent/AgentStateBody.vue', { UiEmptyState: spy('empty'), UiSplitButton: stub('UiSplitButton'), NarrowMixin: {} });
+  const { host, unmount } = mount(() => h(Body, { body: agentStartBody(refused, { now: NOW }) }));
+
+  await flush();
+  assert.deepEqual(said, [['empty', '', view.text, view.fix]], 'no state of the three an empty body draws: none is true here');
+  assert.equal(host.textContent.trim(), '');
+  unmount();
+  // The drawer and the phone's list say the reason in body ink: it is what the line is for.
+  for (const file of ['components/AgentPanel.vue', 'components/GlobalConversations.vue']) {
+    assert.match(read(file), /:state="agentLine\.glyph"\n\s+:strong="\['error', 'info'\]\.includes\(agentLine\.glyph\)"/, file);
+  }
+});
+
 test('the designer\'s 10.1: a workspace on another cluster is its own body, with the cluster icon, no state, no press and no composer', () => {
   const b = agentStartDownstream('Alex Chen');
   const vue = read('components/agent/AgentStateBody.vue');
@@ -100,7 +126,7 @@ test('the designer\'s 10.1: a workspace on another cluster is its own body, with
   assert.equal(b.icon, 'icon-cluster');
   assert.equal(b.action, null);
   assert.equal(b.composer, false);
-  assert.match(vue, /:state="body\.state === 'downstream' \? '' : body\.state"/, 'nothing failed and nothing will change by itself: no state glyph');
+  assert.match(vue, /:state="\['downstream', 'info'\]\.includes\(body\.state\) \? '' : body\.state"/, 'nothing failed and nothing will change by itself: no state glyph');
   // The rail reads it from the conversation start's 409, not from GET /me/agent.
   const now = code(read('agent-now.ts'));
   const rail = code(read('components/WorkspaceRail.vue'));
@@ -162,7 +188,7 @@ test('review 4.2: the drawer\'s top line, its Try again, the line under the comp
   assert.match(signin, /return this\.paging \? null : agentStartView\(/);
   assert.match(signin, /\{\{ agentLine\.fix \}\} The sign-in carries on by itself\./);
   assert.match(signin, /return \{ id: 'agent-start', label: this\.agentLine\.action\.label \};/);
-  assert.match(signin, /<UiStatusLine\n\s+v-if="agentLine\.glyph === 'waiting'"/);
+  assert.match(signin, /<UiStatusLine\n\s+v-if="\['waiting', 'info'\]\.includes\(agentLine\.glyph\)"/);
   assert.match(signin, /<UiResultLine\n\s+v-else-if="agentLine\.glyph === 'error'"\n\s+tone="error"/);
 });
 

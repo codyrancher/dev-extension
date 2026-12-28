@@ -8,7 +8,7 @@
 // calls. So a dev server attached from a conversation appears on this list, and one released
 // here is gone for the agent too; there is no second path that can drift.
 import {
-  workspaceTools, startTool, stopTool, renewTool, adminStopUserTool, isUserToolKind, toolHref, toolLogsHref, toolState, TOOLS, TOOLS_SHOWN
+  workspaceTools, startTool, stopTool, renewTool, adminStopUserTool, isUserToolKind, toolHref, toolLogsHref, toolShut, toolState, TOOLS, TOOLS_SHOWN
 } from '../tools';
 import { DEFAULT_LEASE_MINUTES } from '../config/constants';
 import { promptAgentWith } from '../overlay';
@@ -17,6 +17,7 @@ import {
   Box, Card, Row, Stack, UiBadge, UiBanner, UiButton, UiCopyButton, UiDialog, UiEmptyState, UiIcon, UiLink, UiLinkAction, UiList, UiListRow, UiModal, UiSplitButton, UiText,
 } from '../ui';
 import { previewState, agentShares } from '../previews';
+import { adminAnswer } from '../admin-hold.mjs';
 import {
   STATIC_SHARE_COPY, SHARE_PROMPTS, sharePromptSent, staticSites,
 } from '../static-shares.mjs';
@@ -93,6 +94,8 @@ export default {
       agentMade: [],
       /** Whether the shares have been read once, so an empty list is not offered prompts before it is known to be empty. */
       sharesRead: false,
+      /** The list of them could not be read, which is not that there are none. */
+      sharesUnread: false,
       SHARE_PROMPTS,
       STATIC_SHARE_COPY,
       /** Whether the static sites' sheet is open. */
@@ -268,6 +271,13 @@ export default {
   methods: {
     /** What each share is, now. A failed read leaves what is on screen alone. */
     async readShares() {
+      // They are Installations, which only an administrator can list: not asked for by anybody else, but said (V74).
+      if (await adminAnswer() === false) {
+        this.sharesUnread = true;
+        this.sharesRead = true;
+
+        return;
+      }
       for (const kind of ['dashboard', 'storybook']) {
         const state = await previewState(this.$store, this.workspace, 'local', kind).catch(() => null);
 
@@ -276,7 +286,10 @@ export default {
         }
       }
       // The other kind of share, which this panel used to be blind to.
-      this.agentMade = await agentShares(this.$store, this.workspace).catch(() => []);
+      const made = await agentShares(this.$store, this.workspace).catch(() => null);
+
+      this.agentMade = made || this.agentMade;
+      this.sharesUnread = !made;
       this.sharesRead = true;
     },
 
@@ -297,6 +310,7 @@ export default {
     },
 
     toolHref,
+    toolShut,
     toolState,
 
     /** Its place in line while it waits for room, else null: dev-api answers it as running and not ready. */
@@ -590,6 +604,15 @@ export default {
             <template v-else>
               {{ row.state }}
             </template>
+            <UiText
+              v-if="toolShut(row.tool)"
+              as="p"
+              size="sm"
+              tone="muted"
+              :data-testid="`workspace-tools-shut-${ row.kind }`"
+            >
+              {{ toolShut(row.tool) }}
+            </UiText>
           </template>
           <template #actions>
             <RoomAction
@@ -789,13 +812,14 @@ export default {
           as="p"
           weight="semibold"
         >
-          Nothing is shared yet
+          {{ sharesUnread ? "The shared sites can't be listed" : 'Nothing is shared yet' }}
         </UiText>
         <UiText
           as="p"
           size="sm"
           tone="secondary"
         >
+          {{ sharesUnread ? 'There may be some that this page can\'t show.' : '' }}
           Ask the agent for one. A press sends the prompt to this workspace's conversation.
         </UiText>
         <Stack gap="2">

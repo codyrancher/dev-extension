@@ -43,7 +43,7 @@ test('the page action is Open <machine> unless the machine needs a fix, which is
 
 test('with nothing open, the body says where a terminal or a chat opens and from what', () => {
   assert.deepEqual(machinePageEmpty(machine(), '~/home-server'), {
-    title: 'Nothing open yet', text: 'Open a terminal or a chat on home, in ~/home-server, from New.',
+    title: 'Nothing open yet', text: 'Start a conversation or a terminal in ~/home-server on home.',
   });
 });
 
@@ -310,7 +310,7 @@ test('a spinning box draws its spinner, and an open terminal with no words has n
   });
   none.vm().state = 'open';
   await flush();
-  assert.ok(spinning.host.querySelector('[data-testid="terminal-box"] [data-stub="UiSpinner"]'));
+  assert.equal(spinning.host.querySelector('[data-testid="terminal-box"] [data-stub="UiSpinner"]').getAttribute('tone'), 'waiting', 'the color of its words');
   assert.equal(spinning.host.querySelector('[data-testid="terminal-box-action"]'), null);
   assert.equal(none.host.querySelector('[data-testid="terminal-box"]'), null);
 });
@@ -566,7 +566,7 @@ test('connected: no word, a secondary Open home that opens the machine sheet; co
   p.state.doc = page(machine({ state: 'connecting' }));
   await p.vm().read();
   await flush();
-  assert.ok(p.$('[data-testid="machine-workspace-line"] [data-stub="UiSpinner"]'));
+  assert.equal(p.$('[data-testid="machine-workspace-line"] [data-stub="UiSpinner"]').getAttribute('tone'), 'waiting', 'in the color of its word');
 });
 
 test('each fix face opens the machine sheet, where that fix is', async(t) => {
@@ -707,7 +707,7 @@ test('nothing open: the strip has + New alone, the body says what to do, and New
   const empty = p.$('[data-testid="machine-workspace-empty"]');
 
   assert.equal(empty.getAttribute('title'), 'Nothing open yet');
-  assert.equal(empty.getAttribute('description'), 'Open a terminal or a chat on home, in ~/home-server, from New.');
+  assert.equal(empty.getAttribute('description'), 'Start a conversation or a terminal in ~/home-server on home.');
   assert.equal(empty.getAttribute('icon'), 'icon-terminal');
   const add = p.$('[data-testid="machine-terminal-new"]');
 
@@ -985,7 +985,7 @@ test('the route is at the address dev-api answers, and lights Workspaces in the 
   assert.match(text, /export const WORKSPACES_ROUTE = `\$\{ DEV_PRODUCT \}-c-cluster-\$\{ WORKSPACES_PAGE \}`;/, 'DevDestinations lights the route its name starts with');
 });
 
-test('a phone: the tabs are rows, New is a row, the action is in a bar at the bottom, and a tab opens in a sheet', async(t) => {
+test('a phone: the tabs are rows, one bar at the bottom has the machine\'s fix and all of + New, and a tab opens in a sheet (R16)', async(t) => {
   const m = machine({ state: 'unreachable', detail: { why: 'timeout' } });
   const p = machinePage({ doc: page(m, [terminal('a1', 'Terminal 1'), terminal('a2', 'Terminal 2')]), machines: [m], narrow: true });
 
@@ -996,7 +996,6 @@ test('a phone: the tabs are rows, New is a row, the action is in a bar at the bo
 
   assert.deepEqual(rows.map((r) => r.querySelector('[data-face]').textContent), ['Terminal 1', 'Terminal 2']);
   assert.deepEqual([...rows[0].querySelectorAll('[data-row]')].map((n) => n.textContent), ['Rename', 'Close']);
-  assert.equal(p.$('[data-testid="machine-terminal-new-phone"] [data-face]').textContent, 'New conversation');
   const bar = p.$('[data-stub="StickyBar"]');
 
   assert.equal(bar.getAttribute('edge'), 'bottom');
@@ -1004,9 +1003,14 @@ test('a phone: the tabs are rows, New is a row, the action is in a bar at the bo
   const action = bar.querySelector('[data-testid="machine-workspace-action-phone"]');
 
   assert.equal(action.dataset.block, '1');
+  assert.equal(action.getAttribute('menu-title'), 'home-server', 'over its rows, the name and not "More for" it');
   assert.equal(action.querySelector('[data-face]').textContent, 'Check again');
   // The caret's rows, which the split button draws as an action sheet here (SMenu).
-  assert.deepEqual([...action.querySelectorAll('[data-row]')].map((n) => n.textContent), ['Open home', 'Remove the workspace…']);
+  assert.deepEqual([...action.querySelectorAll('[data-row]')].map((n) => n.dataset.row), ['claude', 'machine-claude', 'machine-agy', 'choose', 'terminal', 'open', 'remove']);
+  assert.equal(p.$$('[data-face]').length, 3, 'the two rows and the bar, and no other button');
+  const ids = p.vm().phoneBar.menu.map((row) => row.id).filter(Boolean);
+
+  assert.equal(new Set(ids).size, ids.length, 'SMenu keys its rows by id, dividers too');
   click(action.querySelector('[data-row="open"]'));
   await flush();
   assert.ok(p.$('[data-stub="MachineCard"]'));
@@ -1023,7 +1027,7 @@ test('a phone: the tabs are rows, New is a row, the action is in a bar at the bo
   await flush();
   assert.equal(p.$('[data-stub="UiModal"]'), null, 'its × hides the sheet');
 
-  click(p.$('[data-testid="machine-terminal-new-phone"] [data-row="terminal"]'));
+  click(p.$('[data-testid="machine-workspace-action-phone"] [data-row="terminal"]'));
   await flush();
   assert.equal(p.$('[data-stub="UiModal"] [data-stub="MachineTerminal"]').getAttribute('tab'), 't2', 'a new terminal opens in its sheet');
 });

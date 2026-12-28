@@ -5,51 +5,26 @@
 // tone; opened it says "Nothing came back."; a group line counts them after its failures. A turn still running keeps
 // its running mark. A call with an error result is a result, and is drawn as before.
 //
-// The chain is the page's own: adapter turns through chat-conversation.ts's normalizeAdapterTurn (a state frame, live
+// The chain is the page's own: adapter turns through chat-adapter.ts's normalizeAdapterTurn (a state frame, live
 // or after a reload, is read by it) and its turns (chat-turns.ts), then drawn by the drawer (ChatPane's tool rows, its own
 // template) and by a workspace page's chat (ChatTurn over ChatToolRow, both compiled), with ui/ stand-ins.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc';
 
 import {
   Vue, PKG, read, mount, flush,
 } from './sfc-mount-rig.mjs';
-import { fnOf } from './chat-p1-page-rig.mjs';
 import { turnsOf as turnsDrawn } from './chat-turns-rig.mjs';
+import { normalizeAdapterTurn } from '../chat-adapter.ts';
 import { callEnded, CALL_ENDED } from '../chat-interrupted.mjs';
 import { toolGroup } from '../chat-state.mjs';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
 const { h } = Vue;
-const url = (file) => JSON.stringify(pathToFileURL(path.join(PKG, file)).href);
-const chatSource = read('chat-conversation.ts');
-
-/** A slice of chat-conversation.ts as a module of its own, in a folder that goes with it. */
-async function sliced(name, lines) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `tool-ended-${ name }-`));
-  const file = path.join(dir, `${ name }.ts`);
-
-  fs.writeFileSync(file, lines.join('\n'));
-  try {
-    return await import(pathToFileURL(file).href);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-const { normalizeAdapterTurn } = await sliced('normalize', [
-  `import { formatToolOutput } from ${ url('chat-format.mjs') };`,
-  `import { isCompactText, noteOf } from ${ url('chat-transcript.mjs') };`,
-  'type ChatMessage = any; type ChatToolCall = any;',
-  fnOf(chatSource, 'export function normalizeAdapterTurn('),
-]);
 
 /** The turns the page draws for these messages. */
 const turnsOf = (messages, asks = {}) => turnsDrawn(messages, { asks, agent: 'Antigravity' });

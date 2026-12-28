@@ -659,9 +659,15 @@ function serverDerives(name: string): boolean {
  * The answer is taken like a push; none leaves what is held, and says so.
  */
 async function serverRefresh(name: string): Promise<void> {
-  const answer = await devApi(`/workspaces/${ name }/status/refresh`, { method: 'POST', body: '{}' }).catch(() => null);
+  let refused = false;
+  const answer = await devApi(`/workspaces/${ name }/status/refresh`, { method: 'POST', body: '{}' }).catch((e) => {
+    refused = e?.status === 403;
 
-  statusDoc.failed = !answer;
+    return null;
+  });
+
+  // A refusal is an answer: dev-api is there, and what is held stands.
+  statusDoc.failed = !answer && !refused;
   if (answer?.status && answer.status.kind !== 'other' && serverTaken.take({ ...answer.status, name })) {
     persist();
   }

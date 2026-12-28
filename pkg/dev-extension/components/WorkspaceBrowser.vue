@@ -20,12 +20,15 @@
 import {
   workspaceProxyUrl, workspaceNamespace, devFetch, clusterBase
 } from '../api';
-import { Box, UiFrame } from '../ui';
+import { Box, UiFrame, UiText } from '../ui';
+
+/** How soon a refused look is made again: the owner's and a collaborator's right to it comes within a minute (V74). */
+const AGAIN_MS = 5000;
 
 export default {
   name: 'WorkspaceBrowser',
 
-  components: { Box, UiFrame },
+  components: { Box, UiFrame, UiText },
 
   props: {
     workspace: {
@@ -35,18 +38,44 @@ export default {
   },
 
   data() {
-    return { browserPort: null, checked: false };
+    return {
+      browserPort: null, checked: false, refused: false, again: null, gone: false,
+    };
   },
 
-  async fetch() {
-    // Whether this workspace has a browser beside it: the rancher-dev App's Chromium container,
-    // published on the Service as a port named `browser`. Read once; the Service does not change.
-    const namespace = workspaceNamespace(this.workspace.name);
-    const service = await devFetch(`${ clusterBase(this.workspace.cluster || 'local') }/v1/services/${ namespace }/${ namespace }`).catch(() => null);
-    const port = (service?.spec?.ports || []).find((p) => p.name === 'browser');
+  fetch() {
+    return this.look();
+  },
 
-    this.browserPort = port?.port || null;
-    this.checked = true;
+  beforeUnmount() {
+    this.gone = true;
+    clearTimeout(this.again);
+  },
+
+  methods: {
+    /**
+     * Whether this workspace has a browser beside it: the rancher-dev App's Chromium container, published on the
+     * Service as a port named `browser`. Read once, since the Service does not change, but for a refusal: framing the
+     * workspace after one would show Rancher's own refusal in the frame.
+     */
+    async look() {
+      const namespace = workspaceNamespace(this.workspace.name);
+      let refused = false;
+      const service = await devFetch(`${ clusterBase(this.workspace.cluster || 'local') }/v1/services/${ namespace }/${ namespace }`).catch((e) => {
+        refused = e?.status === 403;
+
+        return null;
+      });
+
+      this.refused = refused;
+      if (refused) {
+        this.again = this.gone ? null : setTimeout(() => this.look(), AGAIN_MS);
+
+        return;
+      }
+      this.browserPort = (service?.spec?.ports || []).find((p) => p.name === 'browser')?.port || null;
+      this.checked = true;
+    },
   },
 
   computed: {
@@ -77,5 +106,15 @@ export default {
   <Box
     v-else
     fill
-  />
+    pad="4"
+  >
+    <UiText
+      v-if="refused"
+      tone="muted"
+      role="status"
+      data-testid="workspace-browser-not-yet"
+    >
+      It can't be opened yet. This page asks again by itself.
+    </UiText>
+  </Box>
 </template>

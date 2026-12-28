@@ -87,6 +87,22 @@ export const ME_RECORD_PANEL_PREVIEWS = ['waiting'];
 export const ME_RECORD_NO_ACCESS = { title: 'You can\'t open Workbench', description: 'Ask one of this Rancher\'s administrators to give you access.' };
 
 /**
+ * Who removed the person's access and why, `{ by, reason }`, each '' when not kept, from the ConfigMap of their own
+ * record: they may still read it when their role is gone, and with it every answer of dev-api's. Null for no removal.
+ */
+export function meRecordRemoval(configMap) {
+  let record;
+
+  try {
+    record = JSON.parse(String(configMap?.data?.['person.json'] || ''));
+  } catch {
+    return null;
+  }
+
+  return record?.state === 'removed' ? { by: String(record.removedByName || ''), reason: String(record.removedReason || '') } : null;
+}
+
+/**
  * What the agent panel draws (P2.7, design B3, design review R2-B2), from:
  *   me, known  GET /me as api.ts meNow holds it
  *   tried      GET /me was asked once and settled, answered or not

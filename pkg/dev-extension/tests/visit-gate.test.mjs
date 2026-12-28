@@ -200,7 +200,7 @@ test('the workspace page sends prepare, presence, status/refresh and the seen PA
   assert.doesNotMatch(method(rail, 'load'), /ensureTunnel/);
   assert.match(method(rail, 'onVisited'), /this\.ensureTunnel\(\)/);
   // status/refresh: GitHub is asked only once visited, and what was deferred is asked on the visit.
-  assert.match(method(rail, 'refreshStatus'), /const github = asked && pageVisit\(\)\.visited\(\);/);
+  assert.match(method(rail, 'refreshStatus'), /const github = mine && pageVisit\(\)\.visited\(\);/);
   assert.match(method(rail, 'onVisited'), /this\.refreshStatus\(true\)/);
   // the seen mark (the prefs PATCH) and the dev server's stop: only once visited.
   assert.match(method(rail, 'refreshEvidence'), /if \(pageVisit\(\)\.visited\(\)\) \{\s*markSeen\(this\.workspace\.name\);/);

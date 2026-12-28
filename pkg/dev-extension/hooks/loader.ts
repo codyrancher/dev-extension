@@ -18,6 +18,7 @@ import {
   OUR_VERSION,
 } from '../api';
 import { watch as watchApi } from '../events';
+import { followHooks } from '../inbox';
 import { settingsSource } from '../settings-source';
 import { openAgentPanel } from '../overlay';
 import { STOCK_ROUTES } from './api-adapter';
@@ -1053,6 +1054,9 @@ export function startHooksLoader(opts: { owner?: string; admin?: boolean } = {})
     document.addEventListener('keydown', onActivity, true);
     document.addEventListener('pointerdown', onActivity, true);
   }
+
+  // What a release broke is found here and told in the bell.
+  followHooks(hooksState);
 
   // Initial load + live watch via dev-api hub `/me/hooks` and `/settings` (`S-11`).
   void refreshMyHooks(false);

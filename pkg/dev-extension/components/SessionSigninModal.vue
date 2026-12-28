@@ -5,7 +5,6 @@
 import {
   Box, UiButton, UiFrame, UiLoading, UiModal, UiStatusLine,
 } from '../ui';
-import { globalBrowserUrl } from '../api';
 import { startPersonBrowser } from '../browser-start';
 
 function withTargetUrl(baseUrl, targetUrl) {
@@ -46,7 +45,7 @@ export default {
 
   data() {
     return {
-      starting:   false,
+      starting:   true,
       desktopUrl: '',
       error:      '',
       gone:       false,
@@ -60,12 +59,9 @@ export default {
       return label ? `Sign in to ${ label }` : 'Sign in';
     },
 
-    resolvedDesktopUrl() {
-      return this.desktopUrl || globalBrowserUrl();
-    },
-
+    /** The person's own browser at the site it is wanted for; '' until it is up. */
     frameUrl() {
-      return withTargetUrl(this.resolvedDesktopUrl, this.ask?.url || '');
+      return withTargetUrl(this.desktopUrl, this.ask?.url || '');
     },
   },
 
@@ -79,13 +75,8 @@ export default {
 
   methods: {
     async ensureBrowserReady() {
-      const { why, desktopUrl } = await startPersonBrowser({
-        onWait: (url) => {
-          this.starting = true;
-          this.desktopUrl = url;
-        },
-        gone: () => this.gone,
-      }).catch((e) => ({ why: e?.message || String(e), desktopUrl: this.desktopUrl }));
+      const { why, desktopUrl } = await startPersonBrowser({ gone: () => this.gone })
+        .catch((e) => ({ why: e?.message || String(e), desktopUrl: '' }));
 
       if (!this.gone) {
         this.starting = false;
@@ -114,7 +105,7 @@ export default {
       <UiButton
         variant="link"
         size="small"
-        :disabled="starting || !frameUrl"
+        :disabled="!frameUrl"
         data-testid="dev-session-signin-open-tab"
         @click="openInNewTab"
       >

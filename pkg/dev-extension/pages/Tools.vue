@@ -15,7 +15,7 @@ import HooksPage from './HooksPage.vue';
 import { readKept, writeKept } from '../page-memory.mjs';
 import { inject } from 'vue';
 import {
-  TOOLS, TOOL_ORDER, WORKSPACE_TOOL, toolComing, toolHref, toolLogsHref, startTool, renewTool, isUserToolKind,
+  TOOLS, TOOL_ORDER, WORKSPACE_TOOL, toolComing, toolHref, toolShut, toolLogsHref, startTool, renewTool, isUserToolKind,
 } from '../tools';
 import { knownStatus, workspaceTitle } from '../workspace-status';
 import { identityQuoted } from '../workspace-identity.mjs';
@@ -29,7 +29,7 @@ import { toolLimit, leaseLeft } from '../tool-limits.mjs';
 import { ago } from '../workspace-rail';
 import { listRanchers } from '../ranchers';
 import {
-  currentUserId, globalBrowserUrl, listAllWorkspaces, registrarState, meNow, readMe
+  currentUserId, listAllWorkspaces, registrarState, meNow, readMe
 } from '../api';
 import { devApi } from '../http';
 import { hooksState, refreshMyHooks, toggleSingleHook } from '../hooks/loader';
@@ -47,6 +47,7 @@ import ToolStartModal from '../components/hooks/ToolStartModal.vue';
 import { meRecordKeeps, meRecordAgentOwn, meRecordAdopted } from '../me-record.mjs';
 import { installState, sharedBrowserRow } from '../install-state';
 import { ask as askConnect } from '../connect';
+import { startPersonBrowser } from '../browser-start';
 import { CONNECTIONS } from '../connections.mjs';
 import { browserSessionLine, browserSessionPreview, BROWSER_SESSION_PATH } from '../browser-session.mjs';
 import VpnLogin from '../components/VpnLogin.vue';
@@ -136,6 +137,10 @@ export default {
       /** When this page opened: until setup's row is read, or a minute from this, a browser that does not answer is not yet a fault (lap 6's T2). */
       browserOpenedAt:     Date.now(),
       browserCheckTimer:   null,
+      /** Open browser was pressed and dev-api is being asked where the person's own is, and what the press came to: `{ state, text }`. */
+      browserAsked:        false,
+      browserSaid:         null,
+      gone:                false,
       leaseHeaders:        LEASE_HEADERS,
       install:  installState,
       running:  [],
@@ -288,7 +293,7 @@ export default {
 
     /** Its row is Ready and it has not answered yet: said as starting, not as "not answering" beside Sign in (lap 5's R2). */
     browserStarting() {
-      return this.contextsReading === 'starting' || this.sessionReading === 'starting';
+      return this.browserSaid?.state === 'running' || this.contextsReading === 'starting' || this.sessionReading === 'starting';
     },
 
     /**
@@ -316,9 +321,9 @@ export default {
       return this.contextsReading === 'reading' && this.browserNow - this.browserOpenedAt < INSTALL_BROWSER_ROW_WAIT_MS;
     },
 
-    /** It has had its time to start and still does not answer: the one "not answering" the card says. */
+    /** It has had its time to start and still does not answer: the one "not answering" the card says, unless Open browser said more. */
     browserDown() {
-      return this.contextsReading === 'down';
+      return !this.browserSaid && this.contextsReading === 'down';
     },
 
     /**
@@ -638,10 +643,12 @@ export default {
     this.stopVpn?.();
     this.stopBrowserContexts?.();
     this.stopBrowserSession?.();
+    this.gone = true;
   },
 
   methods: {
     toolHref,
+    toolShut,
 
     /** Whether there is a VPN to speak of: administrator-only until F22.4, and hidden when vpn.adminOnly is true. */
     vpnKnown() {
@@ -684,9 +691,31 @@ export default {
       }
     },
 
-    /** The shared Chromium in a tab of its own, as the card's Open the GitHub browser opened it before. */
-    openBrowser() {
-      window.open(globalBrowserUrl(), '_blank', 'noopener');
+    /**
+     * The person's own agents' browser in a tab of its own, where dev-api says it is, started first when it rests. After a
+     * wait it takes a second press: a browser blocks a tab that opens by itself so long after the first.
+     */
+    async openBrowser() {
+      this.browserAsked = true;
+      this.browserSaid = null;
+      const { why, desktopUrl } = await startPersonBrowser({
+        onWait: () => {
+          this.browserSaid = { state: 'running', text: 'Your agents\' browser is starting. This takes about a minute.' };
+        },
+        gone: () => this.gone,
+      }).catch((e) => ({ why: e?.message || String(e), desktopUrl: '' }));
+
+      if (this.gone) {
+        return;
+      }
+      this.browserAsked = false;
+      if (why) {
+        this.browserSaid = { state: 'warn', text: why };
+      } else if (this.browserSaid) {
+        this.browserSaid = { state: 'ok', text: 'Your agents\' browser is ready. Press Open browser.' };
+      } else {
+        window.open(desktopUrl, '_blank', 'noopener');
+      }
     },
 
     async logoutVpn() {
@@ -1344,6 +1373,7 @@ export default {
             :value="browserFace.id"
             :menu="browserMenu"
             :label="browserFace.label"
+            :busy="browserAsked"
             more-label="More for the browser"
             testid="tools-browser-action"
             @pick="browserPick"
@@ -1381,6 +1411,14 @@ export default {
           tone="muted"
         >
           {{ tool.what }}
+        </UiText>
+        <UiText
+          v-if="toolShut(tool)"
+          as="p"
+          tone="muted"
+          data-testid="dev-tools-shut"
+        >
+          {{ toolShut(tool) }}
         </UiText>
 
         <UiStatusLine
@@ -1435,6 +1473,14 @@ export default {
             {{ sessionLine.text }}
           </UiStatusLine>
         </Stack>
+
+        <UiStatusLine
+          v-if="tool.kind === 'browser' && browserSaid"
+          :state="browserSaid.state"
+          data-testid="tools-browser-said"
+        >
+          {{ browserSaid.text }}
+        </UiStatusLine>
 
         <!--
           rancher-master: one for everybody, so not a table of workspaces. What it serves, and the

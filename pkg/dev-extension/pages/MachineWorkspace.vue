@@ -42,7 +42,7 @@ import {
 } from '../machines-api';
 import { machineFolderShown, machineNewKeyUnread, machineStatus } from '../machine-words.mjs';
 import {
-  machineChatGeneration, machineChatUnnamed, machinePageActions, machinePageEmpty, machineTabs, machineTerminalCloseQuestion,
+  machineChatGeneration, machineChatUnnamed, machinePageActions, machinePageEmpty, machinePhoneBar, machineTabs, machineTerminalCloseQuestion,
   machineWorkspaceChats,
 } from '../machine-workspace-page.mjs';
 import { BLANK_CLUSTER, DEV_PRODUCT, WORKSPACES_ROUTE } from '../config/constants';
@@ -198,6 +198,10 @@ export default {
 
     actions() {
       return machinePageActions(this.machine);
+    },
+
+    phoneBar() {
+      return machinePhoneBar(this.machine, this.newChoices, this.newFace);
     },
 
     empty() {
@@ -771,6 +775,11 @@ export default {
       }
     },
 
+    /** The phone's bar: one of + New's rows, or what the desktop's split button does. */
+    pickPhone(id) {
+      return this.newChoices.some((row) => row.id === id) ? this.pickNew(id) : this.act(id);
+    },
+
     /** The page's split button, its caret, and a terminal box's button: machinePageActions' ids; a chat's `terminal` (C3). */
     async act(id) {
       if (id === 'terminal') {
@@ -910,6 +919,7 @@ export default {
         <UiSpinner
           v-if="checking || status.glyph === 'spinner'"
           size="sm"
+          :tone="checking ? 'waiting' : status.tone"
         />
         <UiDot
           v-else
@@ -968,8 +978,8 @@ export default {
       />
 
       <!--
-        A phone with nothing open: the same words as 1440, above the New row, which is how to act on them; closed chats
-        keep their own row (designs/machines/screens-s1.md, section 8, W3).
+        A phone with nothing open: the same words as 1440, with the bar at the foot to act on them; closed chats keep
+        their own row (designs/machines/screens-s1.md, section 8, W3).
       -->
       <UiEmptyState
         v-if="narrow && !tabs.length"
@@ -1041,28 +1051,6 @@ export default {
             </Row>
           </UiSplitButton>
         </Row>
-        <UiSplitButton
-          variant="secondary"
-          block
-          label="New conversation"
-          testid="machine-terminal-new-phone"
-          :options="newChoices"
-          :value="newFace"
-          :disabled="opening"
-          @pick="pickNew"
-        >
-          <Row
-            gap="2"
-            align="center"
-          >
-            <UiIcon
-              :name="opening ? 'icon-spinner' : 'icon-plus'"
-              :spin="opening"
-              size="sm"
-            />
-            <UiText>New conversation</UiText>
-          </Row>
-        </UiSplitButton>
         <UiSplitButton
           v-if="closedChats.length"
           variant="secondary"
@@ -1285,17 +1273,18 @@ export default {
         :aria-label="`Actions for ${ workspace.name }`"
       >
         <UiSplitButton
-          :variant="actions.fix ? 'primary' : 'secondary'"
+          variant="primary"
           block
-          :options="[actions.face]"
-          :menu="actions.caret"
-          :label="actions.face.label"
-          :busy="checking && actions.face.id === 'check'"
+          :options="[phoneBar.face]"
+          :menu="phoneBar.menu"
+          :label="phoneBar.face.label"
+          :busy="opening || (checking && phoneBar.face.id === 'check')"
           :more-label="`More for ${ workspace.name }`"
+          :menu-title="workspace.name"
           testid="machine-workspace-action-phone"
-          @pick="act"
+          @pick="pickPhone"
         >
-          {{ actions.face.label }}
+          {{ phoneBar.face.label }}
         </UiSplitButton>
       </StickyBar>
 

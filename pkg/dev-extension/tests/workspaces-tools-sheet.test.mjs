@@ -57,6 +57,8 @@ const Tools = compile('components/WorkspaceTools.vue', {
   adminStopUserTool:     act('admin stop'),
   isUserToolKind:        (kind) => kind.startsWith('u-'),
   toolHref:              (tool) => (tool.proxy ? `https://here.example${ tool.proxy }` : ''),
+  toolShut:              () => '',
+  adminAnswer:           async() => true,
   toolLogsHref:          (workspace, kind) => `https://here.example/${ workspace }/${ kind }/logs`,
   toolState:             (tool) => (!tool.running ? 'Not running' : tool.ready ? 'Running' : 'Starting…'),
   TOOLS:                 { storybook: { label: 'Storybook' }, rancher: { label: 'Rancher' } },

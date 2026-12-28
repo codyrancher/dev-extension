@@ -1360,7 +1360,7 @@ export function capacityFor({
   }
 
   return {
-    admit, waiting, lineOf, linesOf, toolsOf, has, held, tick, act, leave, look, answer, pauseLook, health, judge,
+    admit, waiting, lineOf, linesOf, toolsOf, has, held, tick, act, leave, look, answer, pauseLook, health, judge, titleOf,
     setupNote: (line) => capacitySetupNote(line, { level: line.level, most: settings().setupsAtOnce }),
     slowedNote: (workspace) => (slowed.has(`dev-${ workspace }`) ? CAPACITY_SLOWED_NOTE : ''),
   };

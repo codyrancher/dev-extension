@@ -20,7 +20,6 @@ import {
 import {
   githubSigninDismiss, githubSigninLogin, githubSigninOtp, githubSigninCancel, notifyGithubSigninDone, notifyGithubSigninCancelled
 } from '../github-signin';
-import { globalBrowserUrl } from '../api';
 import { startPersonBrowser } from '../browser-start';
 import { stamp } from '../automations';
 import { CONNECTIONS } from '../connections.mjs';
@@ -68,6 +67,7 @@ export default {
       signedInAs: '',
       /** The person's own browser is on its way up (browser-start.ts; F21, design review note #3). */
       browserStarting:   false,
+      /** Where that browser is, once it is up: '' until then, and nothing offers to open it. */
       browserDesktopUrl: '',
       poll:     null,
       /** Closed: an approval asked after while it closed schedules nothing more. */
@@ -100,7 +100,11 @@ export default {
     },
 
     caret() {
-      return this.step === 'credentials' ? [{ id: 'open', label: 'Open the GitHub browser' }] : (this.step === 'code' ? [{ id: 'over', label: 'Start over' }] : []);
+      if (this.step === 'code') {
+        return [{ id: 'over', label: 'Start over' }];
+      }
+
+      return this.step === 'credentials' && this.browserDesktopUrl ? [{ id: 'open', label: 'Open the GitHub browser' }] : [];
     },
 
     canSubmit() {
@@ -128,12 +132,11 @@ export default {
     /** A person's own browser, started where it is not up; the form waits for it, since a sign-in without it only fails. */
     async ensureBrowserReady() {
       const { why, desktopUrl } = await startPersonBrowser({
-        onWait: (url) => {
+        onWait: () => {
           this.browserStarting = true;
-          this.browserDesktopUrl = url;
         },
         gone: () => this.gone,
-      }).catch((e) => ({ why: e?.message || String(e), desktopUrl: this.browserDesktopUrl }));
+      }).catch((e) => ({ why: e?.message || String(e), desktopUrl: '' }));
 
       if (this.gone) {
         return;
@@ -154,7 +157,7 @@ export default {
 
     /** The person's browser desktop, for a sign-in this cannot make (a security key); this stays up until it is signed in. */
     openBrowser() {
-      window.open(this.browserDesktopUrl || globalBrowserUrl(), '_blank', 'noopener');
+      window.open(this.browserDesktopUrl, '_blank', 'noopener');
     },
 
     submit() {

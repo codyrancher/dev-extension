@@ -5,10 +5,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  removalEc2, removalForeign, removalGroups, removalKeepTypes, removalStays, removalTokenIsDev,
+  removalEc2, removalFoldersOf, removalForeign, removalGroups, removalKeepTypes, removalKeysScript, removalStays, removalTokenIsDev, removalUnfinished,
 } from '../install-removal.mjs';
+import { NODE_AGENT, NODE_ROOT, NODE_USERS } from '../node-folders.mjs';
+import { installLeftover } from '../install-checks.mjs';
 import { INSTALL_APPS } from '../install-objects.mjs';
 import { installRowMessage, installRowWords } from '../install-messages.mjs';
 
@@ -277,7 +280,8 @@ test('the review names each person, the projects and volumes left behind, and th
   assert.deepEqual(facts.perPerson, [{ name: 'First Person', workspaces: 1, machines: 1 }, { name: 'Someone without a name here', workspaces: 0, machines: 1 }]);
   assert.equal(facts.people, 2);
   assert.deepEqual([facts.projects, facts.volumes], [['Workbench: First Person'], 1], 'only what Workbench made');
-  assert.equal(removalGroups(facts).find((g) => g.id === 'machines').text, 'home-server and 1 of other people\'s. The workspace on them leaves Workbench. No file on a machine is deleted.');
+  assert.equal(removalGroups(facts).find((g) => g.id === 'machines').text, 'home-server and 1 of other people\'s. The workspace on them leaves Workbench. The keys and passwords saved for them are deleted. No file on a machine is deleted.');
+  assert.match(removalGroups({ machines: 1, ownMachines: [{ name: 'home-server' }] }).find((g) => g.id === 'machines').text, /^home-server\. The key or password saved for it is deleted\./);
   assert.match(stays, /^1 Rancher project: Workbench: First Person\./m);
   assert.match(stays, /^1 PersistentVolume with the storage class workbench-tree\./m);
   assert.match(stays, /ends in workbench-1 on home-server\.$/m);
@@ -401,6 +405,194 @@ test('the volumes left are counted when the removal ends, not when its sheet was
   assert.match(r.removalState.stays.join('\n'), /^3 PersistentVolumes with the storage class workbench-tree\./m);
 });
 
+test('folders that are kept are noted on the node for the next setup, and the note goes when a removal deletes them', async() => {
+  const node = { metadata: { name: 'node-1', annotations: {} } };
+  let busy = 2;
+
+  /** One removal on that node; `phase` is how the pod that deletes the folders ends. */
+  const remove = async(keepFolders, phase = 'Succeeded') => {
+    let pod = null;
+    const r = await removal({
+      devFetch: async(url, init = {}) => {
+        const at = url.replace(LOCAL, '');
+
+        if (at === '/api/v1/nodes') {
+          return { items: [node] };
+        }
+        if (at === '/api/v1/nodes/node-1' && busy-- > 0) {
+          throw Object.assign(new Error('etcdserver: request timed out'), { status: 500 });
+        }
+        if (at === '/api/v1/nodes/node-1') {
+          for (const [key, value] of Object.entries(JSON.parse(init.body).metadata.annotations)) {
+            value === null ? delete node.metadata.annotations[key] : node.metadata.annotations[key] = value;
+          }
+        }
+        if (at.startsWith('/api/v1/namespaces/default/pods')) {
+          pod = { POST: { status: { phase } }, DELETE: null }[init.method] ?? (init.method ? null : pod);
+
+          return pod;
+        }
+
+        return {};
+      },
+    });
+
+    for (const id of Object.keys(r.STEPS).filter((one) => one !== 'folders')) {
+      r.STEPS[id] = async() => '';
+    }
+    await r.startRemoval({ keepFolders, cloudsChoice: '', reinstall: false }, {});
+
+    return r.removalState;
+  };
+
+  assert.equal((await remove(true)).done, true);
+  assert.match(removalFoldersOf(node).at, /^\d{4}-/, 'written though Rancher was busy at first');
+  assert.equal(installLeftover({ keptFolders: removalFoldersOf(node) }).kind, 'folders', 'and the next consent card says so');
+  assert.equal((await remove(false, 'Failed')).done, false);
+  assert.ok(removalFoldersOf(node), 'still there while some of them are');
+  assert.equal((await remove(false)).done, true);
+  assert.equal(removalFoldersOf(node), null);
+
+  // One that is refused for good does not hold the removal up.
+  busy = Infinity;
+  assert.equal((await remove(true)).done, true);
+});
+
+/** A made-up node in a folder of its own, and the pod's command run on it. `rm` refuses what is under a home named `stuck`. */
+function keysNode() {
+  const node = fs.mkdtempSync(path.join(dir, 'node-'));
+  const at = (file) => path.join(node, 'host', file);
+  const bin = path.join(node, 'bin');
+
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'rm'), '#!/bin/sh\ncase "$*" in *stuck*) exit 1;; esac\nexec /bin/rm "$@"\n', { mode: 0o755 });
+
+  return {
+    at,
+    there: (file) => fs.existsSync(at(file)),
+    put:   (file) => {
+      fs.mkdirSync(path.dirname(at(file)), { recursive: true });
+      fs.writeFileSync(at(file), 'kept');
+    },
+    link: (from, to) => {
+      fs.mkdirSync(path.dirname(at(from)), { recursive: true });
+      fs.symlinkSync(at(to), at(from));
+    },
+    run: () => {
+      const script = removalKeysScript().replaceAll('/host', path.join(node, 'host'));
+      const { status, stdout } = spawnSync('sh', ['-c', script], { encoding: 'utf8', env: { PATH: `${ bin }:${ process.env.PATH }` } });
+
+      return { status, left: stdout.split('\n').filter(Boolean) };
+    },
+  };
+}
+
+test('from folders that are kept, only the keys and passwords for machines are deleted', () => {
+  const node = keysNode();
+  const kept = [`${ NODE_AGENT }/.claude/one.jsonl`, `${ NODE_AGENT }/project/.machines/file`, `${ NODE_USERS }/u-one/notes.md`, `${ NODE_ROOT }/browser-config/.machines/file`, `${ NODE_USERS }/a-file`];
+  const keys = [`${ NODE_AGENT }/.machines/m-1/id`, `${ NODE_USERS }/u-one/.machines/m-2/password`, `${ NODE_USERS }/u two/.machines/askpass`];
+
+  [...kept, ...keys].forEach(node.put);
+  assert.deepEqual(node.run(), { status: 0, left: [] });
+  assert.deepEqual(kept.filter((file) => !node.there(file)), []);
+  assert.deepEqual(keys.map((file) => path.dirname(file)).filter(node.there), []);
+  assert.deepEqual(node.run(), { status: 0, left: [] }, 'and with none there, nothing is wrong');
+  assert.deepEqual(keysNode().run(), { status: 0, left: [] }, 'nor on a node without the folders');
+});
+
+test('nothing is deleted through a link, and what could not be deleted is named while the rest goes', () => {
+  const node = keysNode();
+
+  // A link anybody could make in their home, to the keys of somebody else's product.
+  node.put('/elsewhere/keys/file');
+  node.put(`${ NODE_USERS }/u-link/notes.md`);
+  node.link(`${ NODE_USERS }/u-link/.machines`, '/elsewhere/keys');
+  // A home that is one, and a key that can't be deleted.
+  node.put('/elsewhere/home/.machines/file');
+  node.link(`${ NODE_USERS }/u-away`, '/elsewhere/home');
+  node.put(`${ NODE_USERS }/u-stuck/.machines/m-1/id`);
+  node.put(`${ NODE_USERS }/u-z/.machines/m-1/id`);
+  assert.deepEqual(node.run(), { status: 1, left: [`left ${ NODE_USERS }/u-away/.machines`, `left ${ NODE_USERS }/u-stuck/.machines`] });
+  assert.deepEqual(['/elsewhere/keys/file', '/elsewhere/home/.machines/file', `${ NODE_USERS }/u-link/notes.md`].map(node.there), [true, true, true]);
+  assert.deepEqual([`${ NODE_USERS }/u-link/.machines`, `${ NODE_USERS }/u-z/.machines`].map(node.there), [false, false]);
+
+  // The folders themselves led somewhere else by whoever runs the node.
+  for (const folder of [NODE_ROOT, NODE_USERS]) {
+    const moved = keysNode();
+
+    moved.put('/elsewhere/agent/.machines/file');
+    moved.put('/elsewhere/u-one/.machines/file');
+    moved.link(folder, '/elsewhere');
+    assert.equal(moved.run().status, 1);
+    assert.deepEqual(['agent', 'u-one'].map((home) => moved.there(`/elsewhere/${ home }/.machines/file`)), [true, true], folder);
+  }
+});
+
+test('a removal that keeps the folders deletes the machines\' keys after the machines are left, and never waits on it for long', async(t) => {
+  /** One such removal: how the pod ends (`phase`, or a status it is refused with) and what it prints. */
+  const remove = async({ phase = 'Succeeded', refused = 0, log = '' }) => {
+    const order = [];
+    let pod = null;
+    const r = await removal({
+      devFetch: async(url, init = {}) => {
+        const at = url.replace(LOCAL, '');
+
+        if (init.method === 'POST' && at === '/api/v1/namespaces/default/pods') {
+          if (refused) {
+            throw Object.assign(new Error('no'), { status: refused });
+          }
+          pod = { made: JSON.parse(init.body), status: { phase } };
+          order.push(pod.made.metadata.name);
+          assert.deepEqual(pod.made.spec.containers[0].command, ['/bin/sh', '-c', removalKeysScript()]);
+          assert.equal(r.removalState.rows.find((row) => row.id === 'folders').status, 'running');
+        }
+        if (at.startsWith('/api/v1/namespaces/default/pods/')) {
+          assert.equal(at.split('/').pop(), 'dev-remove-machine-keys', 'never the pod that deletes the folders');
+          pod = init.method === 'DELETE' ? null : pod;
+
+          return pod;
+        }
+
+        return at === '/api/v1/nodes' ? { items: [{ metadata: { name: 'node-1' } }] } : {};
+      },
+    });
+
+    t.mock.method(globalThis, 'fetch', async() => ({ ok: true, text: async() => log }));
+    for (const id of Object.keys(r.STEPS)) {
+      r.STEPS[id] = async() => {
+        order.push(id);
+
+        return '';
+      };
+    }
+    const from = globalThis.removalRig.now;
+
+    await r.startRemoval({ keepFolders: true, cloudsChoice: '', reinstall: false }, {});
+    assert.equal(pod, null, 'its pod is gone');
+
+    return { order, state: r.removalState, took: globalThis.removalRig.now - from, unfinished: removalUnfinished(r.removalState.facts) };
+  };
+  const done = await remove({});
+
+  assert.deepEqual(done.order.filter((id) => ['workspaces', 'namespaces', 'dev-remove-machine-keys', 'folders', 'extension'].includes(id)), ['workspaces', 'namespaces', 'dev-remove-machine-keys', 'extension']);
+  assert.equal(done.state.rows.find((row) => row.id === 'folders').words, 'Kept, as you chose');
+  assert.deepEqual(done.unfinished, []);
+
+  const some = await remove({ phase: 'Failed', log: `rm: busy\nleft ${ NODE_USERS }/u-one/.machines\n` });
+
+  assert.equal(some.state.done, true);
+  assert.deepEqual(some.unfinished, [{ what: 'Keys and passwords saved for machines may still be on the node.', fix: `Workbench could not delete them. Delete ${ NODE_USERS }/u-one/.machines there.` }]);
+
+  // One that is refused, never starts, does not end, or fails without a word: every place they can be in.
+  for (const how of [{ refused: 403 }, { phase: 'Pending' }, { phase: 'Running', log: `left ${ NODE_USERS }/u-one/.machines\n` }, { phase: 'Failed' }]) {
+    const { state, unfinished, took } = await remove(how);
+
+    assert.equal(state.done, true, JSON.stringify(how));
+    assert.deepEqual(unfinished.map((u) => u.fix), [`Workbench could not delete them. Delete ${ NODE_AGENT }/.machines and ${ NODE_USERS }/*/.machines there.`]);
+    assert.ok(took < 7 * 60_000, `${ JSON.stringify(how) }: ${ took }`);
+  }
+});
+
 test('work that is not on GitHub is asked of each workspace, and one that cannot answer is named, not passed over', async() => {
   const answers = { 'lte-issue-1': { known: true, changed: 2, stashed: 0, ahead: [] }, 'a-second-look': { known: true, changed: 0, stashed: 0, ahead: [] }, 'lte-issue-3': { known: false } };
   const asked = {};
@@ -460,7 +652,8 @@ test('what runs on the machines is ended before anything is deleted, and one tha
   await r.STEPS.workspaces();
   assert.deepEqual(order, ['1', '2', '3', 'delete']);
   assert.deepEqual(r.removalState.facts.machinesLeft, ['busy', 'off']);
-  assert.match(removalStays(r.removalState.facts).at(-1), /^Chats and terminals on busy and off, which Workbench could not end\./);
+  assert.deepEqual(removalUnfinished(r.removalState.facts), [{ what: 'Chats and terminals on busy and off, which Workbench could not end.', fix: 'End them there.' }]);
+  assert.doesNotMatch(removalStays(r.removalState.facts).join('\n'), /Chats and terminals/, 'not left on purpose');
   // Pressed again: a machine that is back is ended, and one whose record had gone keeps what was found out.
   answers[3] = answers[1];
   answers[2] = () => Promise.reject(Object.assign(new Error('gone'), { status: 404 }));

@@ -168,7 +168,8 @@ async function readChanges() {
   try {
     out = await readInWorkspace(props.workspace.name, changeScript({ dir: dir.value, base: baseSel.value, head: headSel.value }));
   } catch (e: Json) {
-    failed = e?.message || String(e);
+    // Rancher lets the owner and a collaborator in within a minute (V74), and this is read again well before that is up.
+    failed = e?.notYet ? 'The change can\'t be read yet. This page asks again by itself.' : e?.message || String(e);
   }
   if (asked !== rangeKey.value) {
     return;

@@ -122,5 +122,5 @@ test('the conversation starts on its host\'s adapter: ChatPane\'s first adapter 
 
   assert.equal(mod.adapterMode.value, 'stream-json');
   // ChatPane emits the mode at once (immediate watch), which PodTerminal's onChatAdapter takes as the truth.
-  assert.match(read('components/ChatPane.vue'), /watch\(conversation\.adapterMode, \(m\) => \{\n\s+emit\('adapter', m \|\| 'tmux'\);\n\s+\}, \{ immediate: true \}\);/);
+  assert.match(read('components/ChatPane.vue'), /watch\(\[conversation\.adapterMode, \(\) => conversation\.state\.value\?\.terminal\], \(\[m, inTerminal\]\) => \{\n\s+emit\('adapter', m \|\| 'tmux', inTerminal\);\n\s+\}, \{ immediate: true \}\);/);
 });

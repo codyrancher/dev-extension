@@ -49,7 +49,7 @@ function agentStartVerb(a, pressed) {
 /**
  * The block for one GET /me/agent answer, or null when the agent is running (or stopped, which is not drawn: opening a
  * conversation starts it). `{ state, glyph, text, fix, quote, action, composer }`: `glyph` is UiStatusLine's state
- * (running, waiting or error), `quote` the pod's own words for an administrator only, `action` "Try again" where a
+ * (running, waiting, error or info), `quote` the pod's own words for an administrator only, `action` "Try again" where a
  * press helps, `composer` false where nothing sent could go anywhere.
  */
 export function agentStartView(agent, {
@@ -92,6 +92,16 @@ export function agentStartView(agent, {
     };
   case 'failed':
     return failed(agentStartVerb(a, pressed));
+  // Workbench's first agent, for somebody who is no administrator anymore (dev-api's agent-gate.mjs, whose words these
+  // are): the reason first, then what is kept. Nothing failed, and neither time nor another press changes it.
+  case 'refused': {
+    const said = String(a.message || '');
+    const first = said.indexOf('. ') + 1 || said.length;
+
+    return {
+      state: 'refused', glyph: 'info', text: said.slice(0, first), fix: said.slice(first).trim(), quote: '', action: null, composer: false,
+    };
+  }
   default:
     return null;
   }

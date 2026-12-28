@@ -14,7 +14,8 @@ test('the terminal takes a conversation\'s CLI from its launch, never from the p
   const term = read('components/PodTerminal.vue');
 
   assert.doesNotMatch(term, /readPrefs/, 'Settings\' default CLI is not what an existing conversation runs');
-  assert.match(term, /const record = \(heard\?\.conversations \|\| \[\]\)\.find\(\(c\) => c\?\.id === this\.session\);\n\n\s+this\.prefCli = conversationLaunch\(this\.session, record\)\?\.cli === 'agy' \? 'agy' : '';/);
+  assert.match(term, /const record = \(heard\?\.conversations \|\| \[\]\)\.find\(\(c\) => c\?\.id === this\.session\);/);
+  assert.match(term, /const record = await this\.readListing\(\);\n\n\s+this\.prefCli = conversationLaunch\(this\.session, record\)\?\.cli === 'agy' \? 'agy' : '';/);
   assert.match(term, /return this\.mode \|\| named \|\| this\.prefCli \|\| 'claude';/, 'claude, when nothing says, lets shell.sh read the pane\'s own record');
 });
 

@@ -8,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { adapterTroubleLine } from '../chat-adapter.ts';
+
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 const pane = read('components/ChatPane.vue');
@@ -84,22 +86,15 @@ test('NT-1 and NT-2 in the note row; Stop says Stopping while it waits', () => {
   assert.match(pane, /:busy="stopping"\n\s+data-testid="chat-stop"\n\s+@click="stop"\n\s+>\n\s+\{\{ stopping \? 'Stopping…' : 'Stop' \}\}/);
 });
 
-test('ER-1 to ER-5, with the agent\'s name, the change\'s word and the view\'s', async() => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-p1-words-'));
-  const file = path.join(dir, 'rig.ts');
-
-  fs.writeFileSync(file, `${ cut(chat, 'export function adapterTroubleLine(', '\n}\n') }`);
-  const { adapterTroubleLine } = await import(pathToFileURL(file).href);
-
-  fs.rmSync(dir, { recursive: true, force: true });
+test('ER-1 to ER-5, with the agent\'s name, the change\'s word and the view\'s', () => {
   assert.equal(adapterTroubleLine('stop', 'Antigravity'), 'Not connected, so Antigravity did not stop. Try again in a moment.');
   assert.equal(adapterTroubleLine('answer', 'Claude'), 'Not connected, so your answer was not sent. Try again in a moment.');
   assert.equal(adapterTroubleLine('model', 'Claude'), 'Not connected, so the model did not change. Try again in a moment.');
   assert.equal(adapterTroubleLine('effort', 'Claude'), 'Not connected, so the effort did not change. Try again in a moment.');
   assert.equal(adapterTroubleLine('mode', 'Claude'), 'Not connected, so the mode did not change. Try again in a moment.');
   assert.equal(adapterTroubleLine('', 'Claude'), 'Something went wrong reaching Claude. Try again in a moment.');
-  // ER-5: the Chat/Terminal switch, the view that was asked for.
-  assert.equal(adapterTroubleLine('chat', 'Claude'), 'Not connected, so the chat did not open. Try again in a moment.');
+  // ER-5: the switch to Terminal, and "Stop it and go on here".
+  assert.equal(adapterTroubleLine('chat', 'Claude'), 'Not connected, so the terminal was not stopped. Try again in a moment.');
   assert.equal(adapterTroubleLine('terminal', 'Antigravity'), 'Not connected, so the terminal did not open. Try again in a moment.');
   assert.equal(count(chat, '\'Adapter error\''), 0, 'never a word about adapters');
 });
@@ -168,6 +163,8 @@ test('ST-4v, ST-9 and ST-7 at rest: restingWords says them, in their own muted r
 
   assert.equal(computedOf('restingWords', self({})), '', 'the owner and a collaborator see ST-4');
   assert.equal(computedOf('restingWords', self({ typedBy: 'Fake' })), 'Claude is resting.', 'ST-4v');
+  assert.equal(computedOf('restingWords', self({ state: { terminal: true }, warmFailed: { code: '' } })), 'Claude is running in the terminal.', 'before a warm that failed');
+  assert.equal(computedOf('restingWords', self({ agentName: 'Antigravity', state: { terminal: true }, typedBy: 'Fake' })), 'Antigravity is running in the terminal.');
   const unstarted = self({ warmFailed: { code: 'start-failed' } });
 
   unstarted.goneWords = gone(unstarted);
@@ -181,11 +178,17 @@ test('ST-4v, ST-9 and ST-7 at rest: restingWords says them, in their own muted r
   assert.equal(computedOf('restingWords', agy), 'Antigravity could not reopen this conversation.', 'ST-7, from goneWords');
   assert.equal(count(pane, 'Sending a message tries again.'), 1);
   assert.equal(count(pane, 'is resting.`'), 1, 'ST-4v once');
+  // Its terminal has it (Q41): the line, and the button for whoever may stop it, in both skins.
+  for (const skin of [pane, inline]) {
+    assert.match(skin, /data-testid="chat-bring-back"\n\s+@click="(chat\.)?bringBack(\(\))?"\n\s+>\n\s+Stop it and go on here\n/);
+    assert.match(skin, /:title="`Stops the terminal and what \$\{ agentName \} is doing in it, and goes on in this chat`"/);
+  }
+  assert.match(inline, /<Row v-if="state\?\.terminal" [^>]*role="status"[^>]*>\n\s+<UiText size="xs" tone="muted">\{\{ agentName \}\} is running in the terminal\.<\/UiText>\n\s+<UiButton\n\s+v-if="chat\.canBringBack\.value"/);
 
   const status = cut(pane, 'data-testid="chat-status-state"', '</Row>\n                <UiButton');
   const failed = cut(status, 'v-else-if="restingShown && restingWords"', '</UiText>');
 
-  assert.match(failed, /size="sm"\n\s+tone="muted"\n\s+truncate\n\s+:title="restingWords"\n\s+:data-testid="warmFailed \? 'chat-warm-failed' : 'chat-resting-viewer'"/);
+  assert.match(failed, /size="sm"\n\s+tone="muted"\n\s+truncate\n\s+:title="restingWords"\n\s+:data-testid="state\.terminal \? 'chat-in-terminal' : \(warmFailed \? 'chat-warm-failed' : 'chat-resting-viewer'\)"/);
   assert.ok(status.indexOf('restingShown && restingWords') < status.indexOf('v-else-if="restingShown"\n'), 'before ST-4');
   assert.match(status, /v-else-if="restingShown"\n\s+size="sm"\n\s+tone="muted"\n\s+truncate\n\s+:title="`\$\{ agentName \} is resting\. Sending a message wakes it\.`"/, 'ST-4 as it was');
   const note = cut(pane, '#note', '</template>');

@@ -41,7 +41,7 @@ function starts(reads, copies = () => ({ items: [] })) {
     userToolApply:          async() => rendered.push('user'),
     hooksStore:             { listToolHooks: async() => [{ id: 'notes', meta: {}, source: '' }] },
     hooksValidateToolYaml:  () => ({ ok: true, spec: { label: 'Notes', lease: 90 } }),
-    people:                 { byOwner: async() => ({ projectId: 'local:p-1' }) },
+    projectMembersPlaceNew: async(workspace, namespace) => rendered.push(`placed ${ namespace }`),
     leaseUntil:             () => ({ minutes: 90, expires: '' }),
     kubeList:               copies,
     podTool:                async(workspace, kind) => ({ kind, workspace }),
@@ -90,7 +90,7 @@ test('no namespace, or one that is there, starts as before', async() => {
 
   await start('lte-one', 'firefox');
   await start('lte-one', 'u-notes');
-  assert.deepEqual(rendered, ['firefox', 'user']);
+  assert.deepEqual(rendered, ['firefox', 'user', 'placed dev-lte-one-u-notes']);
 });
 
 test('only a 404 says the workspace or the App is not there; any other failure is said as it is', async() => {
@@ -106,7 +106,7 @@ test('a person\'s own tool does not start when what they already run cannot be c
   await assert.rejects(starts({ ...READS, [listed]: 500 }, () => null)('lte-one', 'u-notes'), (e) => e.status === 500);
   assert.deepEqual(rendered, []);
   await starts({ ...READS, [listed]: { items: [] } }, () => null)('lte-one', 'u-notes');
-  assert.deepEqual(rendered, ['user']);
+  assert.deepEqual(rendered, ['user', 'placed dev-lte-one-u-notes']);
 });
 
 test('a tool\'s log says why it cannot be read, and that the tool is not attached only when it is not', async() => {

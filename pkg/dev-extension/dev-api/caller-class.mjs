@@ -419,7 +419,8 @@ export function callerClassFor({
       counts.reviewsFailed += 1;
       user = null;
     }
-    keep(admins, key, { admin: user, until: now() + (user === null ? CALLER_CLASS_UNPLACED_MS : CALLER_CLASS_ADMIN_MS) });
+    // A no is asked again soon as well: somebody given access waits on it, and a grant to a group says so to no other process.
+    keep(admins, key, { admin: user, until: now() + (user ? CALLER_CLASS_ADMIN_MS : CALLER_CLASS_UNPLACED_MS) });
 
     return user;
   }

@@ -4,6 +4,7 @@
  */
 import { reactive } from 'vue';
 import { installState } from './install-state';
+import { adminAnswer } from './admin-hold.mjs';
 import {
   uiAggReadOr, uiAggRegistrarOf, uiAggStatusesOf, UI_AGG_WORKSPACES_PATH, UI_AGG_STATUSES_PATH,
 } from './ui-aggregator-read.mjs';
@@ -207,6 +208,34 @@ export function workspaceFromInstance(instance: Json): DevWorkspace {
     replicas:  0,
     ready:     0,
     detail:    'coming up',
+  };
+}
+
+/**
+ * A person's workspace that dev-api's list does not have yet, from its setup alone: made so lately that nothing has
+ * looked at it, so its page says that it starts rather than that it isn't here.
+ */
+export function workspaceFromSetup(setup: Json): DevWorkspace {
+  const name = String(setup?.name || '');
+
+  return {
+    name,
+    title:     String(setup?.title || ''),
+    namespace: workspaceNamespace(name),
+    cluster:   DEFAULT_CLUSTER,
+    app:       '',
+    role:      '',
+    repo:      String(setup?.repo || '') || undefined,
+    identity:  workspaceIdentity(name),
+    port:      DEFAULT_WORKSPACE_PORT,
+    scheme:    DEFAULT_WORKSPACE_SCHEME,
+    preview:   false,
+    state:     'starting',
+    createdAt: String(setup?.requestedAt || ''),
+    image:     '',
+    replicas:  0,
+    ready:     0,
+    detail:    '',
   };
 }
 
@@ -579,8 +608,14 @@ export async function listAllWorkspaces(): Promise<DevWorkspace[]> {
  * Deployment answers 200 with nothing in it instead of a 404 the console keeps. The namespace
  * itself is asked for by name, where a 404 is the honest answer to a workspace that has been
  * deleted, and is what puts the page's "there is no workspace called ..." banner up.
+ *
+ * All of that is an administrator's to read. Anybody else has their row in dev-api's list (V74), and only for them this
+ * can throw: a list that could not be read is not a workspace that is gone.
  */
 export async function getWorkspace(name: string): Promise<DevWorkspace | null> {
+  if (await adminAnswer() === false) {
+    return listedWorkspace(name);
+  }
   const namespace = workspaceNamespace(name);
   /*
    * The Installation is read beside the namespace, for one field: `repo`.
@@ -620,6 +655,21 @@ export async function getWorkspace(name: string): Promise<DevWorkspace | null> {
   const repo = String(instance?.spec?.values?.repo || '').trim();
 
   return repo ? { ...built, repo } : built;
+}
+
+/**
+ * A person's workspace, theirs or shared with them, as dev-api's list has it now: null when the list has no such row. It
+ * throws when there was no list to look in, which a dev-api that has just started says with one nothing has checked yet.
+ */
+async function listedWorkspace(name: string): Promise<DevWorkspace | null> {
+  const doc = await readRegistrarDoc();
+  const rows = doc?.checkedAt ? takeRegistrar(doc) : null;
+
+  if (!rows) {
+    throw new Error('The list of workspaces could not be read.');
+  }
+
+  return rows.find((row) => row.name === name) || null;
 }
 
 /**
@@ -886,7 +936,8 @@ async function findRunningPod(namespace: string, labels: Record<string, string>,
   // no cluster to ask". Five seconds is longer than the local answer (tens of milliseconds) and
   // shorter than anybody waits for a page; a workspace that is simply slow to answer reads as
   // "no pod yet", which is what the next poll corrects.
-  const pods = await devFetch(`${ base }/v1/pods/${ namespace }`, { timeoutMs: 5000 }).catch(() => null);
+  // A refusal is no answer about the pod, and is said as one.
+  const pods = await devFetch(`${ base }/v1/pods/${ namespace }`, { timeoutMs: 5000 }).catch((e) => (e?.status === 403 ? Promise.reject(e) : null));
 
   return (pods?.data || []).find((pod: Json) => (
     Object.entries(labels).every(([key, value]) => pod.metadata?.labels?.[key] === value) &&
@@ -901,7 +952,7 @@ async function findRunningPod(namespace: string, labels: Record<string, string>,
 /**
  * The pod running a workspace itself, or null while there isn't one. Remembered for a minute, and
  * forgotten when an exec into it fails or the workspace is started or stopped from here
- * (pod-memo.mjs): it was a LIST before every exec.
+ * (pod-memo.mjs): it was a LIST before every exec. It throws only when the person may not read it (403).
  */
 export async function workspacePod(name: string): Promise<string | null> {
   const namespace = workspaceNamespace(name);

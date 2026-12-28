@@ -436,6 +436,8 @@ export function useChatTurns(chat: ChatRefs, ask: ChatTurnsAsk) {
       queued:   !!m.queued,
       inQueue:  !!m.inQueue,
       failed:   !!m.failed,
+      // Refused because its terminal had the chat: said only while that is so, as its button is there no longer.
+      ...(m.code === 'in-terminal' && !state.value.terminal ? { refused: '' } : {}),
       waking:   ask.waitsOnWake(m),
       ...(m.lined && !m.failed && ask.line.value ? { inLine: true } : {}),
       unconfirmed: !!m.unconfirmed && !m.failed,

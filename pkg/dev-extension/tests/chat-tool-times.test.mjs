@@ -2,14 +2,10 @@
 // (2026-12-25): the state's own start on each call, a summary folded and claude's own notices as notes, never the person's.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
 
-import { mount, PKG, read, Vue } from './sfc-mount-rig.mjs';
-import { fnOf } from './chat-p1-page-rig.mjs';
+import { mount, read, Vue } from './sfc-mount-rig.mjs';
+import { normalizeAdapterTurn } from '../chat-adapter.ts';
 import { canonicalTool } from '../chat-format.mjs';
 import { fullTime } from '../chat-state.mjs';
 import { parseClaudeTranscript } from '../chat-transcript.mjs';
@@ -19,23 +15,6 @@ const require = createRequire(import.meta.url);
 const { parse, compileScript } = require('@vue/compiler-sfc');
 const ts = require('typescript');
 const START = Date.parse('2026-12-25T10:00:00.000Z');
-
-async function pageFn(name, more = []) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tool-times-'));
-  const file = path.join(dir, 'fn.ts');
-  const url = (f) => JSON.stringify(pathToFileURL(path.join(PKG, f)).href);
-
-  fs.writeFileSync(file, [
-    `import { formatToolOutput } from ${ url('chat-format.mjs') };`, `import { isCompactText, noteOf } from ${ url('chat-transcript.mjs') };`,
-    'type ChatMessage = any; type ChatToolCall = any;', ...more, fnOf(read('chat-conversation.ts'), `export function ${ name }(`),
-  ].join('\n'));
-  try {
-    return (await import(pathToFileURL(file).href))[name];
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
-const normalizeAdapterTurn = await pageFn('normalizeAdapterTurn');
 
 test('a structured call keeps when it began, through to the row the page draws; one with no start has none', () => {
   const turn = normalizeAdapterTurn({

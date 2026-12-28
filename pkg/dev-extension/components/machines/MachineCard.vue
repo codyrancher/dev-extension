@@ -150,14 +150,9 @@ export default {
       return machineWhere(this.machine);
     },
 
-    /** How it signs in, and its host key: none while the key changed, where Was says it. */
+    /** How it signs in. Its host key is said only when it changed (changedKeys), where there is something to do about it. */
     signInRows() {
-      const pinned = this.changedKeys ? '' : this.machine.pinned?.fingerprint;
-
-      return [
-        { k: 'Signs in with', v: machineSignInWords(this.machine) },
-        ...(pinned ? [{ k: 'Host key', v: machineFingerprintShort(pinned), slot: 'host-key' }] : []),
-      ];
+      return [{ k: 'Signs in with', v: machineSignInWords(this.machine) }];
     },
 
     toolRows() {
@@ -332,6 +327,7 @@ export default {
             <UiSpinner
               v-if="stateLine.spinner"
               size="sm"
+              :tone="stateLine.tone"
             />
             <Stack gap="1">
               <UiText
@@ -442,16 +438,7 @@ export default {
             layout="strip"
             :rows="signInRows"
             data-testid="machine-sign-in"
-          >
-            <template #value:host-key="{ row }">
-              <UiText
-                size="sm"
-                :title="machine.pinned && machine.pinned.fingerprint"
-              >
-                {{ row.v }}
-              </UiText>
-            </template>
-          </UiFacts>
+          />
           <UiFacts
             v-if="toolRows.length"
             layout="strip"

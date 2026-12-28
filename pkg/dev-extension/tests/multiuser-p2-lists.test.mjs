@@ -396,6 +396,7 @@ test('the workspace page reads, polls and starts nothing of someone else\'s, and
     'const workspaceLookupRefused = () => true;',
     'const setWorkspaceRunning = async() => { stubs.calls.push(\'start\'); };',
     'const setCluster = () => {};',
+    'const adminAnswer = async() => true;',
     `export const methods = {\n${ refresh }};`,
     `export const watch = {\n${ memberOf('pages/WorkspaceDetail.vue', 'notYours(on) {') }};`,
   ].join('\n'));

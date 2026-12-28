@@ -241,6 +241,17 @@ test('LH3.5: HookFailureBar opens global agent prompt via promptAgentWith', () =
   assert.equal(u5.faceLabel, 'Fix with your agent');
   assert.equal(u5.options[0].label, 'Fix with your agent');
   assert.equal(u5.options[1].label, 'Edit');
+  // Its page and the bell say it in the same words, and neither names an original that is not there (Q43).
+  const why = { state: 'failed', reason: 'unstable-removed', workbenchVersion: '0.3.926' };
+  const said = (replaces) => {
+    const hook = { id: 'team-notes', kind: 'page', title: 'Team notes', path: 'team-notes', enabled: true, version: 4, replaces };
+
+    return [hookFailureBarView(hook, why).message, hookUpgradeInboxItems({ hooks: [hook], statuses: { 'team-notes': why } })[0].title];
+  };
+  const broken = 'Your Team notes page doesn\'t work with Workbench 0.3.926. It uses a module that is gone, so';
+
+  assert.deepEqual(said(true), [`${ broken } the original is showing.`, `${ broken } the original is showing.`]);
+  assert.deepEqual(said(false), [`${ broken } there is nothing to show here.`, `${ broken } there is nothing to show on it.`]);
 
   const barSrc = read('components/HookFailureBar.vue');
 
@@ -248,10 +259,10 @@ test('LH3.5: HookFailureBar opens global agent prompt via promptAgentWith', () =
   assert.match(barSrc, /view\.faceLabel \|\| 'Edit'/);
 });
 
-test('LH3.5 (U-5): hookUpgradeInboxItems builds single (1-2) and grouped (>=3) Needs you items wired in InboxPanel', () => {
+test('LH3.5 (U-5): hookUpgradeInboxItems builds single (1-2) and grouped (>=3) Needs you items for the bell', () => {
   const hooks = [
-    { id: 'my-work', kind: 'page', title: 'My Work', path: 'my-work', enabled: true },
-    { id: 'nav', kind: 'nav', enabled: true },
+    { id: 'my-work', kind: 'page', title: 'My Work', path: 'my-work', replaces: true, enabled: true, version: 7 },
+    { id: 'nav', kind: 'nav', enabled: true, version: 2 },
     { id: 'format', kind: 'module', enabled: true },
   ];
   const statuses2 = {
@@ -262,15 +273,12 @@ test('LH3.5 (U-5): hookUpgradeInboxItems builds single (1-2) and grouped (>=3) N
 
   assert.equal(single2.length, 2);
   assert.equal(single2[0].group, 'needs');
-  assert.match(single2[0].title, /^Your My Work page stopped working with Workbench 0\.3\.926\./);
+  assert.match(single2[0].title, /^Your My Work page doesn't work with Workbench 0\.3\.926\. It uses a module that is gone, so the original is showing\.$/);
   assert.equal(single2[0].action.label, 'Fix with your agent');
-  assert.match(single2[1].title, /^Your bar and menu stopped working with Workbench 0\.3\.926\./);
+  assert.match(single2[1].title, /^Your bar and menu don't work with Workbench 0\.3\.926\. They use a module that is gone, so the originals are showing\.$/);
 
-  // Dismissing one filters it out
-  const afterDismiss = hookUpgradeInboxItems({ hooks: hooks.slice(0, 2), statuses: statuses2 }, '0.3.926', new Set(['my-work@0.3.926']));
-
-  assert.equal(afterDismiss.length, 1);
-  assert.equal(afterDismiss[0].hookId, 'nav');
+  // Marked by the hook's own version, whatever Workbench's is: a Dismiss holds across releases (bell-told.test.mjs).
+  assert.deepEqual(single2.map(({ id, fp }) => [id, fp]), [['hook-upgrade-my-work', '7'], ['hook-upgrade-nav', '2']]);
 
   // >= 3 hooks collapse into one grouped item
   const statuses3 = {
@@ -281,15 +289,12 @@ test('LH3.5 (U-5): hookUpgradeInboxItems builds single (1-2) and grouped (>=3) N
 
   assert.equal(grouped.length, 1);
   assert.equal(grouped[0].group, 'needs');
-  assert.equal(grouped[0].grouped, true);
-  assert.equal(grouped[0].title, '3 of your hooks stopped working with Workbench 0.3.926. The originals are showing.');
+  assert.deepEqual(grouped[0].parts, [['my-work', '7'], ['nav', '2'], ['format', '1']].map(([id, fp]) => ({ id: `hook-upgrade-${ id }`, fp })), 'seen and dismissed for each');
+  assert.equal(grouped[0].title, '3 of your hooks don\'t work with Workbench 0.3.926. The originals are showing.');
   assert.equal(grouped[0].action.label, 'Open Hooks');
 
-  // Verify InboxPanel.vue wires hookUpgradeItems and preserves INBOX_GROUPS sort
-  const panelSrc = read('components/InboxPanel.vue');
-
-  assert.match(panelSrc, /hookUpgradeInboxItems/);
-  assert.match(panelSrc, /INBOX_GROUPS\.indexOf\(a\.group\) - INBOX_GROUPS\.indexOf\(b\.group\)/);
+  // The bell's own list has them, sorted by INBOX_GROUPS with the rest (bell-told.test.mjs mounts it).
+  assert.match(read('inbox.ts'), /hookUpgradeInboxItems/);
   assert.equal(INBOX_GROUPS.indexOf('needs'), 1);
 });
 

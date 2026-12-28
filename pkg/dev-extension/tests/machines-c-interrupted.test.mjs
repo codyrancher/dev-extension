@@ -1,4 +1,4 @@
-// A turn agy ended by itself (the seed's `interrupted`, chat-conversation.ts's `interrupted: true`) after saying some of
+// A turn agy ended by itself (the seed's `interrupted`, chat-adapter.ts's `interrupted: true`) after saying some of
 // its reply, "Done 1. Done 2.", ended silently: ChatPane said "Interrupted before replying." and offered Continue only
 // for a turn with no text. Now a turn cut off partway ends with "Stopped before it finished." (the words a stopped
 // subagent gets, subagents.mjs) and Continue. A Stop the person pressed is `cancelled`, which is not `interrupted`, and
@@ -9,40 +9,19 @@
 // page's is ChatTurns over ChatTurn, both compiled from their .vue files. Both are mounted with stand-ins for ui/.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc';
 
 import {
-  Vue, PKG, read, compile, mount, flush, click,
+  Vue, read, compile, mount, flush, click,
 } from './sfc-mount-rig.mjs';
-import { fnOf } from './chat-p1-page-rig.mjs';
+import { normalizeAdapterTurn } from '../chat-adapter.ts';
 import * as interrupted from '../chat-interrupted.mjs';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
 const { h } = Vue;
-
-/** chat-conversation.ts's normalizeAdapterTurn, cut out with what it calls. */
-async function normalize() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'interrupted-'));
-  const file = path.join(dir, 'turn.ts');
-
-  fs.writeFileSync(file, [
-    `import { formatToolOutput } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-format.mjs')).href) };`,
-    `import { isCompactText, noteOf } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-transcript.mjs')).href) };`,
-    'type ChatMessage = any;',
-    'type ChatToolCall = any;',
-    fnOf(read('chat-conversation.ts'), 'export function normalizeAdapterTurn('),
-  ].join('\n'));
-
-  return (await import(pathToFileURL(file).href)).normalizeAdapterTurn;
-}
-
-const normalizeAdapterTurn = await normalize();
 
 /** A `<script setup lang="ts">` component as the build compiles it, its imports handed in by path. */
 function setupFrom(file, deps) {

@@ -129,7 +129,25 @@ test('P5.1: workbench-user ClusterRole and three RoleTemplates match Designer §
     assert.equal(tpl.body.rules.some((r) => r.resources.includes('secrets')), false);
   }
   assert.equal(access.workbenchViewerRoleTemplate.rules.some((r) => r.resources.includes('pods/exec')), false);
-  assert.equal(access.workbenchCollaboratorRoleTemplate.rules.some((r) => r.resources.includes('pods/exec')), true);
+  // What the page asks as the person, in a workspace and its tools (V74, V75): the owner's and a collaborator's, never a
+  // viewer's. Opening a page runs its code as whoever opens it, so only who may write that code may open one (D14).
+  const may = (tpl, resource) => tpl.rules.filter((r) => r.resources.includes(resource)).flatMap((r) => r.verbs).sort();
+
+  for (const tpl of [access.workbenchOwnerRoleTemplate, access.workbenchCollaboratorRoleTemplate]) {
+    assert.deepEqual(may(tpl, 'pods/exec'), ['create', 'get']);
+    assert.deepEqual(may(tpl, 'deployments/scale'), ['get', 'patch', 'update']);
+    assert.deepEqual(may(tpl, 'services/proxy'), ['create', 'delete', 'get', 'patch', 'update'], 'a dev server passes on whatever its page asks Rancher');
+    for (const resource of ['pods', 'pods/log', 'services']) {
+      assert.ok(may(tpl, resource).includes('get'), resource);
+    }
+  }
+  assert.deepEqual([...new Set(access.workbenchViewerRoleTemplate.rules.flatMap((r) => r.verbs))].sort(), ['get', 'list', 'watch']);
+  assert.deepEqual(may(access.workbenchViewerRoleTemplate, 'services/proxy'), []);
+  // Only the owner shares (V76): Rancher writes this rule into the project's own namespace, unless it names an object.
+  const { rules } = access.workbenchOwnerRoleTemplate;
+
+  assert.deepEqual(rules.slice(0, -1), access.workbenchCollaboratorRoleTemplate.rules, 'an owner holds all they give, or Rancher refuses the binding');
+  assert.deepEqual(rules.at(-1), { apiGroups: ['management.cattle.io'], resources: ['projectroletemplatebindings'], verbs: ['get', 'list', 'create', 'patch', 'delete'] });
 });
 
 test('P5.1: S28 and S29 ValidatingAdmissionPolicy + Binding definitions and installer hooks', () => {

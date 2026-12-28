@@ -313,11 +313,34 @@ export function machinesSecretStore({ run = runner(nodeSpawn, globalThis, () => 
 }
 
 /**
+ * The machines dev-api has on record for the person this pod is, `{ who, ids }`, or null whenever that is not certain:
+ * a read that failed, a list that does not say it is every machine on record, or an answer for nobody or about somebody
+ * else's pod.
+ */
+export async function machinesOnRecord({ fetchImpl = globalThis.fetch, api = process.env.CLAUDE_HARNESS_API || 'http://dev-api.dev-system.svc.cluster.local:8080', namespace = readOr('/var/run/secrets/kubernetes.io/serviceaccount/namespace').trim() } = {}) {
+  const read = async(route) => {
+    const got = await fetchImpl(`${ api }${ route }`, { signal: AbortSignal.timeout(5_000) });
+
+    return got.ok ? got.json() : null;
+  };
+
+  try {
+    const [me, list] = await Promise.all([read('/me'), read('/me/machines?whole=true')]);
+    const sure = me?.userId && namespace && String(me.agentPod).startsWith(`${ namespace }/`) && list?.whole === true && Array.isArray(list.machines) && list.machines.every((m) => ID.test(m?.id));
+
+    return sure ? { who: me.userId, ids: new Set(list.machines.map((m) => m.id)) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The machines of this pod. `root` is `<agent root>/.machines`; `seed` is where machine-askpass.sh is. Everything that
- * reaches outside is injectable: `spawn` (ssh, ssh-keyscan, ssh-keygen, kubectl), `store` (the Secret), the timers.
+ * reaches outside is injectable: `spawn` (ssh, ssh-keyscan, ssh-keygen, kubectl), `store` (the Secret), `records`
+ * (machinesOnRecord), the timers.
  */
 export function machinesService({
-  root, seed, log = () => {}, spawn = nodeSpawn, store = null, now = Date.now,
+  root, seed, log = () => {}, spawn = nodeSpawn, store = null, records = async() => null, now = Date.now,
   timers = globalThis, pollMs = 100, connectMs = 15_000, clientMs = 10_000, watchMs = 10_000, backoffMs = [2e3, 4e3, 8e3, 16e3, 3e4],
 }) {
   // Each machine this process knows: its state, its masters and its retry; one change at a time to each, since two
@@ -687,6 +710,46 @@ LogLevel ERROR
     }
   }
 
+  /** A machine gone from here: its connections, its folder, and its copies in the Secret. */
+  async function forget(m) {
+    await stopMasters(m);
+    machines.delete(m.id);
+    removeFolder(m.id);
+    await secret.drop(m.id);
+  }
+
+  // The folders whose machine had no record at the last sure reading, each as `<user id> <machine id>`.
+  let missed = new Set();
+
+  let counted = '';
+
+  /**
+   * Read `missed` again. The folders come first: a machine added meanwhile then has its record by the time that is read.
+   * The log says how many there are, at a start and whenever that moves, so each deletion is announced a look before it.
+   */
+  async function unrecorded() {
+    const ids = readdir(root).filter((n) => ID.test(n));
+    const got = ids.length ? await records() : null;
+
+    missed = new Set(got ? ids.filter((id) => !got.ids.has(id)).map((id) => `${ got.who } ${ id }`) : []);
+    const count = got ? [ids.length, ...missed].join() : `${ ids.length } unsure`;
+
+    if (ids.length && count !== counted) {
+      log(`machines: folders here: ${ ids.length }${ got ? `, with a record: ${ ids.length - missed.size }, without: ${ missed.size }${ missed.size ? ' (deleted if the next look says the same)' : '' }` : '; none is deleted, as which machines are on record could not be read for certain' }`);
+    }
+    counted = count;
+
+    return missed;
+  }
+
+  /** How old a machine's folder is, by the oldest thing in it: each sign-in changes the folder itself. */
+  function ageOf(id) {
+    const made = Math.min(...['', ...readdir(file(id))].map((name) => fs.lstatSync(file(id, name), { throwIfNoEntry: false })?.mtimeMs ?? Infinity));
+    const hours = Math.floor((now() - made) / 3_600_000);
+
+    return hours < 48 ? `${ hours } h` : `${ Math.floor(hours / 24) } days`;
+  }
+
   async function fingerprintOf(type, key) {
     return FINGERPRINT.exec((await run('ssh-keygen', ['-l', '-f', '-'], { input: `${ type } ${ key }\n` })).stdout)?.[0] || '';
   }
@@ -922,10 +985,7 @@ LogLevel ERROR
         : about([], async(m) => {
           const got = pinned(m.id) && m.where.host ? await onMachine(m, onWindows(m.id) ? 'exit 0' : shell(`${ KILL }rm -rf -- "$HOME/.workbench/${ m.id }"`, terminals)) : null;
 
-          await stopMasters(m);
-          machines.delete(m.id);
-          removeFolder(m.id);
-          await secret.drop(m.id);
+          await forget(m);
 
           return { status: 200, removed: true, reached: got?.code === 0 };
         }, { known: false })(input);
@@ -1049,9 +1109,12 @@ LogLevel ERROR
 
     /**
      * After a restart: each machine's last state, its masters still running kept (their tabs are still on them), and
-     * one that was connected or unreachable reached again. A refusal stays as it was, for the person (R5).
+     * one that was connected or unreachable reached again. A refusal stays as it was, for the person (R5), and one with
+     * no record is not signed in to: it is on its way out (tidy).
      */
     async restore() {
+      const gone = unrecorded();
+
       for (const id of readdir(root).filter((n) => ID.test(n) && pinned(n))) {
         serial(id, async() => {
           const m = of(id);
@@ -1067,8 +1130,29 @@ LogLevel ERROR
           for (const name of readdir(file(id)).filter((n) => /^m\d+$/.test(n)).sort()) {
             await alive(id, file(id, name)) ? adopt(m, file(id, name)) : fs.rmSync(file(id, name), { force: true });
           }
-          live(m).length || !/^(connected|connecting|unreachable)$/.test(m.state) || !m.where.host || await connect(m, true);
+          live(m).length || !/^(connected|connecting|unreachable)$/.test(m.state) || !m.where.host || [...await gone].some((said) => said.endsWith(` ${ id }`)) || await connect(m, true);
         }).catch((e) => log(`machines: ${ id }'s restore: ${ e?.message || e }`));
+      }
+    },
+
+    /**
+     * Now and then: a machine with a folder here and no record is forgotten, so its key and password do not outlive it.
+     * A removal of Workbench that keeps the folders leaves such a folder (V72), and so does an add that was cut short.
+     * It takes two sure readings in a row for the same person, minutes apart (state-api.mjs), since a machine being
+     * added has its key before its record. Its line in authorized_keys is the person's to edit, and opens nothing now.
+     */
+    async tidy() {
+      const before = missed;
+
+      for (const said of await unrecorded()) {
+        const id = said.split(' ')[1];
+
+        if (before.has(said)) {
+          const age = ageOf(id);
+
+          await serial(id, () => forget(of(id)));
+          log(`machines: ${ id } has no record any more, so its key and password here are deleted; its folder was ${ age } old`);
+        }
       }
     },
   };

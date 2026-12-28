@@ -65,6 +65,7 @@ export async function makeLoaderRig() {
     'export function watch(path: string, cb: any) { rig.watchers[path] = cb; return () => { delete rig.watchers[path]; }; }',
     'export const settingsSource = { settings: { hooksEnabled: true } };',
     'export const openAgentPanel = () => undefined;',
+    'export const followHooks = () => undefined;',
     // What a hook is handed as `api`: nothing here reaches it, and the real one would reach Rancher.
     'export const hostHookApi = (id: string) => ({ id });',
     'export const STOCK_ROUTES = { myWork: { path: "my-work" } };',
@@ -91,7 +92,7 @@ export async function makeLoaderRig() {
 
   loader = swap(loader, "import * as VueRuntime from 'vue';\nimport { reactive } from 'vue';", `import * as VueRuntime from ${ vue };\nimport { reactive } from ${ vue };`);
   loader = swap(loader, "} from '../api';", `} from ${ JSON.stringify(pathToFileURL(path.join(dir, 'api.ts')).href) };`);
-  for (const from of ["'../events'", "'../settings-source'", "'../overlay'", "'./api-adapter'", "'./host-api'", "'./nav-surface.mjs'"]) {
+  for (const from of ["'../events'", "'../inbox'", "'../settings-source'", "'../overlay'", "'./api-adapter'", "'./host-api'", "'./nav-surface.mjs'"]) {
     loader = swap(loader, `from ${ from };`, `from ${ stubs };`);
   }
   loader = swap(loader, "from './page-lookup.mjs';", `from ${ url('hooks/page-lookup.mjs') };`);

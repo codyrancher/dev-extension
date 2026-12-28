@@ -157,7 +157,7 @@ test('the Tools page lists no contexts or tabs (the person, 2026-12-05), and sti
 
   assert.match(tools, /this\.stopBrowserContexts = watchApi\(BROWSER_CONTEXTS_PATH, \(value\) => \{/);
   assert.doesNotMatch(tools, /tools-browser-contexts|contextRows|browserContextClose|browserTabClose|No workspace is using the browser/);
-  assert.match(tools, /browserDown\(\) \{\n\s+return this\.contextsReading === 'down';/, 'its answer is the card\'s "not answering"');
+  assert.match(tools, /browserDown\(\) \{\n\s+return !this\.browserSaid && this\.contextsReading === 'down';/, 'its answer is the card\'s "not answering"');
   assert.doesNotMatch(read('tools.ts'), /in each other\\'s tabs/);
 });
 

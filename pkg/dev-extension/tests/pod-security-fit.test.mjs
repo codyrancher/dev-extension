@@ -58,7 +58,7 @@ test('what is not a workspace\'s own to decide is left alone', () => {
 });
 
 test('a setup or a start no longer labels a namespace whatever its pod mounts', () => {
-  const patch = treeVolumesNamespacePatch({ workspace: 'a', projectId: 'local:p-a' });
+  const patch = treeVolumesNamespacePatch({ workspace: 'a' });
 
   assert.ok(!Object.keys(patch.metadata.labels).some((k) => k.startsWith('pod-security')));
   const from = server.indexOf('async function wsFinishNamespace(');

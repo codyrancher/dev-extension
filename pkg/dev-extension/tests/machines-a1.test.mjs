@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { machineActions, machineNewKeyUnread, machineStateLines, machineStatus } from '../machine-words.mjs';
 import { terminalRefusal } from '../terminal-socket.mjs';
 import {
-  CLI_PATH, MACHINES_CLIENT, MACHINES_TABS_PER_MASTER, machinesAppendKey, machinesFailure, machinesQuote, machinesSecretStore, machinesService, machinesSystem, machinesTools,
+  CLI_PATH, MACHINES_CLIENT, MACHINES_TABS_PER_MASTER, machinesAppendKey, machinesFailure, machinesOnRecord, machinesQuote, machinesSecretStore, machinesService, machinesSystem, machinesTools,
 } from '../seed/agent/machine-ssh.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -958,6 +958,124 @@ test('a restarted agents-api reaches again a machine that was connected, and lea
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(later.states().states[refused].state, 'key-refused');
   assert.equal(m.masterCalls().length, masters + 1, 'one new master, and none for the refused machine');
+});
+
+test('a machine with no record goes with its key, its password and its connection, after two sure readings in a row (V72)', async(t) => {
+  const m = rig(t);
+  const kept = newId();
+  const gone = newId();
+  const all = { who: 'u-one', ids: new Set([kept, gone]) };
+  const less = { who: 'u-one', ids: new Set([kept]) };
+  let said = all;
+
+  for (const id of [kept, gone]) {
+    await m.add(id);
+    m.authorize(id);
+    await m.svc.check(m.where(id));
+  }
+  await m.svc.password({ id: gone, password: 'a-made-up-one' });
+  // Not a machine's folder: never looked at, record or not.
+  fs.mkdirSync(path.join(m.root, 'notes'));
+  const log = [];
+  const later = m.service({ records: async() => said, log: (line) => log.push(line) });
+  const counts = () => log.splice(0).filter((line) => line.startsWith('machines: folders here: ')).map((line) => line.slice('machines: folders here: '.length));
+  const there = () => fs.existsSync(path.join(m.root, gone, 'key'));
+  const after = async(answer) => {
+    said = answer;
+    await later.tidy();
+
+    return there();
+  };
+
+  await later.restore();
+  await until(() => [kept, gone].every((id) => later.states().states[id]?.state === 'connected'), 'both restored');
+  assert.deepEqual([await after(all), await after(all)], [true, true], 'on record');
+  assert.deepEqual(counts(), ['2, with a record: 2, without: 0'], 'said at the start, and not again while it is so');
+  assert.equal(await after(less), true, 'missed once: it may be one being added, whose key comes before its record');
+  assert.deepEqual([await after(null), await after(less)], [true, true], 'a reading that is not sure starts the count again');
+  assert.equal(await after({ ...less, who: 'u-two' }), true, 'and so does an answer about somebody else');
+  assert.deepEqual([await after(all), await after(less)], [true, true], 'and a record seen again');
+  assert.equal(m.masters.size, 2);
+  const [first, unsure] = counts();
+
+  assert.equal(first, '2, with a record: 1, without: 1 (deleted if the next look says the same)');
+  assert.match(unsure, /^2; none is deleted/);
+  // Three days, by its key: the folder itself was changed by the sign-in just now.
+  fs.utimesSync(path.join(m.root, gone, 'key.pub'), new Date(), new Date(Date.now() - 75 * 3_600_000));
+  assert.equal(await after(less), false);
+  assert.deepEqual(log.splice(0), [`machines: ${ gone } has no record any more, so its key and password here are deleted; its folder was 3 days old`]);
+  assert.equal(await after(less), false);
+  assert.deepEqual(counts(), ['1, with a record: 1, without: 0']);
+  assert.equal(fs.existsSync(path.join(m.root, gone)), false, 'all of its folder');
+  assert.deepEqual(m.secret.drops.at(-1), { id: gone, names: ['key', 'password'] });
+  assert.equal(m.masters.size, 1, 'its connection ended');
+  assert.deepEqual(Object.keys(later.states().states), [kept]);
+  assert.equal((await later.check(m.where(kept))).state, 'connected', 'the other one is as it was');
+  assert.ok(fs.existsSync(path.join(m.root, 'notes')));
+});
+
+test('a machine with no record is not signed in to again after a restart; when that cannot be read, every one is (V72)', async(t) => {
+  const m = rig(t);
+  const kept = newId();
+  const gone = newId();
+
+  for (const id of [kept, gone]) {
+    await m.add(id);
+    m.authorize(id);
+    await m.svc.check(m.where(id));
+    fs.rmSync(path.join(m.root, id, 'm0'));
+  }
+  const masters = m.masterCalls().length;
+  const later = m.service({ records: async() => ({ who: 'u-one', ids: new Set([kept]) }) });
+
+  await later.restore();
+  await until(() => m.masterCalls().length === masters + 1, 'the one on record reached again');
+  await sleep(300);
+  assert.equal(m.masterCalls().length, masters + 1, 'and no other');
+  assert.ok(m.masterCalls().at(-1).args.includes(`wb-${ kept }`));
+  assert.ok(fs.existsSync(path.join(m.root, gone, 'key')), 'a start deletes nothing');
+
+  await m.service({ records: async() => null }).restore();
+  await until(() => m.masterCalls().some((c, i) => i > masters && c.args.includes(`wb-${ gone }`)), 'dev-api away: as before');
+});
+
+test('what is on record is known only from two whole answers about this pod\'s own person (V72)', async() => {
+  const id = newId();
+  const me = { userId: 'u-one', agentPod: 'dev-u-one/agent' };
+  const list = { machines: [{ id }], whole: true };
+  const none = { machines: [], whole: true };
+  const read = (answers, namespace = 'dev-u-one') => machinesOnRecord({
+    api: 'http://dev-api.invalid', namespace, fetchImpl: async(url) => {
+      const { pathname, searchParams } = new URL(url);
+      const got = answers[pathname];
+
+      assert.equal(searchParams.has('whole'), pathname === '/me/machines');
+
+      if (got instanceof Error) {
+        throw got;
+      }
+
+      return { ok: typeof got !== 'number', json: async() => got };
+    },
+  });
+
+  assert.deepEqual(await read({ '/me': me, '/me/machines': list }), { who: 'u-one', ids: new Set([id]) });
+  assert.deepEqual(await read({ '/me': me, '/me/machines': none }), { who: 'u-one', ids: new Set() }, 'none is an answer too');
+  for (const [why, answers, namespace] of [
+    ['dev-api away', { '/me': new Error('away'), '/me/machines': list }],
+    ['the list refused', { '/me': me, '/me/machines': 403 }],
+    ['the person refused', { '/me': 409, '/me/machines': none }],
+    ['no list', { '/me': me, '/me/machines': { whole: true } }],
+    ['a record that did not read', { '/me': me, '/me/machines': { ...list, whole: false } }],
+    ['a dev-api that does not say', { '/me': me, '/me/machines': { machines: [{ id }] } }],
+    ['a machine with no id', { '/me': me, '/me/machines': { ...list, machines: [{ id }, {}] } }],
+    ['nobody', { '/me': { ...me, userId: '' }, '/me/machines': none }],
+    ['a person whose pod is another', { '/me': { ...me, agentPod: 'dev-u-one2/agent' }, '/me/machines': none }],
+    ['a person with no pod', { '/me': { userId: 'u-one' }, '/me/machines': none }],
+    ['a pod that does not know its namespace', { '/me': me, '/me/machines': none }, ''],
+  ]) {
+    assert.equal(await read(answers, namespace), null, why);
+  }
 });
 
 test('the backoff starts again from its first step once a retry has connected', async(t) => {

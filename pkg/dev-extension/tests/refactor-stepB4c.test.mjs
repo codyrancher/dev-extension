@@ -539,7 +539,8 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
     // status's `kept`, rather than emptying My Work until the next poll. And once more: each pull request's issue's board
     // status read after the shows (myWorkIssueBoards), a query of its own.
     // Re-pinned 2026-12-10 (multi-user P2.4): its /github/mark is the loop's person's, with no `owner: ''`.
-    'async function pollGithubEvents(': '2338fb8462ccb5f67d979a3101d84780f926c58a2196d5ee4d763e916b58258b',
+    // Re-pinned 2026-12-28 (V67): it reads nothing while there is nobody to read GitHub for.
+    'async function pollGithubEvents(': '1ea66e6f888307d6224376ddb77989eadd5f66c42e1b9a513cd8756589137277',
     // Re-pinned 2026-12-01: it says which searches GitHub did not answer (`failed`: a field null, a page cut off).
     // Re-pinned 2026-12-02: the four searches together past GitHub's ten seconds (a 5xx, every poll) are read each
     // alone, at once; the query and what a read answers are as they were.

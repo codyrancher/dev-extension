@@ -52,7 +52,7 @@ test('+ New\'s face is Workbench\'s Claude, or the machine\'s Antigravity for wh
 });
 
 test('with nothing open, the body says a terminal or a chat opens from New', () => {
-  assert.equal(machinePageEmpty(found(), '~/home-server').text, 'Open a terminal or a chat on home, in ~/home-server, from New.');
+  assert.equal(machinePageEmpty(found(), '~/home-server').text, 'Start a conversation or a terminal in ~/home-server on home.');
 });
 
 // ── The chats the workspace has ───────────────────────────────────────────────────────────────────────────────────
@@ -234,7 +234,7 @@ test('a chat tab is its pane on the chat\'s id and CLI, under the machine\'s lin
   assert.deepEqual(p.fixes, ['key']);
   p.state.machine = machine({ state: 'connecting' });
   await flush();
-  assert.ok(p.$('[data-testid="machine-chat-notice"] [data-stub="UiSpinner"]'));
+  assert.equal(p.$('[data-testid="machine-chat-notice"] [data-stub="UiSpinner"]').getAttribute('tone'), 'waiting', 'in the color of its words');
   assert.equal(p.$('[data-testid="machine-chat-notice-action"]'), null, 'nothing to mend while it connects');
   p.state.machine = machine();
   await flush();
@@ -634,7 +634,11 @@ test('a phone: chats are rows beside the terminals, with Stop while one runs; Op
   assert.deepEqual(rows.map((r) => [r.querySelector('[data-face]').dataset.face, [...r.querySelectorAll('[data-row]')].map((b) => b.dataset.row).join(',')]), [
     ['open', 'rename,close'], ['open', 'stop,rename,close'], ['open', 'rename,close'],
   ]);
-  assert.equal(p.$('[data-testid="machine-terminal-new-phone"] [data-face]').textContent, 'New conversation');
+  const bar = p.$('[data-testid="machine-workspace-action-phone"]');
+
+  assert.equal(bar.querySelector('[data-face]').textContent.trim(), 'New conversation');
+  // The machine is connected: what the desktop's button does is in the caret, under + New's other rows.
+  assert.deepEqual([...bar.querySelectorAll('[data-row]')].map((n) => n.dataset.row), ['machine-claude', 'machine-agy', 'choose', 'terminal', 'open', 'check', 'remove']);
   assert.equal(p.$('[data-testid="machine-chat-closed-phone"] [data-face]').textContent.trim(), '1 closed conversation · Open');
   click(rows[1].querySelector('[data-face]'));
   await flush();
@@ -649,7 +653,7 @@ test('a phone: chats are rows beside the terminals, with Stop while one runs; Op
   await flush();
   assert.equal(p.calls.patched.at(-1).path, 'closedConversations.m-home-server-3', 'a chat row closes its chat');
   assert.equal(p.$$('[data-testid="machine-terminal-row-phone"]').length, 2);
-  click(p.$('[data-testid="machine-terminal-new-phone"] [data-face]'));
+  click(bar.querySelector('[data-face]'));
   await flush();
   assert.equal(p.calls.created.length, 1);
   assert.equal(p.$('[data-stub="UiModal"] [data-stub="MachineChat"]').dataset.chat, 'm-home-server-2', 'a new chat opens in its sheet');

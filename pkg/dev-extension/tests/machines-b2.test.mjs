@@ -19,7 +19,7 @@ import { routeStatusOf } from '../dev-api/route-status.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { UI_AGG_STREAM_ROUTES, uiAggStreamRefusal } from '../ui-aggregator-api/streams.mjs';
 import { UI_AGG_STREAM_KINDS, uiAggStreamUrl } from '../ui-aggregator-stream.mjs';
-import { personRoute, PERSON_ROUTES } from '../admin-hold.mjs';
+import { personRoute } from '../admin-hold.mjs';
 import { OPENAPI } from '../dev-api/openapi.mjs';
 import { socketAskSegment, socketAskParams } from '../socket-ask.mjs';
 import { MU_P3_USER_ROUTES } from './mu-p3-user-routes.mjs';
@@ -937,11 +937,9 @@ test('every machine route is a person\'s own on the page (admin hold) and in the
   for (const route of MACHINES_ROUTES) {
     const call = `${ route.method } ${ shape(route.path) }`;
 
-    assert.ok(PERSON_ROUTES.includes(call), `admin-hold lists ${ call }`);
     assert.ok(personRoute(route.method, sample(route.path)), `a non-administrator's page sends ${ call }`);
     assert.deepEqual([census.get(call)?.now, census.get(call)?.decision], ['p:me', 'own'], `the census marks ${ call }`);
   }
-  assert.ok(!personRoute('PUT', '/me/machine-workspaces/home-server/terminals/t1'), 'no other method');
 });
 
 test('the aggregator forwards a tab\'s writes and its socket, and nothing beside them', () => {

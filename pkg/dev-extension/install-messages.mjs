@@ -186,6 +186,7 @@ export const INSTALL_KEPT = {
 export const INSTALL_WHOSE = {
   title: 'Whose notes and conversations are these?',
   text:  'An earlier Workbench left them here, and nothing says whose they are. “They\'re mine” also gives you the GitHub and Claude sign-ins left with them, so press it only if all of it is yours.',
+  lost:  'Your answer did not get through. Press it again.',
 };
 
 /**
@@ -197,7 +198,7 @@ export function installKeptLine({ how = '', name = '' } = {}) {
     back:   'Your notes and conversations from before are back.',
     theirs: name ? `${ name }'s notes and conversations are kept, and are there when ${ name.split(' ')[0] } opens Workbench.` : 'Somebody else\'s notes and conversations are kept, and are there when they open Workbench.',
     left:   'The notes and conversations from before are kept. The next administrator to open Workbench is asked if they are theirs.',
-    said:   `${ name || 'Another administrator' } said these are theirs. You start with your own.`,
+    said:   `${ name || 'Another administrator' } said the notes and conversations from before are theirs. You start with your own.`,
   };
 
   return lines[how] || '';

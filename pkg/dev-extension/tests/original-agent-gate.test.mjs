@@ -198,6 +198,11 @@ function doors(person, rights) {
     personOwns:              () => false,
     projectMembersCallerRole: () => 'none',
     projectMembersState:     {},
+    // What dev-api-browser-desktop holds.
+    personRolesRight:        new Set(),
+    personNamespaceEnsure:   async() => {},
+    k8s:                     async() => null,
+    WS_PERSON_READER:        {},
     reviewWorkspace:         () => '',
     artifactTrees:           { evidence: (given, { names, home }) => [...names, home].filter(Boolean).join(' ') },
   };
@@ -391,6 +396,7 @@ function loops(records, named, { setUp = true, ...stubs } = {}) {
     adopted: async() => setUp,
     agent:   async() => records.find((r) => active(r) && agentPlacesAdopted(r)) || null,
     byOwner: async(owner) => records.find((r) => active(r) && r.owner === owner) || null,
+    removed: async(owner) => records.some((r) => r.state === 'removed' && r.owner === owner),
     run:     async(person, fn) => {
       const before = now;
 
@@ -430,6 +436,22 @@ test('a workspace\'s setup is carried on as whoever asked for it, else its owner
     assert.deepEqual(l.ran, [as]);
   }
   assert.match(slice('workspaceRequest'), /record\.person = String\(partsPerson\(\)\?\.owner \|\| record\.person \|\| ''\);/);
+});
+
+test('the setup of somebody whose access was removed rests, whoever asked for it last, and goes on once they have it again (V61)', async() => {
+  const bob = { ...BOB, state: 'removed' };
+  const wsSetup = { records: new Map([['ws-1', { person: ANN.owner }]]), running: new Map(), again: new Set() };
+  const l = loops([ANN, bob], ['personAs', 'wsSetupKick'], {
+    auto: { holder: true }, wsSetup, workspaceOwnerOf: () => BOB.owner, wsSetupRun: () => l.did(),
+  });
+
+  l.wsSetupKick('ws-1');
+  await wsSetup.running.get('ws-1');
+  assert.deepEqual([l.ran, wsSetup.running.size], [[], 0]);
+  bob.state = 'active';
+  l.wsSetupKick('ws-1');
+  await wsSetup.running.get('ws-1');
+  assert.deepEqual(l.ran, [ANN.owner]);
 });
 
 test('what Workbench does for the original agent\'s person: as them, as nobody once their access is gone, and not before a setup', async() => {

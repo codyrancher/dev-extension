@@ -7,7 +7,7 @@ import { terminalRetry } from '../terminal-socket.mjs';
 import { conversationMachine } from '../conversation-id.mjs';
 import * as words from '../machine-words.mjs';
 import {
-  machineChatGeneration, machineChatUnnamed, machinePageActions, machinePageEmpty, machineTabs, machineTerminalCloseQuestion,
+  machineChatGeneration, machineChatUnnamed, machinePageActions, machinePageEmpty, machinePhoneBar, machineTabs, machineTerminalCloseQuestion,
   machineWorkspaceChats,
 } from '../machine-workspace-page.mjs';
 import { CLI_CHOICES, cliMark, machineNewChoices, machineNewFace } from '../agent-clis.mjs';
@@ -424,6 +424,7 @@ export function machinePage({
     machineStatus:                 words.machineStatus,
     machinePageActions,
     machinePageEmpty,
+    machinePhoneBar,
     machineTerminalCloseQuestion,
     BLANK_CLUSTER:                 '_',
     DEV_PRODUCT:                   'dev',
@@ -526,7 +527,7 @@ export function podTerminal() {
     heardConversations:       async() => {
       calls.heard++;
 
-      return null;
+      return calls.listing || null;
     },
     conversationTerminalUrl:  (id, mode, size, road) => `conversation:${ id }:${ road }`,
     uiAggStreamProbe:         async() => {
@@ -580,8 +581,10 @@ export function podTerminal() {
   return { Bare, Mounted, calls };
 }
 
-export function mountPod(props, { own = false } = {}) {
+export function mountPod(props, { own = false, listing = null } = {}) {
   const { Bare: Plain, Mounted, calls } = podTerminal();
+
+  calls.listing = listing;
   const Bare = own ? Mounted : Plain;
   const holder = Vue.ref(null);
   const heard = { report: [], typed: 0, box: 0, state: [] };

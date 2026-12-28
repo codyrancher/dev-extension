@@ -396,8 +396,8 @@ export function hookFailureBarView(hook, status, adminOff = null) {
       faceId:    'edit-agent',
       faceLabel: 'Fix with your agent',
       message:   replaces
-        ? `Your ${ title } page stopped working with Workbench${ ver }. It used a module that release removed, so the original is showing.`
-        : `Your ${ title } page stopped working with Workbench${ ver }. It used a module that release removed, so there is nothing to show here.`,
+        ? `Your ${ title } page doesn't work with Workbench${ ver }. It uses a module that is gone, so the original is showing.`
+        : `Your ${ title } page doesn't work with Workbench${ ver }. It uses a module that is gone, so there is nothing to show here.`,
       quote:     String(status.error || ''),
       options:   [
         { id: 'edit-agent', label: 'Fix with your agent' },
@@ -634,14 +634,13 @@ export function hookVersionDiffText(currentSource, selectedSource) {
 /**
  * Synthesize `U-5` upgrade-broken `"Needs you"` Inbox notices (`reviews/phase3-plan-design.md` §3, `design.md` §7.6).
  * - 1–2 hooks: one item per hook naming the hook and version, face "Fix with your agent", caret "Open the hook" / "Dismiss".
- * - >= 3 hooks: one grouped item `"<n> of your hooks stopped working with Workbench <ver>. The originals are showing."`,
- *   face "Open Hooks", caret "Dismiss".
- * - Dismissed `(hookId, version)` keys are filtered out; recovery / disable / delete clears them naturally.
+ * - >= 3 hooks: one grouped item `"<n> of your hooks don't work with Workbench <ver>. The originals are showing."`,
+ *   face "Open Hooks", caret "Dismiss". Its `parts` are the hooks' own marks, so it is seen and dismissed for each.
+ * - A mark is about one hook at its own version (`fp`), not Workbench's: news once, and dismissed for every release after.
  */
-export function hookUpgradeInboxItems(state = {}, currentVersion = '', dismissedKeys = new Set()) {
+export function hookUpgradeInboxItems(state = {}, currentVersion = '') {
   const hooks = Array.isArray(state?.hooks) ? state.hooks : [];
   const statuses = state?.statuses && typeof state.statuses === 'object' ? state.statuses : {};
-  const dismissed = dismissedKeys instanceof Set ? dismissedKeys : new Set(Array.isArray(dismissedKeys) ? dismissedKeys : []);
   const broken = [];
 
   for (const hook of hooks) {
@@ -653,13 +652,9 @@ export function hookUpgradeInboxItems(state = {}, currentVersion = '', dismissed
     if (!st || st.state !== 'failed' || st.reason !== 'unstable-removed') {
       continue;
     }
-    const ver = String(st.workbenchVersion || currentVersion || '').trim();
-    const dismissKey = `${ hook.id }@${ ver }`;
-
-    if (dismissed.has(dismissKey)) {
-      continue;
-    }
-    broken.push({ hook, status: st, version: ver, dismissKey });
+    broken.push({
+      hook, id: `hook-upgrade-${ hook.id }`, fp: String(hook.version || 1), ver: String(st.workbenchVersion || currentVersion || '').trim(),
+    });
   }
 
   if (broken.length === 0) {
@@ -667,52 +662,41 @@ export function hookUpgradeInboxItems(state = {}, currentVersion = '', dismissed
   }
 
   if (broken.length >= 3) {
-    const ver = broken[0].version || String(currentVersion || '');
-    const groupKey = `hooks-upgrade-group@${ ver }`;
-
-    if (dismissed.has(groupKey)) {
-      return [];
-    }
-
     return [{
-      id:           `hooks-upgrade-${ ver || 'current' }`,
-      group:        'needs',
-      hookUpgrade:  true,
-      grouped:      true,
-      dismissKey:   groupKey,
-      dismissKeys:  broken.map((b) => b.dismissKey),
-      title:        `${ broken.length } of your hooks stopped working with Workbench ${ ver }. The originals are showing.`,
-      dismissible:  true,
-      action:       { id: 'open-hooks', label: 'Open Hooks' },
-      menu:         [{ id: 'dismiss', label: 'Dismiss' }],
+      id:          'hooks-upgrade',
+      group:       'needs',
+      hookUpgrade: true,
+      fp:          broken.map(({ id, fp }) => `${ id }@${ fp }`).join(),
+      parts:       broken.map(({ id, fp }) => ({ id, fp })),
+      title:       `${ broken.length } of your hooks don't work with Workbench ${ broken[0].ver }. The originals are showing.`,
+      action:      { id: 'open-hooks', label: 'Open Hooks' },
+      menu:        [{ id: 'dismiss', label: 'Dismiss' }],
     }];
   }
 
-  return broken.map(({ hook, version, dismissKey }) => {
-    const ver = version || String(currentVersion || '');
+  return broken.map(({ hook, id, fp, ver }) => {
+    const why = `doesn't work with Workbench ${ ver }. It uses a module that is gone, so`;
     let title;
 
     if (hook.kind === 'nav') {
-      title = `Your bar and menu stopped working with Workbench ${ ver }. It used a module that release removed, so the original is showing.`;
+      title = `Your bar and menu don't work with Workbench ${ ver }. They use a module that is gone, so the originals are showing.`;
     } else if (hook.kind === 'module') {
-      title = `Your shared code ${ hook.id } stopped working with Workbench ${ ver }. It used a module that release removed, so the original is showing.`;
+      title = `Your shared code ${ hook.id } ${ why } the original is showing.`;
     } else if (hook.kind === 'chat') {
-      title = `Your ${ hookDisplayTitle(hook) } chat block stopped working with Workbench ${ ver }. It used a module that release removed, so older messages show as plain code blocks.`;
+      title = `Your ${ hookDisplayTitle(hook) } chat block ${ why } older messages show as plain code blocks.`;
     } else if (hook.kind === 'widget') {
-      title = `Your ${ hookDisplayTitle(hook) } widget stopped working with Workbench ${ ver }. It used a module that release removed, so it is paused on My Work.`;
+      title = `Your ${ hookDisplayTitle(hook) } widget ${ why } it is paused on My Work.`;
     } else {
-      title = `Your ${ hookDisplayTitle(hook) } page stopped working with Workbench ${ ver }. It used a module that release removed, so the original is showing.`;
+      title = `Your ${ hookDisplayTitle(hook) } page ${ why } ${ hook.replaces ? 'the original is showing' : 'there is nothing to show on it' }.`;
     }
 
     return {
-      id:          `hook-upgrade-${ hook.id }`,
+      id,
       group:       'needs',
       hookUpgrade: true,
-      grouped:     false,
       hookId:      hook.id,
-      dismissKey,
+      fp,
       title,
-      dismissible: true,
       action:      { id: 'fix-agent', label: 'Fix with your agent' },
       menu:        [
         { id: 'open-hook', label: 'Open the hook' },
@@ -722,9 +706,11 @@ export function hookUpgradeInboxItems(state = {}, currentVersion = '', dismissed
   });
 }
 
+const WORKSPACE_ACTS = { 'workspace-delete': 'deleted', 'workspace-pause': 'paused', 'workspace-start': 'started' };
+
 /**
- * Synthesize `"For your information"` Inbox notices for administrator actions on the person's hooks or tools (`design.md` §7.6, `S-12`, `T-9`).
- * Covers `disable-one`, `disable-all`, `enable-one`, `enable-all`, and `stop-tool`.
+ * The bell's `"For your information"` items for what an administrator did to the person's hooks, tools, workspaces or
+ * agent, with the reason (`design.md` §7.6, `S-12`, `T-9`; V62). An act this page does not know has none.
  */
 export function hookAdminInboxItems(notices = [], dismissedIds = new Set()) {
   const list = Array.isArray(notices) ? notices : [];
@@ -740,6 +726,7 @@ export function hookAdminInboxItems(notices = [], dismissedIds = new Set()) {
     const by = String(n.by || 'An administrator');
     const reason = String(n.reason || '').trim();
     const hookTitle = String(n.hookTitle || n.hookId || 'hook');
+    const workspace = String(n.workspaceTitle || n.workspace || '');
     let title = '';
     let action = null;
 
@@ -758,28 +745,29 @@ export function hookAdminInboxItems(notices = [], dismissedIds = new Set()) {
       action = { id: 'open-hooks', label: 'Open Hooks' };
     } else if (n.action === 'stop-tool') {
       const toolLabel = String(n.toolLabel || n.hookTitle || n.toolKind || 'tool');
-      const ws = String(n.workspace || '');
 
-      title = ws
-        ? `${ by } stopped your ${ toolLabel } in ${ ws }: “${ reason }”`
-        : `${ by } stopped your ${ toolLabel }: “${ reason }”`;
+      title = `${ by } stopped your ${ toolLabel }${ workspace ? ` in “${ workspace }”` : '' }: “${ reason }”`;
       action = { id: 'open-tools', label: 'Open Tools' };
+    } else if (WORKSPACE_ACTS[n.action]) {
+      title = `${ by } ${ WORKSPACE_ACTS[n.action] } your workspace “${ workspace }”: “${ reason }”`;
+      // A deleted one has no page left to open.
+      action = n.action === 'workspace-delete' ? null : {
+        id: 'room-open', label: 'Open', page: 'workspace', workspace: String(n.workspace || ''),
+      };
+    } else if (n.action === 'stop-agent') {
+      title = `${ by } stopped your agent: “${ reason }”`;
     } else {
       continue;
     }
 
     out.push({
-      id:              `hook-admin-${ n.id }`,
-      noticeId:        String(n.id),
-      group:           'fyi',
-      hookAdminNotice: true,
-      hookId:          String(n.hookId || ''),
-      toolKind:        String(n.toolKind || ''),
-      workspace:       String(n.workspace || ''),
-      at:              String(n.at || ''),
+      id:    `hook-admin-${ n.id }`,
+      group: 'fyi',
+      at:    String(n.at || ''),
+      fp:    String(n.at || ''),
       title,
-      unread:          true,
-      dismissible:     true,
+      // The reason ends it, and two lines would cut that off.
+      wrap:  true,
       action,
     });
   }

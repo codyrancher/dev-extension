@@ -93,7 +93,7 @@ export const EXCEPTIONS = {
   'trusted-code': 'a Job with a host mount of the node\'s workspaces, tuned with the build: as an aggregator resource its pod template would join the cluster\'s trust base and every tuning would roll the process, for a write Rancher already makes as the person',
   // The onboarding work (install-onboarding 3.3a and 3.6): choices only an administrator can make, which Rancher authorizes as them.
   // P2: removing Dev (install-remove.ts).
-  'removal':      'removing Dev, pressed by an administrator after typing the word shown (P2, R25 to R29): deletes of Dev\'s own objects in a safe order, the removal\'s record on the extension\'s UIPlugin, a short-lived pod that deletes Dev\'s folders on the node, Dev\'s Rancher tokens and the extension\'s uninstall, all as that administrator through Rancher; it must work while Dev\'s services are being deleted, so no aggregator route can carry it',
+  'removal':      'removing Dev, pressed by an administrator after typing the word shown (P2, R25 to R29): deletes of Dev\'s own objects in a safe order, the removal\'s record on the extension\'s UIPlugin, a short-lived pod that deletes Dev\'s folders on the node, or only the machines\' keys from folders that are kept, Dev\'s Rancher tokens and the extension\'s uninstall, all as that administrator through Rancher; it must work while Dev\'s services are being deleted, so no aggregator route can carry it',
   // Onboarding P3's AWS ask: Rancher checks a key with AWS only through a cloud credential of its own.
   'rancher-credential': 'Rancher\'s cloud credential API as the person: made to check an AWS key through Rancher\'s own signing proxy, and deleted again when AWS refuses it or the person does not keep it, so nothing unchecked stays',
   // P2's design section 3: a provisioned Rancher's own admin password.
@@ -153,7 +153,7 @@ export const SITES = {
   'api-members.ts:notifyMembers':                     ['dev-api'],
   'api-members.ts:markWorkspaceSeen':                 ['dev-api'],
   'api-members.ts:searchMembers':                     ['project-members'],
-  'api-members.ts:createMemberBinding':               ['project-members'],
+  'api-members.ts:createMemberBinding':               ['project-members', 'dev-api'],
   'api-members.ts:deleteMemberBinding':               ['project-members'],
   'api-members.ts:patchMemberBinding':                ['project-members'],
   // Machines (designs/machines/p1-plan.md, steps B1 and B2): the person's own, through devFetch.
@@ -178,9 +178,10 @@ export const SITES = {
   'api-hooks.ts:openMyHooksWorkspace':                ['dev-api'],
   'api-hooks.ts:setClusterHooksEnabled':              ['dev-api'],
   'install-remove.ts:extension':                      ['removal'],
-  'install-remove.ts:folders':                        ['removal'],
+  'install-remove.ts:noteFolders':                    ['removal'],
   'install-remove.ts:record':                         ['removal'],
   'install-remove.ts:releaseInstance':               ['removal'],
+  'install-remove.ts:startNodePod':                   ['removal'],
   'install-remove.ts:tokens':                         ['removal'],
   'install-setup.ts:ensureNamespace':                 ['install'],
   'install-setup.ts:adoptInstaller':                  ['install'],

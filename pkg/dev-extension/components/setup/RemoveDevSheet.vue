@@ -208,7 +208,7 @@ export default {
               size="sm"
               tone="muted"
             >
-              The shared browser's GitHub sign-in goes with them. Turn this off to keep them for a later setup.
+              {{ deleteFolders ? 'The shared browser\'s GitHub sign-in goes with them. Turn this off to keep them for a later setup.' : 'They stay for a later setup, with the shared browser\'s GitHub sign-in.' }}
             </UiText>
           </Stack>
           <UiStatusLine
@@ -319,7 +319,8 @@ export default {
           variant="danger"
           :size="narrow ? 'large' : 'medium'"
           :block="narrow"
-          :busy="!facts || !!checking || starting"
+          :disabled="!facts || !!checking"
+          :busy="starting"
           :aria-label="`${ faceLabel } from ${ host }`"
           data-testid="remove-dev-face"
           @click="pick('remove')"

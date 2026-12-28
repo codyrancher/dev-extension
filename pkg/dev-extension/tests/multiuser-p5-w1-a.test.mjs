@@ -26,7 +26,7 @@ import {
   routeGuardMode, routeGuardWorkspaceMode, routeGuardFor,
 } from '../dev-api/route-guard.mjs';
 import {
-  WORKBENCH_NAMESPACES_POLICY, WORKBENCH_NAMESPACES_REFUSAL, WORKBENCH_ROLES_POLICY, WORKBENCH_ROLES_REFUSAL,
+  WORKBENCH_ELSEWHERE_REFUSAL, WORKBENCH_NAMESPACES_POLICY, WORKBENCH_NAMESPACES_REFUSAL, WORKBENCH_ROLES_POLICY, WORKBENCH_ROLES_REFUSAL,
 } from '../ui-aggregator-install.mjs';
 import {
   askNamespaces, askRoles, workbenchNamespacesBinding, workbenchNamespacesPolicy, workbenchRolesBinding, workbenchRolesPolicy,
@@ -90,7 +90,7 @@ test('P5.1 S28: CEL evaluator enforces Workbench roles on Workbench projects', (
   ]) {
     const res = askRoles({
       object:  { projectName: 'local:p-alex', roleTemplateName: role, userName: 'u-bo' },
-      request: { userInfo: { username: actor, groups: ['system:authenticated'] } },
+      request: { operation: 'CREATE', namespace: 'local-p-alex', userInfo: { username: actor, groups: ['system:authenticated'] } },
       params,
     });
 
@@ -102,7 +102,7 @@ test('P5.1 S28: CEL evaluator enforces Workbench roles on Workbench projects', (
   for (const role of ['project-owner', 'project-member']) {
     const denied = askRoles({
       object:  { projectName: 'local:p-6gklz', roleTemplateName: role, userName: 'u-g2f2f' },
-      request: { userInfo: { username: 'u-admin', groups: ['system:authenticated'] } },
+      request: { operation: 'CREATE', namespace: 'local-p-alex', userInfo: { username: 'u-admin', groups: ['system:authenticated'] } },
       params,
     });
 
@@ -114,7 +114,7 @@ test('P5.1 S28: CEL evaluator enforces Workbench roles on Workbench projects', (
   for (const role of ['workbench-viewer', 'workbench-collaborator']) {
     const res = askRoles({
       object:  { projectName: 'local:p-alex', roleTemplateName: role, userName: 'u-bo' },
-      request: { userInfo: { username: 'u-alex', groups: ['system:authenticated'] } },
+      request: { operation: 'CREATE', namespace: 'local-p-alex', userInfo: { username: 'u-alex', groups: ['system:authenticated'] } },
       params,
     });
 
@@ -125,7 +125,7 @@ test('P5.1 S28: CEL evaluator enforces Workbench roles on Workbench projects', (
   for (const role of ['project-owner', 'workbench-owner']) {
     const res = askRoles({
       object:  { projectName: 'local:p-alex', roleTemplateName: role, userName: 'u-alex' },
-      request: { userInfo: { username: 'system:serviceaccount:dev-system:dev-api', groups: [] } },
+      request: { operation: 'CREATE', namespace: 'local-p-alex', userInfo: { username: 'system:serviceaccount:dev-system:dev-api', groups: [] } },
       params,
     });
 
@@ -135,11 +135,33 @@ test('P5.1 S28: CEL evaluator enforces Workbench roles on Workbench projects', (
   // Non-Workbench project is unaffected
   const other = askRoles({
     object:  { projectName: 'local:p-other', roleTemplateName: 'project-member', userName: 'u-bo' },
-    request: { userInfo: { username: 'u-admin', groups: [] } },
+    request: { operation: 'CREATE', namespace: 'local-p-alex', userInfo: { username: 'u-admin', groups: [] } },
     params,
   });
 
   assert.equal(other.allowed, true);
+});
+
+test('V76: a project is shared from its own namespace, so nobody passes on one that is not theirs', () => {
+  const params = admissionConfigMapBody({ projects: { 'local:p-alex': 'u-alex', 'local:p-bo': 'u-bo' }, admins: [] });
+  const asked = (role, projectName, namespace, operation = 'CREATE') => askRoles({
+    object: { projectName, roleTemplateName: role, userName: 'u-cam' }, request: { operation, namespace, userInfo: { username: 'u-bo', groups: [] } }, params,
+  });
+
+  // Bo works in Alex's project, so holds there what they would give, and may write bindings where their own project is.
+  for (const role of ['workbench-viewer', 'workbench-collaborator']) {
+    for (const namespace of ['local-p-bo', 'dev-lte-one']) {
+      assert.deepEqual(asked(role, 'local:p-alex', namespace), { allowed: false, message: WORKBENCH_ELSEWHERE_REFUSAL }, `${ role } from ${ namespace }`);
+    }
+    assert.equal(asked(role, 'local:p-bo', 'local-p-bo').allowed, true);
+  }
+  assert.equal(asked('project-member', 'local:p-bo', 'dev-lte-one').message, WORKBENCH_ROLES_REFUSAL, 'nor their own with another role');
+  // An older Rancher's namespace is the project's name, another cluster's has that cluster's.
+  assert.equal(asked('workbench-viewer', 'local:p-bo', 'p-bo').allowed, true);
+  assert.equal(asked('workbench-viewer', 'c-m-1:p-2', 'c-m-1-p-2').allowed, true);
+  // Rancher finishes with one that is there already, wherever it is, and a role of Rancher's own is none of ours.
+  assert.equal(asked('workbench-viewer', 'local:p-alex', 'dev-lte-one', 'UPDATE').allowed, true);
+  assert.equal(asked('project-member', 'local:p-other', 'elsewhere').allowed, true);
 });
 
 test('P5.1 S29: policy manifest and CEL evaluator block non-Workbench dev-* and dev.rancher.io/* namespaces', () => {
@@ -528,18 +550,11 @@ test('P5.2 S15 & S16: treeVolumes emits zero hostPath on Pod specs, baseline PSS
     assert.equal(pvcs[i].spec.volumeName, pvs[i].metadata.name);
   }
 
-  // Namespace patch applies provenance + projectId on a workspace ns, and no projectId on an S16 excluded ns. Neither
-  // carries baseline PSS: that follows the pod the workspace runs (tests/pod-security-fit.test.mjs).
-  const wsPatch = treeVolumesNamespacePatch({ workspace: 'ws-demo', projectId: 'local:p-alex123' });
-
-  assert.equal(wsPatch.metadata.labels['pod-security.kubernetes.io/enforce'], undefined);
-  assert.equal(wsPatch.metadata.labels[ADMISSION_CONFIG_MANAGED_BY_LABEL], ADMISSION_CONFIG_MANAGED_BY_VALUE);
-  assert.equal(wsPatch.metadata.annotations[PERSON_PROJECT_ANNOTATION], 'local:p-alex123');
-
-  const exclPatch = treeVolumesNamespacePatch({ workspace: 'ws-demo', namespace: 'dev-ws-demo-rancher', projectId: 'local:p-alex123' });
-
-  assert.equal(exclPatch.metadata.labels['pod-security.kubernetes.io/enforce'], undefined);
-  assert.equal(exclPatch.metadata.annotations, undefined);
+  // The namespace's patch is its provenance alone: baseline PSS follows the pod the workspace runs
+  // (tests/pod-security-fit.test.mjs), and its Rancher project its owner (tests/dev-api-workspace-project.test.mjs).
+  assert.deepEqual(treeVolumesNamespacePatch({ workspace: 'ws-demo' }), {
+    metadata: { labels: { [ADMISSION_CONFIG_MANAGED_BY_LABEL]: ADMISSION_CONFIG_MANAGED_BY_VALUE, 'dev.rancher.io/workspace': 'ws-demo' } },
+  });
 
   // Ensure creates PVs before PVCs; delete deletes PVCs before PVs
   const ops = [];

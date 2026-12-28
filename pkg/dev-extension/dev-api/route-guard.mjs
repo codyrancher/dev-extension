@@ -62,6 +62,8 @@ export const ROUTE_GUARD_CLASS = /^(?:h|a(?::defaults)?|s|w(?::ws[1-9])?|p(?::(?
 export const ROUTE_GUARD_NO_ACCESS_MESSAGE = 'You do not have access to Workbench.';
 /** Header carrying an administrator's reason when acting on another person's workspace (P5.5, F18.6). */
 export const ROUTE_GUARD_ADMIN_REASON_HEADER = 'x-dev-admin-reason';
+/** What a reason starts with that a header cannot carry as typed (a curly quote, a line break): the rest is percent-encoded. */
+const ROUTE_GUARD_REASON_CODED = 'utf-8\'\'';
 /** Refusal message when an administrator acts on another person's workspace without a reason (P5.5, F18.6). */
 export const ROUTE_GUARD_ADMIN_REASON_MESSAGE = 'A non-empty reason is required to act on another person\'s workspace as an administrator.';
 /** The modes. */
@@ -164,8 +166,16 @@ export const ROUTE_GUARD_UNFINISHED = Object.fromEntries(['setup', 'whose'].map(
 export function routeGuardAdminReason(req, body = null) {
   const fromHeader = req?.headers?.[ROUTE_GUARD_ADMIN_REASON_HEADER];
   const raw = fromHeader !== undefined ? fromHeader : body?.reason;
+  const text = typeof raw === 'string' ? raw.trim() : '';
 
-  return typeof raw === 'string' ? raw.trim() : '';
+  if (!text.startsWith(ROUTE_GUARD_REASON_CODED)) {
+    return text;
+  }
+  try {
+    return decodeURIComponent(text.slice(ROUTE_GUARD_REASON_CODED.length)).trim();
+  } catch {
+    return text;
+  }
 }
 
 /** Whether a request explicitly asks to act as administrator on another person's resource (P5.5, F18.6). */
@@ -313,8 +323,9 @@ export function routeGuardRule(caller, parsed, object = null, opts = null) {
   if (kind === 'p' && ROUTE_GUARD_UNFINISHED[caller.finish]) {
     return unfinished('before Finish');
   }
-  // `/me` identity check stays open to any signed-in Rancher user after Finish so the UI can render the Access gate (P5.4).
-  if (parsed?.own && opts?.pathname === '/me' && caller.class === 'person') {
+  // `/me` answers a person whose rights could not be told as well: only a no is one, and a 403 is what puts the Access
+  // gate up. Answered as somebody without access, it was read as a record, and half of Workbench drew (V66).
+  if (parsed?.own && opts?.pathname === '/me' && caller.class === 'person' && (caller.admin !== false || caller.user !== false)) {
     return pass('identity check');
   }
   if (parsed?.object) {
@@ -416,7 +427,7 @@ export function routeGuardFor({
   function callerFor(req) {
     if (!req.routeGuardCaller) {
       req.routeGuardCaller = Promise.resolve().then(() => classify(req)).catch((e) => ({
-        class: 'unproven', why: `the caller could not be classified: ${ String(e?.message || e).slice(0, 120) }`, names: [], admin: false, namespace: '',
+        class: 'unproven', why: `the caller could not be classified: ${ String(e?.message || e).slice(0, 120) }`, names: [], admin: null, namespace: '',
       }));
     }
 

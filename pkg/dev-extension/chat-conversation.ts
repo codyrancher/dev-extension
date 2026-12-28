@@ -30,7 +30,6 @@
 // is silently dead in the installed plugin. A host creates one of these and passes what it
 // returns to its children as props, which is the one arrangement that cannot break that way.
 
-import { formatToolOutput } from './chat-format.mjs';
 import {
   computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch,
 } from 'vue';
@@ -41,12 +40,11 @@ import {
 import {
   ago, deriveState, foldModel, noModelEvidence, parseEntries, reconcilePending,
   questionStep, isPreviewQuestion, chatAboutKey, paneAsk, promptKey, sentSeen,
-  sentVerdict, storedPending, sentCheckWait, resendPlan, SENT_SLACK_MS, updateWords, RAW_WORDS, keptMessages,
+  sentVerdict, storedPending, sentCheckWait, resendPlan, SENT_SLACK_MS, updateWords, keptMessages,
 } from './chat-state.mjs';
 import {
-  dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen, composerDraft, paneHasComposer, chatRowOnScreen, onLastRow, permissionDetail,
+  dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen, composerDraft, paneHasComposer, chatRowOnScreen, onLastRow,
 } from './chat-dialog.mjs';
-import { isCompactText, noteOf } from './chat-transcript.mjs';
 import {
   RESTART_NONE, inTurn, restartDrops, restartFailure, restartLook, updateLine,
 } from './chat-restart.mjs';
@@ -93,6 +91,9 @@ import { conversationCostIn, chatCost } from './conversation-cost.mjs';
 import { freeImageChar, expandImages, markImages } from './draft-images.mjs';
 import { readDraft, writeDraft, readSending, writeSending, draftSaver } from './page-memory.mjs';
 import { useChatLine, useWorkspaceWake } from './chat-line';
+import {
+  ADAPTER_CODE_WORDS, adapterErrorOf, adapterTroubleLine, heardEvent, heardState, type AdapterChat, type AdapterShown,
+} from './chat-adapter';
 import { useChatTurns, type ChatRefs } from './chat-turns';
 import { paneSendScript, paneReadyScript } from './pane-send.mjs';
 import {
@@ -388,377 +389,6 @@ export function dialogRefusalError(message: string): Error & { dialogRefusal: tr
 /** Whether an error came from a dialog/question guard rather than a transport or agent failure. */
 export function isDialogRefusalError(e: unknown): boolean {
   return !!(e && typeof e === 'object' && (e as { dialogRefusal?: unknown }).dialogRefusal === true);
-}
-
-/** Normalize a canonical adapter turn into the view's `ChatMessage` shape. */
-export function normalizeAdapterTurn(raw: any, index = 0): ChatMessage {
-  const words = typeof raw?.text === 'string'
-    ? raw.text
-    : (Array.isArray(raw?.content)
-      ? raw.content.filter((b: any) => b?.type === 'text' && typeof b?.text === 'string').map((b: any) => b.text).join('')
-      : String(raw?.content || ''));
-  // What the CLI writes in the person's place is not theirs: its own lines are notes, and a compact's summary is folded,
-  // as in a terminal's chat (parseTranscript).
-  const cliNote = raw?.role === 'user' ? noteOf(words) : null;
-  const role: ChatMessage['role'] = cliNote ? 'note' : (raw?.role === 'user' && isCompactText(words) ? 'summary' : (raw?.role === 'user' || raw?.role === 'note' ? raw.role : 'assistant'));
-  const text = cliNote ? cliNote.text : words;
-  const rawTools = Array.isArray(raw?.tools) ? raw.tools : (Array.isArray(raw?.toolCalls) ? raw.toolCalls : []);
-  const tools: ChatToolCall[] = rawTools.map((t: any, ti: number) => {
-    const rawOut = t?.result !== undefined ? t.result : (t?.rawOutput !== undefined && t?.rawOutput !== null ? t.rawOutput : undefined);
-    const status = String(t?.status || '').toLowerCase();
-    const terminal = status === 'completed' || status === 'failed' || status === 'error' || status === 'cancelled';
-    const isErr = Boolean(t?.resultIsError || t?.isError || t?.error || status === 'failed' || status === 'error');
-    const formatted = rawOut !== undefined ? formatToolOutput(rawOut) : (terminal ? '' : undefined);
-
-    return {
-      id:            String(t?.id || t?.toolCallId || t?.callId || `tool-${ index }-${ ti }`),
-      name:          String(t?.name || t?.title || 'tool'),
-      ...(typeof t?.kind === 'string' && t.kind ? { kind: t.kind } : {}),
-      ...(typeof t?.title === 'string' && t.title ? { title: t.title } : {}),
-      input:         t?.input && typeof t.input === 'object' ? t.input : (t?.rawInput && typeof t.rawInput === 'object' ? t.rawInput : (t?.args && typeof t.args === 'object' ? t.args : {})),
-      result:        formatted,
-      resultIsError: isErr,
-      isError:       isErr,
-      ...(Number.isFinite(t?.textAt) ? { textAt: t.textAt } : {}),
-      ...(Number.isFinite(t?.startedAt) ? { at: new Date(t.startedAt).toISOString() } : {}),
-    } as ChatToolCall;
-  });
-  const rawAt = raw?.at ?? raw?.timestamp ?? raw?.createdAt ?? '';
-  // How its adapter said it ended: the person's Stop, an error or the CLI ending it by itself, or done (callEnded).
-  const turnStatus = String(raw?.status || '');
-  const ended: ChatMessage['ended'] = turnStatus === 'cancelled' ? 'stopped' : (turnStatus === 'completed' ? 'completed' : (['interrupted', 'error', 'failed'].includes(turnStatus) ? 'interrupted' : undefined));
-  const at = typeof rawAt === 'number' && Number.isFinite(rawAt) ? new Date(rawAt).toISOString() : String(rawAt || '');
-
-  return {
-    key:      String(raw?.key || raw?.id || `adapter-turn-${ index }`),
-    role,
-    text,
-    tools,
-    thinking: typeof raw?.thinking === 'string' ? raw.thinking : (typeof raw?.thought === 'string' ? raw.thought : ''),
-    images:   Array.isArray(raw?.images) ? raw.images : [],
-    at,
-    ...(raw?.parts ? { parts: raw.parts } : {}),
-    ...(raw?.tone || cliNote?.tone ? { tone: raw.tone || cliNote?.tone } : {}),
-    ...(raw?.detail !== undefined || cliNote?.detail ? { detail: raw.detail ?? cliNote?.detail } : {}),
-    ...(raw?.status === 'interrupted' || raw?.interrupted ? { interrupted: true } : {}),
-    ...(ended ? { ended } : {}),
-  } as ChatMessage;
-}
-
-/** Project canonical server `activeRequests` into a `ConversationDialog`, or `null` when empty. */
-export function dialogFromAdapterRequests(activeRequests: any, cli: 'claude' | 'agy' = 'agy'): ConversationDialog | null {
-  const list: any[] = Array.isArray(activeRequests)
-    ? activeRequests.filter(Boolean)
-    : (activeRequests && typeof activeRequests === 'object' ? Object.values(activeRequests).filter(Boolean) : []);
-
-  if (!list.length) {
-    return null;
-  }
-  const req = list[0];
-  const requestId = String(req.requestId || req.id || '');
-  const isPermission = req.kind === 'permission' || req.type === 'permission' || req.kind === 'approval' || req.type === 'approval';
-  const type = isPermission ? 'permission' : String(req.type || req.kind || 'question');
-  const rawOptions = Array.isArray(req.options) ? req.options : (Array.isArray(req.choices) ? req.choices : []);
-  /*
-   * `optionId` is how both adapters name a choice, and what each takes back as the decision: a row's number in its
-   * place sent claude "2" for Deny, which it read as an allow, and agy an option it never offered. No row arrives
-   * chosen: a socket's card has no cursor on it as the terminal's has, so a first row drawn chosen looked answered.
-   */
-  const options: DialogOption[] = rawOptions.length
-    ? rawOptions.map((o: any, i: number) => ({
-      key:         String(o?.key ?? o?.optionId ?? o?.id ?? o?.value ?? (i + 1)),
-      label:       String(o?.label ?? o?.title ?? o?.name ?? o?.key ?? ''),
-      description: o?.description ? String(o.description) : undefined,
-      selected:    Boolean(o?.selected),
-      ...(o?.input ? { input: true } : {}),
-      ...(o?.action ? { action: o.action } : {}),
-      ...(o?.preview ? { preview: String(o.preview) } : {}),
-    }))
-    : (isPermission
-      ? [
-        { key: 'allow', label: 'Allow', selected: false },
-        { key: 'deny', label: 'Deny', selected: false },
-      ]
-      : []);
-  /*
-   * claude's No takes the person's words to it with the denial (its control_response `message`), so its Deny row has
-   * the card's box for them, as the terminal's "No, and tell Claude what to do instead" has. agy's answer is an option
-   * alone (ACP's outcome has no words), so its rows stay as they are.
-   */
-  const denyAt = isPermission && cli === 'claude' ? rawOptions.findIndex((o: any) => /^reject/.test(String(o?.kind || ''))) : -1;
-  const deny = denyAt >= 0 ? options[denyAt] : (isPermission && cli === 'claude' ? options.find((o) => o.key === 'deny') : undefined);
-
-  if (deny) {
-    Object.assign(deny, { input: true, action: 'deny' });
-  }
-  /*
-   * claude's ExitPlanMode asks as a permission, the plan in the call's input: the plan card the terminal's road draws
-   * (chat-dialog.mjs planDialog). Its Allow approves the plan, and its Deny, with the words, keeps claude planning.
-   */
-  const plan = isPermission && cli === 'claude' && req.toolCall?.title === 'ExitPlanMode' ? String(req.toolCall?.rawInput?.plan || '') : null;
-
-  if (plan !== null) {
-    options.forEach((o, i) => {
-      if (o === deny) {
-        o.label = 'No, keep planning';
-      } else if (/^allow/.test(String(rawOptions[i]?.kind || '')) || o.key === 'allow') {
-        o.label = 'Approve';
-      }
-    });
-  }
-  /*
-   * What a claude permission is about, from the call's own input, as the terminal's card has it from claude's record
-   * (chat-dialog.mjs permissionDetail): the command, with Copy, or the file and its change. The request's own words are
-   * the model's one line about the call, which go under it rather than in its place.
-   */
-  const tool = String(req.toolCall?.title || '');
-  const input = req.toolCall?.rawInput;
-  const said = String(req.prompt || req.question || req.message || '');
-  const about = isPermission && cli === 'claude' && plan === null && tool && input && typeof input === 'object' && !req.detail
-    ? { ...permissionDetail(tool, input), ...(req.toolCall?.toolCallId ? { id: String(req.toolCall.toolCallId) } : {}) } : null;
-
-  if (about && !about.description && said && said !== tool) {
-    about.description = said.slice(0, 300);
-  }
-  // Not the Deny row's box: a message from the composer never answers a permission.
-  const otherOpt = options.find((o) => o.action === 'other' || (o.input && o.action !== 'deny'));
-  // A plan is a permission: a message typed below never answers it, and waits (unlike the terminal's plan, which takes it).
-  const reply = plan !== null ? undefined : req.reply || (req.allowOther || otherOpt ? 'other' : undefined);
-  const questions = type === 'question' && Array.isArray(req.questions) && req.questions.length ? req.questions : null;
-
-  return {
-    kind:      plan !== null ? 'options' : String(req.kind || type),
-    type:      plan !== null ? 'plan' : type,
-    cli,
-    header:    plan !== null ? 'Plan ready' : (req.header ? String(req.header) : (req.title ? String(req.title) : undefined)),
-    prompt:    plan ?? (about ? '' : said),
-    options,
-    url:       String(req.url || ''),
-    press:     'adapter',
-    requestId,
-    id:        requestId || undefined,
-    onScreen:  true,
-    fromPane:  false,
-    ...(reply ? { reply } : {}),
-    ...(otherOpt ? { otherKey: otherOpt.key } : {}),
-    ...(about ? { detail: about } : (req.detail && typeof req.detail === 'object' ? { detail: req.detail } : {})),
-    ...(req.warning ? { warning: String(req.warning) } : {}),
-    ...(req.toolCall?.toolCallId ? { callId: String(req.toolCall.toolCallId) } : {}),
-    ...(questions ? { questions } : {}),
-  };
-}
-
-/**
- * When the running turn began, as ISO, for the status row's "Working for 22s": its own record's `createdAt` in the
- * adapter's state, which names the running turn by `turnId`, else what this page kept from that turn's first frame
- * (`turnSince`: a state with no record of it, or its `turn_start` event). '' while no turn runs. The adapter's clock.
- */
-export function turnStart(src: any): string {
-  const id = String(src?.turnId || '');
-  const turn = Array.isArray(src?.turns) ? src.turns.find((t: any) => t?.id === id) : null;
-  // `since`: a turn a message of the person's came in the middle of, whose start is before it.
-  const made = turn?.since || turn?.createdAt;
-  const at = typeof made === 'number' ? made : Date.parse(String(made || '')) || 0;
-
-  if (at > 0) {
-    return new Date(at).toISOString();
-  }
-
-  return src?.turnSince?.id === id ? String(src.turnSince.at || '') : '';
-}
-
-/** Project a canonical `adapter_state` snapshot directly into `state`, `pane`, and optional `turns` without screen scraping. */
-export function projectAdapterState(
-  snap: any,
-  cli: 'claude' | 'agy' = 'agy',
-  machine = false,
-  // What each turn was worked out to be last time: a state that brings one new turn then works out one.
-  worked = new WeakMap<object, ChatMessage>(),
-): {
-  state: any;
-  pane: { busy: boolean; idle: boolean; gone: boolean; dialog: ConversationDialog | null; picker: ConversationDialog | null; status: string };
-  turns: ChatMessage[] | null;
-} {
-  const src = snap && typeof snap === 'object' ? snap : {};
-  const dialog = dialogFromAdapterRequests(src.activeRequests, cli);
-  const rawPhase = String(src.phase || (dialog ? 'question' : 'idle'));
-  let phase = rawPhase === 'running' || rawPhase === 'busy'
-    ? 'working'
-    : (rawPhase === 'ready' ? 'idle' : rawPhase);
-
-  // At rest, or being woken from it (CC-1, CC-4): not running, as a pane at rest is `absent`, and not gone.
-  if (src.resting || src.waking) {
-    phase = 'absent';
-  }
-  const rawQueue = Array.isArray(src.queuedFollowUps)
-    ? src.queuedFollowUps
-    : (Array.isArray(src.queue) ? src.queue : []);
-  const queue = rawQueue
-    .map((q: any) => (typeof q === 'string' ? q : String(q?.text || '')))
-    .filter(Boolean);
-  const status = String(src.status || '');
-  const gone = phase === 'gone' || phase === 'absent';
-  const busy = phase === 'working';
-  const idle = phase === 'idle';
-  const state = {
-    phase,
-    status,
-    since:    turnStart(src),
-    queue,
-    question: dialog ? { id: dialog.id, requestId: dialog.requestId, prompt: dialog.prompt } : null,
-    login:    null,
-    model:    String(src.model || ''),
-    effort:   String(src.effort || ''),
-    mode:     String(src.mode || ''),
-    cost:     src.usage && typeof src.usage === 'object' ? src.usage : (src.cost || null),
-    // The warning box under the transcript (statusLine): never beside a status row that says it (N=2, ST-7).
-    error:    adapterErrorOf(src, cli === 'agy' ? 'Antigravity' : 'Claude', machine),
-
-    // Why it is gone, when agents-api says: agy's `resume-failed` (CC-2) is said as such, not as "not running".
-    closedReason: src.closedReason ? String(src.closedReason) : '',
-    // What agents-api holds for a machine that has not taken it (C8): a pod chat has none.
-    machineHeld:  Array.isArray(src.machineHeld) ? src.machineHeld.filter((t: any) => typeof t === 'string' && t) : [],
-    resting:      !!src.resting,
-    waking:       !!src.waking,
-  };
-  const pane = {
-    busy,
-    idle,
-    gone,
-    dialog: gone ? null : dialog,
-    picker: null,
-    status,
-  };
-  const turns = Array.isArray(src.turns)
-    ? src.turns
-      .map((t: any, i: number) => {
-        // One with no key of its own is named by its place, which can change.
-        const keyed = t && typeof t === 'object' && (t.key || t.id);
-        const turn = (keyed && worked.get(t)) || normalizeAdapterTurn(t, i);
-
-        if (keyed) {
-          worked.set(t, turn);
-        }
-
-        return turn;
-      })
-      // One cut off before it said anything stays: its line, with Continue, is all there is to say so.
-      .filter((m: ChatMessage) => (m.role !== 'assistant' && m.role !== 'note') || Boolean(m.text || m.thinking || m.interrupted || (m.tools && m.tools.length)))
-    : null;
-
-  return { state, pane, turns };
-}
-
-/**
- * What a structured chat says when one of its roads failed (the designer's ER-1 to ER-4), never the socket's or
- * agents-api's own words, which go to the log. `kind` is what did not happen because no socket opened in time -
- * `stop`, `answer`, `model`, `effort` or `mode` - and '' for any other failure.
- */
-export function adapterTroubleLine(kind: string, agent: string): string {
-  switch (kind) {
-  case 'stop':
-    return `Not connected, so ${ agent } did not stop. Try again in a moment.`;
-  case 'answer':
-    return 'Not connected, so your answer was not sent. Try again in a moment.';
-  case 'model':
-  case 'effort':
-  case 'mode':
-    return `Not connected, so the ${ kind } did not change. Try again in a moment.`;
-  case 'terminal':
-  case 'chat':
-    return `Not connected, so the ${ kind } did not open. Try again in a moment.`;
-  default:
-    return `Something went wrong reaching ${ agent }. Try again in a moment.`;
-  }
-}
-
-/*
- * The words the adapters write themselves into a state's or an event's `error` (seed/agent), as against the CLI's own
- * (a rate limit, an API error), which are shown as they are (M6). The first list is a CLI that exited, never started
- * or is no longer there: the status row already says so (ST-6, or ST-9 after a failed warm), so the red line is empty.
- * The second is any other failure of the adapter's own, said as ER-4. tests/chat-p1-page-routing.test.mjs reads every
- * error the adapters can write and fails on one that is in neither list.
- */
-export const ADAPTER_EXIT_WORDS: RegExp[] = [
-  /^(Claude stream|ACP) process (exited|error)\b/,
-  /^(Claude stream|ACP) session (paused|closed)$/,
-  /^(Claude stream-json|ACP transport) stdin is not writable$/,
-  /^(Claude stream-json|ACP) session is not active$/,
-  /^Cannot send ACP RPC ".*": process is not running$/,
-  // A message the CLI exited before taking: its bubble says "not sent" (BD-4).
-  /^The message was not sent: \w+ exited before taking it\b/,
-];
-export const ADAPTER_OWN_WORDS: RegExp[] = [
-  /^Claude stream turn failed$/,
-  /^ACP RPC error \(.*\)$/,
-  /^ACP RPC ".*" timed out after \d+ms$/,
-  /^Cannot send an empty turn$/,
-  /^Could not open a fresh session after hitting the 24 MB inline media limit$/,
-  /^No active (user-input )?request with id ".*"$/,
-  /^No active adapter session for conversation ".*"$/,
-  /^No adapter factory registered for mode ".*"$/,
-  /^Factory for adapter ".*" must be a function$/,
-  /^Unsupported adapter mode: /,
-  /^Invalid canonical phase: /,
-  /^Invalid conversation id for (adapter flag|session id file): /,
-  /^sessionsDir is required$/,
-  /^\w+\.\w+\(\) is not implemented$/,
-];
-
-/**
- * The designer's words for a claude turn that ended on a limit (ER-6 to ER-8), by the adapter's code for it (claude's
- * RESULT_CODES: the state's `errorCode`, the ERROR event's `code`). Any other code is said by its words, as any error is.
- */
-export const ADAPTER_CODE_WORDS: Readonly<Record<string, (agent: string) => string>> = Object.freeze({
-  'max-turns':      (agent: string) => `${ agent } stopped after the most steps one message allows. Send a message to have it go on.`,
-  'max-budget':     (agent: string) => `${ agent } stopped because this conversation reached its spending limit. To go on, use Fork from here, or start a new conversation.`,
-  'output-retries': (agent: string) => `${ agent } could not finish its reply and gave up after trying again. Send a message to try once more.`,
-});
-
-/**
- * Codes a machine chat's page says above the chat instead (C3): `signed-out` is the CLI not signed in on the machine,
- * which the machine's line says with a way to a terminal there (machineChatNotice), so the red line would say it twice.
- * A pod chat's is said by its words, as any code's.
- */
-export const MACHINE_SAID_CODES: ReadonlySet<string> = new Set(['signed-out']);
-
-/**
- * What the chat says for a live state's or an event's `error` (M6): a known code's words (ER-6 to ER-8); else an error
- * turn's words, which are claude's own message to the person (a usage limit, a prompt too long), as they are; ER-4 for the
- * adapter's own or anything raw; nothing for an exit. A gone state's is never drawn at all (adapterErrorOf).
- */
-export function adapterErrorLine(raw: unknown, agent: string, code: unknown = ''): string {
-  const text = String(raw || '').trim();
-
-  if (!text || ADAPTER_EXIT_WORDS.some((re) => re.test(text))) {
-    return '';
-  }
-  if (Object.hasOwn(ADAPTER_CODE_WORDS, String(code || ''))) {
-    return ADAPTER_CODE_WORDS[String(code)](agent);
-  }
-
-  return ADAPTER_OWN_WORDS.some((re) => re.test(text)) || RAW_WORDS.some((re) => re.test(text)) ? adapterTroubleLine('', agent) : text;
-}
-
-/**
- * A state the status row already says why of, so the red line is empty: a CLI that is gone (ST-6; ST-9 when a warm
- * failed), agy's failed reopen (ST-7), a chat at rest. A gone state's error is the CLI's stderr or an exit's words, never
- * a sentence for a person (finding 7 of 10012: a start's, on its first gone state, before any says resting).
- */
-export function saidByStatusRow(src: any): boolean {
-  return src?.phase === 'gone' || src?.closedReason === 'resume-failed' || !!src?.resting;
-}
-
-/**
- * The red line for an adapter's state, or the snapshot its events left: the one rule every road draws `error` by.
- * `machine`: the conversation runs on one of the person's machines (conversationMachine).
- */
-export function adapterErrorOf(src: any, agent: string, machine = false): string {
-  if (saidByStatusRow(src) || (machine && MACHINE_SAID_CODES.has(String(src?.errorCode || '')))) {
-    return '';
-  }
-
-  return adapterErrorLine(src?.error, agent, src?.errorCode);
 }
 
 /**
@@ -1485,8 +1115,10 @@ export function useConversation(source: () => ConversationSource) {
   const heldCount = computed(() => pending.value.filter((p: any) => p?.structured && p.held && !p.failed).length);
   /** A send waiting to learn which road it takes (C6): connecting too, as it waits on the same socket. */
   const roadWait = ref(false);
-  /** A Chat/Terminal switch waiting for the socket (plan 8.7): connecting too, as the commands' wait is busy at once. */
+  /** A hand-over to the terminal or back that waits for the socket (plan 8.7): connecting too, as the commands' wait is busy at once. */
   const handingOff = ref(false);
+  /** Whether "Stop it and go on here" is offered: to its owner, while the chat's terminal has it. */
+  const canBringBack = computed(() => !!state.value?.terminal && ownRow());
   /** Connecting (M3): no state heard since this chat began, said a second in, or at once when a message is held. */
   const connecting = computed(() => (structured.value && !stateHeard.value && (connectDue.value || heldCount.value > 0)) || roadWait.value || handingOff.value);
   /**
@@ -2201,7 +1833,8 @@ export function useConversation(source: () => ConversationSource) {
    * seconds, and a pushed chat is not read again while nothing but the time has changed.
    */
   function derive(): void {
-    if (typeof adapterMode !== 'undefined' && adapterMode.value !== 'tmux') {
+    // One in its terminal that a structured socket told of: no pane is read here, and an empty one would say idle.
+    if (typeof adapterMode !== 'undefined' && (adapterMode.value !== 'tmux' || adapterSnapshot?.terminal)) {
       return;
     }
     const now = Date.now();
@@ -2314,7 +1947,7 @@ export function useConversation(source: () => ConversationSource) {
    * claude; here it is only the four things to reconcile against.
    */
   function prunePending(): void {
-    if (typeof adapterMode !== 'undefined' && adapterMode.value !== 'tmux') {
+    if (typeof adapterMode !== 'undefined' && (adapterMode.value !== 'tmux' || adapterSnapshot?.terminal)) {
       return;
     }
     // Cast because chat-state.mjs is JavaScript: its `{ entries = [], … }` default makes TS
@@ -5116,10 +4749,10 @@ export function useConversation(source: () => ConversationSource) {
       if (Array.isArray(turns)) {
         heardTurns = frame.state.turns = [...heardTurns.slice(0, frame.state.turnsKept || 0), ...turns];
       }
-      applyAdapterState(frame);
+      applyAdapterState(frame.state);
       joins ||= tell({ cmd: 'joins_turns' });
     } else if (frame?.kind === 'adapter_event') {
-      applyAdapterEvent(frame);
+      applyAdapterEvent(frame.event);
     } else if (frame?.kind === 'adapter_ack') {
       applyAdapterAck(frame);
     } else if (frame?.kind === 'error' && isStructuredConversation()) {
@@ -5807,360 +5440,89 @@ export function useConversation(source: () => ConversationSource) {
     }
   }
 
-  /** Apply a canonical `adapter_state` frame directly into `state`, `pane`, and `messages` without screen scraping. */
-  function applyAdapterState(frame: any): void {
-    const snap = frame?.state && typeof frame.state === 'object' ? frame.state : frame;
-    const mode = snap?.adapter || frame?.adapter;
+  /** The chat as the frames so far left it, for the next one (chat-adapter.ts). */
+  function adapterChat(): AdapterChat {
+    // An event can come before the first state, as the socket opens on a chat at work: what the page shows is what it is of.
+    const shown = { ...state.value, activeRequests: [], queuedFollowUps: state.value?.queue || [], usage: state.value?.cost || null, error: '' };
+
+    return { mode: adapterMode.value, snapshot: adapterSnapshot || shown, messages: messages.value };
+  }
+
+  /** The one place that writes what a frame says to the page. Answers whether its messages are others than they were. */
+  function showAdapter(next: AdapterShown): boolean {
+    const others = next.messages !== messages.value;
+
+    adapterMode.value = next.mode;
+    adapterSnapshot = next.snapshot;
+    state.value = next.state;
+    pane.value = withSteps(next.pane);
+    attached.value = !next.pane.gone;
+    alive.value = !next.pane.gone;
+    if (others) {
+      messages.value = next.messages;
+      grew.value++;
+    }
+    readOk();
+    clock.value = Date.now();
+    polledAt.value = new Date().toISOString();
+
+    return others;
+  }
+
+  /** The adapter's own words for what went wrong, in the log when the chat says it another way, or not at all. */
+  function noteAdapterWords(raw: unknown): void {
+    if (raw && state.value.error !== String(raw).trim()) {
+      devNote('chat', `${ paneId.value }: the adapter said`, String(raw));
+    }
+  }
+
+  /** The whole state of a structured chat, heard. */
+  function applyAdapterState(said: any): void {
+    const before = state.value;
+    const empty = !messages.value.length;
 
     // Where the conversation is, said: connecting is over, and what was held can go.
     stateHeard.value = true;
     stateSinceOpen = true;
-
-    if (mode === 'acp' || mode === 'stream-json' || mode === 'tmux') {
-      adapterMode.value = mode;
-    } else if (adapterMode.value === 'tmux') {
-      adapterMode.value = cli.value === 'agy' ? 'acp' : 'stream-json';
-    }
-    const prevSessionId = adapterSnapshot?.sessionId;
-
-    adapterSnapshot = {
-      ...(adapterSnapshot || {}),
-      ...snap,
-      activeRequests: snap?.activeRequests !== undefined ? snap.activeRequests : (adapterSnapshot?.activeRequests || []),
-      // Each snapshot's own: `waking` comes on the waking frame alone, and the adapter's state after it says nothing.
-      resting:        !!snap?.resting,
-      waking:         !!snap?.waking,
-      closedReason:   snap?.closedReason || '',
-      // Each snapshot's own, as agents-api sends its whole state: a new start's has none until its transport says.
-      machineHeld:    Array.isArray(snap?.machineHeld) ? snap.machineHeld : [],
-    };
-    // The running turn's start, kept with its id: the events after this state come without the turns it was read from.
-    const since = turnStart(adapterSnapshot);
-
-    if (since) {
-      adapterSnapshot.turnSince = { id: String(adapterSnapshot.turnId), at: since };
-    }
     // claude's subagents, as agents-api sends a read's (subagents.mjs rows, and when the turn began): kept when absent.
-    if (snap?.subagents !== undefined) {
-      sentSubagents.value = snap.subagents;
+    if (said.subagents !== undefined) {
+      sentSubagents.value = said.subagents;
     }
-    if (typeof projectAdapterState === 'function') {
-      const projected = projectAdapterState(adapterSnapshot, cli.value, onMachine.value, worked);
-      const prevLen = messages.value.length;
-      const before = state.value;
-
-      state.value = projected.state;
-      restChanged(before, projected.state);
-      pane.value = withSteps(projected.pane);
-      if (projected.state.phase === 'reconnecting') {
-        startReconnecting();
-      } else {
-        clearReconnecting();
-      }
-      attached.value = !projected.pane.gone;
-      alive.value = !projected.pane.gone;
-      if (projected.turns !== null) {
-        const sameSessionEmpty = projected.turns.length === 0 && prevLen > 0 && (
-          projected.state.phase === 'working'
-          || projected.state.phase === 'reconnecting'
-          || (prevSessionId && snap?.sessionId && prevSessionId === snap.sessionId)
-        );
-
-        if (!sameSessionEmpty) {
-          const prevByKey = new Map(messages.value.map((m) => [m.key, m]));
-          const mergedTurns = projected.turns.map((turn) => {
-            const prev = prevByKey.get(turn.key);
-
-            if (prev && prev.thinking && !turn.thinking) {
-              return { ...turn, thinking: prev.thinking };
-            }
-
-            return turn;
-          });
-          const first = !prevLen && mergedTurns.length > 0;
-
-          messages.value = keptMessages(messages.value, mergedTurns);
-          pruneDelivered();
-          if (first) {
-            restarted.value++;
-          }
-          grew.value++;
-        }
+    if (showAdapter(heardState(adapterChat(), said, { cli: cli.value, machine: onMachine.value }, worked))) {
+      pruneDelivered();
+      if (empty && messages.value.length) {
+        restarted.value++;
       }
     }
-    const said = adapterErrorOf(snap, agentWord(), onMachine.value);
-
-    if (snap?.error && said !== String(snap.error).trim()) {
-      devNote('chat', `${ paneId.value }: the adapter said`, String(snap.error));
+    restChanged(before, state.value);
+    if (state.value.phase === 'reconnecting') {
+      startReconnecting();
+    } else {
+      clearReconnecting();
     }
-    if (said) {
-      error.value = said;
-    } else if (typeof canForceSend === 'undefined' || (!canForceSend.value && !forcing.value)) {
-      error.value = '';
+    noteAdapterWords(said.error);
+    if (state.value.error || (!canForceSend.value && !forcing.value)) {
+      error.value = state.value.error;
     }
-    readOk();
-    clock.value = Date.now();
-    polledAt.value = new Date().toISOString();
     sendHeld();
-    if (warmWanted && (composerFocused || (typeof draft !== 'undefined' && draft.value.trim()))) {
+    if (warmWanted && (composerFocused || draft.value.trim())) {
       warm();
     }
   }
 
-  /** Apply an incremental canonical `adapter_event` frame onto the projected state without screen scraping. */
-  function applyAdapterEvent(frame: any): void {
-    if (frame?.state && typeof frame.state === 'object') {
-      applyAdapterState(frame);
-
-      return;
+  /** One event of a structured chat's, heard. */
+  function applyAdapterEvent(event: any): void {
+    showAdapter(heardEvent(adapterChat(), event, { cli: cli.value, machine: onMachine.value }));
+    if (event.type === 'turn_start') {
+      pruneDelivered();
     }
-    const mode = frame?.adapter;
-
-    if (mode === 'acp' || mode === 'stream-json') {
-      adapterMode.value = mode;
-    } else if (adapterMode.value === 'tmux') {
-      adapterMode.value = cli.value === 'agy' ? 'acp' : 'stream-json';
+    if (event.failure) {
+      error.value = '';
+      noteAdapterWords(event.error);
+    } else if (adapterSnapshot.error) {
+      error.value = state.value.error;
+      noteAdapterWords(adapterSnapshot.error);
     }
-    const ev = frame?.event && typeof frame.event === 'object' ? frame.event : frame;
-    const type = String(ev?.type || frame?.type || '');
-    const snap: any = {
-      ...(adapterSnapshot || {
-        phase: state.value?.phase || 'idle',
-        status: state.value?.status || '',
-        activeRequests: [],
-        queuedFollowUps: state.value?.queue || [],
-        model: state.value?.model || '',
-        effort: state.value?.effort || '',
-        mode: state.value?.mode || '',
-        usage: state.value?.cost || null,
-        error: '',
-      }),
-    };
-    const requests: any[] = Array.isArray(snap.activeRequests)
-      ? [...snap.activeRequests]
-      : (snap.activeRequests && typeof snap.activeRequests === 'object' ? Object.values(snap.activeRequests) : []);
-
-    if (type === 'phase' || type === 'phase_changed' || type === 'status' || type === 'session_state') {
-      if (ev.phase !== undefined) {
-        snap.phase = ev.phase;
-      }
-      if (ev.status !== undefined) {
-        snap.status = ev.status;
-      }
-      if (ev.error !== undefined) {
-        snap.error = ev.error;
-      }
-    } else if (type === 'request_open' || type === 'request_opened' || type === 'request' || type === 'permission_request' || type === 'user_input_request' || type === 'question') {
-      const req = ev.request && typeof ev.request === 'object' ? ev.request : ev;
-      const reqId = String(req.requestId || req.id || '');
-      const idx = reqId ? requests.findIndex((r: any) => String(r?.requestId || r?.id || '') === reqId) : -1;
-
-      if (idx >= 0) {
-        requests[idx] = req;
-      } else {
-        requests.push(req);
-      }
-      snap.activeRequests = requests;
-      if (!ev.phase) {
-        snap.phase = req.kind === 'permission' || req.type === 'permission' ? 'permission' : 'question';
-      }
-    } else if (type === 'request_resolved' || type === 'request_closed' || type === 'request_answered') {
-      const reqId = String(ev.requestId || ev.id || '');
-
-      snap.activeRequests = reqId ? requests.filter((r: any) => String(r?.requestId || r?.id || '') !== reqId) : [];
-      if (ev.phase !== undefined) {
-        snap.phase = ev.phase;
-      } else if (!snap.activeRequests.length && (snap.phase === 'question' || snap.phase === 'permission')) {
-        snap.phase = 'working';
-      }
-    } else if (type === 'queue_updated' || type === 'queued' || type === 'follow_up_queued') {
-      if (Array.isArray(ev.queuedFollowUps)) {
-        snap.queuedFollowUps = ev.queuedFollowUps;
-      } else if (Array.isArray(ev.queue)) {
-        snap.queuedFollowUps = ev.queue;
-      } else if (typeof ev.text === 'string' && ev.text) {
-        snap.queuedFollowUps = [...(Array.isArray(snap.queuedFollowUps) ? snap.queuedFollowUps : []), ev.text];
-      }
-    } else if (type === 'model_changed' || type === 'mode_changed' || type === 'config_changed') {
-      if (ev.model !== undefined) {
-        snap.model = ev.model;
-      }
-      if (ev.effort !== undefined) {
-        snap.effort = ev.effort;
-      }
-      if (ev.mode !== undefined) {
-        snap.mode = ev.mode;
-      }
-    } else if (type === 'turn_start' || type === 'turn_started' || type === 'user_message' || type === 'message') {
-      const rawTurn = ev.turn && typeof ev.turn === 'object' ? ev.turn : (ev.message && typeof ev.message === 'object' ? ev.message : ev);
-
-      if (typeof normalizeAdapterTurn === 'function') {
-        // Keyed as the state keys the same turn (`user-${ turnId }`, both adapters), so the two are one turn: an event's
-        // own `id` is the adapter's, never the turn's, and keyed by it the message showed twice until the next state (S8).
-        const turnId = rawTurn?.turnId || ev.turnId;
-        const turnInput = !rawTurn?.role && (type === 'turn_start' || type === 'turn_started' || type === 'user_message')
-          ? { ...rawTurn, role: 'user', id: turnId ? `user-${ turnId }` : (rawTurn !== ev ? rawTurn?.id : undefined) }
-          : rawTurn;
-        const turn = normalizeAdapterTurn(turnInput, messages.value.length);
-        const existingIdx = messages.value.findIndex((m) => m.key === turn.key);
-
-        if (existingIdx >= 0) {
-          messages.value = messages.value.map((m, i) => (i === existingIdx ? turn : m));
-        } else {
-          messages.value = [...messages.value, turn];
-        }
-        if (turn.role === 'user') {
-          pruneDelivered();
-        }
-        grew.value++;
-      }
-      if (ev.phase !== undefined) {
-        snap.phase = ev.phase;
-      } else if (rawTurn?.role === 'user' || type === 'turn_start' || type === 'turn_started') {
-        snap.phase = 'working';
-      }
-      const started = String(rawTurn?.turnId || ev.turnId || '');
-
-      // A turn the state has not named yet starts with its first event, by the adapter's time on it.
-      if ((type === 'turn_start' || type === 'turn_started') && started && snap.turnSince?.id !== started) {
-        snap.turnId = started;
-        snap.turnSince = { id: started, at: new Date(Number(ev.ts) || Date.now()).toISOString() };
-      }
-    } else if (type === 'turn_delta' || type === 'text_delta' || type === 'content_delta' || type === 'assistant_delta' || type === 'message_delta' || type === 'assistant_partial' || type === 'partial' || type === 'thinking_delta') {
-      const delta = String(ev.delta ?? ev.text ?? '');
-      const isThought = type === 'thinking_delta' || ev.channel === 'thought' || ev.kind === 'thought';
-      const turnKey = String(ev.turnId || ev.key || '');
-      const list = messages.value.slice();
-      let idx = turnKey ? list.findIndex((m) => m.key === turnKey) : -1;
-
-      if (idx < 0 && list.length && list[list.length - 1].role === 'assistant') {
-        idx = list.length - 1;
-      }
-      if (idx >= 0) {
-        const cur = list[idx];
-
-        list[idx] = isThought
-          ? { ...cur, thinking: `${ cur.thinking || '' }${ delta }` }
-          : { ...cur, text: `${ cur.text || '' }${ delta }` };
-      } else if (typeof normalizeAdapterTurn === 'function') {
-        list.push(normalizeAdapterTurn({
-          key:      turnKey || `adapter-turn-${ list.length }`,
-          role:     'assistant',
-          text:     isThought ? '' : delta,
-          thinking: isThought ? delta : '',
-          at:       new Date().toISOString(),
-        }, list.length));
-      }
-      messages.value = list;
-      grew.value++;
-      snap.phase = ev.phase || 'working';
-    } else if (type === 'tool_call' || type === 'tool_use' || type === 'tool_start' || type === 'tool_update' || type === 'tool_result') {
-      const tool = ev.toolCall && typeof ev.toolCall === 'object' ? ev.toolCall : (ev.tool && typeof ev.tool === 'object' ? ev.tool : ev);
-      const list = messages.value.slice();
-      const turnKey = String(ev.turnId || '');
-      let idx = turnKey ? list.findIndex((m) => m.key === turnKey) : list.length - 1;
-
-      if (idx < 0 && list.length && list[list.length - 1].role === 'assistant') {
-        idx = list.length - 1;
-      }
-      if (idx < 0 || list[idx].role !== 'assistant') {
-        if (typeof normalizeAdapterTurn === 'function') {
-          list.push(normalizeAdapterTurn({ key: turnKey || `adapter-turn-${ list.length }`, role: 'assistant', text: '', tools: [], at: new Date().toISOString() }, list.length));
-          idx = list.length - 1;
-        }
-      }
-      if (idx >= 0) {
-        const cur = list[idx];
-        const tools = Array.isArray(cur.tools) ? cur.tools.slice() : [];
-        const callId = String(tool.id || tool.toolCallId || tool.callId || `tool-${ tools.length }`);
-        const tIdx = tools.findIndex((t: any) => t.id === callId);
-        const prevTool: any = tIdx >= 0 ? tools[tIdx] : null;
-        const rawOut = tool.result !== undefined ? tool.result : (tool.rawOutput !== undefined && tool.rawOutput !== null ? tool.rawOutput : undefined);
-        const rawIn = tool.input && typeof tool.input === 'object' ? tool.input : (tool.rawInput && typeof tool.rawInput === 'object' ? tool.rawInput : null);
-        const status = String(tool.status || '').toLowerCase();
-        const terminal = status === 'completed' || status === 'failed' || status === 'error' || status === 'cancelled' || type === 'tool_result';
-        const isErr = Boolean(tool.resultIsError || tool.isError || tool.error || status === 'failed' || status === 'error' || prevTool?.resultIsError || prevTool?.isError);
-        const formatted = rawOut !== undefined
-          ? formatToolOutput(rawOut)
-          : (prevTool?.result !== undefined ? prevTool.result : (terminal ? '' : undefined));
-        const kind = typeof tool.kind === 'string' && tool.kind ? tool.kind : prevTool?.kind;
-        const title = typeof tool.title === 'string' && tool.title ? tool.title : prevTool?.title;
-        const nextTool: any = {
-          id:            callId,
-          name:          String(tool.name || tool.title || prevTool?.name || 'tool'),
-          ...(kind ? { kind } : {}),
-          ...(title ? { title } : {}),
-          input:         rawIn || prevTool?.input || {},
-          result:        formatted,
-          resultIsError: isErr,
-          isError:       isErr,
-          ...(prevTool?.at || Number.isFinite(tool.startedAt) ? { at: prevTool?.at || new Date(tool.startedAt).toISOString() } : {}),
-          // Where it came in the turn's text: as its adapter says, or, from one that does not, here (turnBlocks).
-          textAt:        tool.textAt ?? prevTool?.textAt ?? String(cur.text || '').length,
-        };
-
-        if (tIdx >= 0) {
-          tools[tIdx] = nextTool;
-        } else {
-          tools.push(nextTool);
-        }
-        list[idx] = { ...cur, tools };
-        messages.value = list;
-        grew.value++;
-      }
-    } else if (type === 'turn_complete' || type === 'turn_done' || type === 'turn_end') {
-      snap.phase = ev.phase || (requests.length ? 'question' : 'idle');
-      snap.turnId = null;
-      if (ev.usage !== undefined) {
-        snap.usage = ev.usage;
-      }
-    } else if (type === 'error' || type === 'turn_error') {
-      if (ev.failure === 'not-sent' || ev.failure === 'cli-exited') {
-        // The CLI exited: its message's bubble says "not sent" (BD-4), the status row that it is not running (ST-6).
-        devNote('chat', `${ paneId.value }: the adapter said`, String(ev.error || ev.failure));
-        snap.error = '';
-        error.value = '';
-      } else {
-        // The CLI's own words when it has some (a rate limit, an API error); never a word about adapters when it has none.
-        // Its code goes with them (ER-6 to ER-8), and an error with none takes the last one's away.
-        snap.error = String(ev.error || ev.message || adapterTroubleLine('', agentWord()));
-        if (ev.code) {
-          snap.errorCode = String(ev.code);
-        } else {
-          delete snap.errorCode;
-        }
-      }
-      if (ev.phase !== undefined) {
-        snap.phase = ev.phase;
-      }
-    } else if (type === 'handoff' || type === 'handoff_complete' || type === 'adapter_changed') {
-      const next = ev.adapter || ev.to;
-
-      if (next === 'tmux' || next === 'acp' || next === 'stream-json') {
-        adapterMode.value = next;
-      }
-    }
-    delete snap.turns;
-    adapterSnapshot = snap;
-    if (typeof projectAdapterState === 'function') {
-      const projected = projectAdapterState(adapterSnapshot, cli.value, onMachine.value);
-
-      state.value = projected.state;
-      pane.value = withSteps(projected.pane);
-      attached.value = !projected.pane.gone;
-      alive.value = !projected.pane.gone;
-    }
-    if (snap.error) {
-      // An exit is said by the status row, not the red line (M6), and so is a failed reopen or warm; the adapter's own
-      // words go to the log.
-      error.value = adapterErrorOf(snap, agentWord(), onMachine.value);
-      if (error.value !== String(snap.error).trim()) {
-        devNote('chat', `${ paneId.value }: the adapter said`, String(snap.error));
-      }
-    }
-    readOk();
-    clock.value = Date.now();
-    polledAt.value = new Date().toISOString();
   }
 
   /** Resolve a pending command promise when `adapter_ack` arrives over the WebSocket. */
@@ -6184,9 +5546,9 @@ export function useConversation(source: () => ConversationSource) {
   }
 
   /**
-   * The socket for a Chat/Terminal switch. A switch is a command, so it takes the commands' rule (M8, plan 8.7): at most
-   * 10 s, then ER-5 for the view asked for, and forgotten. Never kept for a later open, which minutes on would convert a
-   * conversation long after the person switched.
+   * The socket for a hand-over to the terminal or back. Each is a command, so it takes the commands' rule (M8, plan
+   * 8.7): at most 10 s, then ER-5 for what was pressed, and forgotten. Never kept for a later open, which minutes on
+   * would convert a conversation long after the press.
    */
   async function switchSocket(view: 'chat' | 'terminal'): Promise<boolean> {
     const forPane = paneId.value;
@@ -6205,9 +5567,9 @@ export function useConversation(source: () => ConversationSource) {
     return true;
   }
 
-  /** Hand a conversation back from tmux to its structured adapter (e.g. when returning from Terminal to Chat). */
+  /** Hand a conversation back from tmux to its structured adapter: agents-api stops the terminal for it, or refuses. */
   async function handoffToAdapter(target?: 'acp' | 'stream-json'): Promise<boolean> {
-    // The owner's Chat/Terminal switch alone may change what runs (plan 8.4): never another person's conversation.
+    // Its owner's press alone may change what runs (plan 8.4): never another person's conversation.
     if (!ownRow()) {
       return false;
     }
@@ -6223,7 +5585,7 @@ export function useConversation(source: () => ConversationSource) {
       if (!await switchSocket('chat')) {
         return false;
       }
-      const ack = await sendAdapterCommand('handoff_to_adapter', { adapter: next });
+      const ack = await sendAdapterCommand('handoff_to_adapter', { adapter: next }, { waitMs: WARM_ACK_MS });
 
       if (ack?.ok === false) {
         throw new Error(String(ack.error || 'Could not resume structured adapter'));
@@ -6233,6 +5595,16 @@ export function useConversation(source: () => ConversationSource) {
       return true;
     } finally {
       handingOff.value = false;
+    }
+  }
+
+  /** The terminal stopped, and the chat gone on with here. What went wrong is said on its error line. */
+  async function bringBack(): Promise<void> {
+    error.value = '';
+    try {
+      await handoffToAdapter();
+    } catch (e: any) {
+      error.value = e?.code === 'terminal-not-stopped' ? ADAPTER_CODE_WORDS[e.code](agentWord()) : adapterTrouble(e);
     }
   }
 
@@ -6628,8 +6000,8 @@ export function useConversation(source: () => ConversationSource) {
     checkingNow = '';
     options.value = noOptions();
     seekingModelIn = '';
-    // Or the last conversation's model is what this one says until the first poll lands.
-    state.value = { ...state.value, ...noModelEvidence() };
+    // Or the last conversation's model, and its terminal, are what this one says until the first poll lands.
+    state.value = { ...state.value, ...noModelEvidence(), terminal: undefined };
     picked.value = { model: null, effort: null };
     agyRead.value = null;
     agyPicked.value = {};
@@ -6863,6 +6235,8 @@ export function useConversation(source: () => ConversationSource) {
     stop,
     handoffToAdapter,
     handoffToTmux,
+    canBringBack,
+    bringBack,
     login,
     escapePane,
     cancelResume,

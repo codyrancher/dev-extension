@@ -321,7 +321,7 @@ function serverFunction(name, scope) {
 
     return src.slice(start, src.indexOf('\n}\n', start) + 2);
   };
-  const helpers = ['userToolToStart', 'toolNamespacesNow', 'userToolWithinLimit', 'userToolRow', 'personalToolOf'];
+  const helpers = ['userToolToStart', 'toolNamespacesNow', 'userToolWithinLimit', 'userToolRow', 'personalToolOf', 'ownerUserId'];
 
   return new Function('scope', `with (scope) { ${ helpers.map(text).join('\n') }\nreturn (${ text(name) }); }`)(new Proxy(scope, { has: (t, k) => k in t }));
 }

@@ -113,7 +113,7 @@ test('LH5.2/LH5.4: hookDeleteCopy handles tool hooks and hookAdminInboxItems han
 
   assert.equal(items.length, 1);
   assert.equal(items[0].group, 'fyi');
-  assert.equal(items[0].title, 'Dana Shah stopped your Notebook server in lte-pr-222: “Node is low on memory.”');
+  assert.equal(items[0].title, 'Dana Shah stopped your Notebook server in “lte-pr-222”: “Node is low on memory.”');
   assert.deepEqual(items[0].action, { id: 'open-tools', label: 'Open Tools' });
 });
 

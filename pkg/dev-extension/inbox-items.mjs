@@ -12,6 +12,7 @@
 // Pure, for node tests; inbox.ts reads the sources and keeps what was read and dismissed.
 import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
 import { connectionInboxItem, connectionKnown } from './connections.mjs';
+import { hookAdminInboxItems } from './hooks/ui-state.mjs';
 import {
   roomEasedWords, roomFailedWords, roomLateAction, roomLateWords, roomMine,
 } from './room-words.mjs';
@@ -167,6 +168,33 @@ function roomOpen(entries) {
   };
 }
 
+/** Rancher's own roles in a project, the strongest first, and what each gives over its pods (multi-user design, 4.3). */
+const INBOX_STOCK_ROLES = [
+  { kind: 'stock-owner', label: 'Owner', gives: 'full control of' },
+  { kind: 'stock-member', label: 'Member', gives: 'a shell in' },
+  { kind: 'stock-readonly', label: 'Read-only', gives: 'read access to' },
+];
+
+/**
+ * The item for somebody whom one of Rancher's own roles lets into the reader's pods, or null: one for a person, by the
+ * strongest they have, and new again at another. `role` is Workbench's own, when they have one too.
+ */
+function stockRoleItem(person) {
+  const role = INBOX_STOCK_ROLES.find(({ kind }) => (person?.stockRoles || []).some((one) => one?.kind === kind));
+
+  if (!role) {
+    return null;
+  }
+  const name = inboxShort(person.displayName || person.username || person.userId, 40);
+  const title = ['collaborator', 'viewer'].includes(person.role)
+    ? `${ name } also has Rancher's ${ role.label } role on your workspaces, which gives ${ role.gives } their pods.`
+    : `${ name } has Rancher's ${ role.label } role on your workspaces: no Workbench access, but ${ role.gives } their pods.`;
+
+  return {
+    id: `member-stock-${ person.userId }`, group: 'needs', title, action: { id: 'open-members', label: 'Open Members' }, fp: role.kind, wrap: true,
+  };
+}
+
 /** The bell's words about room on this Rancher (designs/capacity, section 7): nothing for busy or full alone. */
 function roomItems({ capacity, from, watched = {} }) {
   const short = (entry) => ({ ...entry, what: inboxShort(entry.what, 48) });
@@ -209,6 +237,10 @@ function roomItems({ capacity, from, watched = {} }) {
  *   announcements announcements.generated.ts's list: `[{ id, title, body, since, until, action }]`
  *   room          `{ capacity, from, watched }`: the last reading of the room on this Rancher (room.ts), when this spell of
  *                 waiting began (inboxRoomSpell) and the ids that started with a tab on show; null while nobody can tell
+ *   members       GET /members' `stockMembers`: the people with one of Rancher's own roles in the reader's project
+ *   notices       what an administrator did to the reader's hooks, tools, workspaces or agent (GET /me/hooks), and
+ *   noticesDismissed  the ids of those dismissed in this browser before their marks were kept with the rest
+ *   hookItems     the items for the hooks a release broke, ready made: only the page that runs them can tell (inbox.ts)
  *   me            GET /me's answer, or null: its `finishedBy` is the FYI that someone else finished the update (S9)
  *   agentOwn      whether the person has an agent of their own (setup-status `agentOwn`): anything but true leaves
  *                 INBOX_AGENT_ONLY out, null (not known yet) included. Left out, as before phase 2: true
@@ -378,6 +410,7 @@ export function inboxItems(src) {
   if (s.room?.capacity) {
     roomItems(s.room).forEach(add);
   }
+  (s.members || []).map(stockRoleItem).filter(Boolean).forEach(add);
 
   // A person whose secret store Workbench's API that reads stores can't read: their calls fail (design S10). Only an
   // administrator can fix the grant, so only they are told (INBOX_ADMIN_ONLY).
@@ -430,6 +463,9 @@ export function inboxItems(src) {
     });
   }
 
+  (s.hookItems || []).forEach(add);
+  hookAdminInboxItems(s.notices, s.noticesDismissed).forEach(add);
+
   const agentOwn = s.agentOwn === undefined ? true : s.agentOwn;
   const shown = items.filter((item) => !(nonAdmin && INBOX_ADMIN_ONLY.test(item.id))
     && !(agentOwn !== true && INBOX_AGENT_ONLY.includes(item.id)));
@@ -442,13 +478,14 @@ export function inboxItems(src) {
  * dismissed } }`): `{ shown, dismissed, badge, fyi, fyiUnread, unseen, blocking, heading }`: `badge` counts the unread
  * Blocking and Needs you items, `fyi` and `fyiUnread` the For your information ones, and `unseen` the shown items in
  * any group the open panel has not shown yet (the bell pulses for those). An item dismissed, read or seen at another
- * fingerprint is new again.
+ * fingerprint is new again. One that stands for several (`parts`: `[{ id, fp }]`) is what each of them is.
  */
 export function inboxView(items, state, now = Date.now()) {
   const held = (item) => {
-    const entry = state?.[item.id];
+    const marks = (item.parts || [item]).map(({ id, fp }) => (state?.[id]?.fp === String(fp) ? state[id] : null));
+    const all = (kind) => Math.min(...marks.map((entry) => Number(entry?.[kind]) || 0));
 
-    return entry && entry.fp === String(item.fp) ? entry : null;
+    return { read: all('read'), seen: all('seen'), dismissed: all('dismissed') };
   };
   const shown = [];
   const dismissed = [];
@@ -456,14 +493,14 @@ export function inboxView(items, state, now = Date.now()) {
   for (const item of items || []) {
     const entry = held(item);
 
-    if (item.dismissible && entry?.dismissed) {
-      if (now - (Number(entry.dismissed) || 0) < 30 * 24 * 60 * 60_000) {
+    if (item.dismissible && entry.dismissed) {
+      if (now - entry.dismissed < 30 * 24 * 60 * 60_000) {
         dismissed.push(item);
       }
       continue;
     }
     // Unseen until the panel has shown it at this fingerprint (nextup-cards-v3.md §4.3): what the bell pulses for.
-    shown.push({ ...item, unread: item.group === 'fyi' ? !entry?.read : true, unseen: !entry?.seen });
+    shown.push({ ...item, unread: item.group === 'fyi' ? !entry.read : true, unseen: !entry.seen });
   }
   const urgent = shown.filter((i) => i.group !== 'fyi' && i.unread);
   const fyi = shown.filter((i) => i.group === 'fyi');

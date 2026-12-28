@@ -211,11 +211,7 @@ test('LH4.4: hookAdminInboxItems formats design.md §7.6 "For your information" 
   assert.equal(allItems[0].title, 'Dana Shah turned your hooks off: “Maintenance” Only an administrator can turn them back on.');
   assert.deepEqual(allItems[0].action, { id: 'open-hooks', label: 'Open Hooks' });
 
-  const panelSrc = read('components/InboxPanel.vue');
-  const bellSrc = read('components/InboxBell.vue');
-
-  assert.match(panelSrc, /hookAdminInboxItems/);
-  assert.match(bellSrc, /hookAdminInboxItems/);
+  assert.match(read('inbox-items.mjs'), /hookAdminInboxItems/, 'in the bell\'s own list (bell-told.test.mjs)');
 });
 
 test('LH4.4: HooksPage enforces D10 (no Turn on while admin-off)', () => {

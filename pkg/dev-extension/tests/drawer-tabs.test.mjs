@@ -66,6 +66,23 @@ test('what went wrong is said on the Assistant\'s tab too, where a prompt or an 
   }
 });
 
+test('Suggested work asks for GitHub with the agent, and starts nothing while either is not there', async() => {
+  const asked = [];
+  const made = [];
+  let ready = false;
+  const panel = drawer({
+    requireSetup:       async(needs, why) => (asked.push([...needs, why]), ready),
+    createConversation: async(body) => (made.push(body.prompt), { id: 'one' }),
+    whenAgentUp:        (make) => make(),
+  }, { $refs: {}, watchPending() {} });
+
+  await panel.askAssistant({ text: 'What should I review next?' });
+  assert.deepEqual([asked, made, panel.assistantBusy], [[['agent', 'github', 'Suggested work is picked from your pull requests and issues on GitHub.']], [], undefined]);
+  ready = true;
+  await panel.askAssistant({ text: 'What should I review next?' });
+  assert.deepEqual([made, panel.assistantError], [['What should I review next?'], '']);
+});
+
 /** What the panel needs to read its list: an agent that answers `lists` in turn (an Error is a refusal), and the kept drawer. */
 function reading(lists, { kept = {}, ...state } = {}) {
   const store = { active: '', order: [], ...kept };

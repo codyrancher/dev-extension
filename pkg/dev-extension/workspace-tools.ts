@@ -10,6 +10,7 @@
 import {
   podExecDetail, workspacePod, workspaceNamespace, WORKSPACE_CONTAINER, devFetch, clusterBase
 } from './api';
+import { adminHold } from './admin-hold.mjs';
 import { nodeScript, nodeCommand } from './workspace-provision.mjs';
 import { holdsOf, holdsScript } from './workspace-holds.mjs';
 import { UNREWRITE_B64 } from './apps';
@@ -29,8 +30,22 @@ export interface WorkspaceTarget {
   pod: string;
 }
 
+/**
+ * Why the pod could not be used, as it is thrown. A person's right to it comes with the owner's Rancher project, which a
+ * workspace joins within a minute (V74): until then Rancher refuses its pods, and a command in one, which a browser says
+ * only as a connection that failed. That is `notYet`, since asking again is all it takes. An administrator is never
+ * refused, so theirs is a connection that did fail.
+ */
+function podError(e: Json): Error {
+  const refused = e?.status === 403 || (adminHold.admin === false && /connection to the pod failed/.test(String(e?.message || '')));
+
+  return refused ? Object.assign(new Error('This workspace can\'t be opened from here yet. Try again in a minute.'), { notYet: true }) : e;
+}
+
 async function workspaceTarget(workspace: string): Promise<WorkspaceTarget> {
-  const pod = await workspacePod(workspace);
+  const pod = await workspacePod(workspace).catch((e) => {
+    throw podError(e);
+  });
 
   if (!pod) {
     throw new Error(`Workspace ${ workspace } has no running pod yet; its conversations run there, so wait for it to start.`);
@@ -67,7 +82,7 @@ async function ran(target: WorkspaceTarget, command: string[]): Promise<string> 
   const { out, status } = await podExecDetail(target.namespace, target.pod, WORKSPACE_CONTAINER, command);
 
   if (!out && status) {
-    throw new Error(status);
+    throw podError(new Error(status));
   }
 
   return out;

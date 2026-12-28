@@ -19,6 +19,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { pageRoutesFind, pageRoutesTables } from './mu-p3-page-routes.mjs';
 import { MU_P3_HELD_AT_REQUEST, MU_P3_USER_ROUTES } from './mu-p3-user-routes.mjs';
 import { UI_AGG_GROUP_FIRST, UI_AGG_GROUP_NEUTRAL } from '../ui-aggregator-api/names.mjs';
 
@@ -171,10 +172,25 @@ const results = (async() => {
   return out;
 })();
 
-test('the page holds the drawer\'s routes exactly, as A marked them own', async() => {
-  const { PERSON_ROUTES } = await hold('list');
+test('the page holds exactly the routes dev-api keeps for administrators, so one it opens to a person needs no line here (V73)', async() => {
+  const { ADMIN_ROUTES, personRoute } = await hold('list');
+  const table = pageRoutesTables(fs.readFileSync(path.join(PKG, 'dev-api/server.mjs'), 'utf8'));
+  // A route's path with `{x}` for each segment its pattern takes.
+  const shapeOf = (r) => `${ r.method } ${ r.source.replace(/^\^|\$$/g, '').replace(/\((?:\?:)?[^()]*\)/g, '{x}').replace(/\\/g, '') }`;
+  const kept = (r) => /^a(?::|$)/.test(r.cls);
 
-  assert.deepEqual([...PERSON_ROUTES].sort(), [...OWN].sort());
+  assert.ok(table.length > 300, 'the whole table is read');
+  assert.deepEqual([...ADMIN_ROUTES].sort(), [...new Set(table.filter(kept).map(shapeOf))].sort());
+  // And none of them is so wide that it takes a person's route with it. A page's path, as the guard finds its route.
+  const asked = MU_P3_USER_ROUTES.map(({ call }) => call.split(' '));
+
+  for (const [method, shape] of asked) {
+    const route = pageRoutesFind(table, method, shape);
+
+    assert.equal(personRoute(method, shape.replace(/\{x\}/g, 'x1')), !(route && kept(route)), `${ method } ${ shape }`);
+  }
+  // The one that was forgotten: a workspace's setup waits until its owner's page claims the token.
+  assert.equal(personRoute('POST', '/workspaces/lte-issue-1/rancher-token/claim'), true);
 });
 
 test('admin-hold: dev-api\'s routes by either road, workbench-user routes let through, admin-only routes held', async() => {
@@ -236,8 +252,9 @@ test('admin-hold: dev-api\'s routes by either road, workbench-user routes let th
     assert.equal(heldForAdmin(url, method), held, `${ method } ${ url }`);
     assert.equal(devApiRouteOf(url), route, url);
   }
-  // A method is part of the route: GET /me is the person's, PUT /me is not.
-  assert.equal(heldForAdmin(devapis('me'), 'PUT'), true);
+  // A method is part of the route: GET /settings is the person's, PATCH /settings is not.
+  assert.equal(heldForAdmin(devapis('settings')), false);
+  assert.equal(heldForAdmin(devapis('settings'), 'PATCH'), true);
 });
 
 test('admin-hold: an unknown answer is waited for, an administrator\'s goes, anyone else\'s is refused unsent', async() => {

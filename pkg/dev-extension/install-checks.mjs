@@ -252,8 +252,8 @@ export function installCheckArch(node) {
  *   `devApi`                  the dev-api Deployment, or null; its `dev.rancher.io/version` label is its release
  *   `apiService`              Dev's APIService, or null
  *   `ours`                    this bundle's version
- *   `workspaces`, `conversations`  counts read from the cluster (conversations from the node annotation)
- *   `keptFolders`             the node's `dev.rancher.io/folders-kept` record: `{ conversations, bytes }`, or null
+ *   `workspaces`              counted on the cluster
+ *   `keptFolders`             the node's `dev.rancher.io/folders-kept` record, or null
  * Returns `{ kind, line }` with kind `none`, `services`, `newer`, `terminating` or `folders`.
  */
 export function installLeftover(facts) {
@@ -295,16 +295,13 @@ export function installLeftover(facts) {
     };
   }
   if (f.keptFolders) {
-    const k = f.keptFolders;
-    const gb = Number(k.bytes) > 0 ? `${ (Number(k.bytes) / 1e9).toFixed(1) } GB` : '';
-
     return {
       kind: 'folders',
       line: {
         id:     'leftover',
         state:  'info',
         text:   'Notes and conversations from an earlier Workbench are still here. Setup brings them back for whoever they belong to.',
-        quote:  [Number.isFinite(Number(k.conversations)) ? plural(Number(k.conversations), 'conversation') : '', gb].filter(Boolean).join(' · '),
+        quote:  '',
         fix:    '',
         blocks: false,
       },
@@ -440,7 +437,7 @@ export function installCheckPreview(id, ours = '0.3.0') {
       devSystem: ns('dev-system'), devAgents: ns('dev-agents'), devApi: { metadata: { labels: { 'dev.rancher.io/version': '9.9.9' } } }, apiService: {}, ours, services: 4, workspaces: 2,
     },
     'leftover-terminating': { devSystem: ns('dev-system', true), holder: 'APIService v1.ui.dev-extension' },
-    'leftover-folders':     { keptFolders: { conversations: 14, bytes: 2.1e9 } },
+    'leftover-folders':     { keptFolders: { at: '' } },
   }[id] || null;
 
   return { reads, leftover: installLeftover(facts) };

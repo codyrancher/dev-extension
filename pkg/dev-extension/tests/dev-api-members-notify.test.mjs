@@ -23,7 +23,7 @@ function notifyOver(users, synced = { revocations: [] }) {
     personIdValid,
     PERSON_RECORD_MOUNTS:  { users },
     personHere:            async() => ({ owner: 'local---u-alex', userId: 'u-alex' }),
-    projectMembersSyncRun: async() => synced,
+    projectMembersSyncFresh: async() => synced,
     meNameOf:              async() => 'Alex Chen',
     hubPublish:            () => {},
     console:               { log: () => {} },

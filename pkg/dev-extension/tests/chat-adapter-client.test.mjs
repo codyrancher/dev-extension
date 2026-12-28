@@ -67,18 +67,16 @@ async function makeAdapterRig() {
   const chatFramesImport = pathToFileURL(path.join(PKG, 'chat-frames.mjs')).href;
   const chatSocketImport = pathToFileURL(path.join(PKG, 'chat-socket.mjs')).href;
   const chatQuietImport = pathToFileURL(path.join(PKG, 'chat-quiet.mjs')).href;
-  const chatFormatImport = pathToFileURL(path.join(PKG, 'chat-format.mjs')).href;
   const chatStateImport = pathToFileURL(path.join(PKG, 'chat-state.mjs')).href;
   const push = chatSource.slice(chatSource.indexOf('  const pushed = ref(false);'), chatSource.indexOf('  /* ── Kept by this browser'));
 
   return tsModule([
-    `import { sendRoute, permissionDetail } from ${ JSON.stringify(sendRouteImport) };`,
+    `import { sendRoute } from ${ JSON.stringify(sendRouteImport) };`,
     `import { readFrames, readSpan, isFramed, frameNonce } from ${ JSON.stringify(chatFramesImport) };`,
     `import { chatSocketQuery, chatSocketRetry, CHAT_SOCKET_CLOSE_RESTART, CHAT_SOCKET_OPEN_MS, CHAT_SOCKET_SILENCE_MS } from ${ JSON.stringify(chatSocketImport) };`,
     `import { chatTroubleNone, chatTroubleFailed, chatTroubleDue, chatTroubleLine } from ${ JSON.stringify(chatQuietImport) };`,
-    `import { formatToolOutput } from ${ JSON.stringify(chatFormatImport) };`,
-    `import { isCompactText, noteOf } from ${ JSON.stringify(new URL('../chat-transcript.mjs', import.meta.url).href) };`,
-    `import { keptMessages, promptKey, RAW_WORDS } from ${ JSON.stringify(chatStateImport) };`,
+    `import { adapterErrorOf, adapterTroubleLine, heardEvent, heardState } from ${ JSON.stringify(new URL('../chat-adapter.ts', import.meta.url).href) };`,
+    `import { keptMessages, promptKey } from ${ JSON.stringify(chatStateImport) };`,
     `import { decisionOf, planKey } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-ask-record.mjs')).href) };`,
     `import { freshSteps, stepChoose, stepDialog, stepQuestions } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-ask-steps.mjs')).href) };`,
     'type ChatMessage = any;',
@@ -249,15 +247,6 @@ async function makeAdapterRig() {
     fnOf(chatSource, 'export function dialogRefusalMessage('),
     fnOf(chatSource, 'export function dialogRefusalError('),
     fnOf(chatSource, 'export function isDialogRefusalError('),
-    fnOf(chatSource, 'export function normalizeAdapterTurn('),
-    fnOf(chatSource, 'export function dialogFromAdapterRequests('),
-    // The adapters' own words in a state's error (M6), with the function that says them.
-    fnOf(chatSource, 'export const ADAPTER_EXIT_WORDS'),
-    fnOf(chatSource, 'export function saidByStatusRow('),
-    fnOf(chatSource, 'export function adapterErrorOf('),
-    fnOf(chatSource, 'export function turnStart('),
-    fnOf(chatSource, 'export function projectAdapterState('),
-    fnOf(chatSource, 'export function adapterTroubleLine('),
     innerFn(chatSource, '  function settleCopy('),
     innerFn(chatSource, '  function derive('),
     innerFn(chatSource, '  function prunePending('),
@@ -338,9 +327,9 @@ test('canonical adapter_event deltas stream assistant text, open/resolve request
     state:   { phase: 'idle', turns: [], activeRequests: [] },
   }));
 
-  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'turn_start', turn: { id: 'u1', role: 'user', text: 'fix bug' } } }));
-  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'turn_delta', turnId: 'a1', delta: 'Working on ' } }));
-  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'turn_delta', turnId: 'a1', delta: 'the fix.' } }));
+  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'turn_start', turnId: 'a1', text: 'fix bug' } }));
+  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'turn_delta', turnId: 'a1', channel: 'text', text: 'Working on ' } }));
+  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'turn_delta', turnId: 'a1', channel: 'text', text: 'the fix.' } }));
   assert.equal(mod.state.value.phase, 'working');
   assert.equal(mod.pane.value.busy, true);
   assert.equal(mod.messages.value.at(-1).text, 'Working on the fix.');
@@ -349,7 +338,7 @@ test('canonical adapter_event deltas stream assistant text, open/resolve request
   mod.heard(JSON.stringify({
     kind:  'adapter_event',
     event: {
-      type:    'request_opened',
+      type:    'request_open',
       request: {
         requestId: 'req-42',
         kind:      'permission',
@@ -368,7 +357,7 @@ test('canonical adapter_event deltas stream assistant text, open/resolve request
   assert.equal(mod.state.value.phase, 'working');
 
   // Turn completes -> idle.
-  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'turn_complete' } }));
+  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'turn_end', turnId: 'a1' } }));
   assert.equal(mod.state.value.phase, 'idle');
   assert.equal(mod.pane.value.idle, true);
 });
@@ -402,7 +391,7 @@ test('send(), stop(), choose(), and answerOther() route over WebSocket commands 
   mod.heard(JSON.stringify({
     kind:  'adapter_event',
     event: {
-      type:    'request_opened',
+      type:    'request_open',
       request: { requestId: 'perm-1', kind: 'permission', prompt: 'Allow bash?' },
     },
   }));
@@ -571,11 +560,11 @@ test('ClaudeStreamAdapter partial streaming deltas and server-owned queuedFollow
     state:   { phase: 'working', turns: [], activeRequests: [], queuedFollowUps: ['follow-up 1'] },
   }));
 
-  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'thinking_delta', turnId: 'c1', delta: 'Let me check...' } }));
-  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'message_delta', turnId: 'c1', delta: 'Hello ' } }));
-  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'assistant_partial', turnId: 'c1', delta: 'world!' } }));
-  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'tool_use', tool: { id: 'tc1', name: 'Bash', input: { command: 'ls' } } } }));
-  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'tool_result', tool: { id: 'tc1', result: 'ok' } } }));
+  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'turn_delta', turnId: 'c1', channel: 'thought', text: 'Let me check...' } }));
+  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'turn_delta', turnId: 'c1', channel: 'text', text: 'Hello ' } }));
+  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'turn_delta', turnId: 'c1', channel: 'text', text: 'world!' } }));
+  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'tool_call', turnId: 'c1', toolCall: { toolCallId: 'tc1', name: 'Bash', rawInput: { command: 'ls' } } } }));
+  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'tool_result', turnId: 'c1', toolCall: { toolCallId: 'tc1', name: 'Bash', rawInput: { command: 'ls' }, status: 'completed', rawOutput: 'ok' } } }));
 
   const last = mod.messages.value.at(-1);
 
@@ -592,12 +581,12 @@ test('ClaudeStreamAdapter partial streaming deltas and server-owned queuedFollow
   assert.match(inlineChatSource, /waitingCount/);
 });
 
-test('PodTerminal.vue hands off to structured adapter on terminal -> chat transition and guards background attach', () => {
+test('PodTerminal.vue hands a structured chat to its terminal, hands nothing back by a view, and guards background attach', () => {
   assert.match(podTerminalSource, /structuredAdapter\(\)/);
   assert.match(podTerminalSource, /if \(state === 'open' && !this\.structuredAdapter\(\)\) \{\n\s+this\.attachTerminal\(\);/);
   assert.match(podTerminalSource, /this\.\$refs\.chat\?\.handoffToTmux\?\.\(\)/);
-  assert.match(podTerminalSource, /else if \(prev === 'terminal' && view === 'chat'\)/);
-  assert.match(podTerminalSource, /this\.\$refs\.chat\?\.handoffToAdapter\?\.\(adapter\)/);
+  assert.match(podTerminalSource, /else if \(prev === 'terminal' && view === 'chat' && this\.structuredAdapter\(\)\)/);
+  assert.doesNotMatch(podTerminalSource, /handoffToAdapter/);
 });
 
 test('chatAdapter preference defaults new conversations to structured mode with tmux opt-out in Settings', async() => {
@@ -682,7 +671,7 @@ test('realtime adapter events: thought channel, toolCall shape, request_open, em
     event: {
       type:     'tool_result',
       turnId:   't1',
-      toolCall: { toolCallId: 'call-1', title: 'Read', status: 'completed', rawOutput: 'ok' },
+      toolCall: { toolCallId: 'call-1', title: 'Read', status: 'completed', rawInput: { path: 'README.md' }, rawOutput: 'ok' },
     },
   }));
   assert.equal(mod.messages.value[1].tools.length, 1);

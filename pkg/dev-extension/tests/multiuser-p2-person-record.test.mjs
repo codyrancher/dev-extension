@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { personIdCanonical, PERSON_ID_TOKEN_SECRET } from '../person-id.mjs';
+import { personBrowserPlace } from '../dev-api/person-browser.mjs';
 import { personNamespaceObjects, personNamespaceEnsure, PERSON_NAMESPACE_PERSON_READER } from '../dev-api/person-namespace.mjs';
 import {
   personEnsure, personHomeMake, personRecordBody, personRecordParse, personRecordsFrom, personRecordFilter, personRecordMounts,
@@ -122,7 +123,7 @@ const recordIn = (cluster, at = RECORD_A) => personRecordParse(cluster.objects.g
 
 // ── The namespace's Roles ───────────────────────────────────────────────────────────────────────
 
-test('the person\'s Role reads their ConfigMaps and gets their store by name, binds only them, and writes nothing', () => {
+test('the person\'s Role reads their ConfigMaps, gets their store by name, opens their browser\'s desktop, binds only them, and writes nothing', () => {
   const objects = personNamespaceObjects({ userId: A, owner: personIdCanonical(A), reader: EXT });
 
   assert.equal(objects.personRole.metadata.name, PERSON_NAMESPACE_PERSON_READER);
@@ -131,7 +132,13 @@ test('the person\'s Role reads their ConfigMaps and gets their store by name, bi
     apiGroups: [''], resources: ['configmaps'], verbs: ['get', 'list', 'watch'],
   }, {
     apiGroups: [''], resourceNames: ['secrets'], resources: ['secrets'], verbs: ['get'],
-  }], 'ConfigMaps to read and watch, one Secret by name, nothing else');
+  }, {
+    apiGroups: [''], resourceNames: ['http:browser:3000'], resources: ['services/proxy'], verbs: ['get', 'create'],
+  }], 'ConfigMaps to read and watch, one Secret by name, one page by name, nothing else');
+  // The apiserver holds `resourceNames` against the text in the path, so the two are one or the page is a 403.
+  const { desktopPath } = personBrowserPlace({ userId: A, owner: personIdCanonical(A) });
+
+  assert.equal(desktopPath, `/api/v1/namespaces/${ NS_A }/services/${ objects.personRole.rules[2].resourceNames[0] }/proxy/`);
   assert.deepEqual(objects.personRoleBinding.subjects, [{ apiGroup: 'rbac.authorization.k8s.io', kind: 'User', name: A }], 'the user Rancher impersonates them as, and nobody else');
   assert.deepEqual(objects.personRoleBinding.roleRef, { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: PERSON_NAMESPACE_PERSON_READER });
 
@@ -143,7 +150,7 @@ test('the person\'s Role reads their ConfigMaps and gets their store by name, bi
   assert.deepEqual(objects.roleBinding.subjects, [{ kind: 'ServiceAccount', name: EXT.name, namespace: EXT.namespace }]);
 
   for (const role of [objects.role, objects.personRole]) {
-    for (const rule of role.rules) {
+    for (const rule of role.rules.filter((r) => r.resources[0] !== 'services/proxy')) {
       assert.deepEqual(rule.verbs.filter((verb) => WRITES.includes(verb)), [], `${ role.metadata.name } grants no write`);
       assert.ok(rule.resources.every((r) => ['configmaps', 'secrets'].includes(r)), `${ role.metadata.name }: ConfigMaps and Secrets only`);
       assert.ok(rule.resources[0] === 'configmaps' || rule.resourceNames?.length, 'every Secret rule names its Secrets');

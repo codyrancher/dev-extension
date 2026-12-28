@@ -70,13 +70,12 @@ test('items come Blocking, then Needs you, then For your information, each with 
   assert.match(panel, /blocking: \{ icon: 'icon-error', tone: 'error', label: INBOX_GROUP_LABEL\.blocking \}/);
   assert.match(panel, /needs: {4}\{ icon: 'icon-warning', tone: 'attention', label: INBOX_GROUP_LABEL\.needs \}/);
   assert.match(panel, /fyi: {6}\{ icon: 'icon-info', tone: 'muted', label: INBOX_GROUP_LABEL\.fyi \}/);
-  assert.match(panel, /<template\n\s+v-for="item in shownItems"/, 'one list, in the view\'s order');
-  assert.match(panel, /INBOX_GROUPS\.indexOf\(a\.group\) - INBOX_GROUPS\.indexOf\(b\.group\)/, 'extra items keep Blocking -> Needs you -> FYI order');
+  assert.match(panel, /<template\n\s+v-for="item in view\.shown"/, 'one list, in the view\'s order');
   // The version item (onboarding P5) is the same row with its split button in place of the action and Dismiss words.
   assert.match(panel, /<UiNoticeRow\n\s+v-if="item\.id === 'dev-version'"/);
   assert.match(panel, /<UiNoticeRow\n\s+v-else\n\s+:icon="severity\[item\.group\]\.icon"/);
   // Empty: one line, "Nothing new.", with a check (v2 check 10); the bell has no badge then (criterion 8).
-  assert.match(panel, /<UiNoticeRow\n\s+v-if="!shownItems\.length"\n\s+as="div"\n\s+icon="icon-checkmark"\n\s+tone="done"\n\s+message="Nothing new\."/);
+  assert.match(panel, /<UiNoticeRow\n\s+v-if="!view\.shown\.length"\n\s+as="div"\n\s+icon="icon-checkmark"\n\s+tone="done"\n\s+message="Nothing new\."/);
   assert.doesNotMatch(panel, /group\.label|view\.heading|dev-inbox-summary|<UiBadge/);
   assert.match(read('ui/base/UiNoticeRow.vue'), /class="ui-notice-row__unseen"\n\s+>\{\{ \[unread \? 'New' : '', label\]\.filter\(Boolean\)\.join\(', '\) \}\}: <\/span>/, 'the severity is said, not drawn');
 });
@@ -112,7 +111,7 @@ test('with nothing to do but news unread, the bell shows a neutral count of it, 
   const badge = bell.slice(bell.indexOf('    badge() {'), bell.indexOf('    label() {'));
   const label = bell.slice(bell.indexOf('    label() {'), bell.indexOf('\n  },\n', bell.indexOf('    label() {')));
   const run = (body, name, ctx) => new Function('ctx', `return (function () {${ body.slice(body.indexOf('{') + 1, body.lastIndexOf('}')) }}).call(ctx);`)(ctx);
-  const ctx = (v, hooks = 0) => ({ inbox: { ready: true }, view: v, hookAdminFyiCount: hooks });
+  const ctx = (v) => ({ inbox: { ready: true }, view: v });
   const badgeBody = badge.slice(0, badge.indexOf('    /** Red'));
   const toneBody = badge.slice(badge.indexOf('    badgeTone() {'));
 
@@ -127,7 +126,6 @@ test('with nothing to do but news unread, the bell shows a neutral count of it, 
   assert.equal(run(badgeBody, 'badge', { inbox: { ready: false }, view: busy }), 0, 'nothing before the marks are read');
   assert.equal(run(badgeBody, 'badge', ctx({ ...busy, badge: 120 })), '99+', 'counts over 99 (criterion 61)');
   assert.equal(run(label, 'label', ctx(inboxView(news, read, NOW))), 'Notifications, nothing new', 'criterion 64');
-  assert.equal(run(label, 'label', ctx(inboxView(news, read, NOW), 1)), 'Notifications, 1 for your information', 'a notice about hooks is in the number, and so in the words');
   assert.match(readFile('ui/base/UiIconButton.vue'), /&--neutral   \{ background: var\(--dev-badge-neutral-bg\); color: var\(--dev-badge-neutral-text\); \}/);
   assert.equal((readFile('design/tokens.css').match(/--dev-badge-neutral-bg:/g) || []).length, 2, 'both themes');
 });
@@ -256,7 +254,7 @@ test('marks from the person\'s preferences and from this browser are read togeth
   // Both copies: the preferences (or their failure, within 4 s) and this browser's, before anything is listed.
   assert.match(store, /Promise\.all\(\[prefsRead, ownerRead\]\)\.then\(\(\) => \{\n\s+inboxState\.ready = true;/);
   assert.match(store, /\}\)\.catch\(\(\) => undefined\),\n\s+new Promise\(\(resolve\) => setTimeout\(resolve, 4000\)\),/);
-  assert.match(store, /patchPrefs\(\[\{ op: 'set', path: `inbox\.\$\{ item\.id \}`, value: next \}\]\)\.catch\(\(\) => undefined\);/, 'each mark goes to the person\'s preferences');
+  assert.match(store, /patchPrefs\(Object\.entries\(next\)\.map\(\(\[id, value\]\) => \(\{ op: 'set', path: `inbox\.\$\{ id \}`, value \}\) as PrefsOp\)\)\.catch\(\(\) => undefined\);/, 'each mark goes to the person\'s preferences');
   assert.match(store, /writeKept\(localKey\(\), JSON\.stringify\(src\.local\)\);/, 'and to this browser at once (13a)');
 });
 

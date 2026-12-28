@@ -4,7 +4,9 @@
 // module holds the rules, so node tests pin them.
 //
 // Plain JavaScript, importing only plain modules.
-import { NODE_ROOT, NODE_WORKSPACES } from './node-folders.mjs';
+import {
+  NODE_AGENT, NODE_ROOT, NODE_USERS, NODE_WORKSPACES,
+} from './node-folders.mjs';
 import { plural } from './format.mjs';
 import { identityQuoted } from './workspace-identity.mjs';
 
@@ -19,6 +21,15 @@ export const REMOVAL_WORD = 'remove';
 
 /** Where Dev keeps things on the node, under /var/lib/rancher, under the names this cluster uses (node-folders.mjs). */
 export const removalNodeFolders = () => [`${ NODE_ROOT }/`, `${ NODE_WORKSPACES }/`];
+
+/**
+ * Where the keys and passwords Workbench saved for people's machines are in those folders: one folder in each home. They
+ * are deleted also when the folders are kept, since the machines they are for go with Workbench.
+ */
+export const removalKeyFolders = () => [`${ NODE_AGENT }/.machines`, `${ NODE_USERS }/*/.machines`];
+
+/** What the folders' row says while it runs when they are kept. */
+export const REMOVAL_KEPT_RUNNING = 'They stay. Only the keys and passwords saved for machines are deleted.';
 
 /** The rows, in the order they run (R27): the APIService before any namespace, the release last. */
 export const REMOVAL_ROWS = [
@@ -108,7 +119,7 @@ export function removalGroups(facts = {}) {
     groups.push({
       id:    'machines',
       title: `The connection to ${ plural(f.machines, 'machine') }`,
-      text:  `${ whose ? `${ whose }. ` : '' }${ f.machineWorkspaces ? `The ${ f.machineWorkspaces === 1 ? 'workspace' : `${ f.machineWorkspaces } workspaces` } on ${ f.machines === 1 ? 'it' : 'them' } ${ f.machineWorkspaces === 1 ? 'leaves' : 'leave' } Workbench. ` : '' }No file on a machine is deleted.`,
+      text:  `${ whose ? `${ whose }. ` : '' }${ f.machineWorkspaces ? `The ${ f.machineWorkspaces === 1 ? 'workspace' : `${ f.machineWorkspaces } workspaces` } on ${ f.machines === 1 ? 'it' : 'them' } ${ f.machineWorkspaces === 1 ? 'leaves' : 'leave' } Workbench. ` : '' }${ f.machines === 1 ? 'The key or password saved for it is' : 'The keys and passwords saved for them are' } deleted. No file on a machine is deleted.`,
     });
   }
   // Each group only when something of it exists (`services`, `settings`, `apiService` and `types` read from the cluster;
@@ -179,7 +190,7 @@ export function removalEc2(configMap) {
  * the cloud Ranchers. A removal deletes no volume, project or EC2 instance, so each that exists is said here.
  */
 export function removalStays({
-  repo = '', keepFolders = false, folderBytes = 0, clouds = [], cloudsChoice = '', ec2 = [], machines = 0, ownMachines = [], machinesLeft = [],
+  repo = '', keepFolders = false, folderBytes = 0, clouds = [], cloudsChoice = '', ec2 = [], machines = 0, ownMachines = [],
   volumes = 0, projects = [], people = 0, tlsSystemStore = false,
 } = {}) {
   const lines = [
@@ -211,9 +222,6 @@ export function removalStays({
   if (keyed.length) {
     lines.push(`Workbench's key in authorized_keys on your machines. Remove the line that ends in ${ listed(keyed.map((m) => `${ m.line } on ${ m.name }`)) }.`);
   }
-  if (machinesLeft.length) {
-    lines.push(`Chats and terminals on ${ listed(machinesLeft) }, which Workbench could not end. End them there.`);
-  }
   if (machines > ownMachines.length) {
     lines.push('On other people\'s machines, the chats and terminals running there and Workbench\'s line in authorized_keys. Each person removes theirs.');
   }
@@ -225,6 +233,17 @@ export function removalStays({
   }
 
   return lines;
+}
+
+/**
+ * What the removal could not delete or end, each `{ what, fix }`: the last card warns of these above what was left on
+ * purpose. The keys may be there: when their pod never ran, nobody knows whether there were any.
+ */
+export function removalUnfinished({ machineKeysLeft = [], machinesLeft = [] } = {}) {
+  return [
+    ...(machineKeysLeft.length ? [{ what: 'Keys and passwords saved for machines may still be on the node.', fix: `Workbench could not delete them. Delete ${ listed(machineKeysLeft) } there.` }] : []),
+    ...(machinesLeft.length ? [{ what: `Chats and terminals on ${ listed(machinesLeft) }, which Workbench could not end.`, fix: 'End them there.' }] : []),
+  ];
 }
 
 /**
@@ -308,12 +327,7 @@ export function removalEnd({
   };
 }
 
-/** The folders-kept record for the node annotation: counted at removal, read by the next setup's consent card. */
-export function removalFoldersRecord({ conversations = 0, bytes = 0, at = '' } = {}) {
-  return JSON.stringify({ conversations: Number(conversations) || 0, bytes: Number(bytes) || 0, at });
-}
-
-/** The node annotation's record, or null. */
+/** What a removal that kept the folders left on the node for the next setup: `{ at }`, when that was. Null for none. */
 export function removalFoldersOf(node) {
   const text = node?.metadata?.annotations?.[FOLDERS_KEPT_ANNOTATION];
 
@@ -337,5 +351,24 @@ export function removalCleanupScript() {
     `before=$(du -sb ${ removalNodeFolders().map((p) => `/host${ p }`).join(' ') } 2>/dev/null | awk '{s+=$1} END {print s+0}')`,
     ...removalNodeFolders().map((p) => `rm -rf /host${ p }`),
     'echo "freed ${before}"',
+  ].join('\n');
+}
+
+/**
+ * The command of the pod that runs when the folders are kept: deletes `.machines` in each home, by its exact path, and
+ * nothing else. A home that is a link is left alone, as what it leads to is not Workbench's; `rm` itself takes away a
+ * `.machines` that is one, never what is behind it. Prints `left <path>` for each it could not delete.
+ */
+export function removalKeysScript() {
+  return [
+    `if [ -L /host${ NODE_ROOT } ] || [ -L /host${ NODE_USERS } ]; then exit 1; fi`,
+    'failed=0',
+    `for home in /host${ NODE_AGENT } /host${ NODE_USERS }/*; do`,
+    '  if [ -L "$home" ] || { [ -d "$home" ] && ! rm -rf "$home/.machines"; }; then',
+    '    echo "left ${home#/host}/.machines"',
+    '    failed=1',
+    '  fi',
+    'done',
+    'exit $failed',
   ].join('\n');
 }

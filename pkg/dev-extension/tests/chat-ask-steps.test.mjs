@@ -236,7 +236,7 @@ test('a new request starts at its first question; another chat\'s card is drawn 
   await flush();
   assert.deepEqual([card(mod).stepped, card(mod).header], [true, 'Color']);
   await mod.choose(card(mod).options.find((o) => o.key === 'Blue'));
-  socketOf(mod).say({ kind: 'adapter_event', adapter: 'stream-json', event: { type: 'phase', phase: 'question' } });
+  socketOf(mod).say({ kind: 'adapter_event', adapter: 'stream-json', event: { type: 'queue_updated', queuedFollowUps: [] } });
   await flush();
   assert.equal(card(mod).header, 'Sizes', 'an event after it keeps the step');
 

@@ -186,7 +186,7 @@ test('workspace spec 8, 26: the status line is one control row (24) and its link
   assert.match(strip, /<UiWorking\n\s*ref="toggle"/);
   assert.match(source('ui/base/UiWorking.vue'), /&__press \{[^}]*min-height: {4}24px;/, 'its press is a control row tall');
   assert.match(source('ui/base/UiDisclosure.vue'), /min-height: {4}var\(--dev-control-row\);/, '"▸ Thinking" and "▸ N commands" at least 24');
-  assert.match(source('components/PodTerminal.vue'), /v-else-if="\(state !== 'open' \|\| switchWords\) && view === 'terminal'"\n\s*anchor="bottom-right"/);
+  assert.match(source('components/PodTerminal.vue'), /v-else-if="state !== 'open' && view === 'terminal'"\n\s*anchor="bottom-right"/);
   assert.match(source('components/PodTerminal.vue'), /v-if="box && view === 'terminal'"\n\s*anchor="bottom-right"/, 'a host\'s words are terminal-only too');
 });
 
@@ -250,7 +250,7 @@ test('the status row is one line on a phone: its words truncate rather than wrap
   // the controls (StatusBar), read whole: beside them on a phone they were a column of a word or two a line (2026-12-03).
   const pane = source('components/ChatPane.vue');
 
-  assert.match(pane, /<StatusBar :stack-narrow="!!lineWords">\n\s*<Box\n\s*v-if="statusLeft"\n\s*fill\n\s*>/, 'the place in line alone has a line of its own there (R9)');
+  assert.match(pane, /<StatusBar :stack-narrow="!!lineWords \|\| \(state\.terminal && restingShown\)">\n\s*<Box\n\s*v-if="statusLeft"\n\s*fill\n\s*>/, 'the place in line, and a terminal that has the chat, alone have a line of their own there (R9)');
   assert.match(pane, /:truncate="!narrow"\n\s*:title="lineWords \|\| wakeWords"/, 'and is read whole: a phone has no hover');
   assert.doesNotMatch(pane, /:wrap="!!error"|:min-width="error \? '50%' : ''"/);
   assert.match(pane, /<template #controls>[\s\S]*?My messages\n[\s\S]*?&#8593;[\s\S]*?<\/template>/);

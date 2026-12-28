@@ -354,9 +354,10 @@ export interface AgentShare {
   hostedOn: string;
 }
 
+/** Throws when the list cannot be read, as for somebody who is no administrator: none would say that nothing is shared. */
 export async function agentShares(store: Store, workspace: string): Promise<AgentShare[]> {
   const prefix = `share-${ workspace }-`;
-  const instances: Json[] = await store.dispatch('management/findAll', { type: APP_INSTANCE }).catch(() => []);
+  const instances: Json[] = await store.dispatch('management/findAll', { type: APP_INSTANCE });
 
   return instances
     .filter((i) => i.spec?.app === RANCHER_SHARE_APP && String(i.metadata?.name || '').startsWith(prefix))

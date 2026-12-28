@@ -242,7 +242,7 @@ test('a marked password is in no answer, no log line, and no process\'s argv or 
 });
 
 /** Another agents-api, on a seed of `files` (name → text), for as long as `use(port)` runs. */
-async function servedFrom(files, use) {
+async function servedFrom(files, use, extra = {}) {
   const own = fs.mkdtempSync(path.join(os.tmpdir(), 'machines-a1-seed-'));
   const seed = path.join(own, 'seed');
 
@@ -267,6 +267,7 @@ async function servedFrom(files, use) {
       STATE_API_AGENT_ROOT: path.join(own, 'agent'),
       STATE_API_WORKSPACES: path.join(own, 'workspaces'),
       STATE_API_PROC:       path.join(own, 'proc'),
+      ...extra,
     },
     stdio: 'ignore',
   });
@@ -320,6 +321,26 @@ test('a machine service that answers 401, 404 or 405 is answered as 422, and a s
       assert.match(got.body.error, /no machine-ssh\.mjs/, route);
     }
   });
+});
+
+test('a start restores the machines, and they are tidied now and then, by what dev-api has on record (V72)', async() => {
+  const stub = `const did = [];
+export const machinesOnRecord = async() => null;
+export function machinesService({ records }) {
+  const note = (what) => () => did.push(records === machinesOnRecord ? what : 'no records');
+  return { restore: note('restore'), tidy: note('tidy'), states: () => ({ states: {}, did }) };
+}
+`;
+
+  await servedFrom({ 'machine-ssh.mjs': stub }, async(at) => {
+    let did = [];
+
+    for (let i = 0; i < 50 && did.length < 3; i++) {
+      did = (await (await fetch(`http://127.0.0.1:${ at }/machines/states`, { headers: { 'x-state-token': TOKEN } })).json()).did;
+      await sleep(100);
+    }
+    assert.deepEqual(did.slice(0, 3), ['restore', 'tidy', 'tidy']);
+  }, { STATE_API_MACHINES_TIDY_MS: '100' });
 });
 
 test('a terminal on a machine, from a seed without machine-ssh.mjs, is refused before the upgrade and says so (A2)', async() => {

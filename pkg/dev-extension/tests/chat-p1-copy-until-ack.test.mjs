@@ -184,7 +184,11 @@ test('a kept copy is not waiting: the restart\'s count, InlineChat\'s "waiting t
   refs.pending.value = copies;
   assert.deepEqual(turns.value.map((m) => [m.text, m.queued]), [['kept', false], ['on its way', true]], 'the transcript draws the turn, not the copy too');
   assert.match(chat, /pending: pending\.value\.filter\(\(p: any\) => p && !p\.failed && !hiddenByTurn\(p\)\)\.length,/);
-  assert.match(read('components/chat/InlineChat.vue'), /const waitingCount = computed\(\(\) => pending\.value\.filter\(\(p\) => !chat\.hiddenByTurn\(p\)\)\.length \+/);
+  const counts = read('components/chat/InlineChat.vue').match(/const waitingCount = computed\(\(\) => (.+)\);\n/)[1];
+  const waiting = new Function('pending', 'chat', 'state', `return ${ counts };`);
+
+  // One refused is said to be, on its bubble: it does not wait.
+  assert.equal(waiting({ value: [...copies, { text: 'refused', failed: true }] }, { hiddenByTurn: (p) => p.text === 'kept' }, { value: { queue: ['queued'] } }), 2);
 });
 
 test('hiddenByTurn: a structured copy that went, while a turn with its words has come since it went; nothing else', { timeout: 30_000 }, async(t) => {

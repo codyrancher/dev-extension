@@ -22,6 +22,7 @@ export const openCapacity = {
   slowedNote:        () => '',
   start:             async() => null,
   tick:              async() => {},
+  titleOf:           (name) => name,
   tool:              async() => null,
   toolAnswer:        (line) => line,
   toolWaits:         async() => null,

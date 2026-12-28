@@ -22,8 +22,8 @@ function method(head) {
 function page() {
   const asked = [];
   const pointed = [];
-  const methods = new Function('getWorkspace', 'workspaceInstance', 'setCluster', 'workspacePod', 'workspaceLogTail', 'missingCluster', 'noteRole', 'LABEL_CLUSTER', 'LABEL_ROLE', 'LABEL_OWNER', `return {\n${ method('async resolveCluster()') }${ method('pointAt(cluster)') }${ method('refresh()') }${ method('async readPage()') }};`)(
-    () => new Promise((resolve) => asked.push(resolve)), async() => ({ metadata: { labels: { cluster: 'c-far' } } }), (id) => pointed.push(id), async() => 'pod', async() => '', async() => false, () => {}, 'cluster', 'role', 'owner',
+  const methods = new Function('adminAnswer', 'getWorkspace', 'workspaceInstance', 'setCluster', 'workspacePod', 'workspaceLogTail', 'missingCluster', 'noteRole', 'LABEL_CLUSTER', 'LABEL_ROLE', 'LABEL_OWNER', `return {\n${ method('async resolveCluster()') }${ method('pointAt(cluster)') }${ method('refresh()') }${ method('async readPage()') }${ method('async podNow()') }};`)(
+    async() => true, () => new Promise((resolve) => asked.push(resolve)), async() => ({ metadata: { labels: { cluster: 'c-far' } } }), (id) => pointed.push(id), async() => 'pod', async() => '', async() => false, () => {}, 'cluster', 'role', 'owner',
   );
 
   return {
@@ -37,7 +37,9 @@ test('a read that ends after a later one does not put the workspace back to how 
 
   view.startPreview = true;
   view.refresh();
+  await tick();
   view.refresh();
+  await tick();
   view.asked[1](ws('stopped'));
   await tick();
   view.asked[0](ws('running'));
@@ -49,6 +51,7 @@ test('leaving the page while it reads leaves the session\'s requests where they 
   const view = page();
 
   view.refresh();
+  await tick();
   view.gone = true;
   view.asked[0](ws('running'));
   await tick();

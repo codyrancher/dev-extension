@@ -221,8 +221,8 @@ export default {
         :data-state="agentLine.state"
       >
         <UiStatusLine
-          v-if="agentLine.glyph === 'waiting'"
-          state="waiting"
+          v-if="['waiting', 'info'].includes(agentLine.glyph)"
+          :state="agentLine.glyph"
         >
           {{ agentLine.text }}
           <template #fix>

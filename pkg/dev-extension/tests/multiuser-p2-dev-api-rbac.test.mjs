@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import {
   personNamespaceEnsure, personNamespaceObjects, personNamespaceTokenWrite, PERSON_NAMESPACE_READER, PERSON_NAMESPACE_PERSON_READER,
 } from '../dev-api/person-namespace.mjs';
+import { workbenchAccessObjects } from '../ui-aggregator-install.mjs';
 import { personPodObjects, personPodExecRole, PERSON_POD_NAME, PERSON_POD_EXEC } from '../dev-api/person-pod.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -39,8 +40,8 @@ function devApiRules() {
 
 /** The part of Kubernetes' `edit` ClusterRole that matters here: dev-api holds it cluster-wide through `dev-api-edit`. */
 const EDIT = [
-  { apiGroups: [''], resources: ['configmaps', 'secrets', 'serviceaccounts', 'services'], verbs: ['create', 'delete', 'deletecollection', 'patch', 'update'] },
-  { apiGroups: [''], resources: ['secrets'], verbs: ['get', 'list', 'watch'] },
+  { apiGroups: [''], resources: ['configmaps', 'secrets', 'serviceaccounts', 'services', 'services/proxy'], verbs: ['create', 'delete', 'deletecollection', 'patch', 'update'] },
+  { apiGroups: [''], resources: ['secrets', 'services/proxy'], verbs: ['get', 'list', 'watch'] },
   { apiGroups: [''], resources: ['configmaps', 'serviceaccounts', 'services', 'namespaces'], verbs: ['get', 'list', 'watch'] },
 ];
 
@@ -146,11 +147,13 @@ test('dev-api\'s ClusterRole: create on Roles, get and update on the two reader 
   assert.deepEqual(rules.filter((r) => r.verbs.includes('bind')), [
     { apiGroups: ['rbac.authorization.k8s.io'], resourceNames: ['workbench-user'], resources: ['clusterroles'], verbs: ['bind'] },
   ]);
+  // Rancher refuses dev-api a binding that gives what dev-api does not hold, and the owner's lets them share (V76).
+  assert.ok(covers(rules, workbenchAccessObjects().workbenchOwnerRoleTemplate.rules.filter((r) => r.apiGroups[0] === 'management.cattle.io')));
   assert.ok(rules.filter((r) => r.resources.includes('clusterroles')).every((r) => r.verbs.every((v) => ['get', 'list', 'bind'].includes(v))), 'never writes ClusterRoles: those are a page installer\'s to make');
 });
 
 test('person-adopt\'s namespace step runs as dev-api: both Roles and bindings made, then put right, nothing refused', async() => {
-  const { k8s, objects, refused } = cluster(devApiRules());
+  const { k8s, objects, refused } = cluster([...devApiRules(), ...EDIT]);
   const owner = 'local---u-early1';
 
   assert.deepEqual((await personNamespaceEnsure({
@@ -195,7 +198,7 @@ test('without the rules, the same 403 as N=14; a Role granting what dev-api does
   assert.deepEqual(old.refused, [`get roles/${ PERSON_NAMESPACE_READER }`]);
 
   // Held by name only: another Role is neither read nor rewritten.
-  const { k8s, refused } = cluster(devApiRules());
+  const { k8s, refused } = cluster([...devApiRules(), ...EDIT]);
 
   await personNamespaceEnsure({ k8s, userId: USER, reader: EXT });
   await assert.rejects(k8s(`${ RBAC }/namespaces/${ NS }/roles/admin`), { status: 403 });

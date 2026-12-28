@@ -29,7 +29,7 @@ const SEED_MODULES = [
   'seed/agent/structured-idle.mjs', 'seed/agent/rest-idle.mjs', 'agy-state.mjs',
   'seed/claude-platform-env.mjs', 'chat-read.mjs', 'chat-frames.mjs', 'chat-socket.mjs', 'agent-conversations.mjs',
   'agent-activity.mjs', 'conversation-id.mjs', 'agent-reads.mjs', 'pane-fork.mjs', 'pane-send.mjs', 'terminal-socket.mjs',
-  'dev-api/ws-frame.mjs',
+  'dev-api/ws-frame.mjs', 'seed/agent/tunnel-browser.sh',
 ];
 
 function write(file, text, mode = 0o755) {
@@ -72,7 +72,7 @@ let api;
 
 /**
  * agents-api over the test's folder, its CLIs the rig's stand-ins; `restart` is a release's: TERM, then up again.
- * `update` is what comes before that: the seed mounted anew under it.
+ * `update` is what comes before that: the seed mounted anew under it, with `over` in place of its own files.
  */
 async function startAgents(tmp) {
   const seed = path.join(tmp, 'seed');
@@ -99,7 +99,7 @@ async function startAgents(tmp) {
   write(path.join(tmp, 'token'), TOKEN, 0o600);
 
   const agents = {
-    w, home, bin, stderr: '', update: () => mountSeed(seed, files),
+    w, home, bin, stderr: '', update: (over = {}) => mountSeed(seed, { ...files, ...over }),
   };
 
   agents.launch = async() => {
@@ -367,4 +367,39 @@ test('an update mounted under a running agents-api: what it had not loaded yet w
   // The rig's seed has no agent-tools.mjs.
   assert.match(await read('/tools'), /agent-tools\.mjs is not in its seed/);
   assert.match(api.stderr, /agent-tools\.mjs could not be loaded, so what needs it does not work: /);
+});
+
+test('an update ends an earlier release\'s browser tunnels, which gave every workspace on another cluster the first administrator\'s browser', async(t) => {
+  const script = path.join(tmp, 'seed/tunnel-browser.sh');
+  const key = path.join(api.w, '.tunnel/id');
+  const held = [];
+  const run = (cmd, args, options) => held[held.push(spawn(cmd, args, { stdio: 'ignore', ...options })) - 1];
+  // Named `ssh` and doing nothing: what is looked for is a command line.
+  const ssh = (...args) => run(process.execPath, ['-e', 'setTimeout(() => {}, 60000)', '--', ...args], { argv0: 'ssh' });
+  const cmdline = (child) => fs.readFileSync(`/proc/${ child.pid }/cmdline`, 'utf8').split('\0').join(' ');
+
+  t.after(() => held.forEach((child) => child.kill('SIGKILL')));
+  // The release before: its loop, as boot.sh runs it, and the ssh that holds a tunnel open.
+  api.update({ 'tunnel-browser.sh': '#!/bin/sh\nwhile true; do sleep 1; done\n' });
+  [key, `${ key }.pub`, path.join(api.w, '.tunnel/far.pid')].forEach((file) => write(file, 'made up', 0o600));
+  const loop = run('/bin/sh', [script]);
+  const tunnel = ssh('-N', '-i', key, '-R', '127.0.0.1:9223:browser.invalid:9222', 'root@downstream');
+  const machine = ssh('-M', '-F', path.join(api.w, '.machines/aaaaaaaaaa/config'));
+
+  await until(() => cmdline(loop) === `/bin/sh ${ script } ` && [tunnel, machine].every((child) => cmdline(child).startsWith('ssh ')), 'all three to run');
+  api.stderr = '';
+  api.update();
+  await api.restart();
+  await until(() => loop.signalCode && tunnel.signalCode, 'the loop and its tunnel to end');
+  assert.equal(machine.signalCode, null, 'a machine\'s own connection is left alone');
+  await until(() => /browser tunnels: ended loop \d+, ended tunnel \d+/.test(api.stderr), 'the log to say so');
+  assert.equal(fs.existsSync(path.dirname(key)), false, 'and the key that opened those workspaces goes');
+
+  api.stderr = '';
+  await api.restart();
+  await sleep(500);
+  assert.doesNotMatch(api.stderr, /browser tunnels/, 'nothing to end, nothing said');
+  const code = fs.readFileSync(path.join(PKG, 'seed/agent/tunnel-browser.sh'), 'utf8').replace(/^#.*$/gm, '');
+
+  assert.doesNotMatch(code, /kubectl|9223|9222|\bwhile\b/, 'and it opens none');
 });

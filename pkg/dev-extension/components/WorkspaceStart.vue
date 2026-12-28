@@ -113,6 +113,7 @@ export default {
         </UiStatusLine>
         <!-- Outlined: a stuck dev server does not block the stage, so its action stays the page's one filled button. -->
         <SetupAction
+          v-if="view.action"
           bare
           :face="view.action.face"
           :menu="view.action.menu"

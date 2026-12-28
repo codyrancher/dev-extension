@@ -37,8 +37,8 @@ function devApiRules() {
 
 /** The part of Kubernetes' `edit` ClusterRole that matters here: dev-api holds it cluster-wide through `dev-api-edit`. */
 const EDIT = [
-  { apiGroups: [''], resources: ['configmaps', 'secrets', 'serviceaccounts', 'services'], verbs: ['create', 'delete', 'deletecollection', 'patch', 'update'] },
-  { apiGroups: [''], resources: ['secrets'], verbs: ['get', 'list', 'watch'] },
+  { apiGroups: [''], resources: ['configmaps', 'secrets', 'serviceaccounts', 'services', 'services/proxy'], verbs: ['create', 'delete', 'deletecollection', 'patch', 'update'] },
+  { apiGroups: [''], resources: ['secrets', 'services/proxy'], verbs: ['get', 'list', 'watch'] },
   { apiGroups: [''], resources: ['configmaps', 'serviceaccounts', 'services', 'namespaces'], verbs: ['get', 'list', 'watch'] },
 ];
 
@@ -186,7 +186,7 @@ test('without the rules, the 403 the person\'s Rancher answered; a Role granting
   assert.deepEqual(old.refused, [`get roles/${ PERSON_NAMESPACE_READER }`]);
 
   // Held by name only: another Role is neither read nor rewritten.
-  const { k8s, refused } = cluster(devApiRules());
+  const { k8s, refused } = cluster([...devApiRules(), ...EDIT]);
 
   await personNamespaceEnsure({ k8s, userId: USER, reader: EXT });
   await assert.rejects(k8s(`${ RBAC }/namespaces/${ NS }/roles/admin`), { status: 403 });

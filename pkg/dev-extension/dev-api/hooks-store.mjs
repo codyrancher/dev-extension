@@ -1602,9 +1602,16 @@ export function hooksStoreCreate({
       };
     },
 
+    /** The notice of what an administrator did to a person's workspace or agent; its route asked for the reason and wrote the audit line. */
+    async recordAdminAct(actor, targetUserId, reason, about) {
+      return adminNotice({
+        actor, target: requireTarget(targetUserId), reason, at: new Date(now()).toISOString(),
+      }, about);
+    },
+
     /** Admin-only notice + audit record when an administrator stops a person's running user tool (T-9). */
     async recordToolStopped(adminCaller, targetUserId, {
-      toolKind = '', toolLabel = '', workspace = '', reason = '', audit = null,
+      toolKind = '', toolLabel = '', workspace = '', workspaceTitle = '', reason = '', audit = null,
     } = {}) {
       const actor = hooksStoreRequireAdmin(adminCaller);
       const target = requireTarget(targetUserId);
@@ -1616,7 +1623,7 @@ export function hooksStoreCreate({
       const kind = String(toolKind || '');
       const label = String(toolLabel || kind);
       const notice = await adminNotice(said, {
-        action: 'stop-tool', hookId: kind, hookTitle: label, toolKind: kind, toolLabel: label, workspace: String(workspace || ''),
+        action: 'stop-tool', hookId: kind, hookTitle: label, toolKind: kind, toolLabel: label, workspace: String(workspace || ''), ...(workspaceTitle ? { workspaceTitle } : {}),
       });
 
       adminAudit(audit, said, 'tool-stop', `tool:${ workspace }/${ toolKind }`);

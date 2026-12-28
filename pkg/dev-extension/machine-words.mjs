@@ -203,31 +203,20 @@ export function machineSignInWords(machine) {
 }
 
 /**
- * A tool's version as the rows say it: the probe's output names the tool around it (`tmux 3.3a`, `2.1.353 (Claude
- * Code)`) beside a label that already does, so only the version is kept. Output with no version in it is shown whole.
+ * The tools the last check found a problem with, as UiFacts rows, and none for the rest: a version is not the person's to
+ * act on (R20), and a claude or agy that is not there is said by + New, where it matters. `found` is the probe's word for
+ * one that is there and said no version: it does not run, like a claude with no node.
  */
-export function machineToolVersion(said) {
-  const text = String(said || '');
-
-  return /\d+(?:\.\d+)+[a-z]?/.exec(text)?.[0] || text;
-}
-
-/**
- * The tools it was found to have, as UiFacts rows: a version, `Not found`, or nothing before the first check. `found` is
- * the probe's word for one that is there and said no version: it does not run, like a claude with no node.
- */
-export function machineToolRows(tools, { explainTmux = false, os = '' } = {}) {
+export function machineToolRows(tools, { os = '' } = {}) {
   // None of them is used on Windows: a terminal is its own shell, and the agent there is Workbench's.
   if (os === 'windows') {
     return [];
   }
-  const said = (value, missing = 'Not found') => (value === false ? missing : (value === 'found' ? 'Installed, but it does not run' : (typeof value === 'string' ? machineToolVersion(value) : '')));
 
   return [
-    { k: 'tmux', v: said(tools?.tmux, explainTmux ? 'Not found: a terminal ends if the connection drops.' : 'Not found') },
-    { k: 'Claude Code', v: said(tools?.claude) },
-    { k: 'Antigravity', v: said(tools?.agy) },
-  ].filter((row) => row.v);
+    ...(tools?.tmux === false ? [{ k: 'tmux', v: 'Not found: a terminal ends if the connection drops.' }] : []),
+    ...[['tmux', 'tmux'], ['claude', 'Claude Code'], ['agy', 'Antigravity']].filter(([id]) => tools?.[id] === 'found').map(([, k]) => ({ k, v: 'Installed, but it does not run' })),
+  ];
 }
 
 /**

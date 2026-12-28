@@ -408,6 +408,21 @@ test('whenAgentUp: a stopped or failed agent is started first (New conversation 
   assert.equal(await Promise.race([slow, sleep(2_000).then(() => 'still waiting')]), 'Your agent didn\'t start: it took longer than 5 minutes.');
 });
 
+test('whenAgentUp: an agent its person could not open is asked about again, so the reason goes once they may', { timeout: 20_000 }, async(t) => {
+  stopAgentWaits(t);
+  const it = { states: [agentIs('refused', { adopted: true }), agentIs('refused', { adopted: true }), agentIs('running', { adopted: true })], presses: [], reads: 0 };
+  const rig = await agentRig('refused', it);
+
+  await rig.readAgent();
+  await assert.rejects(rig.whenAgentUp(async() => {
+    throw Object.assign(new Error('Your agent can change anything'), { status: 403 });
+  }, { everyMs: 5 }), { message: 'Your agent can change anything' }, 'dev-api says why itself');
+  assert.equal(rig.agentNow.agent.state, 'refused');
+  assert.equal(await rig.whenAgentUp(async() => 'agent-1', { everyMs: 5 }), 'agent-1');
+  assert.equal(rig.agentNow.agent.state, 'running');
+  assert.deepEqual(it.presses, []);
+});
+
 test('whenAgentUp: the list waits for the press that opening the drawer made, starts an agent gone to rest since, and leaves a failed one alone', { timeout: 20_000 }, async(t) => {
   stopAgentWaits(t);
   const list = async() => ['one'];

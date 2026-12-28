@@ -236,7 +236,7 @@ test('the panel draws only the line for anyone else, and starts nothing: no conv
   const panel = read('components/AgentPanel.vue');
   const template = panel.slice(panel.indexOf('<template>'));
 
-  assert.match(template, /<Box v-if="agentOwn && !narrow">\s*<SplitButton\s+label="New conversation"/, 'New conversation is the agent\'s own and desktop-only');
+  assert.match(template, /<Box v-if="agentOwn && !narrow && !refused">\s*<SplitButton\s+label="New conversation"/, 'New conversation is the agent\'s own and desktop-only');
   assert.match(template, /v-if="whoseCopy"[\s\S]*?<UiStatusLine\s+:state="whoseCopy.tone"\s+strong/);
   assert.match(template, /v-else-if="agentOwn"\s+fill\s+scroll="y"\s+data-testid="assistant-scroller"/, 'the composer, the feed and Other things to ask only for the agent\'s person');
   assert.match(panel, /return this\.phoneChat && this\.agentOwn \? this\.byId\(this\.phoneChat\) : null;/, 'no conversation dialog for anyone else');
@@ -401,7 +401,7 @@ test('Tools: the Browser card keeps its name and description; its status, sign-i
   // The name and the description are every card's, whoever reads them.
   assert.match(tools, /<Section\n\s+v-for="tool in tools"\n\s+:key="tool\.kind"\n\s+boxed\n\s+:title="tool\.label"/);
   assert.match(tools, /<UiText\n\s+as="p"\n\s+tone="muted"\n\s+>\n\s+\{\{ tool\.what \}\}/);
-  assert.equal((tools.match(/tool\.kind === 'browser'/g) || []).length, 3, 'nothing else of the card is the browser\'s');
+  assert.equal((tools.match(/tool\.kind === 'browser'/g) || []).length, 4, 'and what a press of Open browser came to; nothing else of the card is the browser\'s');
 });
 
 /** requireSetup and agentOwnNow, sliced out of setup-status.ts, over stubs that record what was asked. */

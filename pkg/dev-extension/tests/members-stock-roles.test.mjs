@@ -1,0 +1,177 @@
+// People who have one of Rancher's own roles in somebody's project: no Workbench access, and still a way into the pods.
+// dev-api lists them apart, and Members and the bell are where the owner learns of them (design.md 4.3).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { projectMembersResolveBindings } from '../dev-api/project-members.mjs';
+import { membersListForOwner } from '../dev-api/members.mjs';
+import { moduleOf } from './module-of.mjs';
+import {
+  click, compile, flush, mount, stub, Vue,
+} from './sfc-mount-rig.mjs';
+
+const USERS = [['u-ann', 'Ann Lee', 'alee'], ['u-bo', 'Bo Park', 'bpark'], ['u-kai', 'Kai Ito', 'kito'], ['u-sam', 'Sam Lee', 'slee']].map(([name, displayName, username]) => ({ metadata: { name }, displayName, username }));
+const binding = (userName, roleTemplateName) => ({ metadata: { name: `${ userName }-${ roleTemplateName }` }, userName, roleTemplateName });
+
+/** The page's listMembers over dev-api's own answer to the bindings `at.prtbs` holds. */
+function lister(at) {
+  const { listMembers } = moduleOf('api-members.ts', {
+    DEV_API:  '/dev-api',
+    devFetch: async() => {
+      const project = projectMembersResolveBindings({ ownerUserId: 'u-dana', prtbs: at.prtbs, projectId: 'local:p-dana', backingNamespace: 'local-p-dana' });
+      const records = USERS.map((u) => ({ userId: u.metadata.name }));
+
+      return JSON.parse(JSON.stringify(membersListForOwner({ ownerUserId: 'u-dana', memberships: { byOwnerUserId: new Map([['u-dana', project]]) }, users: USERS, records })));
+    },
+  }, ['listMembers']);
+
+  return listMembers;
+}
+
+/** The sheet over that project, whose bindings its presses change. */
+async function sheet(t, prtbs) {
+  const at = { prtbs, told: [], refuse: '' };
+  const UiSplitButton = {
+    props: ['testid', 'options', 'menu', 'busy'], emits: ['pick'], inheritAttrs: false, render() {
+      return Vue.h('div', { 'data-testid': this.testid, 'data-menu': this.menu.map((one) => (one.divider ? '-' : one.label)).join(' | ') }, [...this.options, ...this.menu].filter((one) => one.id).map((one) => Vue.h('button', { onClick: () => this.$emit('pick', one.id) }, one.label)));
+    },
+  };
+  const Sheet = compile('components/MembersSheet.vue', {
+    ...Object.fromEntries(['Row', 'Stack', 'UiCombobox', 'UiField', 'UiInput', 'UiList', 'UiNoticeRow', 'UiResultLine', 'UiSkeleton', 'UiStatusLine', 'UiText', 'UiDialog'].map((name) => [name, stub(name)])),
+    UiSplitButton,
+    UiModal:       stub('UiModal', { slots: ['footer'] }),
+    UiListRow:     stub('UiListRow', { slots: ['title', 'meta', 'actions', 'detail'] }),
+    NarrowMixin:   { data: () => ({ narrow: false }) },
+    currentUserId: async() => 'u-dana',
+    listMembers:   lister(at),
+    searchMembers: async() => [],
+    notifyMembers: async(payload = {}) => {
+      at.told.push(payload);
+    },
+    deleteMemberBinding: async({ bindingName }) => {
+      if (at.refuse) {
+        throw new Error(at.refuse);
+      }
+      at.prtbs = at.prtbs.filter((one) => one.metadata.name !== bindingName);
+    },
+    patchMemberBinding: async({ bindingName, roleTemplateName }) => {
+      at.prtbs = at.prtbs.map((one) => (one.metadata.name === bindingName ? { ...one, roleTemplateName } : one));
+    },
+    createMemberBinding: async() => {},
+  });
+  const { host, unmount } = mount(() => Vue.h(Sheet));
+
+  t.after(unmount);
+  await flush(8);
+  const row = (id) => host.querySelector(`[data-testid="member-row-${ id }"]`);
+  const words = (el) => el.textContent.replace(/\s+/g, ' ').trim();
+
+  return {
+    at,
+    row,
+    host,
+    ids:     () => [...host.querySelectorAll('[data-stub="UiListRow"]')].map((one) => one.dataset.testid.slice('member-row-'.length)),
+    face:    (id) => words(row(id).querySelector('button')),
+    menu:    (id) => row(id).querySelector('[data-menu]').dataset.menu,
+    asks:    () => host.querySelector('[data-stub="UiDialog"]')?.getAttribute('message') || '',
+    press:   async(id, label) => {
+      click([...row(id).querySelectorAll('button')].find((b) => words(b) === label));
+      await flush(8);
+    },
+    confirm: async() => {
+      host.querySelector('[data-stub="UiDialog"]').dispatchEvent(new window.Event('confirm'));
+      await flush(8);
+    },
+  };
+}
+
+test('whoever has one of Rancher\'s own roles is listed first, and once, with a role of Workbench\'s or without', async() => {
+  const prtbs = [
+    binding('u-dana', 'project-owner'), binding('u-ann', 'read-only'), binding('u-bo', 'project-member'), binding('u-bo', 'workbench-collaborator'), binding('u-kai', 'workbench-viewer'),
+  ];
+
+  assert.deepEqual((await lister({ prtbs })()).members.map((m) => [m.userId, m.role, m.stockRoles.map((s) => s.kind)]), [
+    ['u-ann', 'none', ['stock-readonly']],
+    ['u-bo', 'collaborator', ['stock-member']],
+    ['u-kai', 'viewer', []],
+  ]);
+  assert.deepEqual((await lister({ prtbs: [] })()).members, []);
+});
+
+test('each row says what Rancher\'s role gives, beside a role of Workbench\'s too, by the strongest', async(t) => {
+  const page = await sheet(t, [
+    binding('u-ann', 'read-only'), binding('u-bo', 'workbench-collaborator'), binding('u-bo', 'project-member'), binding('u-kai', 'workbench-viewer'), binding('u-sam', 'read-only'), binding('u-sam', 'project-owner'),
+  ]);
+
+  assert.deepEqual(page.ids(), ['u-ann', 'u-bo', 'u-sam', 'u-kai']);
+  assert.match(page.row('u-ann').textContent, /@alee · Rancher's Read-only role\s*Rancher's Read-only role gives Ann no Workbench access, but lets Ann read your workspace pods\./);
+  assert.match(page.row('u-bo').textContent, /@bpark · Collaborator\s*Rancher's Member role also gives Bo a shell in your workspace pods\.\s*Remove Rancher's role/, 'above the button on a phone too');
+  assert.match(page.row('u-sam').textContent, /@slee · Rancher's Owner role\s*Rancher's Owner role gives Sam no Workbench access, but full control of your workspace pods\./);
+  assert.doesNotMatch(page.row('u-kai').textContent, /Rancher/);
+  assert.deepEqual(['u-ann', 'u-bo', 'u-sam', 'u-kai'].map((id) => [page.row(id).getAttribute('state'), page.face(id), page.menu(id)]), [
+    ['warn', 'Make viewer', 'Make collaborator | - | Remove from your workspaces'],
+    ['warn', 'Remove Rancher\'s role', 'Make viewer | - | Remove from your workspaces'],
+    ['warn', 'Make collaborator', 'Make viewer | - | Remove from your workspaces'],
+    ['', 'Make collaborator', 'Remove from your workspaces'],
+  ]);
+});
+
+test('"Remove Rancher\'s role" takes away that role alone, asks nothing and tells nobody', async(t) => {
+  const page = await sheet(t, [binding('u-bo', 'project-member'), binding('u-bo', 'read-only'), binding('u-bo', 'workbench-collaborator')]);
+
+  page.at.refuse = 'not allowed';
+  await page.press('u-bo', 'Remove Rancher\'s role');
+  assert.match(page.host.querySelector('[data-testid="members-add-error"]').textContent, /Rancher refused: not allowed\./);
+  assert.equal(page.at.prtbs.length, 3);
+  page.at.refuse = '';
+  await page.press('u-bo', 'Remove Rancher\'s role');
+  assert.equal(page.asks(), '');
+  assert.deepEqual(page.at.prtbs, [binding('u-bo', 'workbench-collaborator')]);
+  assert.deepEqual(page.at.told, [{}], 'dev-api reads the project again, and has nobody to write to');
+  assert.equal(page.face('u-bo'), 'Removed');
+  assert.equal(page.row('u-bo').getAttribute('state'), '');
+  assert.match(page.row('u-bo').textContent, /@bpark · Collaborator/);
+});
+
+test('removing somebody says what they lose, and only who saw the workspaces is told', async(t) => {
+  for (const [role, lost] of [['project-member', 'Member role, and with it Sam\'s shell in'], ['project-owner', 'Owner role, and with it Sam\'s full control of'], ['read-only', 'Read-only role, and with it Sam\'s view of']]) {
+    const page = await sheet(t, [binding('u-sam', role)]);
+
+    await page.press('u-sam', 'Remove from your workspaces');
+    assert.equal(page.asks(), `This takes away Rancher's ${ lost } your workspace pods.`);
+    await page.confirm();
+    assert.deepEqual([page.at.prtbs, page.at.told], [[], [{}]]);
+  }
+  const both = await sheet(t, [binding('u-bo', 'project-member'), binding('u-bo', 'workbench-viewer')]);
+
+  await both.press('u-bo', 'Remove from your workspaces');
+  assert.equal(both.asks(), 'Bo stops seeing your workspaces within a minute. Rancher\'s Member role goes too.');
+  await both.confirm();
+  assert.deepEqual([both.at.prtbs, both.at.told], [[], [{ action: 'remove', userId: 'u-bo' }]]);
+});
+
+test('a first role of Workbench\'s is told as a share, a later one as a change', async(t) => {
+  const page = await sheet(t, [binding('u-sam', 'project-member'), binding('u-bo', 'workbench-collaborator')]);
+
+  await page.press('u-sam', 'Make viewer');
+  await page.press('u-bo', 'Make viewer');
+  assert.deepEqual(page.at.told, [
+    { action: 'add', userId: 'u-sam', roleTemplateName: 'workbench-viewer' }, { action: 'change', userId: 'u-bo', roleTemplateName: 'workbench-viewer' },
+  ]);
+});
+
+test('a further binding that could not be deleted is told, and nobody hears of a change', async(t) => {
+  const page = await sheet(t, [binding('u-bo', 'workbench-viewer'), binding('u-bo', 'workbench-collaborator')]);
+
+  page.at.refuse = 'not allowed';
+  await page.press('u-bo', 'Make viewer');
+  assert.match(page.host.querySelector('[data-testid="members-add-error"]').textContent, /not allowed/);
+  assert.deepEqual(page.at.told, []);
+});
+
+test('after a change that stopped halfway the row says what they are now', async(t) => {
+  const page = await sheet(t, [binding('u-bo', 'workbench-collaborator'), binding('u-bo', 'workbench-viewer')]);
+
+  page.at.refuse = 'not allowed';
+  await page.press('u-bo', 'Make viewer');
+  assert.match(page.menu('u-bo') + page.face('u-bo'), /Make collaborator/);
+});

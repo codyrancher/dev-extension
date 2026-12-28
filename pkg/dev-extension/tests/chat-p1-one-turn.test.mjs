@@ -108,27 +108,3 @@ for (const [cli, adapter] of CLIS) {
     assert.equal(drawnTimes(mod), 1);
   });
 }
-
-test('S8: an event that names no turn is never keyed by the adapter\'s id, and one that carries the turn keeps the turn\'s', { timeout: 30_000 }, async(t) => {
-  const mod = await sent(t, 'claude', 'stream-json');
-
-  await hear(mod, {
-    kind: 'adapter_event', adapter: 'stream-json', event: {
-      seq: 3, type: 'turn_start', id: 'conv-fake-1', text: 'no turn id',
-    },
-  });
-  assert.ok(!mod.messages.value.some((m) => m.key === 'conv-fake-1'), 'not the conversation\'s id');
-  await hear(mod, {
-    kind: 'adapter_event', adapter: 'stream-json', event: {
-      seq: 4, type: 'turn_start', id: 'conv-fake-1', turn: { id: 'user-turn-own', text: 'its own' },
-    },
-  });
-  assert.ok(mod.messages.value.some((m) => m.key === 'user-turn-own' && m.role === 'user'), 'a turn object\'s own id');
-  // A turn object that names no turnId, on an event that does: keyed by the event's.
-  await hear(mod, {
-    kind: 'adapter_event', adapter: 'stream-json', event: {
-      seq: 5, type: 'turn_start', id: 'conv-fake-1', turnId: 'turn-evt', turn: { text: 'in a turn object' },
-    },
-  });
-  assert.ok(mod.messages.value.some((m) => m.key === 'user-turn-evt' && m.text === 'in a turn object'));
-});

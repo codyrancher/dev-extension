@@ -38,6 +38,9 @@ export default {
       copied:         false,
       liveRemoved:    this.removed,
       liveGroupName:  this.groupName,
+      /** Who removed their access, and why, each '' when it is not known. */
+      removedBy:      '',
+      removedReason:  '',
       liveChecking:   this.checking,
       pollTimer:      null,
       copyTimer:      null,
@@ -55,6 +58,11 @@ export default {
 
     heading() {
       return this.isRemoved ? 'Your access to Workbench was removed' : 'You don\'t have access to Workbench yet';
+    },
+
+    /** What the administrator who removed it was told this person sees; '' without a reason. */
+    why() {
+      return this.removedReason ? `${ this.removedBy || 'An administrator' } removed it: “${ this.removedReason }”` : '';
     },
 
     body() {
@@ -85,6 +93,8 @@ export default {
   mounted() {
     if (!this.noPoll) {
       if (Date.now() - askedAt >= POLL_MS) {
+        // Which of its two headings is true is known with the answer, so neither is said before.
+        this.liveChecking = true;
         this.pollOnce();
       }
       this.pollTimer = setInterval(() => this.pollOnce(), POLL_MS);
@@ -109,8 +119,11 @@ export default {
 
           return;
         }
+        // Neither when the person's record could not be read: what was said before stands.
         if (typeof res.removed === 'boolean') {
           this.liveRemoved = res.removed;
+          this.removedBy = res.removedBy || '';
+          this.removedReason = res.removedReason || '';
         }
         if (res.groupName) {
           this.liveGroupName = res.groupName;
@@ -183,6 +196,13 @@ export default {
       <UiHeading :level="2">
         {{ heading }}
       </UiHeading>
+      <UiText
+        v-if="why"
+        as="p"
+        data-testid="dev-access-why"
+      >
+        {{ why }}
+      </UiText>
       <UiText
         as="p"
         tone="muted"

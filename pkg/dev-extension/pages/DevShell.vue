@@ -79,11 +79,11 @@ import {
 } from '../ui';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { promptForSecret } from '../secret-prompt';
-import { probeDevApiHealth, currentOwner, readMe, meNow, OUR_VERSION } from '../api';
-import { serviceAway } from '../service-away.mjs';
+import { probeDevApiHealth, checkAccess, currentOwner, readMe, meNow, OUR_VERSION } from '../api';
+import { accessLookDue, serviceAway } from '../service-away.mjs';
 import { subscribeNow } from '../now';
 import { notesKept } from '../strata/note-saving.mjs';
-import { installState } from '../install-state';
+import { installState, markNoAccess } from '../install-state';
 import { setupHeld, whenSetupReleased } from '../setup-hold.mjs';
 import { whenAdminKnown } from '../install-gate';
 import { removalState } from '../install-remove';
@@ -652,10 +652,27 @@ export default {
       this.stopListOnMove = this.closeListOnNavigation();
       this.stopAway = subscribeNow(5000, (now) => {
         this.away = serviceAway(now);
+        this.lookAtAccess(now);
       });
       // A note's last words from a tab that closed before they were saved go from the next page, whichever it is.
       if (notesKept()) {
         import('../strata/stores').then(({ sendKept }) => sendKept()).catch(() => undefined);
+      }
+    },
+
+    /**
+     * Access removed while the page is open: the gate says so in place of pages that are refused everything. Only the
+     * person's own record saying it was removed does that, never a refusal by itself, which may be one route's.
+     */
+    async lookAtAccess(now) {
+      if (this.install.noAccess || !this.visible || !accessLookDue(now)) {
+        return;
+      }
+      const { allowed, removed } = await checkAccess();
+
+      if (allowed === false && removed === true) {
+        this.install.accessRemoved = true;
+        markNoAccess();
       }
     },
 

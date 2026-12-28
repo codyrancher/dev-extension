@@ -51,6 +51,12 @@ export const PERSON_RECORD_OWNER_FILE = '.workbench-owner.json';
 
 const PERSON_RECORD_STATES = ['active', 'removed', 'restored'];
 const PERSON_RECORD_PATH_KEYS = ['notes', 'automations', 'artifacts', 'githubStore'];
+/** What a removal wrote on a record (access-people.mjs), let go when it is active again: a later one may know neither who nor why. */
+export const PERSON_RECORD_NOT_REMOVED = {
+  removedBy: '', removedByName: '', removedReason: '', removedAt: '',
+};
+/** Who gave and who removed the person's access; only what is there is read. */
+const PERSON_RECORD_ACCESS = ['givenBy', 'givenAt', ...Object.keys(PERSON_RECORD_NOT_REMOVED)];
 /** Rancher's project annotation and label: a namespace carrying either is in a project, where its members can write. */
 const PERSON_RECORD_PROJECT = 'field.cattle.io/projectId';
 const PERSON_RECORD_LABEL_VALUE = /^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$/;
@@ -156,6 +162,7 @@ export function personRecordParse(configMap) {
     state:       body.state,
     adoptedBy:   String(body.adoptedBy || ''),
     finishedBy:  String(body.finishedBy || ''),
+    ...Object.fromEntries(PERSON_RECORD_ACCESS.filter((key) => body[key]).map((key) => [key, String(body[key])])),
   };
 }
 
@@ -357,6 +364,7 @@ export async function personEnsure({
       ...record,
       displayName: displayName || record.displayName,
       state:       'active',
+      ...(personRecordActive(record) ? {} : PERSON_RECORD_NOT_REMOVED),
       ...(adopt ? { finishedBy: String(adopt.finishedBy || '') } : {}),
       ...(setUp ? { adoptedBy: 'person-adopt' } : {}),
     };

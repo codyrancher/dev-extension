@@ -19,37 +19,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { replay, COVERAGE, FakeTransport } from './claude-replay.mjs';
 import { ClaudeStreamAdapter } from '../seed/agent/claude-stream-adapter.mjs';
+import { normalizeAdapterTurn } from '../chat-adapter.ts';
 import { callEnded, interruptedLine } from '../chat-interrupted.mjs';
-import { fnOf } from './chat-p1-page-rig.mjs';
 
 const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'claude', 'stream');
 const RECORDINGS = fs.readdirSync(DIR).filter((f) => f.endsWith('.ndjson')).sort();
 const run = (name) => replay(path.join(DIR, `${ name }.ndjson`), ClaudeStreamAdapter);
-const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-/** chat-conversation.ts's normalizeAdapterTurn, which every state frame's turns go through, as a module of its own. */
-async function pageNormalize() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-normalize-'));
-  const file = path.join(dir, 'normalize.ts');
-
-  fs.writeFileSync(file, [
-    `import { formatToolOutput } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-format.mjs')).href) };`,
-    `import { isCompactText, noteOf } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-transcript.mjs')).href) };`,
-    'type ChatMessage = any; type ChatToolCall = any;',
-    fnOf(fs.readFileSync(path.join(PKG, 'chat-conversation.ts'), 'utf8'), 'export function normalizeAdapterTurn('),
-  ].join('\n'));
-  try {
-    return (await import(pathToFileURL(file).href)).normalizeAdapterTurn;
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
-const normalizeAdapterTurn = await pageNormalize();
 
 test('the corpus is there: every scenario D recorded for claude but the probe, and the background work', () => {
   assert.deepEqual(RECORDINGS.map((f) => f.replace(/\.ndjson$/, '')).sort(), [

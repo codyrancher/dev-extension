@@ -6,13 +6,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
 
+import * as session from '../browser-session.mjs';
 import * as words from '../connections.mjs';
-import { INSTALL_BROWSER_ANSWER_MS } from '../install-messages.mjs';
-import { meRecordAdopted } from '../me-record.mjs';
+import * as messages from '../install-messages.mjs';
+import * as meRecord from '../me-record.mjs';
 import { compile, mount, stub, flush, read, Vue } from './sfc-mount-rig.mjs';
 
 const NOW = Date.parse('2027-01-10T12:00:00Z');
 const DESKTOP = '/api/v1/namespaces/dev-u-mona/services/http:browser:3000/proxy/';
+/** The first administrator's, signed in to GitHub as them. */
+const SHARED = '/api/v1/namespaces/dev-system/services/http:github-browser:3000/proxy/';
 const PASSWORD = 'made-up-password';
 const NO_ANSWER = 'Your agents\' browser did not answer, so you are not signed in yet. Try again.';
 let loads = 0;
@@ -51,7 +54,7 @@ function person(t, {
       world.startedAt ||= Date.now();
     }
     if (call.endsWith('/me/browser') || call.endsWith('/me/browser/start')) {
-      return { adopted, desktopUrl: DESKTOP, state: browserState(), since: world.startedAt ? new Date(world.startedAt).toISOString() : '' };
+      return { adopted, desktopUrl: adopted ? SHARED : DESKTOP, state: browserState(), since: world.startedAt ? new Date(world.startedAt).toISOString() : '' };
     }
     if (call === 'GET /github/signin') {
       return { signedIn: false, reachable: answers() };
@@ -83,17 +86,16 @@ function person(t, {
   return world;
 }
 
-/** browser-start.ts over `world`; `me` is GET /me's record. */
-async function starter(world, me = { owner: 'local---u-mona', userId: 'u-mona', adopted: false }) {
+/** browser-start.ts over `world`. */
+async function starter(world) {
   const js = ts.transpileModule(read('browser-start.ts'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
     .replace(/^import\s*(\{[^}]*\})\s*from\s*'([^']+)';$/gm, 'const $1 = globalThis.__browserStart["$2"];');
 
   assert.doesNotMatch(js, /^import\b/m);
   globalThis.__browserStart = {
-    './api':                  { devFetch: world.devFetch, DEV_API: 'DEV', meNow: { record: me, known: true } },
+    './api':                  { devFetch: world.devFetch, DEV_API: 'DEV' },
     './github-signin':        { GITHUB_SIGNIN_PATH: '/github/signin' },
-    './install-messages.mjs': { INSTALL_BROWSER_ANSWER_MS },
-    './me-record.mjs':        { meRecordAdopted },
+    './install-messages.mjs': messages,
   };
   loads++;
 
@@ -101,23 +103,34 @@ async function starter(world, me = { owner: 'local---u-mona', userId: 'u-mona', 
 }
 
 const importsOf = (file) => [...read(file).split('</script>')[0].matchAll(/import \{([^}]*)\} from/g)].flatMap((m) => m[1].split(',').map((n) => n.trim()).filter(Boolean));
-const drawn = (names) => Object.fromEntries(names.filter((name) => /^(Ui|Stack$|Row$|Grid$|Box$)/.test(name)).map((name) => [name, stub(name, { slots: name === 'UiModal' ? ['footer'] : [] })]));
+const drawn = (names) => Object.fromEntries(names.filter((name) => /^(Ui|Stack$|Row$|Grid$|Box$)/.test(name)).map((name) => [name, stub(name, { slots: name === 'UiModal' ? ['head', 'footer'] : [] })]));
 
-/** A component of `file` drawn over `deps`. */
-async function draw(file, deps, props) {
+/** What is on the page still. Each goes after its test, also one that failed: a card that reads every few seconds would keep the file from ending. */
+const onPage = new Set();
+
+test.afterEach(() => onPage.forEach((unmount) => unmount()));
+
+/** A component of `file` drawn over `deps`; `cut` leaves out what a test has no use for. */
+async function draw(file, deps, props, cut = (component) => component) {
   const held = {};
-  const component = compile(file, deps);
+  const component = cut(compile(file, deps));
   const page = mount(() => Vue.h(component, { ...props, ref: (vm) => {
     held.vm = vm || held.vm;
   } }));
+  const unmount = () => {
+    if (onPage.delete(unmount)) {
+      page.unmount();
+    }
+  };
 
+  onPage.add(unmount);
   await flush();
 
-  return { ...page, vm: held.vm };
+  return { ...page, vm: held.vm, unmount };
 }
 
 /** The connect sheet open on the GitHub browser session, a username and password typed. */
-async function sheet(world, me) {
+async function sheet(world) {
   const names = importsOf('components/connect/ConnectSheet.vue');
   const closed = [];
   const page = await draw('components/connect/ConnectSheet.vue', {
@@ -128,7 +141,7 @@ async function sheet(world, me) {
     askState:           { open: true, seq: 1 },
     connectContext:     () => ({ admin: false, settings: {} }),
     closeAsk:           (answer) => closed.push(answer),
-    startPersonBrowser: await starter(world, me),
+    startPersonBrowser: await starter(world),
     githubSigninLogin:  (login, password) => world.signIn('login', login, password),
     githubSigninOtp:    (id, code) => world.signIn('otp', id, code),
   }, { connection: 'browser', options: {} });
@@ -186,12 +199,12 @@ test('a browser that is up is not started or waited for, nor is the first admini
   assert.equal(page.line(), 'Signed in to github.com as @mona.');
   page.unmount();
   t.mock.timers.reset();
-  const admin = person(t, { state: 'running', away: () => true });
-  const theirs = await sheet(admin, { owner: 'local---u-mona', userId: 'u-mona', agentPod: 'dev-agents/agent', adopted: true });
+  // Setup starts the shared one: this asks where it is, and no more, whatever state its pod is in.
+  const admin = person(t, { adopted: true, github: (login) => ({ state: 'done', user: login }) });
+  const theirs = await sheet(admin);
 
   await theirs.press();
-  assert.equal(admin.calls.join(', '), 'login');
-  assert.equal(theirs.line(), NO_ANSWER, 'and with dev-api away an administrator reads no word on the password either');
+  assert.equal(admin.calls.join(', '), 'GET /me/browser, login');
   theirs.unmount();
 });
 
@@ -307,7 +320,6 @@ async function prompt(file, world, props) {
     ...Object.fromEntries(names.map((name) => [name, async() => null])),
     ...drawn(names),
     CONNECTIONS:        words.CONNECTIONS,
-    globalBrowserUrl:   () => '/shared-browser/',
     stamp:              String,
     startPersonBrowser: await starter(world),
   }, props);
@@ -320,7 +332,6 @@ test('the prompt an agent\'s ask opens waits for the browser, then shows its for
   await world.until(() => world.count('POST /me/browser/start') === 1, 'the start');
   await flush();
   assert.ok(page.host.querySelector('[data-testid=github-signin-starting]'));
-  assert.equal(page.vm.browserDesktopUrl, DESKTOP, 'its own desktop, not the shared one, from the first look');
   page.vm.login = 'mona';
   await world.until(() => !page.vm.browserStarting, 'the form');
   await flush();
@@ -374,4 +385,204 @@ test('the sign-in a hook asks for shows the browser\'s desktop once it is up, or
   await flush();
   assert.match(down.host.querySelector('[data-testid=dev-session-signin-error]').textContent, /503/);
   down.unmount();
+});
+
+// ── V69: another administrator's Open browser was the first one's, signed in to GitHub as them ───────
+
+/** What `window.open` was asked for from here on in this test. */
+function opens(t) {
+  const opened = [];
+  const real = window.open;
+
+  window.open = (url) => {
+    opened.push(url);
+  };
+  t.after(() => {
+    window.open = real;
+  });
+
+  return opened;
+}
+
+/** A gate that `open()` opens: dev-api has not answered until then. */
+function gated() {
+  const gate = {};
+
+  gate.shut = new Promise((resolve) => {
+    gate.open = resolve;
+  });
+
+  return gate;
+}
+
+/** Tools' Browser card as another administrator sees it, and as its contexts were read: setup's row is Ready, which is the shared one's. */
+async function toolsCard(world, contexts) {
+  const names = [...read('pages/Tools.vue').matchAll(/^import ([\s\S]*?) from '[^']+';$/gm)].flatMap((m) => m[1].match(/\w+/g));
+  const page = await draw('pages/Tools.vue', {
+    ...Object.fromEntries(names.map((name) => [name, () => ({})])),
+    ...Object.fromEntries(names.filter((name) => /^(Ui|Page$|Section$|Stack$|Row$)/.test(name)).map((name) => [name, stub(name, { slots: name === 'Section' ? ['badges', 'actions'] : [] })])),
+    ...session,
+    ...messages,
+    ...meRecord,
+    CONNECTIONS:        words.CONNECTIONS,
+    inject:             () => ({}),
+    installState:       { admin: true, steps: [] },
+    meNow:              { known: true, record: { owner: 'local---u-mona', userId: 'u-mona', agentPod: 'dev-u-mona/agent', adopted: world.adopted } },
+    sharedBrowserRow:   () => ({ id: 'browser', status: 'ready', runningSince: NOW - 24 * 60 * 60_000 }),
+    startPersonBrowser: await starter(world),
+  }, {}, (Tools) => ({
+    ...Tools, mounted: undefined, computed: { ...Tools.computed, tools: () => [{ kind: 'browser', label: 'Browser', what: '' }] },
+  }));
+
+  Object.assign(page.vm, { waited: true, browserContexts: contexts, browserContextsAt: Date.now() });
+  await flush();
+  const at = (id) => page.host.querySelector(`[data-testid=${ id }], [testid=${ id }]`);
+
+  return {
+    ...page,
+    at,
+    said:  () => at('tools-browser-said')?.textContent.trim() || '',
+    press: () => {
+      page.vm.browserPick('open');
+
+      return flush(20);
+    },
+  };
+}
+
+test('Tools opens the browser dev-api names for this person, and nobody else\'s: not before the answer, nor when there is none', async(t) => {
+  const opened = opens(t);
+  const gate = gated();
+  const own = await toolsCard(person(t, { state: 'running', gate: gate.shut }), { reachable: true });
+
+  assert.equal(own.at('tools-browser-action').getAttribute('busy'), 'false');
+  own.press();
+  await flush();
+  assert.deepEqual(opened, [], 'dev-api has not said yet');
+  assert.equal(own.at('tools-browser-action').getAttribute('busy'), 'true');
+  gate.open();
+  await flush(20);
+  assert.deepEqual(opened.splice(0), [DESKTOP], 'another administrator\'s own');
+  assert.equal(own.said(), '');
+  t.mock.timers.reset();
+
+  const first = await toolsCard(person(t, { state: 'running', adopted: true }), { reachable: true });
+
+  await first.press();
+  assert.deepEqual(opened.splice(0), [SHARED], 'the first administrator\'s is the shared one');
+  t.mock.timers.reset();
+
+  const away = await toolsCard(person(t, { away: () => true }), { reachable: true });
+
+  await away.press();
+  await flush();
+  assert.match(away.said(), /503/);
+  assert.deepEqual(opened, []);
+});
+
+test('Open browser on Tools starts one that rests, says so, and is pressed again once it is up; one that does not start says why', async(t) => {
+  const opened = opens(t);
+  const world = person(t);
+  const page = await toolsCard(world, { reachable: false, none: true });
+
+  page.press();
+  await world.until(() => world.count('POST /me/browser/start') === 1, 'the start');
+  // Read while its pod starts: a browser that does not answer, by the shared one's row.
+  Object.assign(page.vm, { browserContexts: { reachable: false }, browserContextsAt: Date.now() });
+  await flush();
+  assert.equal(page.said(), 'Your agents\' browser is starting. This takes about a minute.');
+  assert.equal(page.at('tools-browser-state').textContent.trim(), 'Starting');
+  assert.equal(page.at('tools-browser-action'), null);
+  assert.equal(page.at('tools-browser-down'), null, 'and not that it does not answer');
+  await world.until(() => /ready/.test(page.said()), 'the browser');
+  await flush();
+  assert.equal(page.said(), 'Your agents\' browser is ready. Press Open browser.');
+  assert.deepEqual(opened, [], 'a tab this long after the press is blocked');
+  await page.press();
+  await flush();
+  assert.deepEqual(opened.splice(0), [DESKTOP]);
+  assert.equal(page.said(), '');
+  t.mock.timers.reset();
+
+  const none = person(t, { podMs: Infinity, pod: () => 'failed' });
+  const failed = await toolsCard(none, { reachable: false });
+
+  failed.press();
+  await none.until(() => /did not start/.test(failed.said()), 'the reason');
+  await flush();
+  assert.deepEqual(opened, []);
+  assert.equal(failed.at('tools-browser-down'), null, 'said once');
+  assert.ok(failed.at('tools-browser-action'), 'and pressed again to try again');
+});
+
+test('the GitHub prompt offers to open the browser once dev-api says where this person\'s own is, and never another', async(t) => {
+  const opened = opens(t);
+  const offers = (page) => page.vm.caret.map((one) => one.id);
+  const gate = gated();
+  const world = person(t, { state: 'running', gate: gate.shut });
+  const own = await prompt('components/GithubSignin.vue', world, { status: {} });
+
+  assert.deepEqual(offers(own), [], 'dev-api has not said yet');
+  gate.open();
+  await world.until(() => offers(own).length, 'the answer');
+  own.vm.openBrowser();
+  assert.deepEqual(opened.splice(0), [DESKTOP], 'another administrator\'s own');
+  own.unmount();
+  t.mock.timers.reset();
+
+  const first = await prompt('components/GithubSignin.vue', person(t, { adopted: true }), { status: {} });
+
+  await flush(20);
+  assert.deepEqual(offers(first), ['open']);
+  first.vm.openBrowser();
+  assert.deepEqual(opened, [SHARED]);
+  first.unmount();
+  t.mock.timers.reset();
+
+  for (const what of [{ podMs: Infinity, pod: () => 'failed' }, { away: () => true }]) {
+    const down = person(t, what);
+    const page = await prompt('components/GithubSignin.vue', down, { status: {} });
+
+    await down.until(() => page.vm.error, 'the reason');
+    assert.deepEqual(offers(page), [], 'nothing to open, and the line says why');
+    page.unmount();
+    t.mock.timers.reset();
+  }
+});
+
+test('the sign-in a hook asks for frames this person\'s own browser, and none before dev-api says where it is or when it did not start', async(t) => {
+  const seen = (page) => ({
+    frame: page.host.querySelector('[data-testid=dev-session-signin-frame]')?.getAttribute('src') || '',
+    waits: !!page.host.querySelector('[data-testid=dev-session-signin-loading]'),
+    tab:   page.host.querySelector('[data-testid=dev-session-signin-open-tab]').getAttribute('disabled') === 'false',
+  });
+  const gate = gated();
+  const world = person(t, { state: 'running', gate: gate.shut });
+  const own = await prompt('components/SessionSigninModal.vue', world, { ask: { label: 'Example' } });
+
+  assert.deepEqual(seen(own), { frame: '', waits: true, tab: false });
+  gate.open();
+  await world.until(() => !own.vm.starting, 'the answer');
+  await flush();
+  assert.deepEqual(seen(own), { frame: DESKTOP, waits: false, tab: true }, 'another administrator\'s own');
+  own.unmount();
+  t.mock.timers.reset();
+
+  const first = await prompt('components/SessionSigninModal.vue', person(t, { adopted: true }), { ask: { label: 'Example' } });
+
+  await flush(20);
+  assert.equal(seen(first).frame, SHARED);
+  first.unmount();
+  t.mock.timers.reset();
+
+  for (const what of [{ podMs: Infinity, pod: () => 'failed' }, { away: () => true }]) {
+    const down = person(t, what);
+    const page = await prompt('components/SessionSigninModal.vue', down, { ask: { label: 'Example' } });
+
+    await down.until(() => page.vm.error, 'the reason');
+    await flush();
+    assert.deepEqual(seen(page), { frame: '', waits: false, tab: false });
+    page.unmount();
+    t.mock.timers.reset();
+  }
 });

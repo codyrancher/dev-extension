@@ -133,17 +133,10 @@ test('where it is, its sign-in, its key and tools, and its folders with ~ for th
   assert.equal(words.machineSignInWords(machine()), 'a key');
   assert.equal(words.machineSignInWords(machine({ signIn: 'password', publicKey: undefined })), 'a password');
   assert.equal(words.machineSignInWords(machine({ signIn: 'password' })), 'a password (home does not take keys)', 'a key line kept on a password machine was refused');
-  assert.deepEqual(words.machineToolRows(machine().tools), [{ k: 'tmux', v: '3.3a' }, { k: 'Claude Code', v: '2.1.4' }, { k: 'Antigravity', v: 'Not found' }]);
-  assert.deepEqual(words.machineToolRows({ tmux: false }, { explainTmux: true }), [{ k: 'tmux', v: 'Not found: a terminal ends if the connection drops.' }]);
+  assert.deepEqual(words.machineToolRows(machine().tools), [], 'none is a problem: versions, and an agy that + New says is not there (R20)');
+  assert.deepEqual(words.machineToolRows({ tmux: false, claude: false, agy: false }), [{ k: 'tmux', v: 'Not found: a terminal ends if the connection drops.' }]);
   assert.deepEqual(words.machineToolRows({ tmux: null, claude: '', agy: undefined }), [], 'nothing before the first check');
   assert.deepEqual(words.machineToolRows({ claude: 'found' }), [{ k: 'Claude Code', v: 'Installed, but it does not run' }]);
-  // What the probes print: the tool's name around the version, beside a label that already says it (B6).
-  assert.deepEqual(words.machineToolRows({ tmux: 'tmux 3.3a', claude: '2.1.353 (Claude Code)', agy: '1.6.1' }), [
-    { k: 'tmux', v: '3.3a' }, { k: 'Claude Code', v: '2.1.353' }, { k: 'Antigravity', v: '1.6.1' },
-  ]);
-  for (const [out, version] of [['tmux next-3.4', '3.4'], ['tmux 3.3', '3.3'], ['claude 10.20.30b extra', '10.20.30b'], ['v1.2', '1.2'], ['tmux master', 'tmux master'], ['tmux 3', 'tmux 3'], ['', '']]) {
-    assert.equal(words.machineToolVersion(out), version, out);
-  }
   assert.deepEqual(words.machineKeyKind('ssh-ed25519'), { shown: 'ED25519', file: 'ed25519' });
   assert.deepEqual(words.machineKeyKind('ecdsa-sha2-nistp256'), { shown: 'ECDSA', file: 'ecdsa' });
   assert.deepEqual(words.machineKeyKind('ssh-rsa'), { shown: 'RSA', file: 'rsa' });
@@ -360,7 +353,7 @@ const UI = {
   UiFacts:        Facts,
   UiSecretInput:  SecretInput,
   UiResultLine:   ResultLine,
-  UiModal:        slotted('UiModal', ['default', 'footer']),
+  UiModal:        slotted('UiModal', ['default', 'footer', 'title']),
   NarrowMixin:    { data: () => ({ narrow: false }) },
 };
 
@@ -430,9 +423,8 @@ test('the card: a cascade to the list\'s left titled with the name, its parts, a
   assert.deepEqual([frame.dataset.title, frame.dataset.side, frame.dataset.hover], ['home', 'left', 'cascade']);
   assert.equal(c.q('[data-testid="machine-state-line"]'), null, 'connected: no state line');
   assert.equal(said(c.q('[data-testid="machine-where"]')), 'dev@home.invalid');
-  assert.deepEqual([...c.q('[data-testid="machine-sign-in"]').children].map(said), ['Signs in with a password', 'SHA256:9fK2…Wq1c']);
-  assert.equal(c.q('[data-testid="machine-sign-in"] [data-k="Host key"] [title]').getAttribute('title'), FP, 'the whole fingerprint in its title');
-  assert.deepEqual([...c.q('[data-testid="machine-tools"]').children].map(said), ['tmux 3.3a', 'Claude Code 2.1.4', 'Antigravity Not found']);
+  assert.deepEqual([...c.q('[data-testid="machine-sign-in"]').children].map(said), ['Signs in with a password'], 'its host key only when that is the problem (R20)');
+  assert.equal(c.q('[data-testid="machine-tools"]'), null, 'and so its tools');
   assert.match(c.text(), /Workspaces 2/);
   const rows = [...c.host.querySelectorAll('[data-testid^="machine-workspace-"]')];
 
@@ -504,11 +496,11 @@ test('the card in each state that has a fix: its state line, the fix\'s content,
   assert.deepEqual([...unread.q('[data-testid="machine-changed-keys"]').children].map(said), ['Was SHA256:9fK2…Wq1c', 'Now Not read yet'], 'a new key not read yet');
   assert.equal(said(unread.q('[data-testid="machine-state-line"]')), 'home\'s host key changed. Check again to read the key it offers now.');
   assert.equal(unread.face().dataset.face, 'check', 'a check reads it');
-  assert.equal((await at(machine())).q('[data-testid="machine-sign-in"] [data-k="Host key"]') !== null, true, 'in every other state it is there');
+  assert.deepEqual([...(await at(machine({ tools: { tmux: false, claude: 'found', agy: false } }))).q('[data-testid="machine-tools"]').children].map(said), ['tmux Not found: a terminal ends if the connection drops.', 'Claude Code Installed, but it does not run'], 'a tool that is the problem');
 
   const connecting = await at(machine({ state: 'connecting' }));
 
-  assert.ok(connecting.q('[data-testid="machine-state-line"] [data-stub="UiSpinner"]'), 'a spinner while connecting');
+  assert.equal(connecting.q('[data-testid="machine-state-line"] [data-stub="UiSpinner"]').getAttribute('tone'), 'waiting', 'a spinner while connecting, in the color of its words');
   assert.deepEqual([connecting.face().dataset.faceDisabled, connecting.face().dataset.title], ['true', 'Waits until home is connected']);
 
   const unreachable = await at(machine({ state: 'unreachable', detail: { why: 'timeout' } }));
@@ -813,6 +805,10 @@ function sheet(Sheet, props = {}) {
     label:   () => said(view.face().querySelector('[data-role="face"]')),
     rows:    () => [...view.face().querySelectorAll('[data-row]')].map((el) => el.dataset.row),
     title:   () => [view.q('[data-stub="UiModal"]').dataset.title, view.q('[data-stub="UiModal"]').dataset.subtitle],
+    back:    async() => {
+      click(view.q('[data-testid="add-machine-back"]'));
+      await flush(10);
+    },
     press:   async(id = 'face') => {
       click(id === 'face' ? view.face().querySelector('[data-role="face"]') : view.face().querySelector(`[data-row="${ id }"]`));
       await flush(10);
@@ -874,13 +870,13 @@ test('Connect, the fingerprint, Continue, then the password a machine asks for; 
   assert.deepEqual([calls.scans, s.step(), s.title()], [1, 'key', ['Connect to home', 'dev@home.example.com:2222']]);
   assert.equal(said(s.q('[data-testid="add-machine-fingerprint"]')), `ED25519 ${ FP }`);
   assert.match(s.text(), /home\.example\.com has this fingerprint:.*Are you sure you want to continue\? To check it, run ssh-keygen -lf \/etc\/ssh\/ssh_host_ed25519_key\.pub on home and compare\./);
-  assert.deepEqual([s.label(), s.rows()], ['Continue', ['back']]);
+  assert.deepEqual([s.label(), s.rows()], ['Continue', []]);
   assert.deepEqual([calls.checks, calls.pins], [[], []], 'no sign-in before the person said so');
   await s.press();
   assert.deepEqual([calls.pins, calls.checks], [[FP], ['']], 'the key the person saw is pinned, then Workbench\'s key is tried');
   assert.deepEqual([s.step(), s.result()], ['sign-in', ''], 'its refusal is no error: the machine wants a password');
   assert.deepEqual([s.secret().getAttribute('aria-label'), s.secret().dataset.secret, document.activeElement === s.secret()], ['Password for dev', 'MACHINE_PASSWORD', true]);
-  assert.deepEqual([s.label(), s.face().dataset.faceDisabled, s.rows()], ['Connect', 'true', ['use-key', 'back']]);
+  assert.deepEqual([s.label(), s.face().dataset.faceDisabled, s.rows()], ['Connect', 'true', ['use-key']]);
   key(s.secret(), 'Enter');
   await flush(10);
   assert.equal(calls.checks.length, 1, 'nothing typed: nothing sent');
@@ -921,7 +917,7 @@ test('a machine that takes only keys gives one command to run, with the person\'
   assert.equal(s.secret(), null);
   assert.match(s.text(), /Run this where you already sign in to home ?, then connect\. It adds Workbench's key\./);
   assert.equal(s.q('[data-testid="add-machine-key-command"]').getAttribute('copy'), command);
-  assert.deepEqual([s.face().dataset.faceDisabled, s.rows()], ['false', ['copy-key', 'back']]);
+  assert.deepEqual([s.face().dataset.faceDisabled, s.rows()], ['false', ['copy-key']]);
   await s.press();
   assert.equal(s.result(), 'home refused the key. Run the command above, then connect again.');
   await s.press();
@@ -954,7 +950,7 @@ test('password and key are changed for each other, and dev-api is told when it g
   await s.press();
   await s.press('use-key');
   assert.ok(s.q('[data-testid="add-machine-key-command"]').getAttribute('copy').startsWith('ssh dev@home.example.com "umask'));
-  assert.deepEqual(s.rows(), ['use-password', 'copy-key', 'back']);
+  assert.deepEqual(s.rows(), ['use-password', 'copy-key']);
   await s.press('use-password');
   await s.password('one');
   await s.press();
@@ -965,6 +961,23 @@ test('password and key are changed for each other, and dev-api is told when it g
   await s.press();
   assert.equal(calls.checks.at(-1), '', 'said once');
   assert.equal(s.connected.length, 1);
+});
+
+test('Back is beside the title once there is a step to go back to, and a phone has the address under the title (R20)', async(t) => {
+  const { Sheet } = adder();
+
+  Sheet.mixins = [{ data: () => ({ narrow: true }) }];
+  const s = sheet(Sheet);
+
+  t.after(() => s.unmount());
+  await flush();
+  assert.deepEqual([s.q('[data-testid="add-machine-back"]'), s.q('[data-testid="add-machine-address"]')], [null, null], 'the first step');
+  await s.type('SSH command', 'dev@home.example.com');
+  await s.press();
+  assert.deepEqual([s.step(), s.title()], ['key', ['Connect to home', '']], 'the subtitle is not said twice');
+  assert.equal(said(s.q('[data-testid="add-machine-address"]')), 'dev@home.example.com');
+  await s.back();
+  assert.equal(s.step(), 'where');
 });
 
 test('what a machine asks that is no password, or takes no password, says to use a key', async(t) => {
@@ -1002,11 +1015,11 @@ test('a key that changed before Continue is compared again; a machine not reache
   assert.deepEqual([calls.pins, s.step(), s.result()], [[FP, FP2], 'key', 'No answer from home.example.com: timed out.'], 'lost after the pin: Continue tries again');
   await s.press();
   assert.equal(s.step(), 'sign-in');
-  await s.press('back');
+  await s.back();
   assert.deepEqual([s.step(), s.input('SSH command').value], ['where', 'dev@home.example.com']);
   await s.press();
   assert.deepEqual([calls.added.length, s.step()], [1, 'sign-in'], 'unchanged and pinned: straight back to the sign-in');
-  await s.press('back');
+  await s.back();
   await s.type('SSH command', 'dev@home2.example.com');
   await s.press();
   assert.deepEqual([calls.removed, calls.added.length, calls.added[1].host, s.step()], [['k3x9q2m7ab'], 2, 'home2.example.com', 'key'], 'what was made with the old address goes');

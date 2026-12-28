@@ -15,7 +15,7 @@ export interface AgentAnswer {
   pod: string;
   podName?: string;
   adopted: boolean;
-  state: 'stopped' | 'starting' | 'restarting' | 'running' | 'failed' | 'no-room';
+  state: 'stopped' | 'starting' | 'restarting' | 'running' | 'failed' | 'no-room' | 'refused';
   reason: string;
   message: string;
   since: string;
@@ -260,8 +260,8 @@ export async function whenAgentUp<T>(make: () => Promise<T>, { everyMs = AGENT_U
     return make();
   }
   for (;;) {
-    // A failed one is asked about again too: it may have come up since.
-    let agent = await readAgent(moving(agentNow.agent) || agentNow.agent?.state === 'failed');
+    // A failed one is asked about again too, as it may have come up since, and one they could not open: they may again.
+    let agent = await readAgent(moving(agentNow.agent) || ['failed', 'refused'].includes(agentNow.agent?.state || ''));
 
     if (down(agent)) {
       pressed = true;

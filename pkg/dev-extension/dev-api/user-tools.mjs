@@ -170,16 +170,6 @@ export function userToolK8sAsUser(k8s, caller) {
   });
 }
 
-function userToolShortProjectId(projectId) {
-  const s = String(projectId || '').trim();
-
-  if (!s) {
-    return '';
-  }
-
-  return s.includes(':') ? s.split(':').pop() : s;
-}
-
 /** Build the restricted Namespace manifest for a user tool (`T-1`, `T-3`, and `scope: personal`). */
 export function userToolNamespace({
   workspace = '',
@@ -187,15 +177,11 @@ export function userToolNamespace({
   spec,
   owner,
   ownerUid,
-  projectId = '',
   lease = null,
   appInstanceUid = '',
   scope = '',
 }) {
   const personal = (scope || spec?.scope) === 'personal';
-  const rawProjectId = String(projectId || '').trim();
-  const fullProjectId = rawProjectId ? (rawProjectId.includes(':') ? rawProjectId : `local:${ rawProjectId }`) : '';
-  const shortProjectId = userToolShortProjectId(fullProjectId);
   const name = personal ? userToolPersonalNamespace(ownerUid, kind) : `dev-${ workspace }-${ kind }`;
 
   if (!name) {
@@ -219,10 +205,8 @@ export function userToolNamespace({
         'app.kubernetes.io/managed-by':               'dev-api',
         'pod-security.kubernetes.io/enforce':         'restricted',
         'pod-security.kubernetes.io/enforce-version': 'latest',
-        ...(shortProjectId ? { 'field.cattle.io/projectId': shortProjectId } : {}),
       },
       annotations: {
-        ...(fullProjectId ? { 'field.cattle.io/projectId': fullProjectId } : {}),
         ...(personal ? {} : { 'dev.rancher.io/lease-expires': String(lease?.expires || ''), 'dev.rancher.io/lease-minutes': String(lease?.minutes || 90) }),
         [USER_TOOL_PORT_ANNOTATION]:   String(spec?.port || 0),
         [USER_TOOL_SCHEME_ANNOTATION]: String(spec?.scheme || 'http'),
@@ -564,7 +548,6 @@ export async function userToolApply({
   spec,
   owner,
   ownerUid,
-  projectId = '',
   lease = null,
   appInstanceUid = '',
   scope = '',
@@ -574,7 +557,7 @@ export async function userToolApply({
   const effectiveScope = (scope || spec?.scope) === 'personal' ? 'personal' : 'workspace';
   const asUser = userToolK8sAsUser(k8s, caller);
   const nsObj = userToolNamespace({
-    workspace, kind, spec, owner, ownerUid, projectId, lease, appInstanceUid, scope: effectiveScope,
+    workspace, kind, spec, owner, ownerUid, lease, appInstanceUid, scope: effectiveScope,
   });
   const namespace = nsObj.metadata.name;
   const depObj = userToolDeployment({

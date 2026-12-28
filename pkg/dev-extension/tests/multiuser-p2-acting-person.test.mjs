@@ -276,6 +276,17 @@ test('the live keeper starts the build as lte-live\'s owner when that person has
   assert.deepEqual(nobodys.made, [{ start: true, as: personIdCanonical(A) }], 'an owner with no record: the agent pod\'s person');
 });
 
+test('whose access was removed, by an owner name of either form; nobody without a record, and nobody before a setup', async() => {
+  const agent = recorded(A, { adoptedBy: 'person-adopt', agentPod: 'dev-agents/agent' });
+  const over = (...records) => peopleOver({ records });
+  const gone = recorded(C, { state: 'removed' });
+
+  assert.equal(await over(agent, gone).removed(personIdCanonical(C)), true);
+  assert.equal(await over(agent, recorded(C)).removed(personIdCanonical(C)), false);
+  assert.deepEqual([await over(agent, gone).removed(personIdCanonical(A)), await over(agent, gone).removed('')], [false, false]);
+  assert.equal(await over(gone).removed(personIdCanonical(C)), false);
+});
+
 // ── A record planted in a project is nobody's ───────────────────────────────────────────────────
 
 test('a person record planted in a project-owned dev-u-* namespace is ignored: no adoption, no agent person, no paths', async() => {

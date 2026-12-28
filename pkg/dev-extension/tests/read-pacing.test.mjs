@@ -137,7 +137,7 @@ test('the wiring: the branch read is shared and the beats that exec rest when hi
   const railReads = source('workspace-rail.ts');
 
   assert.match(railReads, /const readBranch[^=]*= sharedRead\(readBranchNow, BRANCH_FRESH_MS\)/);
-  assert.match(railReads, /tried\('branch', readBranch\(workspace\)\)/);
+  assert.match(railReads, /tried\('branch', checkout \? readBranch\(workspace\) : Promise\.resolve\(null\)\)/);
   assert.doesNotMatch(rail, /setInterval\(\(\) => this\.refreshEvidence/);
   assert.match(rail, /everyWhileShown\(\(\) => this\.refreshEvidence\(\), EVIDENCE_MS\)/);
   assert.match(rail, /stopEvidenceBeat\?\.\(\)/);

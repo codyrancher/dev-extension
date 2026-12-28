@@ -7,7 +7,7 @@ import {
   personIdCanonical, personIdValid,
 } from '../person-id.mjs';
 import {
-  personProjectBackingNamespace, personProjectIsExcludedNamespace, PERSON_PROJECT_KIND, PERSON_PROJECT_CLUSTER,
+  personProjectBackingNamespace, personProjectIsExcludedNamespace, PERSON_PROJECT_ANNOTATION, PERSON_PROJECT_KIND, PERSON_PROJECT_CLUSTER,
 } from './person-project.mjs';
 import {
   personPodExecRole, personPodExecBinding, PERSON_POD_EXEC,
@@ -55,6 +55,7 @@ export function projectMembersResolveBindings({
   const ownerId = String(ownerUserId || '').trim();
   const owner = ownerId ? personIdCanonical(ownerId) : '';
   const byUser = new Map();
+  let shared = false;
 
   for (const prtb of prtbs || []) {
     if (!prtb || prtb?.metadata?.deletionTimestamp) {
@@ -63,10 +64,13 @@ export function projectMembersResolveBindings({
     const uid = String(prtb.userName || '').trim();
     const roleTemplateName = String(prtb.roleTemplateName || '').trim();
 
+    const kind = projectMembersClassifyRole(roleTemplateName);
+
+    // Also one that names no user yet: a group, or somebody Rancher makes the user of when they first come.
+    shared ||= uid !== ownerId && (kind === 'collaborator' || kind === 'viewer');
     if (!uid || !roleTemplateName) {
       continue;
     }
-    const kind = projectMembersClassifyRole(roleTemplateName);
 
     // Exclude the project owner's own owner bindings from the members list (N2.10).
     if (uid === ownerId && (kind === 'owner' || kind === 'stock-owner')) {
@@ -115,6 +119,7 @@ export function projectMembersResolveBindings({
     collaborators,
     viewers,
     stockMembers,
+    shared,
   };
 }
 
@@ -277,6 +282,117 @@ function projectMembersIsSharedWorkspace(inst, ownerCanonical) {
   }
 
   return String(labels['dev.rancher.io/owner'] || '').trim() === ownerCanonical;
+}
+
+/** What the project a namespace names is: 'ours' (Workbench's), 'chosen' by somebody, 'gone', or 'unread'. */
+async function projectMembersProjectIs(k8s, annotation) {
+  const [cluster, name = cluster] = annotation.split(':');
+
+  return k8s(`/apis/management.cattle.io/v3/namespaces/${ encodeURIComponent(cluster) }/projects/${ encodeURIComponent(name) }`).then(
+    (p) => (p.metadata.deletionTimestamp ? 'gone' : p.metadata.labels?.['dev.rancher.io/kind'] === PERSON_PROJECT_KIND ? 'ours' : 'chosen'),
+    (e) => (projectMembersIsStatus(e, 404) ? 'gone' : 'unread'),
+  );
+}
+
+/**
+ * Put workspaces' namespaces, and their tools', into their owner's Rancher project: only there does Rancher give the
+ * owner, and whoever they share with, their rights. Outside it they can't open, pause or share their workspace (V74).
+ *
+ * Only for an owner who needs it: who is no administrator (`isAdmin`, null while that can't be told), or who shares. A
+ * project somebody chose for a namespace stays, which is said once (`kept.left`). `makeProject` gives an owner without
+ * one theirs, only when every project was read (`complete`), since one that was not looks the same.
+ *
+ * The count is said before the first write. One at a time, and the first refusal ends it until the next look, which
+ * comes to that one last (`kept.refused`).
+ */
+export async function projectMembersPlace({
+  k8s, memberships, instances = [], namespaces = [], records = [], isAdmin, makeProject, kept, log,
+}) {
+  const workspaces = new Map(instances.map((inst) => [inst.metadata.name, inst]));
+  const owners = new Map();
+  const plan = new Map();
+
+  // The owner's project, '' for one still to be made, null for an owner who needs none.
+  const projectOf = async(owner) => {
+    const entry = memberships.byOwner.get(owner);
+    const record = memberships.complete ? (records || []).find((r) => r.state !== 'removed' && personIdCanonical(r.userId) === owner) : null;
+
+    if ((!entry && !record) || (!entry?.shared && await isAdmin(entry?.ownerUserId || record.userId) !== false)) {
+      return null;
+    }
+
+    return entry ? `${ PERSON_PROJECT_CLUSTER }:${ entry.projectId }` : '';
+  };
+
+  for (const { metadata: { name, labels = {}, annotations = {}, deletionTimestamp } } of namespaces) {
+    const now = annotations[PERSON_PROJECT_ANNOTATION] || '';
+
+    if (deletionTimestamp) {
+      continue;
+    }
+    // A person's own tool, put in their project by an earlier release, where whoever they share with could reach it (S16).
+    if (personProjectIsExcludedNamespace(name)) {
+      if (now && await projectMembersProjectIs(k8s, now) === 'ours') {
+        plan.set(name, { to: null });
+      }
+      continue;
+    }
+    const tool = labels['dev.rancher.io/tool-of'];
+    const inst = workspaces.get(tool || labels['dev.rancher.io/workspace']);
+    const owner = String(inst?.metadata.labels['dev.rancher.io/owner'] || '');
+
+    if (!owner || !projectMembersIsSharedWorkspace(inst, owner) || name !== (tool ? `dev-${ tool }-${ labels['dev.rancher.io/tool'] }` : `dev-${ inst.metadata.name }`)) {
+      continue;
+    }
+    if (!owners.has(owner)) {
+      owners.set(owner, await projectOf(owner));
+    }
+    const to = owners.get(owner);
+
+    if (to === null || (now && now === to)) {
+      continue;
+    }
+    const is = now ? await projectMembersProjectIs(k8s, now) : 'gone';
+
+    if (is === 'gone' || is === 'ours') {
+      plan.set(name, { to, owner });
+    } else if (is === 'chosen' && !kept.left.has(`${ name } ${ now }`)) {
+      kept.left.add(`${ name } ${ now }`);
+      log(`${ name } is left in ${ now }, the Rancher project somebody chose for it`);
+    }
+  }
+  if (!plan.size) {
+    return;
+  }
+  const places = [...plan.values()].map(({ to, owner }) => (to === null ? 'out of any project' : to ? `into ${ to }` : `into a new project for ${ owner }`));
+
+  log(`${ plan.size } namespace(s) to move: ${ [...new Set(places)].map((place) => `${ places.filter((p) => p === place).length } ${ place }`).join(', ') }`);
+  const last = ([name, { owner }]) => Number(kept.refused.has(name) || kept.refused.has(owner));
+
+  for (const [name, { owner, to }] of [...plan].sort((a, b) => last(a) - last(b))) {
+    let trying = owner;
+
+    try {
+      if (to === '' && !owners.get(owner)) {
+        owners.set(owner, `${ PERSON_PROJECT_CLUSTER }:${ await makeProject(records.find((r) => personIdCanonical(r.userId) === owner)) }`);
+      }
+      const project = to === null ? null : owners.get(owner);
+
+      trying = name;
+      // Rancher copies the annotation to a label of the same name, and leaves that behind when the annotation goes.
+      await k8s(`/api/v1/namespaces/${ name }`, {
+        method: 'PATCH', body: JSON.stringify({ metadata: { annotations: { [PERSON_PROJECT_ANNOTATION]: project }, ...(project ? {} : { labels: { [PERSON_PROJECT_ANNOTATION]: null } }) } }),
+      });
+      kept.refused.delete(owner);
+      kept.refused.delete(name);
+      log(`${ name } is ${ project ? `in ${ project }` : 'in no Rancher project' } now`);
+    } catch (e) {
+      kept.refused.add(trying);
+      log(`${ name } could not be moved, and the rest waits for the next look: ${ e?.message || e }`);
+
+      return;
+    }
+  }
 }
 
 /**

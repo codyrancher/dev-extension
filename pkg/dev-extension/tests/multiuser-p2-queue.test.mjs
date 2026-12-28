@@ -174,6 +174,31 @@ test('no GitHub token: one reason, the usual shape, nobody\'s login; the page of
   assert.equal((await r.as(recordA, () => r.myWorkQueueAnswer())).login, 'alice');
 });
 
+test('before anybody has set Workbench up nothing is polled, so whoever does finds no error of nobody\'s, and a poll at once (V67)', async() => {
+  let owner = '';
+  let asked = 0;
+  const auto = {
+    pollNext: 0, polling: false, state: { github: { items: {} }, status: { github: {} } },
+  };
+  const { pollGithubEvents } = built({
+    auto,
+    githubOwner:       async() => owner,
+    githubViewer:      async() => (asked++, ''),
+    extServices:       { waiting: () => false },
+    autoSaveState:     () => {},
+    myWorkQueuePublish: () => {},
+    GITHUB_POLL_MS:    180_000,
+    GITHUB_WAIT_RETRY_MS: 10_000,
+  }, slice('pollGithubEvents'), ['pollGithubEvents']);
+
+  await pollGithubEvents();
+  assert.deepEqual([asked, auto.pollNext, auto.polling, auto.state.status.github], [0, 0, false, {}]);
+  owner = A;
+  await pollGithubEvents();
+  assert.equal(asked, 1);
+  assert.match(auto.state.status.github.error, /^No GitHub token/);
+});
+
 test('server.mjs: every side read, picker and board move is the caller\'s own', () => {
   assert.doesNotMatch(server, /\bmyWorkSide\./, 'no read of one set of side reads shared by everyone');
   const uses = [...server.matchAll(/myWorkSides\(([^)]*)\)?/g)].map((m) => m[1]);

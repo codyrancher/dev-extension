@@ -342,7 +342,7 @@ test('a cluster that did not answer is asked again: a set-up one goes on, a new 
 });
 
 test('what an earlier Workbench kept has its row from the start of a setup, and none once one is done (V64)', { timeout: 15_000 }, async() => {
-  const keptFolders = { conversations: 3 };
+  const keptFolders = { at: 'then' };
 
   for (const [kind, seen] of [['set-up', ['read', 'release']], ['resume', ['read', 'kept pending', 'hold']], ['fresh', ['read', 'kept pending', 'consent']]]) {
     const { api, log } = gateOver([{ kind, keptFolders }], { names: true });

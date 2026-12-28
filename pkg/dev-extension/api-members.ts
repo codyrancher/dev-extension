@@ -2,15 +2,42 @@
  * Access gate, People management, and project-scoped sharing (PRTB) API.
  * Split out of api.ts and re-exported there so existing callers keep working unchanged.
  */
-import { DEV_API, devFetch } from './api';
+import {
+  clusterBase, currentUserId, DEFAULT_CLUSTER, DEV_API, devFetch,
+} from './api';
+import { meRecordNamespace, meRecordRemoval } from './me-record.mjs';
 import type { DevWorkspace, Json } from './api';
 
 // ── Multi-user Phase 5: Access gate, People & All-workspaces scope ───────────────────────────────────
 
 export interface AccessCheckResult {
   allowed: boolean;
+  /** Left out when nothing could tell it: what the page said before stands. */
   removed?: boolean;
+  /** Who removed it and why, each '' when not kept. */
+  removedBy?: string;
+  removedReason?: string;
   groupName?: string;
+}
+
+/**
+ * Whether this person's access was removed, by whom and why, from their own record, which they may still read. dev-api
+ * can't say it: without the role Kubernetes refuses the request before it gets there. Nothing when it can't be read, or
+ * when the record went with an earlier Workbench.
+ */
+async function ownRemoval(): Promise<Partial<AccessCheckResult>> {
+  try {
+    const namespace = meRecordNamespace(await currentUserId());
+
+    if (!namespace) {
+      return {};
+    }
+    const removal = meRecordRemoval(await devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/v1/configmaps/${ namespace }/person`, { timeoutMs: 8_000 }));
+
+    return { removed: !!removal, removedBy: removal?.by || '', removedReason: removal?.reason || '' };
+  } catch {
+    return {};
+  }
 }
 
 /** Check whether the signed-in Rancher user has Workbench access (GET /access/check). */
@@ -18,16 +45,17 @@ export async function checkAccess(): Promise<AccessCheckResult> {
   try {
     const res = await devFetch(`${ DEV_API }/access/check`, { timeoutMs: 8_000 });
 
-    if (res && typeof res === 'object' && typeof res.allowed === 'boolean') {
+    if (res?.allowed === true) {
+      return { allowed: true };
+    }
+    if (res?.allowed === false) {
       return {
-        allowed:   res.allowed,
-        removed:   Boolean(res.removed),
-        groupName: String(res.groupName || ''),
+        allowed: false, removed: Boolean(res.removed), groupName: String(res.groupName || ''), ...await ownRemoval(),
       };
     }
   } catch (e: Json) {
     if (Number(e?.status) === 403) {
-      return { allowed: false, removed: Boolean(e?.removed), groupName: String(e?.groupName || '') };
+      return { allowed: false, groupName: String(e?.groupName || ''), ...await ownRemoval() };
     }
   }
 
@@ -65,11 +93,19 @@ export async function givePersonAccess(userId: string): Promise<Json> {
   return devFetch(`${ DEV_API }/people`, { method: 'POST', body: JSON.stringify({ userId }) });
 }
 
+/**
+ * An administrator's reason as a header: as typed where a header can carry it, else percent-encoded, which dev-api reads
+ * (route-guard.mjs). With a curly quote in it, which a phone types by itself, `fetch` threw and nothing was sent.
+ */
+export function adminReasonHeaders(reason: string): Record<string, string> {
+  return { 'x-dev-admin-reason': /^[\x20-\x7e]*$/.test(reason) ? reason : `utf-8''${ encodeURIComponent(reason) }` };
+}
+
 /** Remove one person's Workbench access with a required reason (DELETE /people/:id). */
 export async function removePersonAccess(userId: string, reason: string): Promise<Json> {
   return devFetch(`${ DEV_API }/people/${ encodeURIComponent(userId) }`, {
     method:  'DELETE',
-    headers: { 'x-dev-admin-reason': reason },
+    headers: adminReasonHeaders(reason),
     body:    JSON.stringify({ reason }),
   });
 }
@@ -83,7 +119,7 @@ export async function restorePersonAccess(userId: string): Promise<Json> {
 export async function stopPersonAgent(userId: string, reason: string): Promise<Json> {
   return devFetch(`${ DEV_API }/people/${ encodeURIComponent(userId) }/stop-agent`, {
     method:  'POST',
-    headers: { 'x-dev-admin-reason': reason },
+    headers: adminReasonHeaders(reason),
     body:    JSON.stringify({ reason }),
   });
 }
@@ -92,7 +128,7 @@ export async function stopPersonAgent(userId: string, reason: string): Promise<J
 export async function removePersonData(userId: string, reason: string): Promise<Json> {
   return devFetch(`${ DEV_API }/people/${ encodeURIComponent(userId) }/data`, {
     method:  'DELETE',
-    headers: { 'x-dev-admin-reason': reason },
+    headers: adminReasonHeaders(reason),
     body:    JSON.stringify({ reason }),
   });
 }
@@ -147,15 +183,19 @@ export interface MemberSearchCandidate {
   hasAccess?: boolean;
 }
 
-/** List current project members and legacy stock-role bindings on the caller's project (GET /members). */
+/**
+ * The people with a role in the caller's project (GET /members), first those with one of Rancher's own: something to put
+ * right. dev-api lists those apart, and somebody who also has a role of Workbench's in both of its lists: here once.
+ */
 export async function listMembers(): Promise<MembersListResponse> {
   const res = await devFetch(`${ DEV_API }/members`, { timeoutMs: 10_000 });
+  const stock: ProjectMemberEntry[] = res?.stockMembers || [];
 
   return {
     projectId:        String(res?.projectId || ''),
     backingNamespace: String(res?.backingNamespace || ''),
     hasHooks:         Boolean(res?.hasHooks),
-    members:          Array.isArray(res?.members) ? res.members : [],
+    members:          [...stock, ...(res?.members || []).filter((m: ProjectMemberEntry) => !stock.some((s) => s.userId === m.userId))],
   };
 }
 
@@ -238,14 +278,18 @@ export async function listSharedWorkspaces(): Promise<DevWorkspace[]> {
   return Array.isArray(res?.workspaces) ? res.workspaces : (Array.isArray(res) ? res : []);
 }
 
-/** Create a ProjectRoleTemplateBinding directly through Rancher as the project owner (N2.4). */
+/**
+ * Create a ProjectRoleTemplateBinding directly through Rancher as the project owner (N2.4). Somebody whose access came with
+ * setting Workbench up, or by a group, has no project until their first share: dev-api makes it, and answers its id.
+ */
 export async function createMemberBinding(opts: {
   projectId: string;
   userId?: string;
   principalId?: string;
   roleTemplateName: 'workbench-collaborator' | 'workbench-viewer';
 }): Promise<Json> {
-  const projectId = opts.projectId.includes(':') ? opts.projectId : `local:${ opts.projectId }`;
+  const own = opts.projectId || String((await devFetch(`${ DEV_API }/members/project`, { method: 'POST', body: '{}' })).projectId);
+  const projectId = own.includes(':') ? own : `local:${ own }`;
   const body: Record<string, string> = {
     type:           'projectRoleTemplateBinding',
     projectId,
@@ -319,7 +363,8 @@ export async function patchMemberBinding(opts: {
       roleTemplateName: opts.roleTemplateName,
     });
 
-    await deleteMemberBinding({ backingNamespace: opts.backingNamespace, bindingName: opts.bindingName }).catch(() => {});
+    // With both bindings the stronger role counts, so a collaborator whose old one stays is no viewer yet: say so.
+    await deleteMemberBinding({ backingNamespace: opts.backingNamespace, bindingName: opts.bindingName });
 
     return created;
   }

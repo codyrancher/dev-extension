@@ -524,6 +524,22 @@ export function machinesList(items, workspaceItems, userId, states = {}, at = Da
     .map((machine) => machinesView(machine, workspaces, Object.hasOwn(live, machine.id) ? live[machine.id] : null, at));
 }
 
+/**
+ * Whether `machines`, as answered, are all that is on record, going by every ConfigMap in the person's namespace (`items`).
+ * One that does not read, as a newer version's or one edited by hand, is on record all the same: its name or its label
+ * is enough. False when `items` is no list.
+ */
+export function machinesWhole(items, machines) {
+  const listed = new Set(machines.map((m) => `${ MACHINES_PREFIX }${ m.id }`));
+
+  return Array.isArray(items) && items.every((c) => {
+    const name = String(c?.metadata?.name || '');
+    const machine = c?.metadata?.labels?.[MACHINES_KIND.key] === MACHINES_KIND.value || (name.startsWith(MACHINES_PREFIX) && machinesId(name.slice(MACHINES_PREFIX.length)));
+
+    return !!name && (!machine || listed.has(name));
+  });
+}
+
 /** `userId`'s machine workspaces, by name, `[{ name, machine, folder, made, terminals }]`. */
 export function machinesWorkspaceList(items, userId) {
   return machinesOwnRecords(items, userId, MACHINES_WORKSPACE_KIND).map(machinesWorkspaceRecord).filter(Boolean)
@@ -566,6 +582,13 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
     const listPath = machinesListPath(who.userId, kind);
 
     return listPath ? (await k8s(listPath))?.items || [] : [];
+  }
+
+  /** The name and labels of every ConfigMap in the caller's namespace, whatever they hold; not a list when that is not the answer. */
+  async function everyRecord(who) {
+    const listPath = machinesListPath(who.userId).split('?')[0];
+
+    return listPath ? (await k8s(listPath, { headers: { accept: 'application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1' } }))?.items : null;
   }
 
   /** The caller's machine `id`, or a 404 that says nothing of anyone else's. */
@@ -781,12 +804,15 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
   }
 
   return {
-    async list(who) {
-      const [items, workspaceItems] = await Promise.all([records(who, MACHINES_KIND), records(who, MACHINES_WORKSPACE_KIND)]);
+    /** With `whole`, it says too whether that is every machine on record: agents-api asks before it deletes a key (machine-ssh.mjs, tidy). */
+    async list(who, whole = false) {
+      const [items, workspaceItems, every] = await Promise.all([records(who, MACHINES_KIND), records(who, MACHINES_WORKSPACE_KIND), whole ? everyRecord(who) : null]);
       // A person with no machine has nothing for agents-api to say: their pod is not asked.
       const states = machinesAny(items, who.userId) ? await statesOf(who) : {};
 
-      return { machines: machinesList(items, workspaceItems, who.userId, states, machinesWhen(now())) };
+      const machines = machinesList(items, workspaceItems, who.userId, states, machinesWhen(now()));
+
+      return { machines, ...(whole ? { whole: machinesWhole(every, machines) } : {}) };
     },
 
     async add(who, body) {

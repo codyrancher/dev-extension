@@ -72,14 +72,15 @@ const PREVIEW_SLOW_LINK = {
  * Setup rows as they would stand: `phase` is `progress`, `slow`, `failed-<id>`, `browser-failed` (the browser failed
  * while blocking rows still start), `downloading` (node:24 and the browser six minutes into a slow download),
  * `browser-interrupted` (the browser's download cut off while node:24 still downloads), `whose` (every row ready, and
- * the question whose the notes from before are), `ready`, `ready-kept-<how>`, `ready-browser(-failed)`,
+ * the question whose the notes from before are), `whose-lost` (that, after an answer that did not get through), `whose-slow` (that, beside a slow step), `ready`,
+ * `ready-kept-<how>`, `ready-browser(-failed)`,
  * or `ready-browser-long`, `-again` and `-interrupted` (setup done, the browser 22 or 47 minutes into its download, or cut off).
  */
 export function previewSetupRows(phase, now = Date.now()) {
   const failed = phase.startsWith('failed-') ? PREVIEW_FAILURES[phase.slice(7)] : null;
   const slowLink = PREVIEW_SLOW_LINK[phase];
   const kept = /^(whose|failed-kept|ready-kept)/.test(phase);
-  const readyUpTo = kept ? 8 : {
+  const readyUpTo = kept && phase !== 'whose-slow' ? 8 : {
     progress: 3, 'browser-failed': 3, slow: 5, ready: 8, 'ready-browser': 7, 'ready-browser-failed': 7, 'ready-browser-long': 7, 'ready-browser-again': 7, 'ready-browser-interrupted': 7,
   }[phase] ?? 5;
 
@@ -111,7 +112,7 @@ export function previewSetupRows(phase, now = Date.now()) {
       return { ...row, status: 'ready', tookMs: Math.round(typicalMs * 0.8) };
     }
     if (id === 'kept') {
-      return phase === 'whose' ? { ...row, said: INSTALL_KEPT.asks } : { ...row, status: 'ready', said: INSTALL_KEPT.ready };
+      return phase.startsWith('whose') ? { ...row, said: INSTALL_KEPT.asks } : { ...row, status: 'ready', said: INSTALL_KEPT.ready };
     }
     if (phase === 'ready-browser-failed' && id === 'browser') {
       return { ...row, status: 'failed', failure: installPullFailure(PREVIEW_BROWSER_UNREACHABLE, { image: 'lscr.io/linuxserver/chromium@sha256:03e51eb010a4', container: 'github-browser' }) };
@@ -122,7 +123,7 @@ export function previewSetupRows(phase, now = Date.now()) {
       };
     }
     if (n === readyUpTo || (['progress', 'browser-failed'].includes(phase) && n < 7) || id === 'browser') {
-      const slow = phase === 'slow' && n === readyUpTo;
+      const slow = /slow$/.test(phase) && n === readyUpTo;
 
       const minutes = typicalMs * 0.5 / 60_000;
 
@@ -162,12 +163,15 @@ export function previewRemovalRows(phase, now = Date.now()) {
   });
 }
 
+/** What `removed-left` could not delete or end (removalUnfinished). */
+export const PREVIEW_REMOVAL_LEFT = { machineKeysLeft: ['/var/lib/rancher/dev-extension/users/u-abc12/.machines'], machinesLeft: ['home-server'] };
+
 /** Every preview id the gate draws, for visual-parity. */
 export const SETUP_PREVIEWS = [
   'consent', 'checks-running', 'checks-local', 'checks-nodes', 'checks-size', 'checks-size-warn', 'checks-arch', 'checks-unreadable', 'checks-leftover', 'checks-leftover-terminating', 'checks-leftover-folders', 'checks-leftover-newer',
   'progress', 'progress-slow', 'progress-interrupted', 'progress-browser-failed', 'progress-downloading', 'progress-browser-interrupted', ...Object.keys(PREVIEW_FAILURES).map((id) => `progress-failed-${ id }`),
-  'progress-whose', 'ready-kept-back', 'ready-kept-theirs', 'ready-kept-left', 'ready-kept-said', 'down-whose',
-  'ready', 'ready-browser', 'ready-browser-failed', 'ready-browser-long', 'ready-browser-again', 'ready-browser-interrupted', 'down', 'removing', 'removing-stuck', 'removed', 'removed-reinstall', 'notice', 'remove-review',
+  'progress-whose', 'progress-whose-lost', 'progress-whose-slow', 'ready-kept-back', 'ready-kept-theirs', 'ready-kept-left', 'ready-kept-said', 'down-whose',
+  'ready', 'ready-browser', 'ready-browser-failed', 'ready-browser-long', 'ready-browser-again', 'ready-browser-interrupted', 'down', 'removing', 'removing-stuck', 'removed', 'removed-reinstall', 'removed-left', 'notice', 'remove-review',
   'ready-setup',
 ];
 

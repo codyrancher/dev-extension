@@ -210,7 +210,8 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
   // The guard on room added two: what pausing one of the caller's own tools loses, and the pause itself (+2 = 92).
   assert.match(server, /\['POST', \/\^\\\/workspaces\\\/me\\\/running\$\/, [\s\S]{0,700}?\n {2}\}, 'p:me'\],/);
   // When a person's saved tokens end (2026-12-27): their own list alone (+1 = 93).
-  assert.equal((server.match(/'p:me'/g) || []).length, 93, 'and no other');
+  // Somebody's first share makes their project (V74, +1 = 94).
+  assert.equal((server.match(/'p:me'/g) || []).length, 94, 'and no other');
 });
 
 /** personHere as server.mjs has it: `person` with no record yet, `caller` as the guard classified them. */

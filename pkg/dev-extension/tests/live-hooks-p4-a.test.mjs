@@ -487,7 +487,7 @@ test('LH4.1: ui-aggregator-api allowlists admin hook disable/enable routes and s
   assert.ok(uiAggAsSent < 96_000, `ui-aggregator-api asSent (${ uiAggAsSent }) < 96,000 hard cap`);
 });
 
-test('N=70 Blocker 2 & Note A: admin-hold PERSON_ROUTES allows standard-user hook toggles/guide and hooksCallerOf resolves admin displayName', () => {
+test('N=70 Blocker 2 & Note A: admin-hold allows standard-user hook toggles/guide and hooksCallerOf resolves admin displayName', () => {
   // Blocker 2: standard-user hook routes pass client-side personRoute() hold check.
   for (const [method, route] of [
     ['GET', '/hooks/guide'],
@@ -500,7 +500,7 @@ test('N=70 Blocker 2 & Note A: admin-hold PERSON_ROUTES allows standard-user hoo
     ['POST', '/me/hooks/my-work/status'],
     ['POST', '/me/hooks/my-work/storage'],
   ]) {
-    assert.equal(personRoute(method, route), true, `${ method } ${ route } must be in PERSON_ROUTES`);
+    assert.equal(personRoute(method, route), true, `${ method } ${ route } is a person's`);
   }
   assert.equal(personRoute('GET', '/people/hooks-summary'), false);
   assert.equal(personRoute('POST', '/people/u-g2f2f/hooks/disable'), false);

@@ -34,6 +34,7 @@ import VideoPlayer from './VideoPlayer.vue';
 import { CLI_CHOICES, NEW_CONVERSATION_CHOICES, cliMark } from '../agent-clis.mjs';
 import NewConversationModal from './NewConversationModal.vue';
 import { focusConversation } from '../chat-focus';
+import { adminHold } from '../admin-hold.mjs';
 import { chatInLine } from '../chat-line';
 import { readPrefs, onPrefs, patchPrefs } from '../prefs';
 import ask from './ask';
@@ -709,6 +710,16 @@ export default {
 
     isViewer() {
       return this.shareRole === 'viewer';
+    },
+
+    /** Whether New conversation is offered: not to a viewer, nor to someone whose agent isn't theirs to open anymore (Q24). */
+    canStart() {
+      return !this.isViewer && this.agentNow.agent?.state !== 'refused';
+    },
+
+    /** Why there is nothing to press in an empty strip, in the agent's own words; null when there is something. */
+    refusedBody() {
+      return this.canStart || this.isViewer || this.railConversations.length || this.closedConversations.length ? null : this.agentBodyOf(null);
     },
 
     ownerRemoved() {
@@ -1686,7 +1697,7 @@ export default {
       this.convRows = Object.fromEntries((answer?.conversations || []).filter((c) => c?.workspace === name).map((c) => [c.id, c]));
     });
     // The view that was open over this workspace before a reload, open again (see the `modal` watcher).
-    this.modal = readKept(`modal.${ this.workspace?.name || '' }`, 'session');
+    this.modal = this.mayOpen(readKept(`modal.${ this.workspace?.name || '' }`, 'session'));
     this.prFocus = this.modal === 'pr' ? readKept(`pr-focus.${ this.workspace?.name || '' }`, 'session') : '';
     // An address that names a view opens it over the kept one (workspace-link.mjs).
     this.takeLink();
@@ -2031,7 +2042,7 @@ export default {
       }
       // A leased workspace has no server of its own to ask about: what it has is tools, and
       // WorkspaceTools reads and releases those on its own.
-      if (this.leased) {
+      if (this.leased || this.viewsOnly()) {
         return;
       }
       this.devServer = await devServerState(this.workspace.name).catch(() => ({ running: false, paused: false }));
@@ -2104,8 +2115,21 @@ export default {
     },
     // ── end workspace design ──
 
+    /**
+     * Shared with someone who may only look: dev-api refuses them its writes and Rancher every command in its pod, so
+     * none of it is asked for or offered (V74). An administrator has rights of their own, and their page stays as it was.
+     */
+    viewsOnly() {
+      return this.isViewer && adminHold.admin !== true;
+    },
+
+    /** A view by name, or '' for one that is read out of the workspace's pod by someone who may not. */
+    mayOpen(name) {
+      return ['review', 'browser', 'share'].includes(name) && this.viewsOnly() ? '' : name;
+    },
+
     async ensureTunnel() {
-      if (this.tunnelChecked || !this.workspace?.name) {
+      if (this.tunnelChecked || !this.workspace?.name || this.viewsOnly()) {
         return;
       }
       this.tunnelChecked = true;
@@ -2143,9 +2167,10 @@ export default {
      */
     refreshStatus(asked = true) {
       // ── workspace design ── dev-api's read of GitHub is a write (status/refresh): a visit's, not a capture's.
-      const github = asked && pageVisit().visited();
+      const mine = asked && !this.viewsOnly();
+      const github = mine && pageVisit().visited();
 
-      if (asked && !github) {
+      if (mine && !github) {
         this.statusDeferred = true;
       }
       if (this.statusReading) {
@@ -2227,7 +2252,7 @@ export default {
             this.evidence = partial;
             this.evidenceStage = stage;
           }
-        }, out, this.issue);
+        }, out, this.issue, !this.viewsOnly());
         // A section that says it could not be read is asked for again in a few seconds, a
         // few times: the usual cause is the in-cluster API restarting, which is a minute.
         const failed = Object.values(out.failed || {}).some(Boolean) || sections.some((x) => x.title === 'The pull request could not be read');
@@ -2485,7 +2510,7 @@ export default {
         return;
       }
       if (link.modal) {
-        this.modal = link.modal;
+        this.modal = this.mayOpen(link.modal);
         this.prFocus = link.prFocus || '';
       } else {
         this.linkWant = link;
@@ -2790,7 +2815,7 @@ export default {
 
         return;
       }
-      this.modal = name;
+      this.modal = this.mayOpen(name);
     },
 
     /**
@@ -2964,7 +2989,9 @@ export default {
       const primary = this.action.primary ? [{ ...this.action.primary, isPrimary: true }] : [];
       const all = [...this.action.tools, ...primary];
 
-      return all.filter((a) => (kind === 'agent' ? this.agentSide(a) : !this.agentSide(a)));
+      // A delete is its owner's or an administrator's: dev-api refuses everybody else it is shared with.
+      return all.filter((a) => a.run !== 'remove' || this.isOwner || adminHold.admin === true)
+        .filter((a) => (kind === 'agent' ? this.agentSide(a) : !this.agentSide(a)));
     },
 
     /*
@@ -4748,6 +4775,10 @@ export default {
           :description="emptyWords"
           data-testid="dev-conversation-empty-viewer-phone"
         />
+        <AgentStateBody
+          v-if="refusedBody && conversationsRead === 'ok'"
+          :body="refusedBody"
+        />
         <UiEmptyState
           v-if="conversationsRead === 'failed'"
           description="The conversations could not be read."
@@ -4763,7 +4794,7 @@ export default {
           </template>
         </UiEmptyState>
         <SplitButton
-          v-if="!isViewer"
+          v-if="canStart"
           variant="secondary"
           block
           label="New conversation"
@@ -4903,7 +4934,7 @@ export default {
             />
           </template>
           <template #tab-row-extras>
-            <Box v-if="!isViewer">
+            <Box v-if="canStart">
               <SplitButton
                 label="New conversation"
                 testid="dev-conversation-new"
@@ -5051,13 +5082,17 @@ export default {
             width="240px"
           />
         </Box>
+        <AgentStateBody
+          v-else-if="refusedBody"
+          :body="refusedBody"
+        />
         <UiEmptyState
           v-else-if="!railConversations.length"
           :description="emptyWords"
           fill
         >
           <template
-            v-if="closedConversations.length || !isViewer"
+            v-if="closedConversations.length || canStart"
             #actions
           >
             <SplitButton
@@ -5072,7 +5107,7 @@ export default {
               Open
             </SplitButton>
             <UiButton
-              v-if="!isViewer"
+              v-if="canStart"
               :variant="closedConversations.length ? 'secondary' : 'primary'"
               data-testid="dev-conversation-new-first"
               :disabled="starting"
@@ -5387,7 +5422,7 @@ export default {
         :src="shot.src"
         :name="shot.name"
         :caption="shot.caption"
-        :save="shot.path ? saveShot : null"
+        :save="shot.path && !viewsOnly() ? saveShot : null"
         @saved="refreshEvidence"
         @close="shot = null"
       />

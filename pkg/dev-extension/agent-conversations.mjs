@@ -29,7 +29,7 @@ const clipTo = (value, max) => {
 /**
  * What a structured chat's open request asks, `{ tool, text }`, or null with none open: what My Work's row says
  * of a conversation waiting on its person (next-up.mjs PREP_LINE). Read from the adapter's request as the chat's card
- * reads it (chat-conversation.ts dialogFromAdapterRequests): a question's own text, a permission's command or
+ * reads it (chat-adapter.ts dialogFromAdapterRequests): a question's own text, a permission's command or
  * description from its call's input (`toolCall.rawInput`), and "Plan ready" for ExitPlanMode. A structured chat's
  * question reaches its transcript only with its answer, and claude's last words before it are not what it asks.
  * `subagent: true` when a subagent asks (the adapter's `agentId`): a background one asks after claude's turn ended,
@@ -52,7 +52,7 @@ export function adapterAsk(activeRequests) {
   const by = req.agentId ? { subagent: true } : {};
 
   if (permission && tool === 'ExitPlanMode') {
-    // Its Allow and Deny, as the card names them (chat-conversation.ts dialogFromAdapterRequests).
+    // Its Allow and Deny, as the card names them (chat-adapter.ts dialogFromAdapterRequests).
     return {
       tool, text: 'Plan ready', options: ['Approve', 'No, keep planning'], ...by,
     };

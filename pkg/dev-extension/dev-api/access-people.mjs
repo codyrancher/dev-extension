@@ -9,7 +9,7 @@ import {
 import {
   personProjectBackingNamespace, personProjectEnsure, PERSON_PROJECT_KIND, PERSON_PROJECT_CLUSTER,
 } from './person-project.mjs';
-import { PERSON_RECORD_KEY } from './person-record.mjs';
+import { PERSON_RECORD_KEY, PERSON_RECORD_NOT_REMOVED } from './person-record.mjs';
 import { projectMembersCallerRole } from './project-members.mjs';
 
 export const ACCESS_PEOPLE_CLUSTER_ROLE = 'workbench-user';
@@ -350,7 +350,7 @@ export async function accessPeopleGrantUser({
 
   // Persist projectId onto dev-u-<id>/person if present.
   await accessPeoplePatchRecord(k8s, uid, {
-    projectId: project.projectId, state: 'active', ...(actorUserId ? { givenBy: String(actorUserId), givenAt: new Date().toISOString() } : {}),
+    projectId: project.projectId, state: 'active', ...PERSON_RECORD_NOT_REMOVED, ...(actorUserId ? { givenBy: String(actorUserId), givenAt: new Date().toISOString() } : {}),
   }).catch(() => null);
 
   return {
@@ -358,10 +358,20 @@ export async function accessPeopleGrantUser({
   };
 }
 
-async function accessPeoplePatchRecord(k8s, userId, fields) {
+/** The Rancher project of a person who has none, made and named in their record as a grant does; answers its id. */
+export async function accessPeopleProjectMade({ k8s, userId, displayName = '' }) {
+  const { projectId } = await personProjectEnsure({ k8s, userId, displayName });
+
+  await accessPeoplePatchRecord(k8s, userId, { projectId }).catch(() => null);
+
+  return projectId;
+}
+
+/** `fields` written on a person's record, read again when somebody else wrote it in between; false for no record. */
+async function accessPeoplePatchRecord(k8s, userId, fields, tries = 3) {
   const ns = personIdNamespace(userId);
   const url = `/api/v1/namespaces/${ ns }/configmaps/${ PERSON_ID_RECORD }`;
-  const cm = await k8s(url).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+  const cm = await k8s(url).catch((e) => (accessPeopleIsStatus(e, 404) ? null : Promise.reject(e)));
 
   if (!cm?.data?.[PERSON_RECORD_KEY]) {
     return false;
@@ -369,10 +379,18 @@ async function accessPeoplePatchRecord(k8s, userId, fields) {
   const parsed = JSON.parse(cm.data[PERSON_RECORD_KEY]);
   const next = { ...parsed, ...fields };
 
-  await k8s(url, {
-    method: 'PUT',
-    body:   JSON.stringify({ ...cm, data: { ...(cm.data || {}), [PERSON_RECORD_KEY]: `${ JSON.stringify(next, null, 2) }\n` } }),
-  });
+  try {
+    await k8s(url, {
+      method: 'PUT',
+      body:   JSON.stringify({ ...cm, data: { ...(cm.data || {}), [PERSON_RECORD_KEY]: `${ JSON.stringify(next, null, 2) }\n` } }),
+    });
+  } catch (e) {
+    if (!accessPeopleIsStatus(e, 409) || tries <= 1) {
+      throw e;
+    }
+
+    return accessPeoplePatchRecord(k8s, userId, fields, tries - 1);
+  }
 
   return true;
 }
@@ -471,7 +489,7 @@ export async function accessPeopleRevokeWorkloads({
 
 /** Remove a user's direct Workbench access (`DELETE /access/users/:id`) with self-lockout / last-admin protection. */
 export async function accessPeopleRevokeUser({
-  k8s, userId, actorUserId = '', reason = '', isAdmin = async() => false, adminCount = async() => 1, instances = async() => [],
+  k8s, userId, actorUserId = '', actorName = '', reason = '', isAdmin = async() => false, adminCount = async() => 1, instances = async() => [],
 }) {
   const uid = String(userId || '').trim();
 
@@ -489,13 +507,18 @@ export async function accessPeopleRevokeUser({
       : 'Administrators always have Workbench access and cannot be removed here.');
   }
   const { unfinished, ...result } = await accessPeopleRevokeWorkloads({ k8s, userId: uid, instances });
+  // Who and why also of one still to finish: the sweep may be what finishes it, and it knows neither.
+  const said = {
+    removedBy: String(actorUserId), removedByName: String(actorName), removedReason: String(reason).trim(), ...(unfinished.length ? {} : { state: 'removed', removedAt: new Date().toISOString() }),
+  };
+  const kept = await accessPeoplePatchRecord(k8s, uid, said).then(() => true, () => false);
 
   if (unfinished.length) {
     throw accessPeopleFail(502, `Their access is removed, but this is still to be stopped or taken away: ${ unfinished.join(', ') }. Remove them again to finish.`);
   }
-  await accessPeoplePatchRecord(k8s, uid, {
-    state: 'removed', ...(reason ? { removedReason: String(reason).trim() } : {}), ...(actorUserId ? { removedBy: String(actorUserId) } : {}), removedAt: new Date().toISOString(),
-  }).catch(() => null);
+  if (!kept) {
+    throw accessPeopleFail(502, 'Their access is removed, but that and the reason could not be saved. Remove them again to finish.');
+  }
 
   return { ok: true, ...result };
 }

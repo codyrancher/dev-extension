@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 
-import { PERSON_ROUTES, personRoute } from '../admin-hold.mjs';
+import { personRoute } from '../admin-hold.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -119,9 +119,7 @@ test('launch-defaults.ts reads and writes personal /me/agent-defaults directly f
   }
 });
 
-test('admin-hold PERSON_ROUTES and dev-api allow personal /me/agent-defaults read and write', () => {
-  assert.ok(PERSON_ROUTES.includes('GET /me/agent-defaults'), 'GET /me/agent-defaults in PERSON_ROUTES');
-  assert.ok(PERSON_ROUTES.includes('PUT /me/agent-defaults'), 'PUT /me/agent-defaults in PERSON_ROUTES');
+test('admin-hold and dev-api allow personal /me/agent-defaults read and write', () => {
   assert.ok(personRoute('GET', '/me/agent-defaults'));
   assert.ok(personRoute('PUT', '/me/agent-defaults'));
   assert.ok(personRoute('GET', '/agent-defaults/choices'));

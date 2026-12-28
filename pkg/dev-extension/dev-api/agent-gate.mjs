@@ -12,7 +12,7 @@ import { agentPlacesAdopted } from './agent-places.mjs';
 export const AGENT_GATE_KEEP_MS = 5 * 60_000;
 /** What somebody refused is told, wherever they asked: `no` for no administrator, `unknown` when that was not answered. */
 export const AGENT_GATE_SAID = {
-  no:      'Your agent can change anything on this Rancher, so only an administrator can use it, and you aren\'t one anymore. Your conversations are kept, and your notes, workspaces and settings still work. Ask an administrator if you need the agent.',
+  no:      'Your agent can change anything on this Rancher, so only an administrator can use it, and you aren\'t one anymore. You can still open your notes, settings and workspaces, but conversations and automations don\'t work without the agent, in your workspaces too. Nothing is deleted. Ask an administrator if you need the agent.',
   unknown: 'Workbench could not check that you\'re an administrator, which your agent needs. Try again in a minute.',
 };
 

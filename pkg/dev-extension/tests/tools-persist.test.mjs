@@ -663,9 +663,7 @@ test('an administrator\'s stop of a personal tool takes its disk too; a workspac
     k8s:                        async(p, init = {}) => (init.method ? k8s(p, init) : { metadata: { labels: { 'dev.rancher.io/owner-uid': UID } } }),
     USER_TOOL_OWNER_UID_LABEL:  'dev.rancher.io/owner-uid',
     USER_TOOL_LABEL_ANNOTATION: 'dev.rancher.io/tool-label',
-    installationNamed:          async() => null,
-    people:                     { byOwner: async() => null },
-    personIdOf:                 () => '',
+    capacity:                   { titleOf: (ws) => `The title of ${ ws }` },
     inToolTurn:                 turns(log),
     userToolDataReleaseFor:     releaseFor,
     toolsMoved:                 () => log.push('moved'),
@@ -683,6 +681,8 @@ test('an administrator\'s stop of a personal tool takes its disk too; a workspac
   log.length = 0;
   await adminStopUserTool('lte-x', KIND, {}, { reason: 'too much memory' });
   assert.deepEqual(log, [`stopTool lte-x ${ KIND }`]);
+  // Its owner is told of it by the workspace's title; a personal tool is in no workspace.
+  assert.deepEqual(recorded.map(([, uid, what]) => [uid, what.workspace, what.workspaceTitle]), [[UID, '', undefined], [UID, 'lte-x', 'The title of lte-x']]);
 });
 
 test('a Start is a Start only with no namespace: one there is an Update, one going is refused, and only a data tool reads where homes are', async() => {

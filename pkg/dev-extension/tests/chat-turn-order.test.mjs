@@ -11,7 +11,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 
-/** What a page file's `cut` source exports, run with `head` before it: chat.ts and the conversation import more than node can load. */
+/** What a page file's `cut` source exports, run with `head` before it: chat.ts imports more than node can load. */
 async function cutOf(name, head, cut) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-turn-order-'));
 
@@ -28,13 +28,8 @@ const { turnBlocks, callsAfter } = await import('../chat-format.mjs');
 const { parseClaudeTranscript } = await import('../chat-transcript.mjs');
 const { parseAgyTranscript } = await import('../agent-clis.mjs');
 const chat = read('chat.ts');
-const conversation = read('chat-conversation.ts');
 const { renderMarkdown } = await cutOf('md.ts', ['const highlight = (code: string) => code;'], chat.slice(chat.indexOf('function escapeHtml('), chat.indexOf('// ── What the pane is asking')));
-const { normalizeAdapterTurn } = await cutOf(
-  'turn.ts',
-  [`import { formatToolOutput } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-format.mjs')).href) };`, `import { isCompactText, noteOf } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-transcript.mjs')).href) };`, 'type ChatMessage = any; type ChatToolCall = any;'],
-  conversation.slice(conversation.indexOf('export function normalizeAdapterTurn('), conversation.indexOf('/** Project canonical server `activeRequests`')),
-);
+const { normalizeAdapterTurn } = await import('../chat-adapter.ts');
 
 /** A turn's blocks as `[words, [calls]]`, and its last words. */
 const shape = ({ text, tools }) => {

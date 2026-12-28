@@ -68,9 +68,9 @@ test('the running turn\'s start, from its record in the state: kept through even
   assert.equal(words(mod, T0 + 22_000), 'Working for 22s', 'the row says how long');
 
   // The events after it come without the turns.
-  eventOf(mod, { type: 'phase', phase: 'working', turnId: adapter.state.turnId, ts: T0 + 5_000 });
+  eventOf(mod, { type: 'turn_delta', turnId: adapter.state.turnId, channel: 'text', text: 'On it.', ts: T0 + 5_000 });
   eventOf(mod, {
-    type: 'tool_call', turnId: adapter.state.turnId, ts: T0 + 6_000, toolCall: { id: 'tc-1', name: 'Bash', input: { command: 'ls' }, status: 'running' },
+    type: 'tool_call', turnId: adapter.state.turnId, ts: T0 + 6_000, toolCall: { toolCallId: 'tc-1', name: 'Bash', rawInput: { command: 'ls' }, status: 'in_progress' },
   });
   await flush();
   assert.equal(mod.state.value.since, new Date(T0).toISOString(), 'kept through the events');
@@ -105,7 +105,7 @@ test('a turn no state has named yet starts with its first event; the state\'s re
   eventOf(mod, { type: 'turn_start', turnId: 'turn-a', text: 'go', ts: T0 + 1_000 });
   await flush();
   assert.equal(mod.state.value.since, new Date(T0 + 1_000).toISOString(), 'by the event\'s time');
-  eventOf(mod, { type: 'phase', phase: 'working' });
+  eventOf(mod, { type: 'turn_delta', turnId: 'turn-a', channel: 'text', text: 'Going.', ts: T0 + 2_000 });
   await flush();
   assert.equal(mod.state.value.since, new Date(T0 + 1_000).toISOString(), 'kept through the next event');
   // A state that names the turn with no record of it keeps what the event said.

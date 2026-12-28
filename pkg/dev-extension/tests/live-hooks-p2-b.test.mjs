@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
+import { personRoute } from '../admin-hold.mjs';
 import { faceRuleOf, nextUpRowActions, faceDoes } from '../next-up.mjs';
 import { createHookApi } from '../hooks/api-adapter.ts';
 import { resolveNavBar, resolveWorkbenchMenu } from '../hooks/nav-surface.mjs';
@@ -59,11 +60,9 @@ test('LH2.3: ui-aggregator-api allows /me/hooks write routes and stays strictly 
 
   assert.ok(asSent < 96_000, `ui-aggregator-api asSent ${ asSent } must stay strictly under 96,000 B`);
 
-  // Phase 4 opens /me/hooks to standard users while keeping admin /people/.../hooks routes out of PERSON_ROUTES.
-  const adminHoldSrc = fs.readFileSync(path.join(ROOT, 'admin-hold.mjs'), 'utf8');
-
-  assert.match(adminHoldSrc, /GET \/me\/hooks/, '/me/hooks is open to standard users in Phase 4');
-  assert.doesNotMatch(adminHoldSrc, /\/people\/.*hooks/, 'admin per-person hook routes stay out of PERSON_ROUTES');
+  // Phase 4 opens /me/hooks to standard users and keeps /people/.../hooks for administrators.
+  assert.equal(personRoute('GET', '/me/hooks'), true);
+  assert.equal(personRoute('GET', '/people/u-a/hooks'), false);
 
   const apiSrc = fs.readFileSync(path.join(ROOT, 'api-hooks.ts'), 'utf8');
 

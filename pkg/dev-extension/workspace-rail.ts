@@ -723,10 +723,11 @@ export function forgetBranch(workspace: string): void {
  * What there is to look at for one stage of a workspace's work - the current one, or one that
  * has passed. Everything is read fresh: the branch, the recordings, the PR.
  */
-export async function gatherEvidence(workspace: string, status: WorkspaceStatus, stage: Stage, onUpdate?: (sections: EvidenceSection[], done: boolean) => void, out?: { failed: Failed }, issue = 0): Promise<EvidenceSection[]> {
+export async function gatherEvidence(workspace: string, status: WorkspaceStatus, stage: Stage, onUpdate?: (sections: EvidenceSection[], done: boolean) => void, out?: { failed: Failed }, issue = 0, checkout = true): Promise<EvidenceSection[]> {
   // Each source arrives when it does - the checkout in a second, GitHub in a few - and the
   // column is redrawn from whatever has arrived so far rather than waiting for the slowest.
-  // `issue` is the one the workspace is for, as its labels say (step 17), from the page that has them.
+  // `issue` is the one the workspace is for, as its labels say (step 17), from the page that has them. `checkout` is
+  // whether the person may read the workspace's own files, which a viewer may not.
   const have: Sources = {};
   const t0 = Date.now();
   const timed = <T>(name: string, p: Promise<T>) => p.then((v) => {
@@ -752,7 +753,7 @@ export async function gatherEvidence(workspace: string, status: WorkspaceStatus,
   });
   const reads: Promise<void>[] = [
     prRead,
-    tried('branch', readBranch(workspace)).then((r) => {
+    tried('branch', checkout ? readBranch(workspace) : Promise.resolve(null)).then((r) => {
       have.branch = r.v;
       have.failed = { ...have.failed, branch: !r.ok };
       // Whether the branch has commits (assess vs code) is dev-api's status's to say too: it reads the

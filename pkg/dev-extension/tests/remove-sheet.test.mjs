@@ -69,9 +69,11 @@ test('kept, they are named among what stays; each way in says what it takes', as
   const { host, vm, unmount } = await sheet(FACTS);
 
   t.after(unmount);
-  assert.doesNotMatch(host.textContent, /A later setup brings the notes and conversations back/);
+  assert.doesNotMatch(host.textContent, /A later setup brings the notes and conversations back|They stay for a later setup/);
   vm.$.subTree.component.proxy.deleteFolders = false;
   await flush();
+  assert.match(host.textContent, /They stay for a later setup, with the shared browser's GitHub sign-in\./);
+  assert.doesNotMatch(host.textContent, /sign-in goes with them|Turn this off/);
   assert.match(host.textContent, /Everyone's notes, conversations and checkouts\. A later setup brings the notes and conversations back, and a checkout once a workspace with its name is made again\./);
   assert.doesNotMatch(host.innerHTML, /Push it first|data-group="un(pushed|checked)"/, 'nothing is lost, and the warnings are not moved down among the parts');
   vm.$.subTree.component.proxy.deleteFolders = true;
@@ -93,4 +95,28 @@ test('while the workspaces are read for work that is nowhere else, the choice th
   const html = host.innerHTML;
 
   assert.ok(html.indexOf('Turn this off') < html.indexOf('remove-dev-checking') && html.indexOf('remove-dev-checking') < html.indexOf(' What is removed '));
+});
+
+test('its button is off while the sheet reads what is there, and busy only once it was pressed', async(t) => {
+  const reads = {};
+  const [facts, holds] = ['facts', 'holds'].map((name) => new Promise((resolve) => {
+    reads[name] = resolve;
+  }));
+  const { host, vm, unmount } = await sheet(facts, {}, holds);
+  const button = () => ['disabled', 'busy'].map((name) => host.querySelector('[data-testid="remove-dev-face"]').getAttribute(name) === 'true');
+
+  t.after(unmount);
+  assert.deepEqual(button(), [true, false]);
+  reads.facts({ ...FACTS, clouds: [] });
+  await flush(8);
+  assert.ok(host.querySelector('[data-testid="remove-dev-checking"]'));
+  assert.deepEqual(button(), [true, false], 'the line above it says what is still read');
+  reads.holds({ unpushed: [], unchecked: [] });
+  await flush(8);
+  assert.deepEqual(button(), [false, false]);
+  vm.$.subTree.component.proxy.typed = 'remove';
+  await flush();
+  host.querySelector('[data-testid="remove-dev-face"]').click();
+  await flush();
+  assert.deepEqual(button(), [false, true]);
 });

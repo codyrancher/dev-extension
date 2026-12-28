@@ -262,7 +262,6 @@ test('W5: Tools\' Browser card and Settings read the session from one answer, an
   assert.match(tools, /return this\.sessionLine\.state === 'signed-out' \? \{ id: 'sign-in', label: 'Sign in' \} : \{ id: 'open', label: 'Open browser' \};/, 'Sign in is the face when signed out');
   assert.match(tools, /browserMenu\(\) \{\n\s+return this\.browserFace\?\.id === 'sign-in' \? \[\{ id: 'open', label: 'Open browser' \}\] : \[\];/, 'and Open browser is behind its caret');
   assert.match(tools, /if \(id === 'sign-in'\) \{\n\s+this\.signInBrowser\(\);\n\s+\} else \{\n\s+this\.openBrowser\(\);/);
-  assert.match(tools, /openBrowser\(\) \{\n\s+window\.open\(globalBrowserUrl\(\), '_blank', 'noopener'\);/, 'the shared Chromium in a tab of its own, as before (the person, 2026-12-05)');
   // Only for a person with their own agent (phase 4: every person with an agent gets their own browser).
   assert.match(tools, /<UiSplitButton\n\s+v-if="tool\.kind === 'browser' && agentOwn && browserFace"/);
   assert.match(tools, /if \(await askConnect\('browser'\)\) \{/);

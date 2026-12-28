@@ -13,6 +13,7 @@
 //   package imports from it, a component for a component, a function otherwise, and the few whose answer matters are
 //   the rig's (`isAdminUser` asks `globalThis.pageRig`). The shell's fetch mixin is its own file.
 // - CSS is nothing, and an image is its file name. JSON is node's (the package only require()s it).
+// - admin-hold.mjs also tells `globalThis.pageRigHeld` of each request it refuses, which nothing else would show.
 //
 // The compiled text is kept under the OS's temporary directory, by the file's text and this file's, so a second run
 // compiles nothing.
@@ -355,6 +356,22 @@ function webpackImports(code, file) {
 
 const REQUIRE_SHIM = 'import { createRequire as __rigCreateRequire } from "node:module"; const require = __rigCreateRequire(import.meta.url);\n';
 
+const HELD_AT = [
+  ['    throw Object.assign(new Error(ADMIN_ONLY_MESSAGE)', '    globalThis.pageRigHeld?.(method, url);\n'],
+  ['  return false;\n}\n', '  globalThis.pageRigHeld?.(\'GET\', path, \'hub\');\n'],
+];
+
+/** admin-hold.mjs, telling the rig what it refuses: both of its refusals must be there to be told of. */
+function tellsHeld(code) {
+  return HELD_AT.reduce((text, [at, tell]) => {
+    if (text.split(at).length !== 2) {
+      throw new Error(`the page rig no longer finds where admin-hold.mjs refuses: ${ at.trim() }`);
+    }
+
+    return text.replace(at, () => tell + at);
+  }, code);
+}
+
 function withRequire(code) {
   return /\brequire\s*\(/.test(code) && !/\bconst require\b/.test(code) ? REQUIRE_SHIM + code : code;
 }
@@ -422,7 +439,9 @@ registerHooks({
       return next(url, context);
     }
     if (/\.(vue|ts|mjs|js)$/.test(file)) {
-      return { format: 'module', source: withRequire(webpackImports(compiled(file), file)), shortCircuit: true };
+      const code = file === path.join(PKG, 'admin-hold.mjs') ? tellsHeld(compiled(file)) : compiled(file);
+
+      return { format: 'module', source: withRequire(webpackImports(code, file)), shortCircuit: true };
     }
 
     return next(url, context);

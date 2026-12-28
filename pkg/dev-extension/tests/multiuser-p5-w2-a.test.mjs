@@ -339,7 +339,7 @@ test('P5.3: /people* alignment (set/clear group, stop-agent, remove data, old-co
 
 // -- P5.4: Non-admin p routes, access gate, and per-person scoping --
 
-test('P5.4: routeGuardRule opens p routes to workbench-user, keeps a routes admin-only, and returns 403 for no-access users except /access/check & /me', () => {
+test('P5.4: routeGuardRule opens p routes to workbench-user, keeps a routes admin-only, and returns 403 for no-access users except /access/check', () => {
   const wbUser = { class: 'person', admin: false, user: true, username: 'u-a', names: ['local---u-a'] };
   const noAccess = { class: 'person', admin: false, user: false, username: 'u-c', names: ['local---u-c'] };
 
@@ -360,9 +360,8 @@ test('P5.4: routeGuardRule opens p routes to workbench-user, keeps a routes admi
   assert.equal(denied.status, 403);
   assert.equal(denied.body.error, ROUTE_GUARD_NO_ACCESS_MESSAGE);
 
-  // ...except `p:gate` (`GET /access/check`) and `GET /me` identity check.
+  // ...except `p:gate` (`GET /access/check`); GET /me is tests/dev-api-access-changed.test.mjs's.
   assert.equal(routeGuardRule(noAccess, routeGuardParse('p:gate')).pass, true);
-  assert.equal(routeGuardRule(noAccess, routeGuardParse('p:me'), null, { pathname: '/me' }).pass, true);
 });
 
 test('P5.4 & S32: server.mjs wires per-person scoping on workspaces, setups, and 409 name collision without owner leak', () => {

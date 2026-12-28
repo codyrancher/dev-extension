@@ -1,9 +1,9 @@
 <script>
 // A conversation's body while the person's agent is not up (multi-user phase 3, P3.11; design review 3.2, 4.2, 3.4 and
-// 10.1): starting, restarting, waiting for room, failed, waiting to restart, or a workspace on another cluster. Drawn in
-// place of the terminal in the drawer's and the rail's tabs and in the phone's ConversationModal. `body` is
-// agent-start.mjs's agentStartBody or agentStartDownstream; the face is a split button, full width at the foot on a
-// phone, where its caret is an action sheet.
+// 10.1): starting, restarting, waiting for room, failed, waiting to restart, not theirs to open anymore, or a workspace
+// on another cluster. Drawn in place of the terminal in the drawer's and the rail's tabs and in the phone's
+// ConversationModal. `body` is agent-start.mjs's agentStartBody or agentStartDownstream; the face is a split button, full
+// width at the foot on a phone, where its caret is an action sheet.
 import { UiEmptyState, UiSplitButton } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
 
@@ -44,7 +44,7 @@ export default {
 <template>
   <UiEmptyState
     fill
-    :state="body.state === 'downstream' ? '' : body.state"
+    :state="['downstream', 'info'].includes(body.state) ? '' : body.state"
     :icon="body.icon || 'icon-info'"
     :title="body.title"
     :description="body.description"

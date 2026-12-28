@@ -26,10 +26,10 @@ import {
 } from '../../install-checks.mjs';
 import { installCreates, installObjectLine, installCreatesText } from '../../install-objects.mjs';
 import {
-  INSTALL_WHOSE, installRowIsSlow, installRowRetrying, installRetryMain, installHeading, installCounter, installDuration, installBrowserLine, installKeptLine,
+  INSTALL_KEPT, INSTALL_WHOSE, installRowIsSlow, installRowRetrying, installRetryMain, installHeading, installCounter, installDuration, installBrowserLine, installKeptLine,
 } from '../../install-messages.mjs';
-import { previewSetupRows, previewRemovalRows } from '../../install-previews.mjs';
-import { removalEnd, removalStays } from '../../install-removal.mjs';
+import { previewSetupRows, previewRemovalRows, PREVIEW_REMOVAL_LEFT } from '../../install-previews.mjs';
+import { removalEnd, removalStays, removalUnfinished } from '../../install-removal.mjs';
 import { removalState, retryRemoval, finishKeepingFolders } from '../../install-remove';
 import { DEV_PRODUCT, BLANK_CLUSTER, MY_WORK_ROUTE } from '../../config/constants';
 import { refreshSetupStatus } from '../../setup-status';
@@ -75,7 +75,7 @@ export default {
 
   data() {
     return {
-      install: installState, checks: checksState, removal: removalState, now: Date.now(), timer: null, copied: '', showNames: false, removeSheet: false, removeReinstall: false, removeFrom: '', continuing: false, starting: false, answering: false, notice: releaseNotice, fleetError: '', health: null, stopHealth: null,
+      install: installState, checks: checksState, removal: removalState, now: Date.now(), timer: null, copied: '', showNames: false, removeSheet: false, removeReinstall: false, removeFrom: '', continuing: false, starting: false, answering: false, answerLost: false, notice: releaseNotice, fleetError: '', health: null, stopHealth: null,
     };
   },
 
@@ -98,12 +98,22 @@ export default {
 
     /** An administrator says first whose the notes and conversations an earlier Workbench kept are (V64). */
     whose() {
-      return this.preview ? this.preview.endsWith('-whose') : this.install.finish === 'whose';
+      return this.preview ? /-whose\b/.test(this.preview) : this.install.finish === 'whose';
     },
 
     /** That question, in place of the setup's heading and Retry setup. An answer that was refused has its row and Retry setup. */
     asking() {
       return this.whose && !this.rows.some((r) => r.id === 'kept' && r.status === 'failed');
+    },
+
+    /** The question stands without the rows, which say nothing about it, unless one of them is why an answer would not get through. */
+    rowsShown() {
+      return !this.asking || (!!this.trouble && this.trouble.id !== 'kept');
+    },
+
+    /** What the question says after an answer that did not get through, '' otherwise. */
+    lostLine() {
+      return this.asking && !this.answering && (this.answerLost || this.preview === 'progress-whose-lost') ? INSTALL_WHOSE.lost : '';
     },
 
     /**
@@ -313,8 +323,11 @@ export default {
     /** The rows' one control: the answers to whose the kept notes are, else Retry setup for a row in trouble. */
     progressAction() {
       if (this.asking) {
+        // Its rows are drawn when another one is in trouble, and that one says to press Retry setup.
+        const retry = this.rowsShown ? [{ id: 'd1', divider: true }, { id: 'retry', label: 'Retry setup' }] : [];
+
         return {
-          face: { id: 'mine', label: 'They\'re mine' }, menu: [{ id: 'not-mine', label: 'They\'re not mine' }], variant: 'primary', busy: this.answering, pulse: !this.answering, about: 'the notes and conversations from before', testid: 'dev-setup-whose',
+          face: { id: 'mine', label: 'They\'re mine' }, menu: [{ id: 'not-mine', label: 'They\'re not mine' }, ...retry], variant: 'primary', busy: this.answering, pulse: !this.answering, about: INSTALL_KEPT.label, testid: 'dev-setup-whose',
         };
       }
 
@@ -345,9 +358,14 @@ export default {
       return installBrowserLine(this.browserRow, this.now);
     },
 
-    /** What became of the notes and conversations an earlier Workbench kept, '' for nothing to say. */
+    /** What became of the notes and conversations an earlier Workbench kept, and whose they are. */
+    kept() {
+      return this.preview ? { how: this.preview.replace('ready-kept-', ''), name: 'Dana Shah' } : this.install.kept;
+    },
+
+    /** That in a sentence, '' for nothing to say. */
     keptLine() {
-      return installKeptLine(this.preview ? { how: this.preview.replace('ready-kept-', ''), name: 'Dana Shah' } : this.install.kept);
+      return installKeptLine(this.kept);
     },
 
     held() {
@@ -406,6 +424,11 @@ export default {
       return removalEnd({
         tookMs: this.preview ? 150_000 : this.removal.finishedAt - this.removal.startedAt, reinstall, stays, from: this.removal.choices.from || '',
       });
+    },
+
+    /** What the removal could not delete or end. */
+    unfinished() {
+      return removalUnfinished(this.preview === 'removed-left' ? PREVIEW_REMOVAL_LEFT : this.removal.facts);
     },
   },
 
@@ -579,12 +602,12 @@ export default {
         return;
       }
       if (id === 'mine' || id === 'not-mine') {
-        // The row says how it goes, and Workbench opens.
+        // The button is busy until dev-api answers, and Workbench opens.
         if (!this.answering) {
           this.answering = true;
-          await answerKept(id === 'mine').finally(() => {
+          this.answerLost = !(await answerKept(id === 'mine').finally(() => {
             this.answering = false;
-          });
+          }));
         }
       } else if (id === 'retry') {
         await retryClusterInstall();
@@ -643,7 +666,9 @@ export default {
       } else if (id === 'repos') {
         window.location.assign(`${ ORIGIN() }/dashboard/c/local/apps/catalog.cattle.io.clusterrepo`);
       } else if (id === 'copy-summary') {
-        this.copy([this.end.title, this.end.text, '', 'Left on purpose:', ...this.end.stays.map((s) => `- ${ s }`)].join('\n'), 'summary');
+        const unfinished = this.unfinished.map((u) => `- ${ u.what } ${ u.fix }`);
+
+        this.copy([this.end.title, this.end.text, '', ...(unfinished.length ? [...unfinished, ''] : []), 'Left on purpose:', ...this.end.stays.map((s) => `- ${ s }`)].join('\n'), 'summary');
       }
     },
 
@@ -890,7 +915,17 @@ export default {
       >
         Another tab is setting Workbench up. This one follows it.
       </UiStatusLine>
-      <Stack gap="2">
+      <UiStatusLine
+        v-if="lostLine"
+        state="warn"
+        data-testid="dev-setup-answer-lost"
+      >
+        {{ lostLine }}
+      </UiStatusLine>
+      <Stack
+        v-if="rowsShown"
+        gap="2"
+      >
         <Row
           justify="between"
           align="center"
@@ -914,6 +949,7 @@ export default {
         <UiProgressBar :value="percent" />
       </Stack>
       <SetupRows
+        v-if="rowsShown"
         :rows="shownRows"
         :now="now"
         :retrying="install.retrying"
@@ -977,7 +1013,7 @@ export default {
         </UiStatusLine>
         <UiStatusLine
           v-if="keptLine"
-          state="ok"
+          :state="kept.how === 'said' ? 'info' : 'ok'"
           data-testid="dev-setup-kept"
         >
           {{ keptLine }}
@@ -1078,6 +1114,22 @@ export default {
       >
         {{ end.text }}
       </UiText>
+      <Stack
+        v-if="unfinished.length"
+        gap="2"
+        data-testid="dev-removed-unfinished"
+      >
+        <UiStatusLine
+          v-for="u in unfinished"
+          :key="u.what"
+          state="warn"
+        >
+          {{ u.what }}
+          <template #fix>
+            {{ u.fix }}
+          </template>
+        </UiStatusLine>
+      </Stack>
       <Stack gap="2">
         <UiText
           size="sm"

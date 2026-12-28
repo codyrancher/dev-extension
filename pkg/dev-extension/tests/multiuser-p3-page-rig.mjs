@@ -28,7 +28,10 @@
 // Conversations kept open in the tab), `managementAfterRoute` (the route resolves before the shell's management store,
 // the window before the admin answer), `visit` and `dwellMs` (routes walked in the tab), `managementMs` (how long loadManagement
 // takes), `runMs` (how long the page runs), `own` (the dev-api routes open to the person, `METHOD /path` with `{x}` for
-// a segment). Prints one line, `PAGE-RIG <json>`.
+// a segment), `textMax` (how much of the page's text is kept). Prints one line, `PAGE-RIG <json>`.
+//
+// `globalThis.pageRigWorld`, set by a rig that imports this one (own-workspace-rig.mjs), answers in this file's place:
+// `ready`, `answer`, `socket`, `pushed`, `dispatch`, `schema` and `done`, each optional, undefined to leave it to this one.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
@@ -53,6 +56,7 @@ process.env.NODE_ENV = process.env.PAGE_RIG_DEV ? 'development' : 'production';
 
 const dom = new JSDOM('<!doctype html><html><head></head><body><div id="app"></div></body></html>', { url: `${ ORIGIN }${ scenario.path }`, pretendToBeVisual: true });
 const { window } = dom;
+const world = globalThis.pageRigWorld || {};
 
 Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
 Object.defineProperty(window, 'innerHeight', { value: height, configurable: true });
@@ -98,6 +102,7 @@ window.scrollTo = () => {};
 window.HTMLElement.prototype.scrollIntoView = function() {};
 window.HTMLElement.prototype.scrollTo = function() {};
 window.HTMLElement.prototype.focus = window.HTMLElement.prototype.focus || function() {};
+world.ready?.({ window, scenario, out });
 
 // ── What the page sends ──────────────────────────────────────────────────────────────────────────────────────────
 
@@ -163,6 +168,11 @@ const ME = {
 
 /** What the services answer: as for this person. */
 function answer(method, call) {
+  const told = world.answer?.(method, call);
+
+  if (told) {
+    return told;
+  }
   if (call.kind === 'discovery') {
     return call.group === 'ui.dev-extension.internal' ? [200, { kind: 'APIResourceList', groupVersion: `${ call.group }/v1alpha1`, resources: [] }] : [404, { message: 'not found' }];
   }
@@ -288,11 +298,28 @@ class RigSocket {
     this.readyState = 0;
     this.subs = new Set();
     this.listeners = {};
-    record('socket', 'GET', this.url);
+    const { call, entry } = record('socket', 'GET', this.url);
+    const told = world.socket?.(call);
+    const refused = Number(told) || 0;
+
+    if (refused) {
+      entry.status = refused;
+    }
     setTimeout(() => {
-      if (this.readyState === 0) {
+      if (refused) {
+        this.readyState = 3;
+        this.emit('error', {});
+        this.emit('close', { code: 1006, reason: '' });
+      } else if (this.readyState === 0) {
         this.readyState = 1;
         this.emit('open', {});
+        // A command's whole output on its one channel (base64.channel.k8s.io), and then its end.
+        if (told?.says) {
+          this.emit('message', { data: `1${ Buffer.from(told.says).toString('base64') }` });
+        }
+        if (told === 'ends' || told?.says) {
+          this.close();
+        }
       }
     }, 10);
   }
@@ -317,7 +344,10 @@ class RigSocket {
       const frame = JSON.parse(String(text));
 
       if (Array.isArray(frame?.sub)) {
-        subscribed(frame.sub.filter((p) => !this.subs.has(p)), 'socket');
+        const fresh = frame.sub.filter((p) => !this.subs.has(p));
+
+        subscribed(fresh, 'socket');
+        world.pushed?.(fresh, (data) => setTimeout(() => this.readyState === 1 && this.emit('message', { data }), 10));
         this.subs = new Set(frame.sub);
       }
     } catch {
@@ -483,6 +513,9 @@ const GETTERS = {
     if (!state.managementReady) {
       throw new TypeError(`schemaFor(${ type }): the management schemas have not loaded`);
     }
+    if (world.schema?.(type) === null) {
+      return null;
+    }
 
     return { id: type, resourceMethods: scenario.admin ? ['GET', 'PUT', 'DELETE'] : ['GET'] };
   },
@@ -551,6 +584,11 @@ const store = {
       }
 
       return body;
+    }
+    const found = world.dispatch?.(type, payload, record);
+
+    if (found !== undefined) {
+      return found;
     }
     if (/findAll$|findMatching$/.test(type)) {
       return [];
@@ -652,9 +690,10 @@ for (const next of scenario.visit || []) {
   });
 }
 await sleep(scenario.runMs);
+await world.done?.({ window, sleep, router });
 
 out.route = router.currentRoute.value.fullPath;
-out.text = String(document.body.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 600);
+out.text = String(document.body.textContent || '').replace(/\s+/g, ' ').trim().slice(0, scenario.textMax || 600);
 out.missingGetters = [...missing];
 out.missingImports = globalThis.pageRigMissingImports || [];
 out.install = { admin: installState.admin, checked: installState.checked, noAccess: installState.noAccess };

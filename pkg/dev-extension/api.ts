@@ -718,10 +718,8 @@ export const CREDENTIALS_SECRET = 'claude-credentials';
  *
  * One Chromium (the `github-browser` this extension creates in dev-system, ensureGithubBrowser)
  * carries the github.com login a person signed in once, and it is the only thing here that can
- * upload to `user-attachments`. This is the LOCAL-cluster address: local workspaces and dev-api
- * (which does the upload, from a pod with the files mounted) use it directly. A downstream
- * workspace cannot resolve it - the agent pod tunnels the browser into that pod's localhost:9223
- * over the same exec channel dev-shell uses, and its env gets that instead (see the env writers).
+ * upload to `user-attachments`. Only dev-api reaches it: a workspace asks dev-api's relay for its
+ * person's browser (dev-api/browser-relay.mjs).
  */
 export const GITHUB_BROWSER_CDP = 'http://github-browser.dev-system.svc.cluster.local:9222';
 
@@ -1216,17 +1214,6 @@ export function workspaceProxyUrl(name: string, port: number, scheme = 'http'): 
   const namespace = workspaceNamespace(name);
 
   return `${ BASE }/api/v1/namespaces/${ namespace }/services/${ scheme }:${ namespace }:${ port }/proxy/`;
-}
-
-/**
- * The shared GitHub browser's web UI: the KasmVNC desktop on the `github-browser` service in
- * dev-system, framed through the apiserver's service proxy the same way a workspace's own browser
- * is. This is the one browser with a GitHub login; opening it here is how a person signs it in,
- * after which every agent's media upload goes through it (see GITHUB_BROWSER_CDP, ensureGithubBrowser).
- * Pinned to the local cluster: the browser only ever runs there, wherever a workspace was last opened.
- */
-export function globalBrowserUrl(): string {
-  return `${ clusterBase(DEFAULT_CLUSTER) }/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }/services/http:${ GITHUB_BROWSER_NAME }:3000/proxy/`;
 }
 
 /**

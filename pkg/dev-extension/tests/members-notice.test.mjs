@@ -152,6 +152,23 @@ test('somebody who had one of Rancher\'s own roles is added back as a viewer, an
   assert.ok(both.button('members-removed-notice', 'Add back'));
 });
 
+test('a role changed without a question leaves the focus on that row, or on Try again when the list is not read', async(t) => {
+  const quiet = { ...BO, activeConversations: 0, stockRoles: [{ kind: 'stock-member', bindingName: 'b-stock' }] };
+
+  for (const action of ['viewer', 'remove-stock']) {
+    const page = await sheet(t, { bo: quiet });
+
+    page.at('members-search').focus();
+    page.held.sheet.onRowAction(quiet, action);
+    await flush(8);
+    assert.equal(page.focused(), 'member-row-action-u-bo', action);
+    page.project.unread = 1;
+    page.held.sheet.onRowAction(quiet, action);
+    await flush(8);
+    assert.equal(page.focused(), 'Try again', action);
+  }
+});
+
 test('the focus goes on to what a press led to, never to nothing', async(t) => {
   const page = await sheet(t);
 

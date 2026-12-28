@@ -150,8 +150,9 @@ export default {
       enabled:   true,
     }));
 
-    watch(conversation.adapterMode, (m) => {
-      emit('adapter', m || 'tmux');
+    // Which adapter, and whether its terminal has it: undefined until a state has said so.
+    watch([conversation.adapterMode, () => conversation.state.value?.terminal], ([m, inTerminal]) => {
+      emit('adapter', m || 'tmux', inTerminal);
     }, { immediate: true });
 
     // Somebody who only reads has no terminal to switch to: it takes keys, and dev-api refuses theirs.
@@ -522,13 +523,23 @@ export default {
       // A structured chat rests with nothing said too (CC-1): its box is what wakes it.
       return !!(this.polledAt && this.cliKnown && this.state.phase === 'absent' && (this.messages.length || this.structured)) && this.restart.step !== 'restarting';
     },
-    /** At rest, said otherwise than ST-4: why a warm did not start it (ST-9, or ST-7 for agy), or a viewer's line (ST-4v). */
+    /**
+     * At rest, said otherwise than ST-4: its terminal has it, why a warm did not start it (ST-9, or ST-7 for agy), or a
+     * viewer's line (ST-4v).
+     */
     restingWords() {
+      if (this.state.terminal) {
+        return `${ this.agentName } is running in the terminal.`;
+      }
       if (this.warmFailed) {
         return this.goneWords;
       }
 
       return this.typedBy ? `${ this.agentName } is resting.` : '';
+    },
+    /** "Stop it and go on here", beside the line that says the terminal has it. */
+    bringBackShown() {
+      return this.canBringBack && this.restingShown && !this.pasting && !this.connecting && !this.reconnecting && !(this.signedOut && this.isClaude);
     },
     /** "Not running", but not before a poll and CLI have settled or between a restart's stop and its start. */
     goneShown() {
@@ -2626,10 +2637,11 @@ export default {
         One line at every width: the left takes what the controls leave, and its words truncate before Show
         moves. A sentence - what a press did not do, reads that keep failing, what the "My messages" buttons found - is
         a note on a row of its own under the controls (StatusBar), read whole: beside them on a phone it was a
-        column of one or two words a line (2026-12-03). The place in line is a sentence too, and a phone has no hover
-        for the rest of it: there it is read whole, on its own line above the controls.
+        column of one or two words a line (2026-12-03). The place in line is a sentence too, and so is a terminal that
+        has the chat, with its button, and a phone has no hover for the rest: there it is read whole, on its own line
+        above the controls.
       -->
-      <StatusBar :stack-narrow="!!lineWords">
+      <StatusBar :stack-narrow="!!lineWords || (state.terminal && restingShown)">
         <Box
           v-if="statusLeft"
           fill
@@ -2822,7 +2834,7 @@ export default {
                     tone="muted"
                     truncate
                     :title="restingWords"
-                    :data-testid="warmFailed ? 'chat-warm-failed' : 'chat-resting-viewer'"
+                    :data-testid="state.terminal ? 'chat-in-terminal' : (warmFailed ? 'chat-warm-failed' : 'chat-resting-viewer')"
                   >
                     {{ restingWords }}
                   </UiText>
@@ -2865,6 +2877,16 @@ export default {
                   @click="actOnLine"
                 >
                   {{ lineAction.label }}
+                </UiButton>
+                <UiButton
+                  v-if="bringBackShown"
+                  variant="link"
+                  size="xs"
+                  :title="`Stops the terminal and what ${ agentName } is doing in it, and goes on in this chat`"
+                  data-testid="chat-bring-back"
+                  @click="bringBack"
+                >
+                  Stop it and go on here
                 </UiButton>
                 <!-- The sign-in sheet (agent-signin.ts), for a Claude Code that says it is not signed in. -->
                 <UiButton
