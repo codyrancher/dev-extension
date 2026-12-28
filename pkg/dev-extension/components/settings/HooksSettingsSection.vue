@@ -352,7 +352,7 @@ export default {
         as="div"
         tone="muted"
         :message="loadError"
-        action-label="Try again"
+        action="Try again"
         data-testid="settings-hooks-error"
         @action="load"
       />
@@ -454,12 +454,12 @@ export default {
                 Nobody may add tools yet.
               </UiText>
               <UiCombobox
-                :model-value="addUserQuery"
+                v-model="addUserQuery"
                 :options="addUserOptions"
                 placeholder="Add someone"
                 aria-label="Add someone"
                 input-test-id="settings-hooks-tools-add-user"
-                @update:model-value="onPickToolUser"
+                @select="onPickToolUser"
               />
             </Stack>
 
@@ -487,7 +487,7 @@ export default {
                 <UiButton
                   variant="secondary"
                   size="small"
-                  :loading="savingImages"
+                  :busy="savingImages"
                   :done="savedImages"
                   done-label="Saved"
                   data-testid="settings-hooks-tools-save-images"
@@ -536,7 +536,7 @@ export default {
                 <UiButton
                   variant="secondary"
                   size="small"
-                  :loading="savingLimits"
+                  :busy="savingLimits"
                   :done="savedLimits"
                   done-label="Saved"
                   data-testid="settings-hooks-tools-save-limits"
