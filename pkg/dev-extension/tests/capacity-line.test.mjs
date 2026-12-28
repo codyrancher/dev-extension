@@ -420,7 +420,45 @@ test('a setup between two tries has not started its agent, and one that failed i
   await ask(world, dev, 2);
   world.setups[1].settingUp = false;
   await world.run(dev, 15_000);
-  assert.deepEqual(kinds(), ['workspace', 'agent'], 'one that is set up starts its agent');
+  assert.deepEqual(kinds(), ['agent'], 'one that is set up counts no more, only its agent');
+  await world.run(dev, 60_000);
+  assert.deepEqual(kinds(), ['agent'], 'once');
+});
+
+test('a setup just let go counts before its record says so, and a slow one until it ends', async() => {
+  const { world, dev } = await quiet();
+  const kinds = () => world.line().starts.map((s) => `${ s.kind } ${ s.workspace }`);
+
+  await ask(world, dev, 1);
+  world.setups[0].settingUp = false;
+  await world.run(dev, 5_000, 5_000);
+  assert.deepEqual(kinds(), ['workspace lte-issue-1']);
+  world.setups[0].settingUp = true;
+  await world.run(dev, 6 * 60_000);
+  await ask(world, dev, 2);
+  world.setups[0].settingUp = false;
+  await world.run(dev, 15_000);
+  assert.deepEqual(kinds(), ['workspace lte-issue-2', 'agent lte-issue-1']);
+});
+
+test('what an earlier dev-api wrote: a setup marked as over counts no more, and its agent is not added again', async() => {
+  const { world, dev } = await quiet();
+
+  await ask(world, dev, 1);
+  world.setups[0].settingUp = false;
+  const map = world.maps.get('dev-capacity');
+  const doc = JSON.parse(map.data['line.json']);
+  const at = world.now;
+
+  doc.starts = [{ ...doc.starts[0], over: true, at }, { id: '', kind: 'agent', workspace: 'lte-issue-1', namespace: '', at, base: { cores: 0, memory: 0 } }];
+  map.data['line.json'] = JSON.stringify(doc);
+  const next = world.process();
+
+  await next.capacity.look();
+  await world.run(next, 30_000);
+  assert.deepEqual([next.capacity.judge().coming.count, next.capacity.judge().coming.cores], [1, 1.5]);
+  await ask(world, next, 2);
+  assert.deepEqual(world.line().starts.map((s) => `${ s.kind } ${ s.workspace }`), ['agent lte-issue-1', 'workspace lte-issue-2']);
 });
 
 test('idle, a server nobody uses, and a workspace frozen by hand', async() => {

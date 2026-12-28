@@ -181,6 +181,16 @@ test('taken out before it was made: Make it now', async() => {
   it.close();
 });
 
+test('taken out before it was made, as dev-api lists it: starting, with the mark', async() => {
+  const listed = { state: 'starting', detail: 'not made', takenOut: true };
+  const it = await open({ workspace: { ...paused, ...listed }, listed, setup: { state: 'failed', takenOut: true }, capacity: { level: 'ok', note: '' } });
+
+  assert.match(it.text(), /lte-issue-101 was not made\s*It was taken out of line\./);
+  assert.doesNotMatch(it.text(), /to answer/);
+  assert.deepEqual(it.starts, [], 'opening it starts nothing');
+  it.close();
+});
+
 test('taken out of line, but made before: its setup says so and its row does not, so it is only paused', async() => {
   const it = await open({ listed: { state: 'stopped' }, setup: { state: 'failed', takenOut: true }, answers: [{ running: false, held: { level: 'full' } }], capacity: { level: 'ok', note: '' } });
 

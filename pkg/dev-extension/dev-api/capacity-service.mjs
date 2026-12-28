@@ -150,7 +150,10 @@ export function capacityServiceFor(api) {
       kind, workspace: record.name, conversation: already?.conversation || conversation?.id || '', what: conversation?.title || record.title || record.name, owner, from: await from(), room,
     }, await who());
 
-    delete record.takenOut;
+    if (record.takenOut) {
+      delete record.takenOut;
+      api.registrarSoon();
+    }
     if (line) {
       record.inLine = line.id;
       setupNoted(record, core.setupNote(line));
@@ -251,6 +254,8 @@ export function capacityServiceFor(api) {
       setupFailed(record, new Error('Taken out of line.'), now(), { final: true });
       api.wsSetupSave(record);
       api.workspaceMoved(record.name);
+      // Its row says so, and nothing of the cluster's moves to have the list built again.
+      api.registrarSoon();
     }
     if (entry.kind === 'run') {
       await api.personAs(entry.owner, async() => api.updateAutoRun(entry.automation, entry.run, {

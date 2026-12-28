@@ -59,6 +59,7 @@ async function service({ wants = 4, replicas = {}, rows = [], holdBack = {} } = 
     registrarAnswer:     async() => ({ workspaces: [...instances.keys()].map((name) => ({ name, title: '', replicas: replicas[name] ?? 1 })) }),
     installationNamed:   async(name) => instances.get(name) || null,
     workspaceMoved:      () => {},
+    registrarSoon:       () => { api.listed = (api.listed || 0) + 1; },
     workspaceOwnerOf:    (name) => instances.get(name)?.metadata.labels['dev.rancher.io/owner'] || '',
     toolsMoved:          () => {},
     toolNamespacesNow:   async() => tools,
@@ -106,9 +107,11 @@ test('a new workspace is held with its place as its note, goes on by itself, and
   assert.equal(s.capacity.setupAnswer(record, await s.as('ann', () => s.capacity.who('ann'))).line.id, line.id);
   await s.as('ann', () => s.capacity.act({ do: 'take-out', ids: [line.id] }, { names: new Set([ANN]) }));
   assert.deepEqual([record.state, record.error, record.takenOut, record.inLine], ['failed', 'Taken out of line.', 'workspace', undefined]);
+  assert.equal(s.api.listed, 1, 'its row says so at once');
   record.state = 'working';
   await s.as('ann', () => s.capacity.setup(record, 'start', { owner: ANN }));
   assert.deepEqual([s.capacity.lineOf('lte-p1').kind, record.takenOut], ['workspace', undefined], 'it is asked for again as what it was');
+  assert.equal(s.api.listed, 2, 'and no longer');
   s.room();
   await s.pass(150_000);
   assert.deepEqual([record.inLine, record.turn, s.calls.at(-1)], [undefined, true, 'kick lte-p1']);

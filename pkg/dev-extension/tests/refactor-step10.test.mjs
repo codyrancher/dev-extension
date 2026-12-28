@@ -546,7 +546,7 @@ function workspaceObjects(name, { cluster = 'local', role = '' } = {}) {
  * own readers and event wiring built over them: what the loops read, what an event sets off, and
  * every call that reaches the apiserver (`api.log`).
  */
-async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {}) {
+async function rig({ local = ['a'], downstream = [], tools = [], defs = [], setups = new Map() } = {}) {
   const api = await fakeApiserver();
   const objects = [...local.map((n) => workspaceObjects(n)), ...downstream.map((n) => workspaceObjects(n, { cluster: 'c-m-1' }))];
   const kinds = {
@@ -631,6 +631,7 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     workspaceDirs:      () => [...local],
     treeRepo:           () => '',
     wsDeletingNames:    () => new Set(),
+    wsSetup:            { records: setups },
     workspaceFromDirectory: (name) => ({ name, state: 'stopped' }),
     workspaceFromLocal: (ns, dep, pod) => ({ name: ns.metadata.labels[WS], state: dep ? (pod ? 'running' : 'starting') : 'creating' }),
     workspaceFromInstance: (inst) => ({ name: inst.metadata.labels[WS], state: 'starting', repo: 'rancher/dashboard' }),
@@ -719,6 +720,28 @@ test('dev-api watches the eight kinds the loops read, each with its own selector
     ].sort());
     // And the selectors are the ones the LISTs they replace used.
     assert.match(server, /kube\.add\('instances', \{ path: INSTANCES, onChange: instanceChanged \}\);/);
+  } finally {
+    await r.stop();
+  }
+});
+
+test('a workspace taken out of line before it was made says so on its row, and one only paused does not', async() => {
+  const setups = new Map([['d', { takenOut: 'workspace' }], ['a', { takenOut: 'start' }]]);
+  const r = await rig({ local: ['a', 'b'], downstream: ['d'], setups });
+  const rows = async() => {
+    await r.reconcileWorkspaces();
+
+    return Object.fromEntries(r.registrar().workspaces.map((ws) => [ws.name, [ws.state, ws.detail, ws.takenOut]]));
+  };
+
+  try {
+    const said = await rows();
+
+    // Not `stopped`: opening the page of a stopped one starts it.
+    assert.deepEqual(said.d, ['starting', 'not made', true]);
+    assert.deepEqual([said.a[2], said.b[2]], [undefined, undefined]);
+    setups.set('d', {});
+    assert.deepEqual((await rows()).d, ['starting', undefined, undefined], 'made after all');
   } finally {
     await r.stop();
   }

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CAPACITY_COMING_MS, CAPACITY_COSTS, CAPACITY_DEFAULTS, CAPACITY_FLOOR, CAPACITY_GIB, CAPACITY_SETTLE_MS,
+  CAPACITY_AGENT_COMING_MS, CAPACITY_COMING_MS, CAPACITY_COSTS, CAPACITY_DEFAULTS, CAPACITY_FLOOR, CAPACITY_GIB, CAPACITY_SETTLE_MS,
   capacityAsk, capacityAsksFirst, capacityComing, capacityCores, capacityCost, capacityDoing, capacityEffective, capacityGovern, capacityHealth,
   capacityLevel, capacityLine, capacityMayStart, capacityNodeForNew, capacityOrder, capacityPlace, capacityQuantity, capacityReserve,
   capacitySettingsFrom, capacitySetupNote, capacityText,
@@ -69,7 +69,7 @@ test('level: goes up at once and comes down only after a minute well under it', 
   assert.equal(level({ used: 9.5 }, NONE, eased, NOW + 100_000).level, 'full');
 });
 
-test('what was just started counts at its usual cost until it is seen, for five minutes', () => {
+test('what was just started counts at its usual cost until it is seen, for five minutes, and an agent for two', () => {
   const start = (more = {}) => ({ kind: 'workspace', at: NOW - 60_000, ...more });
 
   assert.equal(capacityComing([start()], node(), CAPACITY_DEFAULTS, NOW).cores, 3);
@@ -77,6 +77,11 @@ test('what was just started counts at its usual cost until it is seen, for five 
   assert.equal(capacityComing([start({ cores: 4 })], node(), CAPACITY_DEFAULTS, NOW).cores, 0, 'using more than usual takes nothing off the others');
   assert.equal(capacityComing([start({ at: NOW - CAPACITY_COMING_MS })], node(), CAPACITY_DEFAULTS, NOW).count, 0);
   assert.equal(capacityComing([start()], node({ cores: 2 }), CAPACITY_DEFAULTS, NOW).cores, 0.75, 'half the room at most, on a small machine');
+  for (const kind of ['agent', 'run']) {
+    assert.equal(capacityComing([start({ kind })], node(), CAPACITY_DEFAULTS, NOW).cores, 1.5);
+    assert.equal(capacityComing([start({ kind, at: NOW - CAPACITY_AGENT_COMING_MS })], node(), CAPACITY_DEFAULTS, NOW).count, 0, `${ kind }: its use is read by then`);
+  }
+  assert.equal(capacityComing([start({ over: true })], node(), CAPACITY_DEFAULTS, NOW).count, 0, 'a setup that ended, as an earlier dev-api kept it');
 });
 
 test('thirteen presses on a quiet machine: the level turns before their work is seen', () => {

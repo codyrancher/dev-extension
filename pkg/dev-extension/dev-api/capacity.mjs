@@ -16,9 +16,9 @@
 //
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with `capacity` or `CAPACITY_`.
 import {
-  CAPACITY_COMING_MS, CAPACITY_COMMAND_CORES, CAPACITY_GIB, CAPACITY_LATE_MS, CAPACITY_SERVED_MS, CAPACITY_SLOWED_NOTE, CAPACITY_WRITE_MS,
+  CAPACITY_COMMAND_CORES, CAPACITY_GIB, CAPACITY_LATE_MS, CAPACITY_SERVED_MS, CAPACITY_SLOWED_NOTE, CAPACITY_WRITE_MS,
   capacityAsk, capacityAsksFirst, capacityComing, capacityCores, capacityDoing, capacityEffective, capacityGovern, capacityHealth, capacityLevel, capacityLine,
-  capacityMayStart, capacityNodeForNew, capacityOrder, capacityQuantity, capacityReserve, capacitySettingsFrom, capacitySetupNote, capacityText,
+  capacityMayStart, capacityNodeForNew, capacityOrder, capacityQuantity, capacityReserve, capacitySettingsFrom, capacitySetupNote, capacityStillComing, capacityText,
 } from '../capacity.mjs';
 
 /** Where the line is kept, in dev-api's namespace. */
@@ -648,7 +648,8 @@ export function capacityFor({
     if (entry.kind === 'workspace') {
       letGo.set(entry.workspace, now());
     }
-    doc.starts = doc.starts.filter((s) => now() - s.at < CAPACITY_COMING_MS);
+    // A setup slower than its time is kept until it ends, which is when its agent's start is noted.
+    doc.starts = doc.starts.filter((s) => capacityStillComing(s, now()) || (s.kind === 'workspace' && !s.over));
     doc.starts.push(startOf(entry));
     doc.served = { ...Object.fromEntries(Object.entries(doc.served).filter(([, at]) => now() - at < CAPACITY_SERVED_MS)), [entry.owner]: now() };
   }
@@ -807,15 +808,15 @@ export function capacityFor({
         next.starts = next.starts.filter((s) => s.kind !== 'workspace' || !failed.has(s.workspace));
       });
     }
-    // A workspace that has been set up starts its agent, which costs again.
-    const over = doc.starts.filter((s) => s.kind === 'workspace' && !s.over && !failed.has(s.workspace) && !setups().some((x) => x.name === s.workspace && (x.settingUp || x.underway || x.inLine)));
+    // One that ended uses nothing more either: its agent starts, which costs its own. Just let go, its record may not say so yet.
+    const ended = (s) => s.kind === 'workspace' && !s.over && !failed.has(s.workspace) && now() - s.at >= CAPACITY_LET_GO_MS &&
+      !setups().some((x) => x.name === s.workspace && (x.settingUp || x.underway || x.inLine));
 
-    if (over.length) {
+    if (doc.starts.some(ended)) {
       await store.change((next) => {
-        for (const s of next.starts.filter((x) => x.kind === 'workspace' && !x.over && over.some((o) => o.workspace === x.workspace))) {
-          s.over = true;
-          next.starts.push(startOf({ kind: 'agent', workspace: s.workspace }));
-        }
+        const agents = new Set(next.starts.filter(ended).map((s) => s.workspace));
+
+        next.starts = [...next.starts.filter((s) => !ended(s)), ...[...agents].map((workspace) => startOf({ kind: 'agent', workspace }))];
       });
     }
   }

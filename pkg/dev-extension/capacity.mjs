@@ -29,7 +29,7 @@ const CAPACITY_RANGES = {
 
 /**
  * What each kind of start usually comes to, in cores and GiB, measured on a twelve core node with the templates'
- * limits in mind. The one table: a start is counted at this until its real use is seen, or five minutes have gone.
+ * limits in mind. The one table: a start is counted at this until its real use is seen, or its time below has gone.
  */
 export const CAPACITY_COSTS = {
   workspace:        { cores: 3, memory: 2 },
@@ -45,8 +45,13 @@ export const CAPACITY_COSTS = {
   tool:             { cores: 1, memory: 1 },
 };
 
-/** How long a start is counted at its usual cost. */
+/** How long a start is counted at its usual cost: an install or a build may take minutes to come to it. */
 export const CAPACITY_COMING_MS = 5 * 60_000;
+/**
+ * The same for an agent, which costs what it will as soon as its CLI is up: the CLI has 30 s for that (`READY_MS` in
+ * claude-stream-adapter.mjs), the rate it is read by covers 75 s, and the next reading is at most 15 s away.
+ */
+export const CAPACITY_AGENT_COMING_MS = 2 * 60_000;
 /** How long a lower level has to last before it is said, so that a sign does not blink. */
 export const CAPACITY_SETTLE_MS = 60_000;
 /** How far under a threshold the level has to fall before it is left, in points. */
@@ -118,6 +123,13 @@ export function capacityCost(kind, tool = '') {
   return { cores: cost.cores, memory: cost.memory * CAPACITY_GIB };
 }
 
+/** Whether a start still counts. An earlier dev-api kept a setup's start once it had ended, marked `over`, beside its agent's. */
+export function capacityStillComing(start, now) {
+  const agent = start.kind === 'agent' || start.kind === 'run';
+
+  return !start.over && now - start.at < (agent ? CAPACITY_AGENT_COMING_MS : CAPACITY_COMING_MS);
+}
+
 /**
  * What was started lately and is still to come: each start's usual cost less what it is seen to use.
  *
@@ -130,7 +142,7 @@ export function capacityComing(starts, node, settings = CAPACITY_DEFAULTS, now =
   const out = { cores: 0, memory: 0, count: 0 };
 
   for (const start of starts || []) {
-    if (now - start.at >= CAPACITY_COMING_MS) {
+    if (!capacityStillComing(start, now)) {
       continue;
     }
     const usual = capacityCost(start.kind, start.tool);

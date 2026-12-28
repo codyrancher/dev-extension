@@ -14228,6 +14228,11 @@ async function reconcileRegistrar(instances) {
       }
     }
     if (inst?.metadata?.deletionTimestamp) ws.state = 'removing';
+    // Taken out of line before it was made: nothing of it is coming up. Not `stopped`, which opening its page starts.
+    if (inst && wsSetup.records.get(name)?.takenOut === 'workspace') {
+      ws.takenOut = true;
+      ws.detail = 'not made';
+    }
     ws.role = labels[LABEL_ROLE] || '';
     // Whose it is (P2.13's own-only lists): the owners step's label; '' for one nobody owns, which every list keeps.
     ws.owner = String(labels['dev.rancher.io/owner'] || '');
@@ -24084,7 +24089,7 @@ const sweepOnce = singleFlight(async() => {
 const capacity = capacityServiceFor({
   LABEL_CLUSTER, LABEL_TOOL, LABEL_TOOL_OF, LABEL_WORKSPACE, PREVIEW_APP, TOOL_KINDS, AUTO_SKIPPED, NAMESPACE,
   failure, k8s, kube, people, wsSetup, wsStatus, auto, callerRequest, routeGuard, personOf, personActing, personAs, meUsers, projectMembersState, userIsAdmin,
-  saToken, devSettings, hubPublish, registrarAnswer, installationNamed, workspaceMoved, workspaceOwnerOf, toolsMoved, toolNamespacesNow, conversationDoc,
+  saToken, devSettings, hubPublish, registrarAnswer, registrarSoon, installationNamed, workspaceMoved, workspaceOwnerOf, toolsMoved, toolNamespacesNow, conversationDoc,
   wsSetupLoad, wsSetupSave, wsSetupKick, wsDeletingNames, wsStartAsked, startTool, stopTool, startPersonalTool, conversationPrepare, conversationStartNow, conversationRest, autoRunFromLine, updateAutoRun,
   fetch:         (url, init) => fetch(url, init),
   readFile:      (file) => fs.readFileSync(file, 'utf8'),
