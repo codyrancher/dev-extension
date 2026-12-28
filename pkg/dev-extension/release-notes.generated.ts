@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1073",
+    "date": "2026-12-28",
+    "summary": "Setting Workbench up again after a removal that kept its folders works, and brings your notes and chats back. The first administrator's agent now opens only for an administrator."
+  },
+  {
     "version": "0.3.1072",
     "date": "2026-12-28",
     "summary": "Give access under Settings, People works, for a person or a group, and lets in someone who is waiting. Removing access no longer says it failed when it was done."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1044",
     "date": "2026-12-21",
     "summary": "A Claude chat reopened after Workbench restarts its chat service shows every message, tool call and thought again, and its model, instead of only the last part of each reply."
-  },
-  {
-    "version": "0.3.1043",
-    "date": "2026-12-21",
-    "summary": "Workspace pods now clean up finished processes, so test runs no longer pile up leftover processes on the node; each workspace restarts once, when idle, to take it."
   }
 ];
 
