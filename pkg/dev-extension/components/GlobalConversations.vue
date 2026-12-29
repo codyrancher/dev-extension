@@ -170,9 +170,10 @@ export default {
           continue;
         }
         const kind = info.kind || 'removed';
-        const owner = String(info.ownerName || info.ownerDisplayName || 'The owner').trim() || 'The owner';
+        const owner = String(info.ownerName || info.ownerDisplayName || '').trim() || 'the owner';
         const key = `${ kind }::${ owner }`;
-        let label = `Ended when ${ owner } removed you`;
+        // By whoever took it away: the owner, or an administrator with the person's whole access to Workbench.
+        let label = `Ended with your access to ${ owner }'s workspaces`;
 
         if (kind === 'downgraded') {
           label = `Ended when ${ owner } made you a viewer`;
@@ -478,11 +479,11 @@ export default {
       this.starting = true;
       this.error = '';
       try {
-        // Made once the agent's pod answers: while it starts, its start state is drawn above the list and the press waits.
+        // Made once the agent's pod answers (agentUp): while it starts, its start state is drawn above the list and the press waits.
         // One that meets the hold on restarts waits for it, saying when beside Start (UP-4).
-        const id = await whenAgentUp(() => whileHeld(() => startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' }), (held) => {
+        const id = await whileHeld(() => startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' }), (held) => {
           this.startHeld = held ? updateWords('start', held) : '';
-        }));
+        });
         const session = {
           id, title: conversationLabel(id), state: 'none', cli: cli === 'claude' ? '' : cli
         };

@@ -88,6 +88,7 @@ const ALLOWED_RANCHER_CALLS = [
   { kind: 'v3', method: 'POST', re: /^\/v3\/token$/, why: 'POST /v3/token: any signed-in user mints their own agent credential token' },
   { kind: 'v3', method: 'GET', re: /^\/v3\/tokens$/, why: 'GET /v3/tokens: any signed-in user lists their own tokens to revoke stale ones' },
   { kind: 'v3', method: 'DELETE', re: /^\/v3\/tokens\/[^/]+$/, why: 'DELETE /v3/tokens/{id}: any signed-in user revokes their own stale agent token' },
+  { kind: 'steve', method: 'GET', re: /^\/v1\/subscribe$/, why: 'GET /v1/subscribe: Rancher opens its own socket for every signed-in user; whether this browser opens one at all' },
   { kind: 'steve', method: 'GET', re: /^\/v1\/uiplugins$/, why: 'GET /v1/uiplugins: Rancher lets every signed-in user read installed UI plugins' },
 ];
 const allowedRancher = (c) => ALLOWED_RANCHER_CALLS.some((a) => a.kind === c.kind && a.method === c.method && a.re.test(c.route || ''));

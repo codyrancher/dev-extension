@@ -134,7 +134,8 @@ test('the prep line, by type: a review\'s author, a merge\'s approval, an agent\
 
 test('PREP_LINE has a builder for every task in the order, and nothing else', async() => {
   const { PREP_LINE, NEXT_UP_ORDER } = await import('../next-up.mjs');
-  const tasks = [...new Set(NEXT_UP_ORDER.flatMap((g) => g.tasks.flat()).filter((t) => t !== '*'))];
+  // A draft's red checks are the pr-red task in a place of their own.
+  const tasks = [...new Set(NEXT_UP_ORDER.flatMap((g) => g.tasks.flat()).filter((t) => t !== '*').map((t) => (t === 'draft-red' ? 'pr-red' : t)))];
 
   assert.deepEqual(tasks.filter((t) => typeof PREP_LINE[t] !== 'function'), []);
   assert.deepEqual(Object.keys(PREP_LINE).filter((t) => !tasks.includes(t)), []);

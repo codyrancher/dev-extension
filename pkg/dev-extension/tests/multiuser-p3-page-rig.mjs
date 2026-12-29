@@ -273,10 +273,11 @@ async function rigFetch(input, init = {}) {
   const url = typeof input === 'string' ? input : String(input?.url || input);
   const method = String(init?.method || 'GET').toUpperCase();
   const { call, entry } = record('fetch', method, url);
-  const [status, body] = answer(method, call);
+  const [status, body] = answer(method, { ...call, body: init?.body });
 
   entry.status = status;
   await new Promise((resolve) => setTimeout(resolve, 20));
+  entry.answeredAt = Date.now() - T0;
 
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 }

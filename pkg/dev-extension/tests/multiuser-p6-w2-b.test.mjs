@@ -146,9 +146,9 @@ test('P6.7 Shared views: WorkspacesPage, WorkspacesWidget, WorkspaceRail N2.12, 
   assert.ok(wsPage.includes('Your cost'));
   assert.ok(wsPage.includes('markWorkspaceSeen'));
   assert.ok(wsPage.includes('MembersSheet'));
-  // The header's Members button gave way to Create workspace (2026-12-20); the inbox's Open Members still opens the sheet.
+  // The header's Members button gave way to Create workspace (2026-12-20); the bell's Open Members still opens the sheet,
+  // which workspaces-create.test.mjs holds on the page itself.
   assert.ok(!wsPage.includes('membersBadge'), 'no Members button, so no badge on one');
-  assert.ok(wsPage.includes("this.$route?.query?.open === 'members'"), 'the sheet still opens from the inbox');
   assert.ok(wsPage.includes('pulse: this.hasUnseenShared'), 'Shared with me tab uses G1 pulse');
   assert.ok(wsPage.includes("'s pass") && wsPage.includes("'s review"), 'F18.7 owner-named stage words');
 
@@ -178,9 +178,15 @@ test('P6.7 Shared views: WorkspacesPage, WorkspacesWidget, WorkspaceRail N2.12, 
 
   const convs = readPkg('components/GlobalConversations.vue');
 
-  assert.ok(convs.includes('Ended when ${ owner } removed you'), 'N2.8 Divider label: removed');
-  assert.ok(convs.includes('Ended when ${ owner } made you a viewer'), 'N2.8 Divider label: downgraded');
-  assert.ok(convs.includes('Ended when ${ owner } lost access'), 'N2.8 Divider label: owner-removed');
+  // N2.8's dividers, one for each way an ended conversation came to its end (projectMembersMarkEndedTranscripts).
+  // eslint-disable-next-line no-new-func
+  const { endedShareGroups } = new Function(`return { ${ convs.slice(convs.indexOf('    endedShareGroups() {'), convs.indexOf('\n    },\n', convs.indexOf('    endedShareGroups() {')) + 6) } }`)();
+  const says = (...ended) => endedShareGroups.call({ sessions: ended.map((endedByShare) => ({ endedByShare })) }).map((g) => g.label);
+
+  assert.deepEqual(says({ kind: 'removed', ownerName: 'Alex' }, { kind: 'downgraded', ownerName: 'Alex' }, { kind: 'owner-removed', ownerName: 'Bo' }, null), [
+    'Ended with your access to Alex\'s workspaces', 'Ended when Alex made you a viewer', 'Ended when Bo lost access',
+  ]);
+  assert.deepEqual(says({}), ['Ended with your access to the owner\'s workspaces'], 'a record with neither name nor kind');
   assert.ok(convs.includes('<Divider :label="group.label" />'));
 });
 
@@ -222,11 +228,15 @@ test('N=60 fixes: Viewer empty conversation pane and failed-setup Retry', () => 
   const rail = readPkg('components/WorkspaceRail.vue');
   const setupStage = readPkg('components/WorkspaceSetupStage.vue');
 
-  // Viewer empty conversation pane omits New conversation button and shows owner-named copy.
-  assert.ok(
-    rail.includes('return `${ this.ownerFirstName } has no conversations here yet.`;'),
-    'WorkspaceRail emptyWords returns "<Owner first name> has no conversations here yet." for Viewers',
-  );
+  // Viewer empty conversation pane omits New conversation button, and speaks of the viewer's own alone (V86).
+  // eslint-disable-next-line no-new-func
+  const { emptyWords } = new Function(`return { ${ rail.slice(rail.indexOf('    emptyWords() {'), rail.indexOf('\n    },\n', rail.indexOf('    emptyWords() {')) + 6) } }`)();
+  const says = (role, more = {}) => emptyWords.call({ isOwner: role === 'owner', isViewer: role === 'viewer', closedConversations: [], ownerFirstName: 'Alex', ...more });
+
+  assert.equal(says('viewer'), 'You have no conversations here. To start one, ask Alex to make you a collaborator.');
+  assert.equal(says('viewer', { ownerRemoved: true }), 'You have no conversations here.', 'with nobody to ask');
+  assert.equal(says('collaborator'), 'You have no conversations here yet.');
+  assert.equal(says('owner'), 'No conversation has been started in this workspace yet.');
   assert.ok(
     /<template\s+v-if="closedConversations\.length \|\| canStart"\s+#actions\s*>/.test(rail),
     'desktop empty conversation pane omits #actions slot for Viewers with no closed conversations',

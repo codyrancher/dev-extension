@@ -198,11 +198,11 @@ test('a review workspace not started is no start on a PR the person already revi
 // ── The person's own PRs (the PR view PM at 2776: "I can't even quickly see my pending/draft comments") ──
 
 test('unsent drafted replies on an own PR at "In review": "Review 3 replies", the PR view\'s count, landing on the first to go; Send once all are good', async () => {
-  const { mineItems, nextUp, draftsToGo } = await import('../next-up.mjs');
+  const { mineItems, nextUp, draftsToGo, TASKS } = await import('../next-up.mjs');
   // rancher/dashboard#19955 at 2776: four drafts, one marked good, reviewer-one asked for changes and is asked again.
   const pr = {
     repo: 'rancher/dashboard', number: 19955, title: 'Disable locked roles', url: 'u', author: ME, draft: false, reviewDecision: 'CHANGES_REQUESTED', reviewers: ['reviewer-one'],
-    pushedAt: '2026-11-26T04:32:52Z', commentedAt: '2026-11-24T11:47:18Z', checks: { failing: 2 }, mergeState: 'BLOCKED', body: 'x'.repeat(80),
+    pushedAt: '2026-11-26T04:32:52Z', commentedAt: '2026-11-24T11:47:18Z', checks: { failing: 0, pending: 0, total: 2 }, mergeState: 'BLOCKED', body: 'x'.repeat(80),
   };
   const subject = 'rancher/dashboard#19955';
   const drafts = [{ id: 1 }, { id: 3, status: 'approved' }, { id: 4 }, { id: 5 }];
@@ -210,7 +210,11 @@ test('unsent drafted replies on an own PR at "In review": "Review 3 replies", th
   const [card] = nextUp(items).items;
 
   assert.equal(draftsToGo(drafts), 3, 'as the tracker says "3 to go"');
-  assert.equal(card.task, 'reply-drafts', 'its one card, ahead of the changes asked for and the red checks');
+  assert.equal(card.task, 'reply-drafts', 'its one card, ahead of the changes asked for');
+  // Red checks are the next step before it (the person, 2026-12-28); the replies are said on that card.
+  const [red] = nextUp(mineItems([{ ...pr, checks: { failing: 2 } }], { workspaceOf: () => 'lte-issue-11631', context: { [subject]: { drafts } } })).items;
+
+  assert.deepEqual([red.task, red.chips.includes(TASKS['reply-drafts'].label), red.data.drafts.length], ['pr-red', true, 4]);
   const actions = nextUpRowActions(card);
 
   assert.deepEqual([actions.primary.label, actions.primary.rule, actions.primary.link], ['Review 3 replies', 'workspace', { open: 'pr', focus: 'first:draft' }]);
@@ -245,8 +249,8 @@ test('an own PR whose reviewer\'s review was dismissed and nobody is asked: "Re-
   assert.equal(prepLineOf(card, { again: ['reviewer-two'] }).text, '@reviewer-two reviewed it · nobody is asked now');
   assert.ok(!mineItems([pr], { workspaceOf: ws, context: { [subject]: { again: ['reviewer-two'] } } }).some((i) => i.task === 'needs-reviewers'));
   // A dismissed review is one a re-request asks again, as the PR view's rerequestEligible counts it.
-  assert.match(read('home/next-up-data.ts'), /\['CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED'\]\.includes\(state\)/);
-  assert.match(read('components/pr/pr-view.mjs'), /\['CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED'\]\.includes\(r\.state\)/);
+  assert.match(read('home/next-up-data.ts'), /askableAgain\(d\.reviews/);
+  assert.match(read('components/pr/pr-view.mjs'), /return askableAgain\(reviewers/);
   // Who reviewed is read for a needs-reviewers card on show, as for a re-request.
   assert.match(read('components/home/widgets/NextUpWidget.vue'), /\['rerequest', 'needs-reviewers'\]\.includes\(item\.task\) \|\| item\.data\?\.checking \? \['reviews'\] : \[\]/);
 });

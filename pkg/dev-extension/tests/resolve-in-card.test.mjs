@@ -125,7 +125,8 @@ test('no runner runs without a press, and nothing reaches one on load', () => {
   for (const name of ['startNextUp', 'markNextUp', 'undoDoneNextUp', 'unsnoozeNextUp']) {
     assert.match(run.slice(run.indexOf(`export async function ${ name }(`)).slice(0, 300), /\{\n\s+if \(!pressed\(press\)\) \{\n\s+return NOT_PRESSED;\n\s+\}/, name);
   }
-  // No decision on a PR is made from My Work any more: merging, sending and requesting are the workspace's controls.
+  // No decision on a PR is made by these: sending and requesting are the workspace's controls, and merging is the lists'
+  // own press with its question (home/run-action.ts; the person, 2026-12-29).
   assert.doesNotMatch(run, /decideNextUp|markDraftsNextUp|fixStuckNextUp|mergePr|sendReplyDrafts|requestReviewers/);
   const widget = read('components/home/widgets/NextUpWidget.vue');
 

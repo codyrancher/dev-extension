@@ -117,6 +117,7 @@ function apply(objects, refused = {}) {
     privateHooksEnsure:  async() => null,
     personPodRoots:      { get: async() => ({ nodeRoot: ROOT, treesRoot: TREES }) },
     personPodTreesFor:   async() => ['ws-one'],
+    personPodTreesLost:  async() => [],
     k8s:                 async(p, init) => {
       if (!init?.method) {
         return SEED;

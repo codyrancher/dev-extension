@@ -61,7 +61,7 @@ export const PERSON_POD_ANNOTATIONS = {
  * stopped on a question to the person, which a restart would drop.
  */
 export const PERSON_POD_TURNS = { working: 'working', input: 'asking' };
-/** The Role and RoleBinding in each of the person's workspace namespaces that let their pod run `bin/dev-shell` (P3.8). */
+/** The Role and RoleBinding in a workspace's namespaces that let a person's pod run commands there (projectMembersExecPlace). */
 export const PERSON_POD_EXEC = 'dev-agent-exec';
 /**
  * Why a pod did not start, as a code the page words (design review 4.3; plan 2.1 rev 1), by what its container waits
@@ -416,7 +416,8 @@ export function personPodIdle({
 /**
  * How a live Deployment differs from the wanted one: `body` (anything but the trees), the trees it would `add` and
  * those it mounts that are gone (`removed`), and whether a running pod should restart for it (`restarts`): a new body
- * or a new tree. A tree only removed waits for the next start, so deleting a workspace never cuts a pod off.
+ * or a new tree. A tree only removed waits for the next start, so deleting a workspace never cuts a pod off; one that
+ * was taken away from its person does not (personPodActions' `lost`).
  */
 export function personPodDrift(live, want) {
   const deployment = want?.objects?.find((o) => o.key === 'deployment')?.body;
@@ -449,7 +450,7 @@ export function personPodRestart({ live, want, busy }) {
 }
 
 /** A Role's rules as text to compare, whatever order the apiserver gives each rule's fields in. */
-function personPodRules(rules) {
+export function personPodRules(rules) {
   return JSON.stringify((Array.isArray(rules) ? rules : []).map((r) => ['apiGroups', 'resources', 'resourceNames', 'verbs'].map((k) => r?.[k] || [])));
 }
 
@@ -459,14 +460,15 @@ function personPodRules(rules) {
  * the live seed copy (or null) and the live Role (or null, when it was not read). `start` scales it to 1, making what
  * is missing (POST /me/agent/start); without it a person who never started one is left alone. `busy` is personPodBusy's answer, `idle` personPodIdle's, `restart` the
  * person's word to restart though something runs (POST /me/agent/restart), `state` personPodState's, `at` the time
- * now as ISO.
+ * now as ISO, `lost` the trees it mounts that the person may not work in any more (projectMembersLost).
  *
  * The template is the person's trees as they are now whenever no pod is running: at every start from 0, and on a
  * stop. A running pod gets a new tree or body once nothing in it runs, or on the person's word (decision 6), and a
- * pod that failed for a missing volume (a stale tree) gets its trees at once. A start or a restart writes when it began.
+ * pod that failed for a missing volume (a stale tree) gets its trees at once. So does one with a `lost` tree, whatever
+ * runs in it: until it restarts, it writes in somebody else's work. A start or a restart writes when it began.
  */
 export function personPodActions({
-  person, want, have, start = false, restart = false, busy = null, idle = false, state = null, at = new Date().toISOString(), version = '',
+  person, want, have, start = false, restart = false, busy = null, idle = false, state = null, at = new Date().toISOString(), version = '', lost = [],
 }) {
   const namespace = personPodNamespace(person);
 
@@ -517,7 +519,7 @@ export function personPodActions({
   const replicas = (start || restart) && !running ? 1 : running && !start && !restart && idle && !personPodHeld(busy) ? 0 : null;
   const drift = personPodDrift(live, want);
   const missing = state?.state === 'failed' && state.reason === 'missing';
-  const apply = drift.any && (!running || replicas === 0 || restart || missing || (drift.restarts && !personPodHeld(busy)));
+  const apply = drift.any && (!running || replicas === 0 || restart || missing || lost.length > 0 || (drift.restarts && !personPodHeld(busy)));
   const patch = {};
 
   if (apply) {
@@ -532,7 +534,7 @@ export function personPodActions({
   }
   if (patch.spec) {
     actions.push({
-      method: 'PATCH', path: `${ deploymentOf.collection }/${ deploymentOf.name }`, body: patch, why: [replicas === 1 ? 'start' : replicas === 0 ? 'stop, idle' : '', apply ? 'apply its trees' : ''].filter(Boolean).join(', '),
+      method: 'PATCH', path: `${ deploymentOf.collection }/${ deploymentOf.name }`, body: patch, why: [replicas === 1 ? 'start' : replicas === 0 ? 'stop, idle' : '', apply ? `apply its trees${ lost.length ? `, without ${ lost.join(', ') }, which they may not work in any more` : '' }` : ''].filter(Boolean).join(', '),
     });
   }
 
@@ -591,7 +593,10 @@ export function personPodWaitingDue(list, { live, state }) {
   return state?.state === 'running' ? list.filter((w) => !personPodWaits(live, w.workspace)) : [];
 }
 
-/** The Role a person's pod is granted in each of their workspace namespaces: what `bin/dev-shell` uses (P3.8). */
+/**
+ * What an agent's pod may do in a workspace's namespace it runs commands in: all that `kubectl exec` and `kubectl get` on
+ * a Deployment ask, as `bin/dev-shell` and `bin/e2e-shell` run them (P3.8). One Role for the owner's and the collaborators'.
+ */
 export function personPodExecRole(namespace) {
   return {
     apiVersion: 'rbac.authorization.k8s.io/v1',
@@ -599,7 +604,7 @@ export function personPodExecRole(namespace) {
     metadata:   { namespace, name: PERSON_POD_EXEC, labels: { ...PERSON_POD_MANAGED } },
     rules:      [
       { apiGroups: [''], resources: ['pods'], verbs: ['get', 'list'] },
-      { apiGroups: ['apps'], resources: ['deployments'], verbs: ['get'] },
+      { apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list'] },
       { apiGroups: [''], resources: ['pods/exec'], verbs: ['create'] },
     ],
   };

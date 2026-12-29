@@ -51,6 +51,7 @@ function listingOf() {
   return new Function('agentsApiStructuredBusy', 'AGENTS_LISTING_FLOOR_MS', 'agentsListingEmpty', 'agentsHeldPods', `
     let agentsHeld = agentsListingEmpty();
     let agentsHeldReadAt = 0;
+    ${ slice('agentsListHeard') }
     ${ slice('agentsApiBusyOf') }
     return { busy: () => agentsApiBusyOf(''), keep: (held) => { agentsHeld = held; agentsHeldReadAt = Date.now(); }, held: () => agentsHeld };
   `)(agentsApiStructuredBusy, AGENTS_LISTING_FLOOR_MS, agentsListingEmpty, new Map());

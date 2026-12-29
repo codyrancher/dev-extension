@@ -67,7 +67,7 @@ export default {
 
     body() {
       if (this.isRemoved) {
-        return 'Your workspaces, conversations and notes are kept as they were. An administrator can give you access again, and this page opens Workbench when they do.';
+        return 'Your workspaces, conversations and notes are kept. An administrator can give you access again, and this page opens Workbench when they do.';
       }
       if (this.group) {
         return `An administrator of this Rancher turns Workbench on for each person, and everyone in ${ this.group } has it. This page opens Workbench once you have access.`;

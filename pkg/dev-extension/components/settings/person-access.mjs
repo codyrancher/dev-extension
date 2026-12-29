@@ -36,6 +36,9 @@ export function workspacesCount(person) {
   return `${ n } workspace${ n === 1 ? '' : 's' }`;
 }
 
+/** What losing access costs that nothing brings back: dev-api takes a person's roles away with it (accessPeopleRevokeWorkloads). */
+export const SHARING_LOST = 'The sharing isn\'t, and giving access again doesn\'t bring it back';
+
 /** Both of these need a reason, which the person sees. */
 function askedWhy(person, question) {
   return {
@@ -60,7 +63,7 @@ export function removeAccessQuestion(person, remove) {
 
   return askedWhy(person, {
     title:        `Remove ${ personName(person) }'s access?`,
-    message:      `${ first }'s agent stops and ${ first } can no longer open Workbench. ${ first }'s workspaces, conversations and notes are kept.`,
+    message:      `${ first } can no longer open Workbench, and ${ first }'s agent and workspaces stop. The workspaces, conversations and notes are kept. ${ SHARING_LOST }: ${ first } leaves other people's workspaces, and collaborators in ${ first }'s become viewers.`,
     confirmLabel: 'Remove access',
     danger:       true,
     failed:       (e) => `Could not remove ${ first }'s access: ${ e?.message || e }.`,

@@ -73,7 +73,7 @@ function rig({
     if (url.includes('appinstances') && instances) {
       return instances();
     }
-    if (url.includes('/projects?') && projects && url.includes('gone')) {
+    if (url.includes('/projects?') && projects) {
       return projects();
     }
     if (url.includes('/projectroletemplatebindings')) {
@@ -186,11 +186,11 @@ test('an administrator\'s no is not known without their groups, and a yes is a y
 });
 
 const PROJECT = { items: [{ metadata: { name: 'p-gone' }, status: { backingNamespace: 'local-p-gone' } }] };
-const ROLES = { items: [{ metadata: { name: 'one' }, userName: 'gone' }, { metadata: { name: 'two' }, userName: 'member' }] };
+const ROLES = { items: [['one', 'gone'], ['two', 'member']].map(([name, userName]) => ({ metadata: { name }, userName, roleTemplateName: 'workbench-collaborator' })) };
 
 for (const [what, over, said] of [
-  ['their project could not be looked for', { projects: () => Promise.reject(fail(504)) }, 'their project'],
-  ['its roles could not be listed', { projects: () => PROJECT, roles: () => Promise.reject(fail(500)) }, 'the roles in project p-gone'],
+  ['people\'s projects could not be listed', { projects: () => Promise.reject(fail(504)) }, 'their roles in people\'s projects'],
+  ['a project\'s roles could not be listed', { projects: () => PROJECT, roles: () => Promise.reject(fail(500)) }, 'the roles in project p-gone'],
   ['their role could not be taken away', { projects: () => PROJECT, roles: () => ROLES, unbind: () => Promise.reject(fail(500)) }, 'their role in project p-gone'],
 ]) {
   test(`somebody is not recorded as removed while ${ what }`, async() => {

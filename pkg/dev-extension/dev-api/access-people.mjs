@@ -10,7 +10,9 @@ import {
   personProjectBackingNamespace, personProjectEnsure, PERSON_PROJECT_KIND, PERSON_PROJECT_CLUSTER,
 } from './person-project.mjs';
 import { PERSON_RECORD_KEY, PERSON_RECORD_NOT_REMOVED } from './person-record.mjs';
-import { projectMembersCallerRole } from './project-members.mjs';
+import { PERSON_POD_EXEC } from './person-pod.mjs';
+import { COLLAB_EXEC_KIND } from './collab-exec.mjs';
+import { projectMembersCallerRole, projectMembersRolesOver, projectMembersRoleTake } from './project-members.mjs';
 
 export const ACCESS_PEOPLE_CLUSTER_ROLE = 'workbench-user';
 export const ACCESS_PEOPLE_CRB_USER_PREFIX = 'workbench-user-u-';
@@ -396,8 +398,9 @@ async function accessPeoplePatchRecord(k8s, userId, fields, tries = 3) {
 }
 
 /**
- * S18 revocation: scale down a revoked user's agent, browser, and workspace Deployments to 0,
- * and remove their `workbench-user` CRB and Workbench PRTBs without touching any tree data or PVCs.
+ * S18 revocation: scale down a revoked user's agent, browser, and workspace Deployments to 0, and take away their
+ * `workbench-user` CRB, Workbench's roles in everybody's project and their agent's leave in others' workspaces, without
+ * touching any tree data or PVCs. Given access again, they have none of what others shared with them.
  * `unfinished` names what could not be done: until it is empty the person is not recorded as removed.
  */
 export async function accessPeopleRevokeWorkloads({
@@ -450,7 +453,7 @@ export async function accessPeopleRevokeWorkloads({
   if (deletedCrb) {
     removedBindings.push(`ClusterRoleBinding/${ crbName }`);
   }
-  // Remove Workbench PRTBs in the person's project (leaving project & data/PVCs intact). One that is gone is done with.
+  // One that is gone is done with.
   const failed = (what) => (e) => {
     if (!accessPeopleIsStatus(e, 404)) {
       unfinished.push(what);
@@ -458,26 +461,30 @@ export async function accessPeopleRevokeWorkloads({
 
     return null;
   };
-  const projectsPath = `/apis/management.cattle.io/v3/namespaces/${ clusterName }/projects`;
-  const projects = (await k8s(`${ projectsPath }?labelSelector=${ encodeURIComponent(`dev.rancher.io/kind=${ PERSON_PROJECT_KIND },dev.rancher.io/user=${ uid }`) }`).catch(failed('their project')))?.items || [];
+  // Workbench's roles in everybody's project, theirs too, and who works in theirs a viewer: Rancher asks these alone.
+  const projects = (await k8s(`/apis/management.cattle.io/v3/namespaces/${ clusterName }/projects?labelSelector=${ encodeURIComponent(`dev.rancher.io/kind=${ PERSON_PROJECT_KIND }`) }`).catch(failed('their roles in people\'s projects')))?.items || [];
 
-  for (const proj of projects) {
-    const pid = String(proj?.metadata?.name || '');
+  for (const project of projects) {
+    const projectId = project.metadata.name;
+    const backingNamespace = personProjectBackingNamespace(project);
+    const prtbs = (await k8s(`/apis/management.cattle.io/v3/namespaces/${ backingNamespace }/projectroletemplatebindings`).catch(failed(`the roles in project ${ projectId }`)))?.items || [];
 
-    if (!pid) {
-      continue;
+    for (const role of projectMembersRolesOver({
+      ownerUserId: project.metadata.labels?.['dev.rancher.io/user'], projectId, backingNamespace, prtbs, removed: new Set([uid]),
+    })) {
+      if (await projectMembersRoleTake(k8s, role).catch(failed(`${ role.userId === uid ? 'their' : `${ role.userId }'s` } role in project ${ projectId }`))) {
+        removedBindings.push(`ProjectRoleTemplateBinding/${ backingNamespace }/${ role.name }`);
+      }
     }
-    const prtbNs = personProjectBackingNamespace(proj);
-    const prtbPath = `/apis/management.cattle.io/v3/namespaces/${ prtbNs }/projectroletemplatebindings`;
-    const prtbs = (await k8s(prtbPath).catch(failed(`the roles in project ${ pid }`)))?.items || [];
-
-    for (const prtb of prtbs) {
-      if (String(prtb?.userName || '') === uid && prtb?.metadata?.name) {
-        const gone = await k8s(`${ prtbPath }/${ prtb.metadata.name }`, { method: 'DELETE' }).then(() => true).catch(failed(`their role in project ${ pid }`));
-
-        if (gone) {
-          removedBindings.push(`ProjectRoleTemplateBinding/${ prtbNs }/${ prtb.metadata.name }`);
-        }
+  }
+  // Their agent's leave to run commands in workspaces, by its name whoever made it, and the pods their commands run in.
+  for (const [what, api, resource, query, theirs] of [
+    ['where their agent may run commands', 'rbac.authorization.k8s.io', 'rolebindings', '', (o) => o.metadata.name === `${ PERSON_POD_EXEC }-${ uid }`],
+    ['the pods their commands run in', 'apps', 'deployments', `?labelSelector=${ encodeURIComponent(`dev.rancher.io/kind=${ COLLAB_EXEC_KIND },dev.rancher.io/user=${ uid }`) }`, () => true],
+  ]) {
+    for (const { metadata: { namespace, name } } of ((await k8s(`/apis/${ api }/v1/${ resource }${ query }`).catch(failed(what)))?.items || []).filter(theirs)) {
+      if (await k8s(`/apis/${ api }/v1/namespaces/${ namespace }/${ resource }/${ name }`, { method: 'DELETE' }).then(() => true).catch(failed(`${ namespace }/${ name }`))) {
+        removedBindings.push(`${ resource }/${ namespace }/${ name }`);
       }
     }
   }

@@ -43,7 +43,7 @@ test('an upload that finds the browser signed out asks, in both places it can fi
 test('every Dev page shows the prompt for a new ask, the VPN\'s first', () => {
   const shell = read('pages/DevShell.vue');
 
-  assert.match(shell, /this\.stopGithubSignin = watchApi\(GITHUB_SIGNIN_PATH, \(value\) => \{/);
+  assert.match(shell, /this\.stopGithubSignin = followBrowserSignin\(\(value\) => \{/);
   // Since the notifications work: once per ask, in one visible tab (DevShell's claim), or when the inbox's item asks for it.
   assert.match(shell, /return at && this\.visible && this\.answered\.ready && !this\.answered\.map\[`ask:github-signin:\$\{ at \}`\] \? at : '';/);
   assert.match(shell, /return this\.signinOpen \|\| this\.inbox\.forced === 'github-signin';/);

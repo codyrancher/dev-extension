@@ -18,9 +18,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  ADAPTER_EVENT_TYPES, CliAdapter, endTurn, newTurn, newTurns, truncateToolOutput,
+  ADAPTER_EVENT_TYPES, CliAdapter, FORM, endTurn, newTurn, newTurns, truncateToolOutput,
 } from './provider-adapter.mjs';
-import { AGY_CONTEXT, hydrateAgyTurns } from './adapter-history.mjs';
+import { AGY_CONTEXT, agyTitle, answeredText, hydrateAgyTurns } from './adapter-history.mjs';
 
 export const ACP_PROTOCOL_VERSION = 1;
 /** What a discussion's context is sent as (sendTurn): agy reads an embedded resource as part of the message (AGY_CONTEXT). */
@@ -74,8 +74,10 @@ const ASKS = {
   request_user_input:           'question',
   'client/ask_question':        'question',
 };
-/** The answer to a request nobody will answer. */
-const CANCELLED = { outcome: { outcome: 'cancelled' } };
+/** What the page can do for agy, said at its start. Not told of forms, agy writes its question into the chat and ends the turn. */
+const CAPABILITIES = { elicitation: { form: {} } };
+/** The answer to a request nobody will answer; `action` is a form's: `decline` is the person's, `cancel` a Stop's. */
+const refusal = (req, action) => (req.method === FORM ? { action } : { outcome: { outcome: 'cancelled' } });
 
 /**
  * Compute the expected agy presence lock file path for a conversation/session id.
@@ -428,10 +430,14 @@ export class AgyAcpAdapter extends CliAdapter {
       const live = this._activePrompt?.handed && await Promise.race([this.proc.live, new Promise((_, no) => setTimeout(no, this.rpcTimeoutMs, new Error(`ACP RPC "initialize" timed out after ${ this.rpcTimeoutMs }ms`)).unref?.())]);
 
       // A new agy in its place instead (the holder's ended while no agents-api had it): the prompt went with the old one.
-      live === false && this._pendingRpc.get(this._activePrompt.rpc).resolve({ stopReason: 'cancelled' });
+      // What it asked went with it too: the new one would take no answer to it.
+      if (live === false) {
+        this.updateState({ activeRequests: [] });
+        this._pendingRpc.get(this._activePrompt.rpc).resolve({ stopReason: 'cancelled' });
+      }
       const initResult = this._init = live ? this.opts.kept.init : await this._sendRpc('initialize', {
         protocolVersion:    ACP_PROTOCOL_VERSION,
-        clientCapabilities: opts.clientCapabilities || {},
+        clientCapabilities: CAPABILITIES,
         clientInfo:         opts.clientInfo || { name: 'workbench', version: '1.0.0' },
       });
 
@@ -607,6 +613,16 @@ export class AgyAcpAdapter extends CliAdapter {
     const { id: rpcId, method, params = {} } = msg;
     const kind = ASKS[method];
 
+    if (method === 'elicitation/create') {
+      // With its call's id: agy numbers its requests from 1 each time it starts, and the page keeps its steps by this.
+      const req = { requestId: [params.toolCallId, rpcId].filter(Boolean).join('-'), rpcId, toolCall: { toolCallId: params.toolCallId || '' } };
+
+      if (!this._askForm(req, params.requestedSchema, params.message)) {
+        this._writeJson({ jsonrpc: '2.0', id: rpcId, result: { action: 'decline' } });
+      }
+
+      return;
+    }
     if (kind) {
       const asks = kind === 'question';
       const questions = asks && Array.isArray(params.questions) ? params.questions : [];
@@ -680,7 +696,7 @@ export class AgyAcpAdapter extends CliAdapter {
       if (!call) {
         call = {
           toolCallId: update.toolCallId || `tool-${ Date.now() }`,
-          title:      update.title || update.name || '',
+          title:      agyTitle(update.name, update.title || update.name || ''),
           kind:       update.kind || '',
           status:     update.status || (kind === 'tool_call' ? 'in_progress' : 'completed'),
           rawInput:   update.rawInput ?? update.input ?? null,
@@ -696,7 +712,7 @@ export class AgyAcpAdapter extends CliAdapter {
 
         return;
       }
-      call.title = update.title ?? call.title;
+      call.title = agyTitle(update.name, update.title ?? call.title);
       call.status = update.status ?? call.status;
       if (update.rawOutput !== undefined || update.content !== undefined) {
         call.rawOutput = truncateToolOutput(update.rawOutput !== undefined ? update.rawOutput : extractChunkText(update.content));
@@ -922,7 +938,7 @@ export class AgyAcpAdapter extends CliAdapter {
       return { interrupted: false };
     }
     // Cancel any open server->client requests first so the server unblocks cleanly.
-    this._cancelRequests((req) => ({ jsonrpc: '2.0', id: req.rpcId, result: CANCELLED }));
+    this._cancelRequests((req) => ({ jsonrpc: '2.0', id: req.rpcId, result: refusal(req, 'cancel') }));
 
     // A cancel this asked for is a Stop: any other is agy's own (_promptEnded).
     const active = this._activePrompt;
@@ -961,10 +977,10 @@ export class AgyAcpAdapter extends CliAdapter {
   async respondToRequest(requestId, decision) {
     const req = this._asked(requestId);
     const optionId = typeof decision === 'string' ? decision : decision?.optionId;
-    let result = CANCELLED;
+    let result = refusal(req, 'decline');
 
-    if (decision !== 'cancel' && decision !== 'reject' && decision?.cancelled !== true) {
-      result = optionId ? { outcome: { outcome: 'selected', optionId } } : (decision?.outcome ? decision : CANCELLED);
+    if (req.method !== FORM && decision !== 'cancel' && decision !== 'reject' && decision?.cancelled !== true) {
+      result = optionId ? { outcome: { outcome: 'selected', optionId } } : (decision?.outcome ? decision : result);
     }
 
     return this._answer(req, result);
@@ -978,13 +994,23 @@ export class AgyAcpAdapter extends CliAdapter {
   }
 
   /**
-   * Answer a pending structured user-input / ask_question request by its exact `requestId`.
+   * Answer a pending structured user-input / ask_question request by its exact `requestId`. A form's goes back by its
+   * fields, a question left out as agy's "User Skipped"; agy says nothing of the answer, so its call's row is given it here.
    *
    * @param {string} requestId
-   * @param {object} answers
+   * @param {object} answers by each question's text
    */
   async respondToUserInput(requestId, answers) {
     const req = this._asked(requestId, true);
+
+    if (req.method === FORM) {
+      const { content, words } = this._formAnswer(req, answers);
+      const call = this._turnOfCall(req.toolCall.toolCallId)?.toolCalls.find((c) => c.toolCallId === req.toolCall.toolCallId);
+
+      call && (call.rawOutput = answeredText(req.questions, words));
+
+      return this._answer(req, { action: 'accept', content });
+    }
 
     return this._answer(req, answers && typeof answers === 'object' && ('answers' in answers || 'outcome' in answers) ? answers : { answers: answers ?? {} });
   }

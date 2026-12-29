@@ -294,7 +294,7 @@ export function prReviewers(pr, { me = '' } = {}) {
  *     requested" when they are asked again after a review, "You reviewed" when they have and nobody asked again (it waits
  *     to be asked again), then GitHub's verdict only when it is one (approved, changes requested);
  *   - their own: a draft, then GitHub's decision, its "Review required" said as "Waiting for review", and so are changes
- *     requested by reviewers who are all asked to look again (changesStand).
+ *     requested by reviewers who are all asked to look again (changesStand); with nobody asked it waits on them, "Nobody asked".
  */
 export function prDecision(pr, { me = '' } = {}) {
   if (!pr) {
@@ -327,6 +327,9 @@ export function prDecision(pr, { me = '' } = {}) {
   }
   if (!pr.draft && pr.reviewDecision === 'CHANGES_REQUESTED' && !changesStand(pr)) {
     return [{ label: 'Waiting for review', tone: 'waiting', title: 'Changes were requested, and whoever asked for them is asked to look again' }];
+  }
+  if (!pr.draft && pr.reviewDecision === 'REVIEW_REQUIRED' && pr.reviewers?.length === 0) {
+    return [{ label: 'Nobody asked', tone: 'attention', title: 'It needs a review, and nobody is asked for one now' }];
   }
   // A draft is not waiting for review (the design review, 2026-12-01: "Draft" beside "Waiting for review" said two states).
   const decision = {

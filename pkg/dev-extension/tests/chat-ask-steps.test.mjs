@@ -66,13 +66,13 @@ const BASE = {
   kind: 'question', type: 'question', cli: 'claude', press: 'adapter', requestId: 'cr-1', reply: 'other', questions: QUESTIONS, options: [],
 };
 
-test('only a structured claude question that carries its questions is stepped here', () => {
+test('only a structured question that carries its questions is stepped here', () => {
   assert.equal(stepQuestions(BASE), QUESTIONS);
-  assert.deepEqual(stepQuestions({ ...BASE, cli: 'agy' }), [], 'agy answers its own way');
+  assert.equal(stepQuestions({ ...BASE, cli: 'agy' }), QUESTIONS, 'agy\'s too (tests/agy-form-asks.test.mjs)');
   assert.deepEqual(stepQuestions({ ...BASE, type: 'permission' }), []);
   assert.deepEqual(stepQuestions({ ...BASE, questions: [] }), []);
   assert.deepEqual(stepQuestions({ ...BASE, questions: [{ question: 'No answers?' }] }), [], 'a question without its answers is the adapter\'s card');
-  assert.equal(stepDialog({ ...BASE, cli: 'agy' }, freshSteps()).stepped, undefined, 'drawn as it came');
+  assert.equal(stepDialog({ ...BASE, questions: [] }, freshSteps()).stepped, undefined, 'drawn as it came');
 });
 
 test('a step is its question: header, words, its answers by label, Other on a single pick, and where it is', () => {
@@ -218,7 +218,7 @@ test('a message typed below answers the step it is on, and goes no further as a 
   assert.deepEqual([turnsOf(mod), answered(mod), card(mod).header], [['wait for me'], [], 'Sizes']);
 });
 
-test('a new request starts at its first question; another chat\'s card is drawn as it came', async() => {
+test('a new request starts at its first question, in an agy chat too', async() => {
   const { request } = adapterFor('AskUserQuestion', { questions: QUESTIONS });
   const mod = await pageWith(request);
 
@@ -245,7 +245,7 @@ test('a new request starts at its first question; another chat\'s card is drawn 
   await connected(agy);
   say(agy, [{ ...request, requestId: 'q-agy' }]);
   await flush();
-  assert.deepEqual([agy.pane.value.dialog.stepped, agy.pane.value.dialog.header], [undefined, 'Color'], 'agy\'s card is its adapter\'s');
+  assert.deepEqual([agy.pane.value.dialog.stepped, agy.pane.value.dialog.header, agy.pane.value.dialog.step], [true, 'Color', { at: 1, of: 3 }]);
 });
 
 /* ── The plan ─────────────────────────────────────────────────────────────────────────────────────────────────── */

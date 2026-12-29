@@ -95,6 +95,28 @@ test('the inbox\'s Open Members (?open=members) still opens the members sheet he
   assert.ok(shown.button(), 'and the header still offers Create workspace');
 });
 
+test('pressed in the bell while the page is on show, Open Members opens the sheet, and again once that was closed', async(t) => {
+  const { Page } = page();
+  const shown = mounted(Page);
+  const sheet = () => !!shown.host.querySelector('[data-stub="MembersSheet"]');
+
+  t.after(() => shown.unmount());
+  await flush();
+  assert.equal(sheet(), false);
+  for (const press of ['the first', 'the second']) {
+    shown.route.query = { open: 'members' };
+    await flush();
+    assert.equal(sheet(), true, press);
+    shown.view.closeMembers();
+    await flush();
+    assert.deepEqual([sheet(), shown.route.query], [false, {}], press);
+  }
+  // The address of the page the person goes to, whose own the link is.
+  Object.assign(shown.route, { name: 'workspace', query: { open: 'members' } });
+  await flush();
+  assert.equal(sheet(), false);
+});
+
 test('the prompt reaches the box as it is, trailing space and all, and the box takes the cursor at its end', async() => {
   const { readDraft, writeDraft } = await import('../page-memory.mjs');
   const kept = new Map();

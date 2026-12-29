@@ -83,23 +83,21 @@ test('full: everything that starts waits, and says so in words an agent can use'
   assert.equal(storybook.place, 2);
 });
 
-test('busy: what does not say otherwise starts, a press waits, and start now starts', async() => {
+test('busy: everything starts, however it is asked for; setups still take turns', async() => {
   const world = rig();
   const dev = world.process();
 
   world.pod('lte-a', 4);
-  world.pod('lte-b', 3);
+  world.pod('lte-b', 2.8);
   await world.run(dev, 30_000);
   assert.equal(dev.capacity.judge().effective, 'busy');
   const tool = (n, room) => dev.capacity.admit({ kind: 'tool', workspace: 'lte-a', tool: n, owner: ANN, room }, who(ANN));
 
   assert.equal(await tool('firefox', undefined), null);
-  const waits = await tool('storybook', 'wait');
-
-  assert.deepEqual([waits.for, waits.level, waits.mayStartNow], ['room', 'busy', true]);
-  assert.ok(await tool('e2e', undefined), 'nobody passes one who waits for room');
-  assert.equal(await tool('storybook', 'now'), null, 'the same one, started anyway');
-  assert.equal(world.line().entries.length, 1);
+  assert.equal(await tool('firefox', 'wait'), null, 'a press on the page');
+  assert.equal(dev.capacity.judge().effective, 'busy');
+  assert.deepEqual(world.line().entries, []);
+  assert.equal(await dev.capacity.admit({ kind: 'start', workspace: 'lte-p1', owner: ANN, room: 'wait' }, who(ANN)), null);
 });
 
 test('start now at full is an administrator\'s; from the line it says who may, and take out ends it', async() => {
@@ -353,7 +351,8 @@ test('a message to a paused workspace puts it at the front, where it still waits
 });
 
 test('late is said after half an hour', async() => {
-  const { world, dev } = await full();
+  // Short of memory: for the processor, room would be made and it would start.
+  const { world, dev } = await full({ nodes: [{ name: 'node-1', cores: 12, memoryUsed: 58 }] });
 
   await dev.capacity.admit({ kind: 'start', workspace: 'lte-p1', owner: ANN }, who(ANN));
   await world.run(dev, 29 * 60_000);
@@ -470,7 +469,7 @@ test('a workspace has one name everywhere: its title, else its pull request\'s o
 
   assert.deepEqual(await said({ kind: 'start', workspace: 'lte-p1', what: 'lte-p1' }), ['p1', '']);
   assert.deepEqual(await said({ kind: 'start', workspace: 'lte-b', what: 'lte-b' }), ['Menu stays open', '']);
-  assert.deepEqual(await said({ kind: 'agent', workspace: 'lte-b', conversation: 'mc-1', what: 'Second look' }), ['Second look', 'Menu stays open']);
+  assert.deepEqual(await said({ kind: 'agent', workspace: 'lte-b', conversation: 'mc-1', what: 'Second look', from: 'agent' }), ['Second look', 'Menu stays open']);
   assert.deepEqual(await said({ kind: 'tool', workspace: 'lte-a', tool: 'dev-server', what: 'Dev server for lte-a' }), ['Dev server for “Fix #1”', 'Menu stays open']);
   assert.deepEqual(await said({ kind: 'tool', workspace: 'lte-b', tool: 'storybook', what: 'Storybook for lte-b' }), ['Storybook for “Menu stays open”', '']);
   assert.deepEqual(await said({ kind: 'tool', workspace: '', tool: 'u-notes', namespace: 'dev-u-notes', what: 'Notes for lte-a' }), ['Notes for lte-a', '']);
@@ -625,4 +624,73 @@ test('looked up by its workspace, and stopping a workspace takes out all that wa
   assert.deepEqual([dev.capacity.has(line.id), dev.capacity.has('q-other')], [true, false]);
   assert.equal(await dev.capacity.leave((e) => e.workspace === 'lte-p1'), 1);
   assert.deepEqual([world.dropped, world.line().entries.length, dev.capacity.has(line.id)], [['start:lte-p1:::'], 1, false]);
+});
+
+// -- A person's own chat ---------------------------------------------------------------------
+
+const chat = (dev, n, more = {}) => dev.capacity.admit({ kind: 'agent', workspace: 'lte-a', conversation: `p-lte-a-${ n }`, what: `Chat ${ n }`, owner: ANN, from: 'page', room: 'wait', body: { values: { cli: 'claude' } }, ...more }, who(ANN));
+
+test('full: a chat a person starts goes at once, past what waits; the fourth in two minutes takes its turn', async() => {
+  const { world, dev } = await full();
+
+  assert.equal((await dev.capacity.admit({ kind: 'tool', workspace: 'lte-a', tool: 'storybook', owner: ANN, from: 'page', room: 'wait' }, who(ANN))).place, 1);
+  assert.equal((await chat(dev, 'agent', { from: 'agent' })).for, 'room', 'one an agent asked for waits');
+  assert.equal((await chat(dev, 'auto', { from: 'automation' })).for, 'room', 'an automation\'s too');
+  assert.deepEqual([await chat(dev, 1), await chat(dev, 2), await chat(dev, 3)], [null, null, null]);
+  const fourth = await chat(dev, 4);
+
+  assert.deepEqual([fourth.for, fourth.level], ['room', 'full']);
+  assert.ok(await chat(dev, 5));
+  await world.run(dev, 105_000);
+  assert.deepEqual(world.begun, []);
+  await world.run(dev, 30_000);
+  assert.deepEqual(world.begun, ['agent:lte-a::p-lte-a-4:', 'agent:lte-a::p-lte-a-5:'], 'in the order they were started, before what waits for the processor');
+});
+
+test('seventeen chats at once on a full machine take turns, three in two minutes', async() => {
+  const { world, dev } = await full();
+
+  world.pods.forEach((p) => {
+    p.template = '';
+    p.object.metadata.labels = {};
+  });
+  const lines = await Promise.all(Array.from({ length: 17 }, (_, i) => chat(dev, 1 + i)));
+
+  assert.deepEqual(lines.map((l) => !l), Array.from({ length: 17 }, (_, i) => i < 3));
+  const at = [];
+
+  for (let t = 0; t < 60 && world.begun.length < 14; t++) {
+    await world.run(dev, 15_000);
+    world.begun.slice(at.length).forEach(() => at.push(world.now));
+  }
+  assert.equal(world.begun.length, 14, 'all of them');
+  assert.ok(at.every((from) => at.filter((x) => x >= from && x < from + 120_000).length <= 3), at.map((x) => (x - at[0]) / 1000).join());
+});
+
+test('short of memory or pods, a chat waits like everything else; one that an agent asked for is the person\'s once they press it', async() => {
+  const { world, dev } = await full({ nodes: [{ name: 'node-1', cores: 12, memoryUsed: 58 }] });
+
+  assert.equal((await chat(dev, 1)).level, 'full');
+  await world.run(dev, 60_000);
+  assert.deepEqual(world.begun, []);
+  const other = await full();
+
+  assert.ok(await chat(other.dev, 1, { from: 'agent' }));
+  assert.equal(await chat(other.dev, 1), null);
+  assert.deepEqual(other.world.line().entries, []);
+});
+
+test('what an earlier dev-api kept for a Rancher that is not even busy starts at busy', async() => {
+  const { world, dev } = await full();
+
+  await dev.capacity.admit({ kind: 'tool', workspace: 'lte-a', tool: 'storybook', owner: ANN }, who(ANN));
+  await dev.store.change((doc) => {
+    doc.entries[0].needs = 'ok';
+  });
+  world.pods.forEach((p) => {
+    p.wants = 2.3;
+  });
+  await world.run(dev, 180_000);
+  assert.ok(dev.capacity.judge().node.used >= 7.5, 'it is busy still');
+  assert.deepEqual(world.begun, ['tool:lte-a:storybook::']);
 });

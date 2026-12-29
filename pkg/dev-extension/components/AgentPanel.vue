@@ -1058,11 +1058,11 @@ export default {
 
       try {
         // The CLI goes in when it is made, so Settings' model, effort and mode for that CLI are this one's.
-        // Made once the agent's pod answers: while it starts, its start state is drawn here and the press waits (agent-now.ts).
+        // Made once the agent's pod answers (agentUp): while it starts, its start state is drawn here and the press waits.
         // One that meets the hold on restarts waits for it, saying when beside Start (UP-4).
-        const id = await whenAgentUp(() => whileHeld(() => startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' }), (held) => {
+        const id = await whileHeld(() => startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' }), (held) => {
           this.startHeld = held ? updateWords('start', held) : '';
-        }));
+        });
 
         this.addTab(id, { cli });
         this.choosing = false;
@@ -1104,7 +1104,7 @@ export default {
         return;
       }
       try {
-        const id = await whenAgentUp(() => startAgentSession('panel', 'first-prompt'));
+        const id = await startAgentSession('panel', 'first-prompt');
 
         writeDraft(id, prompt);
         this.addTab(id);
@@ -1140,9 +1140,9 @@ export default {
       this.assistantBusy = true;
       try {
         const snapshot = workbenchSnapshot(ask.scope);
-        const made = await whenAgentUp(() => createConversation({
+        const made = await createConversation({
           by: 'panel', from: 'assistant', cli: 'claude', ...depthLaunch(ask.depth), title: askTitle(ask), context: askContext({ snapshot: snapshot?.text || '' }), prompt: ask.text, start: true,
-        }));
+        });
 
         rememberAsk(ask);
         this.$refs.assistant?.reload?.();

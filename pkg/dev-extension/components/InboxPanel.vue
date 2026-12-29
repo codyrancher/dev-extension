@@ -14,10 +14,12 @@ import {
 import SetupAction from './setup/SetupAction.vue';
 import { runVersionAction, updatesView, updates } from '../release-updates';
 import {
-  inboxState, dismissInboxItem, restoreInboxItem, runInboxAction,
+  inboxState, closeInbox, dismissInboxItem, restoreInboxItem, runInboxAction,
 } from '../inbox';
 import { inboxRelative, INBOX_GROUP_LABEL } from '../inbox-items.mjs';
-import { DEV_PRODUCT, BLANK_CLUSTER, HOOKS_ROUTE, TOOLS_ROUTE } from '../config/constants';
+import {
+  DEV_PRODUCT, BLANK_CLUSTER, HOOKS_ROUTE, TOOLS_ROUTE, WORKSPACES_ROUTE,
+} from '../config/constants';
 import { openHooksWorkspaceFor } from '../hooks/loader';
 import { subscribeNow } from '../now';
 
@@ -116,36 +118,27 @@ export default {
       }, 2000);
     },
 
+    /**
+     * To a page of Workbench's, by its name: an address is taken as one inside the dashboard. The panel closes first: the
+     * Back that takes a phone's sheet away would otherwise undo it.
+     */
+    async goTo(name, query = {}) {
+      await closeInbox();
+      await this.$router.push({ name, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER }, query }).catch(() => {});
+    },
+
     async act(item) {
       if (item.action?.id === 'open-members') {
-        this.$emit('close');
-        this.$router?.push?.({ path: '/dashboard/dev/c/_/workspaces', query: { open: 'members' } }).catch?.(() => {});
-
-        return;
+        return this.goTo(WORKSPACES_ROUTE, { open: 'members' });
       }
       if (item.action?.id === 'open-shared') {
-        this.$emit('close');
-        this.$router?.push?.({ path: '/dashboard/dev/c/_/workspaces', query: { tab: 'shared' } }).catch?.(() => {});
-
-        return;
+        return this.goTo(WORKSPACES_ROUTE, { tab: 'shared' });
       }
       if (item.action?.id === 'open-hook' || item.action?.id === 'open-hooks') {
-        this.$emit('close');
-        this.$router?.push?.({
-          name:   HOOKS_ROUTE,
-          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },
-        }).catch?.(() => {});
-
-        return;
+        return this.goTo(HOOKS_ROUTE);
       }
       if (item.action?.id === 'open-tools') {
-        this.$emit('close');
-        this.$router?.push?.({
-          name:   TOOLS_ROUTE,
-          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },
-        }).catch?.(() => {});
-
-        return;
+        return this.goTo(TOOLS_ROUTE);
       }
       if (item.action?.id === 'read-transcripts') {
         this.$emit('close');
@@ -200,7 +193,7 @@ export default {
       this.errors = { ...this.errors, [item.id]: '' };
       try {
         if (leaves) {
-          this.$emit('close');
+          await closeInbox();
         }
         const said = await runVersionAction(id, updatesView(), row);
 
@@ -220,17 +213,14 @@ export default {
 
         return;
       }
-      this.$emit('close');
+      await closeInbox();
       if (id === 'fix-agent') {
         await openHooksWorkspaceFor(item.hookId || '').catch(() => undefined);
 
         return;
       }
       if (id === 'open-hook' || id === 'open-hooks') {
-        this.$router?.push?.({
-          name:   HOOKS_ROUTE,
-          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },
-        }).catch?.(() => {});
+        await this.goTo(HOOKS_ROUTE);
       }
     },
 

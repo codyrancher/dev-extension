@@ -9,6 +9,7 @@
 // `treeVolumes` or `TREE_VOLUMES_`.
 import { ADMISSION_CONFIG_MANAGED_BY_LABEL, ADMISSION_CONFIG_MANAGED_BY_VALUE, ADMISSION_CONFIG_WORKSPACE_LABEL } from './admission-config.mjs';
 import { personProjectIsExcludedNamespace } from './person-project.mjs';
+import { workspaceOwnDeployment } from '../workspace-own.mjs';
 
 export const TREE_VOLUMES_ROOT = '/var/lib/rancher/dev-workspaces';
 export const TREE_VOLUMES_CACHES = ['yarn', 'npm', 'cypress', 'playwright'];
@@ -164,14 +165,12 @@ export function treeVolumesNamespacePatch({ workspace }) {
  */
 export function treeVolumesBaselineFixes(namespaces, deployments, { label, removing = new Set() } = {}) {
   const enforce = 'pod-security.kubernetes.io/enforce';
-  // A workspace's own Deployment is named as its namespace is; a release Job's or a tool's is not the one it starts.
-  const own = new Map((deployments || []).filter((d) => d?.metadata?.name && d.metadata.name === d.metadata.namespace).map((d) => [d.metadata.namespace, d]));
   const out = [];
 
   for (const ns of namespaces || []) {
     const meta = ns?.metadata || {};
     const workspace = meta.labels?.[label] || '';
-    const deployment = own.get(meta.name);
+    const deployment = workspaceOwnDeployment(workspace, deployments);
 
     if (!workspace || meta.name !== `dev-${ workspace }` || !deployment || personProjectIsExcludedNamespace(meta.name)) {
       continue;

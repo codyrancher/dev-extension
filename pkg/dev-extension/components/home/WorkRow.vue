@@ -216,7 +216,7 @@ export default {
     button() {
       const r = this.row || {};
       const own = { mine: true, review: false, bot: false }[this.kind];
-      const offered = [this.actions.primary, ...this.actions.menu].map((one) => ({ id: placeActionId(one.id), host: one.id, label: one.label })).filter((one) => one.id);
+      const offered = [this.actions.primary, ...this.actions.menu].map((one) => ({ id: placeActionId(one.id), host: one.id, label: one.label, description: one.description })).filter((one) => one.id);
 
       return actionButton(`row-${ this.kind }`, {
         vars: this.rowVars, facts: { ...(['review', 'mine', 'bot'].includes(this.kind) ? queueFacts(r) : {}), ...(own === undefined ? {} : { own }) }, offered, face: placeActionId(this.actions.primary.id), doc: actionsDoc(),

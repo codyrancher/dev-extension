@@ -16,9 +16,9 @@
 //
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with `capacity` or `CAPACITY_`.
 import {
-  CAPACITY_COMMAND_CORES, CAPACITY_GIB, CAPACITY_LATE_MS, CAPACITY_SERVED_MS, CAPACITY_SLOWED_NOTE, CAPACITY_WRITE_MS,
+  CAPACITY_AGENT_COMING_MS, CAPACITY_COMMAND_CORES, CAPACITY_GIB, CAPACITY_LATE_MS, CAPACITY_PASSES, CAPACITY_ROOM_MS, CAPACITY_SERVED_MS, CAPACITY_SLOWED_NOTE, CAPACITY_WRITE_MS,
   capacityAsk, capacityAsksFirst, capacityComing, capacityCores, capacityDoing, capacityEffective, capacityGovern, capacityHealth, capacityLevel, capacityLine,
-  capacityMayStart, capacityNodeForNew, capacityOrder, capacityQuantity, capacityReserve, capacitySettingsFrom, capacitySetupNote, capacityStillComing, capacityText,
+  capacityMayStart, capacityNodeForNew, capacityOrder, capacityQuantity, capacityReserve, capacitySettingsFrom, capacitySetupNote, capacityShort, capacityStillComing, capacityText,
 } from '../capacity.mjs';
 import { identityQuoted, identityTitle } from '../workspace-identity.mjs';
 
@@ -459,6 +459,8 @@ export function capacityFor({
   let support = null;
   /** The namespaces a write was refused in, and until when each is left alone: a policy may refuse one and no other. */
   const refused = new Map();
+  /** When somebody last waited for each node's processor. Forgotten by a restart, which gives back a little early. */
+  const wantedAt = new Map();
   let governed = false;
   let wasHolder = false;
   let turn = Promise.resolve();
@@ -540,13 +542,14 @@ export function capacityFor({
 
   function judgeNode(node, reading, fresh) {
     const set = settings();
-    const coming = capacityComing(startsOn(node.name, reading, fresh), node, set, now());
+    const starts = startsOn(node.name, reading, fresh);
+    const coming = capacityComing(starts, node, set, now());
     const said = capacityLevel(node, coming, set, levels.get(node.name) || null, now());
 
     levels.set(node.name, said);
 
     return {
-      ...said, node, coming, effective: capacityEffective(said.level, {
+      ...said, node, coming, short: capacityShort(node, coming, set, said), passed: starts.filter((s) => s.past && now() - s.at < CAPACITY_AGENT_COMING_MS).length, effective: capacityEffective(said.level, {
         settings: set, ours: reading.pods.size ? oursOn(node.name, reading) : null, coming: coming.count, reason: said.reason,
       }),
     };
@@ -581,9 +584,12 @@ export function capacityFor({
       return judged.get(where);
     };
     const told = capacityOrder(entries, doc.served, now()).map((entry) => {
-      const { effective, node } = at(entry);
+      const { effective, node, short = false, passed = 0 } = at(entry);
 
-      return { ...entry, level: effective, node: node?.name || '' };
+      // Kept by an earlier dev-api, `ok` waited for a Rancher that was not even busy.
+      return {
+        ...entry, needs: entry.needs === 'ok' ? 'busy' : entry.needs, level: effective, node: node?.name || '', short, passes: CAPACITY_PASSES - passed,
+      };
     });
 
     return capacityLine(told, { settingUp: settingUp(), most: settings().setupsAtOnce });
@@ -666,13 +672,14 @@ export function capacityFor({
     };
   }
 
-  function noteStart(doc, entry) {
+  /** `past`: a person's conversation, let past a full machine. */
+  function noteStart(doc, entry, past = false) {
     if (entry.kind === 'workspace') {
       letGo.set(entry.workspace, now());
     }
     // A setup slower than its time is kept until it ends, which is when its agent's start is noted.
     doc.starts = doc.starts.filter((s) => capacityStillComing(s, now()) || (s.kind === 'workspace' && !s.over));
-    doc.starts.push(startOf(entry));
+    doc.starts.push({ ...startOf(entry), ...(past ? { past } : {}) });
     doc.served = { ...Object.fromEntries(Object.entries(doc.served).filter(([, at]) => now() - at < CAPACITY_SERVED_MS)), [entry.owner]: now() };
   }
 
@@ -735,6 +742,8 @@ export function capacityFor({
         body,
       }),
       ...(mode.forced ? { forced: true, needs: mode.needs } : {}),
+      // Asked for again by the person, it is theirs, whoever asked first.
+      ...(ask.from === 'page' ? { from: 'page' } : {}),
     };
 
     if ((mode.forced || ask.front) && !entry.front) {
@@ -746,7 +755,7 @@ export function capacityFor({
     await store.change((next) => {
       next.entries = next.entries.filter((e) => e.key !== key);
       if (at.go) {
-        noteStart(next, entry);
+        noteStart(next, entry, at.past);
       } else {
         next.entries.push(entry);
       }
@@ -893,14 +902,14 @@ export function capacityFor({
           if (!next) {
             return null;
           }
-          const { level: _level, node: _node, ...kept } = next.entry;
+          const { level: _level, node: _node, short: _short, passes: _passes, ...kept } = next.entry;
 
           starting.add(kept.key);
           try {
             await store.change((doc) => {
               doc.entries = doc.entries.filter((e) => e.id !== kept.id);
               doc.going.push(kept);
-              noteStart(doc, kept);
+              noteStart(doc, kept, next.past);
             });
           } catch (e) {
             starting.delete(kept.key);
@@ -1012,7 +1021,7 @@ export function capacityFor({
   }
 
   async function containersOn(node, reading) {
-    const own = new Set(places().map((place) => place.namespace));
+    const own = new Map(places().map((place) => [place.namespace, place.tool]));
     const lists = await Promise.all(['dev.rancher.io/workspace', 'dev.rancher.io/tool'].map((label) => k8s(`/api/v1/pods?labelSelector=${ encodeURIComponent(label) }`)));
     const seen = new Set();
     const out = [];
@@ -1042,6 +1051,7 @@ export function capacityFor({
             namespace,
             pod:       name,
             container: container.name,
+            tool:      own.get(namespace),
             template:  capacityCores(from.resources?.limits?.cpu),
             request:   capacityCores(container.resources?.requests?.cpu) || 0,
             limit:     capacityCores(container.resources?.limits?.cpu),
@@ -1054,6 +1064,14 @@ export function capacityFor({
     }
 
     return out;
+  }
+
+  /** Whether somebody waits for a node's processor, or was just let past it while it is full: what the governor makes room for. */
+  function wantedOn(node, reading) {
+    const fresh = capacityNodeForNew(reading.nodes) || reading.nodes[0];
+
+    return judgeNode(node, reading, fresh.name).passed > 0 ||
+      lineNow().some(({ entry, go, for: what }) => what === 'room' && !go && entry.node === node.name && !entry.short);
   }
 
   /** One look by the governor: read who is slowed from the pods themselves, and write what has to change. */
@@ -1074,13 +1092,18 @@ export function capacityFor({
     }
     for (const node of reading.nodes) {
       const mine = [...slowed.values()].some((s) => s.node === node.name);
+      const wanted = wantedOn(node, reading);
+
+      if (wanted) {
+        wantedAt.set(node.name, now());
+      }
 
       // On a machine with room and nobody slowed there is nothing to do; the first look has to find that out.
-      if (governed && !mine && (set.governor === 'off' || node.used / node.cores < 0.75)) {
+      if (governed && !mine && !wanted && (set.governor === 'off' || node.used / node.cores < 0.75)) {
         continue;
       }
       const containers = await containersOn(node, reading);
-      const changes = capacityGovern(node, containers, set);
+      const changes = capacityGovern(node, containers, set, { wanted, lately: now() - (wantedAt.get(node.name) || 0) < CAPACITY_ROOM_MS });
       const limits = new Map(containers.map((c) => [c.key, c.ours ? c.limit : null]));
       const pods = new Map();
 
@@ -1362,6 +1385,6 @@ export function capacityFor({
   return {
     admit, waiting, lineOf, linesOf, toolsOf, has, held, tick, act, leave, look, answer, pauseLook, health, judge, titleOf,
     setupNote: (line) => capacitySetupNote(line, { level: line.level, most: settings().setupsAtOnce }),
-    slowedNote: (workspace) => (slowed.has(`dev-${ workspace }`) ? CAPACITY_SLOWED_NOTE : ''),
+    slowedNote: (workspace) => (places().some((place) => place.workspace === workspace && slowed.has(place.namespace)) ? CAPACITY_SLOWED_NOTE : ''),
   };
 }

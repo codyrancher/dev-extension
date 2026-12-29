@@ -37,7 +37,7 @@ function page() {
   const it = {
     workspace: { name: 'w' }, conversations: [], conversationsRead: '', currentConversation: '', phoneRestored: true, mine: (list) => list,
     get railConversations() { return this.conversations; },
-    loadConversations: member('async loadConversations()', deps), readConversationsAgain: member('readConversationsAgain()'),
+    loadConversations: member('async loadConversations({ wake = false } = {})', deps), openConversations: member('async openConversations()'), readConversationsAgain: member('readConversationsAgain()'),
   };
 
   return { it, answers, held: () => member('rowsHeld()', deps).call(it) };
@@ -76,5 +76,5 @@ test('neither the desktop\'s pane nor the phone\'s list calls the workspace empt
   assert.deepEqual(says, [
     'v-if="isViewer && conversationsRead === \'ok\' && !railConversations.length && !closedConversations.length"', 'v-else-if="!railConversations.length"',
   ]);
-  assert.match(rail, /v-if="conversationsRead === 'failed'"[\s\S]{0,600}<Box\n\s+v-else-if="!conversationsRead && !railConversations\.length"[\s\S]{0,600}<UiEmptyState\n\s+v-else-if="!railConversations\.length"/);
+  assert.match(rail, /v-else-if="conversationsRead === 'failed'"[\s\S]{0,600}<Box\n\s+v-else-if="!conversationsRead && !railConversations\.length"[\s\S]{0,600}<UiEmptyState\n\s+v-else-if="!railConversations\.length"/);
 });

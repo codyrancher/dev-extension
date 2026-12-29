@@ -124,6 +124,10 @@ export const INSTALL_FAILURES = {
     what: `Rancher refused to create ${ v.kind } ${ v.name }.`,
     fix:  'Your account could not create it. Setup needs a Rancher administrator.',
   }),
+  'right-refused': (v) => ({
+    what: `${ v.service } runs, but Rancher refused a right it needs.`,
+    fix:  'Press Retry setup. If it repeats, copy the details and report it.',
+  }),
   'create-conflict': (v) => ({
     what: `Rancher refused to create ${ v.kind } ${ v.name }.`,
     fix:  `Something else on this cluster already uses that name: ${ v.owner || 'another owner' }.`,
@@ -237,6 +241,13 @@ export function installCreateFailure(error, { kind, name, owner = '' }) {
   }
 
   return installMessage('create-refused', { kind, name }, text);
+}
+
+/** What refused `name`, a running service, one of its rights, from the problems its install recorded; null when nothing did (V85). */
+export function installRightRefused(problems, { service, name }) {
+  const [, why] = Object.entries(problems || {}).find(([what, said]) => said && what.startsWith('rbac.') && what.split('/').pop().startsWith(name)) || [];
+
+  return why ? installMessage('right-refused', { service }, why) : null;
 }
 
 /** The newest event of each pod, reason and message, by pod name: what a pull's real cause is under a BackOff. */

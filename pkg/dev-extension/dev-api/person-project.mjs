@@ -91,7 +91,7 @@ export function personProjectBody({ userId, displayName = '', clusterName = PERS
   };
 }
 
-/** Build one ProjectRoleTemplateBinding for the project's owner (`workbench-owner`). */
+/** Build one ProjectRoleTemplateBinding, `userId`'s role in a project. */
 export function personProjectBindingBody({
   projectId, prtbNamespace = '', userId, roleTemplateName, clusterName = PERSON_PROJECT_CLUSTER,
 }) {
@@ -103,7 +103,7 @@ export function personProjectBindingBody({
       namespace: String(prtbNamespace || projectId),
       labels:    {
         'app.kubernetes.io/part-of': 'dev-extension',
-        'dev.rancher.io/kind':       'person-project-owner',
+        'dev.rancher.io/kind':       PERSON_PROJECT_OWNER_ROLES.includes(roleTemplateName) ? 'person-project-owner' : 'person-project-member',
         'dev.rancher.io/user':       userId,
       },
     },

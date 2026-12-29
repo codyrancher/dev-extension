@@ -170,7 +170,7 @@ test('every write asks first: approve, the summary, re-run, ready, merge', () =>
   assert.match(template, /<UiModal\n\s+v-if="summaryOpen"[\s\S]{0,600}:rows="6"/);
   assert.match(pr, /title: `Re-run the failed checks on #\$\{ number\.value \}\?`/);
   assert.match(pr, /title: `Mark #\$\{ number\.value \} ready for review\?`/);
-  assert.match(pr, /title: `Squash and merge #\$\{ number\.value \}\?`/);
+  assert.match(pr, /if \(!await ask\(mergeQuestion\(way, \{ number: number\.value, title: detail\.value\.meta\.title, replies: repliesCount\.value\?\.all \|\| 0 \}\)\)\) \{\n\s+return;/);
 });
 
 test('the phone action sheet keeps the caret menu\'s group dividers', () => {
@@ -181,7 +181,7 @@ test('the phone action sheet keeps the caret menu\'s group dividers', () => {
 
   assert.match(view, /<ActionButton\n\s+v-if="detail && sheetNarrow"/);
   // The sheet is the action button's: its actions, a rule, the place's own rows, a rule, Edit actions….
-  assert.match(button, /\.\.\.\(own\.length \? \[\{ id: '__own', divider: true \}, \.\.\.own\] : \[\]\),\n\s+\{ id: '__last', divider: true \},/);
+  assert.match(button, /\.\.\.\(own\.length \? \[\.\.\.\(this\.leadRows\.length \|\| actions\.length \? \[\{ id: '__own', divider: true \}\] : \[\]\), \.\.\.own\] : \[\]\),\n\s+\.\.\.\(this\.leadRows\.length \|\| actions\.length \|\| own\.length \? \[\{ id: '__last', divider: true \}\] : \[\]\),/);
   assert.match(sheet, /<div\n\s+v-if="row\.divider"\n\s+role="separator"\n\s+class="ui-action-sheet__divider"\n\s+\/>\n\s+<div\n\s+v-else\n\s+class="ui-action-sheet__item"[\s\S]{0,120}<button/);
 });
 

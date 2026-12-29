@@ -6,7 +6,7 @@ import {
 } from './sfc-mount-rig.mjs';
 
 const REMOVED = 'Your access to Workbench was removed';
-const KEPT = 'Your workspaces, conversations and notes are kept as they were. An administrator can give you access again, and this page opens Workbench when they do.';
+const KEPT = 'Your workspaces, conversations and notes are kept. An administrator can give you access again, and this page opens Workbench when they do.';
 
 /** The gate over what checkAccess answers, asked again by `next`. */
 async function gate(t, answer) {

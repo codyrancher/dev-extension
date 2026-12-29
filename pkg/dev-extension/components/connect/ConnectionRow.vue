@@ -35,7 +35,7 @@ export default {
     editOutcome: { type: Object, default: null },
   },
 
-  emits: ['pick', 'update-field', 'save-inline', 'cancel-inline', 'reveal-field'],
+  emits: ['pick', 'update-field', 'save-inline', 'cancel-inline'],
 
   data() {
     return {
@@ -83,6 +83,13 @@ export default {
     },
   },
 
+  watch: {
+    // What was shown is hidden when it is edited the next time.
+    editing() {
+      this.shownFields = {};
+    },
+  },
+
   methods: {
     fieldType: connectionFieldType,
 
@@ -91,12 +98,7 @@ export default {
     },
 
     toggleField(key) {
-      const next = !this.shownFields[key];
-
-      this.shownFields = { ...this.shownFields, [key]: next };
-      if (next) {
-        this.$emit('reveal-field', key);
-      }
+      this.shownFields = { ...this.shownFields, [key]: !this.shownFields[key] };
     },
 
     onPick(id) {

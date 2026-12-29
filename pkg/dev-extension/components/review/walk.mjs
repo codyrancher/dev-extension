@@ -59,7 +59,7 @@ export function threadKey(card = {}) {
  * Why a thread needs the person, or '' when it needs nothing: `staged` (a reply drafted into it), `new` (someone else
  * spoke after their last review), `asks` (the agent's discussion under it asks them something), `pending` (a reply of
  * theirs is in an unsubmitted review on GitHub), `reply` (their own pull request, and somebody else spoke last). A
- * bot's thread never needs them.
+ * bot's thread never needs them, nor do an approving review's own words.
  */
 export function threadNeed(card = {}, ctx = {}) {
   const { viewer = '', own = false, states = {}, marks = {}, viewerLast = 0 } = ctx;
@@ -75,6 +75,10 @@ export function threadNeed(card = {}, ctx = {}) {
   }
   if (isBot(first.who || card.who)) {
     return '';
+  }
+  // An approval's own words are there to read, not to answer: "LGTM" is nothing to do. Its threads count by themselves.
+  if (card.review?.approves) {
+    return marks[key] === 'asks' ? 'asks' : '';
   }
   if (card.newCount > 0) {
     return 'new';
@@ -348,7 +352,7 @@ export function reviewCardOf(item = {}, { html = '', rail = null } = {}) {
   return {
     ...(rail || {}),
     id:          `review-${ r.id }`,
-    review:      { id: r.id, label: r.label || '', tone: r.tone || 'muted' },
+    review:      { id: r.id, label: r.label || '', tone: r.tone || 'muted', ...(String(r.state || '').toUpperCase() === 'APPROVED' ? { approves: true } : {}) },
     who,
     byAuthor:    !!r.byAuthor,
     where:       'review',

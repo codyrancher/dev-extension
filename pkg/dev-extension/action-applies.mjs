@@ -13,7 +13,8 @@
  *   - `draft`, `approved`, and `merge`: GitHub's mergeable state, lower case ('clean', 'has_hooks', 'behind', 'dirty', ...);
  *   - `asked`: reviewers asked now; `again`: reviewers who reviewed and are not asked now, who can be asked again;
  *   - `feedback`: what waits on the author (threads, standing change requests, remarks); `findings`: findings still to
- *     post; `replies`: drafted replies to send;
+ *     post; `replies`: drafted replies to send,
+ *     `repliesToGo`: those not marked good; `praise`: approving reviews that say something, which wait on nobody;
  *   - `reviewed`, `newCommits`, `responded`: whether the person's review went, the commits since, and whether the
  *     author answered it; `own`: the pull request is the person's;
  *   - `agent`: what the workspace's agent is doing; `running`: a pass of it is under way;
@@ -30,7 +31,7 @@ const KINDS = {
   'mark-ready':        ['markReady', 'ready', 'mark-ready'],
   'request-reviewers': ['openAddReviewer', 'request-reviewers'],
   rerequest:           ['rerequest', 'rerequest-only', 'send-rerequest'],
-  merge:               ['merge'],
+  merge:               ['merge', 'merge-commit'],
   'address-feedback':  ['answerFeedback', 'address-feedback', 'my-pr-address-feedback'],
   'resolve-conflicts': ['resolve-conflicts', 'conflicts'],
   'update-branch':     ['update-branch'],

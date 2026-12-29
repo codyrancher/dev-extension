@@ -40,18 +40,21 @@ export function workbenchRank(tone, workspaceRank = 0, task = '') {
 }
 
 /**
- * What kind of work a card's task is, for the order inside a section (the design review, 2026-12-01: "unblocking a
- * teammate beats starting backlog"): 0 somebody waits on the person's review; 1 a reviewer waits on the person's
- * answer; 2 the person's pull request is stuck (conflicts, red checks, nobody asked); 3 work under way; 4 not started;
- * 5 Dependabot's bumps and advisories, after all of the person's own, as in Next up's table (the person, 2026-12-23: "I
- * should see my workspaces that are already in code or draft pr to come before dependabot"). A task not listed is 3.
+ * What kind of work a card's task is (next-up.mjs placedAs), for the order inside a section (the design review,
+ * 2026-12-01: "unblocking a teammate beats starting backlog"): 0 somebody waits on the person's review; 1 checks fail on
+ * the person's open pull request; 2 nobody is asked to review it again (the person, 2026-12-28: "after reviews in
+ * priority", "coming after the CI failing"); 3 a reviewer waits on the person's answer; 4 it is stuck (conflicts, nobody
+ * asked yet, a draft's red checks); 5 work under way; 6 not started; 7 Dependabot's bumps and advisories, after all of
+ * the person's own, as in Next up's table (the person, 2026-12-23: "I should see my workspaces that are already in code
+ * or draft pr to come before dependabot"). A task not listed is 5.
  */
 export const WORKBENCH_KIND = {
   'review-post': 0, 'review-findings': 0, 'review-response': 0, 'review-look-again': 0, 'review-asked': 0, 'review-unstarted': 0,
-  'reply-drafts': 1, 'changes-requested': 1, 'fix-feedback': 1, rerequest: 1,
-  conflicts: 2, 'pr-red': 2, 'needs-reviewers': 2, 'jira-urgent': 2,
-  'issue-not-started': 4, 'docs-not-started': 4, 'jira-bug': 4, 'pick-up': 4,
-  dependabot: 5,
+  'pr-red': 1, rerequest: 2,
+  'reply-drafts': 3, 'changes-requested': 3, 'fix-feedback': 3,
+  conflicts: 4, 'draft-red': 4, 'needs-reviewers': 4, 'jira-urgent': 4,
+  'issue-not-started': 6, 'docs-not-started': 6, 'jira-bug': 6, 'pick-up': 6,
+  dependabot: 7,
 };
 
 /**
@@ -92,7 +95,7 @@ export function workbenchWithin({
   return {
     soon:      soon ? 0 : 1,
     due:       soon ? due : 0,
-    kind:      epic ? 4 : (WORKBENCH_KIND[task] ?? 3),
+    kind:      epic ? 6 : (WORKBENCH_KIND[task] ?? 5),
     theirs:    WORKBENCH_THEIRS_KIND[task] ?? 1,
     milestone: milestone?.title && !ranked ? 0 : 1,
     updated:   lead ? Date.parse(lead.updatedAt) : 0,
@@ -141,6 +144,8 @@ export const WORKBENCH_SECTIONS = [
   },
   {
     rank: ATTENTION_RANK.mine, id: 'mine', title: 'Your turn', hint: 'Yours to move: a review, feedback, a fix', cap: 6,
+    // A review, a red pull request and a re-request are never behind Show more while one of each is there.
+    keep: [0, 1, 2],
   },
   {
     rank: ATTENTION_RANK.theirs, id: 'theirs', title: 'Waiting on others', hint: 'Someone else moves next: a reviewer, the author, a check', cap: 3,
@@ -165,22 +170,25 @@ export const WORKBENCH_PER_KIND = 3;
 /**
  * A section's first `cap` cards with no more than WORKBENCH_PER_KIND of one kind (`kindOf`), the rest after them in
  * their order (the design review's second round: six reviews first hid the person's own red pull requests behind Show
- * more). Fewer kinds than that fill up from the rest, in order.
+ * more). Fewer kinds than that fill up from the rest, in order. Each kind in `keep` that has a card has a place held for
+ * its first one.
  */
-export function spread(items, cap, kindOf = null) {
+export function spread(items, cap, kindOf = null, keep = []) {
   if (!kindOf || !Number.isFinite(cap) || items.length <= cap) {
     return items;
   }
   const first = [];
   const later = [];
   const count = new Map();
+  const held = new Set(items.map(kindOf).filter((kind) => keep.includes(kind)));
 
   for (const item of items) {
     const kind = kindOf(item);
     const had = count.get(kind) || 0;
 
-    if (first.length < cap && had < WORKBENCH_PER_KIND) {
+    if (first.length + held.size - (held.has(kind) ? 1 : 0) < cap && had < WORKBENCH_PER_KIND) {
       first.push(item);
+      held.delete(kind);
       count.set(kind, had + 1);
     } else {
       later.push(item);
@@ -203,7 +211,7 @@ export function workbenchSections(items, rankOf, opened = {}, kindOf = null, lin
     if (section.rank === IN_LINE_RANK) {
       return { ...section, items: lines, shown: [] };
     }
-    const mine = spread((items || []).filter((item) => (rankOf(item) || ATTENTION_RANK.moving) === section.rank), section.cap, kindOf);
+    const mine = spread((items || []).filter((item) => (rankOf(item) || ATTENTION_RANK.moving) === section.rank), section.cap, kindOf, section.keep);
     const asked = opened[section.id];
     const count = asked === true ? mine.length : section.cap + (Number(asked) || 0) * WORKBENCH_STEP;
 

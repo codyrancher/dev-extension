@@ -236,6 +236,14 @@ function appendSection(existing, addition) {
   return existing + sep + addition;
 }
 
+/** agy's ask_question under the name of claude's: the chat draws both the same, "… asked", "You answered" (chat-ask-record.mjs). */
+export const agyTitle = (name, title = name) => (name === 'ask_question' ? 'AskUserQuestion' : title);
+
+/** What was said to each question, as claude's own result has it; one left out is not in it. */
+export function answeredText(questions, words) {
+  return (Array.isArray(questions) ? questions : []).flatMap((q, i) => (words[i] ? `"${ q.question }"="${ words[i] }"` : [])).join(', ');
+}
+
 function inferAgyToolKind(name) {
   const n = String(name || '').toLowerCase();
 
@@ -798,7 +806,10 @@ export function hydrateAgyTurns(sessionId, opts = {}) {
           const codeMatch = AGY_EXIT_CODE.exec(body);
           const exitCode = codeMatch ? Number(codeMatch[1]) : null;
 
-          call.rawOutput = body;
+          // agy's "A1: <answer>", a line for each question.
+          const said = call.title === agyTitle('ask_question') ? [...body.matchAll(/^A\d+: ([^]*?)(?=\nA\d+: |$(?![^]))/gm)].map((m) => m[1].trim()) : [];
+
+          call.rawOutput = said.length ? answeredText(call.rawInput?.questions, said.map((one) => (one === 'User Skipped' ? '' : one))) : body;
           call.status = (entry.status === 'ERROR' || (exitCode !== null && exitCode !== 0)) ? 'error' : 'completed';
         }
         continue;
@@ -832,7 +843,7 @@ export function hydrateAgyTurns(sessionId, opts = {}) {
           const toolCallId = c.id || c.toolCallId || `hist-tool-${ stepIdx ?? seq }-${ i }`;
           const call = {
             toolCallId,
-            title:     name,
+            title:     agyTitle(name),
             kind:      c.kind || inferAgyToolKind(name),
             status:    'completed',
             rawInput:  c.args ?? c.rawInput ?? c.input ?? null,

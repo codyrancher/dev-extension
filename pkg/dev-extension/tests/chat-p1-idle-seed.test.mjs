@@ -461,7 +461,7 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line
 const SEED_MODULES = [
   'seed/agent/state-api.mjs', 'seed/agent/provider-adapter.mjs', 'seed/agent/adapter-history.mjs', 'seed/agent/agy-acp-adapter.mjs',
   'seed/agent/tmux-legacy-adapter.mjs', 'seed/agent/claude-stream-adapter.mjs', 'seed/agent/claude-stream-connection.mjs',
-  'seed/agent/structured-idle.mjs', 'seed/agent/rest-idle.mjs', 'agy-state.mjs',
+  'seed/agent/structured-idle.mjs', 'seed/agent/rest-idle.mjs', 'agy-state.mjs', 'agy-listing.mjs',
   'seed/claude-platform-env.mjs', 'chat-read.mjs', 'chat-frames.mjs', 'chat-socket.mjs', 'agent-conversations.mjs',
   'agent-activity.mjs', 'conversation-id.mjs', 'agent-reads.mjs', 'pane-fork.mjs', 'pane-send.mjs', 'terminal-socket.mjs',
   'dev-api/ws-frame.mjs',
@@ -712,6 +712,26 @@ test('`/conversations/rest` on a structured conversation rests it with the reaso
   await until(() => new RegExp(`RESTED ${ id } stream-json rest`).test(api.stderr), 'its RESTED line');
   chat.ws.close();
   // Mutation: drop the reason - no `resting` in the state.
+});
+
+test('an agy that was ended with its question open asks nobody anything once its chat is up again', async() => {
+  const api = calm;
+
+  const id = await api.made({ adapter: 'acp' });
+  const sid = `FAKE-agy-${ id }`;
+  const steps = [
+    { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: 'FAKE ask me' },
+    { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'ask_question', args: { questions: [{ question: 'FAKE which?', options: ['a', 'b'] }] } }] },
+  ];
+
+  write(path.join(api.w, 'sessions', `${ id }.id`), `${ sid }\n`, 0o644);
+  write(path.join(api.w, '.home', '.gemini', 'antigravity-cli', 'brain', sid, '.system_generated', 'logs', 'transcript.jsonl'), steps.map((s) => JSON.stringify(s)).join('\n'), 0o644);
+  assert.equal((await api.post('/conversations/start', { id, adapter: 'acp' })).status, 200);
+  const one = async() => (await api.get(`/conversations/one?id=${ id }`)).body.conversation;
+
+  await until(async() => (await one())?.alive, 'the listing to have it up');
+  assert.notEqual((await one()).state, 'input', 'its transcript never gets an answer, and no card is open to give one');
+  // Mutation: readIdentity's `asking` for a structured chat too - `input`, with nothing to answer.
 });
 
 test('a socket on a resting chat shows its transcript and starts nothing; interrupt is idle; a send starts it once', async() => {

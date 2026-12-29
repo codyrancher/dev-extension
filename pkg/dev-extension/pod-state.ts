@@ -139,6 +139,11 @@ const it = {
   feed:      null as Feed | null,
 };
 
+/** The agent pod was started for what is about to be read: what it could not answer while it rested says nothing of now. */
+export function podStateBack(): void {
+  it.downSince = 0;
+}
+
 /** Stop asking for a while, and say why when somebody does. */
 function down(why: string, ms = COOLDOWN_MS): PodStateUnavailable {
   it.downSince = Date.now();

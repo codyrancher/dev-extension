@@ -9,6 +9,7 @@
  */
 import { actionApplies } from './action-applies.mjs';
 import { queueFacts } from './stage-facts.mjs';
+import { mergeRows, mergeWay, MERGE_ON_GITHUB } from './merge-ways.mjs';
 
 /**
  * Every action a row can offer. `starts` marks the ones that start work (a workspace, an agent), which
@@ -23,7 +24,9 @@ export const ACTIONS = {
   'start-workspace': { label: 'Start a workspace without an agent', icon: 'icon-folder', starts: true, needs: ['github'] },
   rerun:             { label: 'Re-run failed checks', icon: 'icon-refresh', needs: ['github'] },
   'fix-ci':          { label: 'Fix checks', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
-  merge:             { label: 'Merge', icon: 'icon-checkmark', needs: ['github'] },
+  merge:             { label: mergeWay('merge').label, icon: 'icon-checkmark', needs: ['github'] },
+  'merge-commit':    { label: mergeWay('merge-commit').label, icon: 'icon-checkmark', needs: ['github'] },
+  'merge-github':    { label: MERGE_ON_GITHUB.label, icon: 'icon-external-link' },
   'mark-ready':      { label: 'Mark ready for review', icon: 'icon-checkmark', needs: ['github'] },
   // ── Next up's starts (2026-11-27); its decisions on a pull request are the workspace's own controls ──
   'address-feedback':  { label: 'Address feedback', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
@@ -39,7 +42,8 @@ export const ACTIONS = {
   unfollow:          { label: 'Unfollow', icon: 'icon-close' },
   'alert-fix':       { label: 'Start fix', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
   'open-advisory':   { label: 'Open advisory', icon: 'icon-external-link' },
-  'bot-merge':       { label: 'Approve & merge', icon: 'icon-checkmark', needs: ['github'] },
+  'bot-merge':       { label: mergeWay('bot-merge').label, icon: 'icon-checkmark', needs: ['github'] },
+  'bot-merge-commit': { label: mergeWay('bot-merge-commit').label, icon: 'icon-checkmark', needs: ['github'] },
   'bot-review':      { label: 'Review', icon: 'icon-show', starts: true, needs: ['github', 'agent'] },
   'bot-forget':      { label: 'Forget review', icon: 'icon-close' },
   'jira-triage':     { label: 'Triage', icon: 'icon-ai', starts: true, needs: ['jira', 'agent'] },
@@ -77,7 +81,8 @@ export function checkBadges(checks) {
  * the kind's last resort, which always is.
  *
  * `ctx`: `workspace` (the row's workspace's name, or ''), `findings` (its review agent left findings),
- * `review` (a Dependabot review: `{ verdict }`), `triage` (the Jira step's label), `followed`.
+ * `review` (a Dependabot review: `{ verdict }`), `triage` (the Jira step's label), `followed`, `merges` (the ways its
+ * repository allows, merge-ways.ts, or a function that answers them, called only when a merge is offered).
  */
 export function rowActions(kind, row, ctx = {}, shown = null) {
   const offer = (id) => !shown || shown.includes(id);
@@ -85,6 +90,7 @@ export function rowActions(kind, row, ctx = {}, shown = null) {
   // (action-applies.mjs): no Mark ready on a red or running draft, no rerun on a green one.
   const can = (id) => actionApplies(id, queueFacts(row));
   const ws = ctx.workspace || '';
+  const merges = (bot = false) => mergeRows(typeof ctx.merges === 'function' ? ctx.merges() : ctx.merges, { bot }).map((way) => act(way.id, { description: way.description }));
   let chain = [];
   let rest = [];
 
@@ -103,13 +109,15 @@ export function rowActions(kind, row, ctx = {}, shown = null) {
     ];
   } else if (kind === 'mine') {
     const failing = can('fix-ci');
+    const ways = can('merge') && offer('merge') ? merges() : [];
 
     chain = [
       failing && offer('fix-ci') && act('fix-ci'),
-      can('merge') && offer('merge') && act('merge'),
+      ways[0],
       ws && offer('open-workspace') && act('open-workspace'),
     ];
     rest = [
+      ...ways,
       failing && ws && act('open-checks', { view: { open: 'pr', focus: 'tab:checks' } }),
       row.runs?.length && can('rerun') && offer('rerun') && act('rerun'),
       can('mark-ready') && offer('mark-ready') && act('mark-ready'),
@@ -135,12 +143,14 @@ export function rowActions(kind, row, ctx = {}, shown = null) {
     rest = [ws && act('alert-fix'), row.url && act('open-advisory')];
   } else if (kind === 'bot') {
     const review = ctx.review || null;
+    const ways = review?.verdict === 'merge' && ciGreen(row.ci) ? merges(true) : [];
 
     chain = [
-      review?.verdict === 'merge' && ciGreen(row.ci) && act('bot-merge'),
+      ways[0],
       act('bot-review', { label: review ? 'Review again' : 'Review' }),
     ];
     rest = [
+      ...ways,
       act('bot-review', { label: review ? 'Review again' : 'Review' }),
       review && act('bot-forget', { label: `Forget review for #${ row.number }` }),
       act('open-github'),

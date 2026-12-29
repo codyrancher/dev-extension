@@ -308,8 +308,11 @@ async function heldRig(answer) {
     "const DEV_API = '/dev-api';",
     decl(conv, 'CONVERSATION_CALL_MS'),
     'const forgetPushedLists = () => {};',
+    // The wait for the person's agent, which lets this refusal straight through (agent-up.test.mjs).
+    'const agentUp = (make: any) => make();',
     fnOf(api, 'export async function devFetch('),
     fnOf(conv, 'export async function conversationApi('),
+    fnOf(conv, 'async function conversationCall('),
   ].join('\n'));
   globalThis.heldAnswer = () => ({
     ok: false, status: answer.status, headers: new Headers(), json: async() => answer.body,
@@ -501,8 +504,8 @@ test('plan 8.7: a second press while a start is held starts no second loop and n
 
       return `p-fake-${ tries }`;
     };
-    const startNew = new Function('requireSetup', 'whenAgentUp', 'whileHeld', 'startAgentSession', 'updateWords', 'conversationLabel', `return ({ ${ method } }).startNew;`)(
-      async() => true, (run) => run(), whileHeld, startAgentSession, updateWords, (id) => id,
+    const startNew = new Function('requireSetup', 'whileHeld', 'startAgentSession', 'updateWords', 'conversationLabel', `return ({ ${ method } }).startNew;`)(
+      async() => true, whileHeld, startAgentSession, updateWords, (id) => id,
     );
     const page = {
       choosing: true, starting: false, startHeld: '', error: '', sessions: [], optimisticIds: [], opened: [],

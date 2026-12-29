@@ -4,13 +4,14 @@
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with
 // `projectMembers` or `PROJECT_MEMBERS_`.
 import {
-  personIdCanonical, personIdValid,
+  personIdCanonical, personIdNamespace, personIdOf, personIdValid, PERSON_ID_RECORD,
 } from '../person-id.mjs';
+import { personRecordParse } from './person-record.mjs';
 import {
-  personProjectBackingNamespace, personProjectIsExcludedNamespace, PERSON_PROJECT_ANNOTATION, PERSON_PROJECT_KIND, PERSON_PROJECT_CLUSTER,
+  personProjectBackingNamespace, personProjectBindingBody, personProjectIsExcludedNamespace, PERSON_PROJECT_ANNOTATION, PERSON_PROJECT_KIND, PERSON_PROJECT_CLUSTER,
 } from './person-project.mjs';
 import {
-  personPodExecRole, personPodExecBinding, PERSON_POD_EXEC,
+  personPodExecRole, personPodExecBinding, personPodNamespace, personPodRules, PERSON_POD_EXEC,
 } from './person-pod.mjs';
 import { PRIVATE_WORKSPACE_KIND, PRIVATE_WORKSPACE_HOOKS } from './private-workspaces.mjs';
 import { workspaceClassHere } from './workspace-class.mjs';
@@ -36,6 +37,9 @@ export const PROJECT_MEMBERS_STOCK_ROLES = new Set(['stock-member', 'stock-owner
 function projectMembersIsStatus(err, code) {
   return Number(err?.status ?? err?.statusCode ?? err?.code) === code;
 }
+
+/** Workbench's own roles. Any other in a project was given there in Rancher, by hand, and is not ours to take. */
+const PROJECT_MEMBERS_OURS = ['owner', 'collaborator', 'viewer'];
 
 /** Classify a Rancher ProjectRoleTemplateBinding's `roleTemplateName`. */
 export function projectMembersClassifyRole(roleTemplateName) {
@@ -124,8 +128,82 @@ export function projectMembersResolveBindings({
 }
 
 /**
+ * The roles in one person's project that must go because the access to Workbench of `removed` (user ids) was: each of
+ * theirs, and in the project of an owner among them each collaborator's, who is a viewer from then on (design 8.4) by
+ * `instead`, made first. Rancher itself asks these roles, for a command in a pod too, whatever Workbench says of them.
+ * `lost` is whose access it is, `own` the owner's own role.
+ */
+export function projectMembersRolesOver({
+  ownerUserId, projectId, backingNamespace, prtbs, removed,
+}) {
+  const ours = prtbs.map((b) => ({ ...b, kind: projectMembersClassifyRole(b.roleTemplateName) })).filter((b) => b.userName && !b.metadata.deletionTimestamp && PROJECT_MEMBERS_OURS.includes(b.kind));
+  const viewers = ours.filter((b) => b.kind === 'viewer').map((b) => b.userName);
+
+  return ours.filter((b) => removed.has(b.userName) || (b.kind === 'collaborator' && removed.has(ownerUserId))).map(({ userName, kind, metadata: { name } }) => ({
+    at:      `/apis/management.cattle.io/v3/namespaces/${ backingNamespace }/projectroletemplatebindings`,
+    name,
+    kind,
+    projectId,
+    userId:  userName,
+    own:     userName === ownerUserId,
+    lost:    removed.has(userName) ? userName : ownerUserId,
+    instead: removed.has(userName) || viewers.includes(userName) ? null : personProjectBindingBody({
+      projectId, prtbNamespace: backingNamespace, userId: userName, roleTemplateName: 'workbench-viewer',
+    }),
+  }));
+}
+
+/** Take one of them away: whether it was still there. */
+export async function projectMembersRoleTake(k8s, { at, name, instead }) {
+  if (instead) {
+    await k8s(at, { method: 'POST', body: JSON.stringify(instead) }).catch((e) => (projectMembersIsStatus(e, 409) ? null : Promise.reject(e)));
+  }
+
+  return k8s(`${ at }/${ name }`, { method: 'DELETE' }).then(() => true, (e) => (projectMembersIsStatus(e, 404) ? false : Promise.reject(e)));
+}
+
+/**
+ * The same for whoever lost their access before a removal took their roles in other people's projects (0.3.1073 and
+ * earlier). Only by a record that was read and says so, read once more before each: somebody given access again
+ * meanwhile, and shared with again, keeps that. The count is said before the first write, one at a time, and the first
+ * refusal ends it until the next look, which comes to that one last (`kept.refused`).
+ */
+export async function projectMembersRolesTake({
+  k8s, memberships, kept, log,
+}) {
+  const plan = [...memberships.byOwner.values()].filter((entry) => projectMembersKnown(memberships, entry.owner)).flatMap((entry) => entry.over);
+
+  if (!plan.length) {
+    return;
+  }
+  const last = ({ projectId, name }) => Number(kept.refused.has(`${ projectId } ${ name }`));
+
+  log(`${ plan.length } role(s) to take away in people's projects: ${ plan.filter((r) => !r.instead).length } of somebody without access to Workbench, ${ plan.filter((r) => r.instead).length } of who works for an owner without it, a viewer from now on`);
+  for (const role of plan.sort((a, b) => last(a) - last(b))) {
+    const what = `${ role.userId }'s role ${ role.kind } in project ${ role.projectId }`;
+
+    try {
+      if (personRecordParse(await k8s(`/api/v1/namespaces/${ personIdNamespace(role.lost) }/configmaps/${ PERSON_ID_RECORD }`))?.state !== 'removed') {
+        log(`${ what } stays: ${ role.lost } is no longer recorded as removed`);
+        continue;
+      }
+      await projectMembersRoleTake(k8s, role);
+      kept.refused.delete(`${ role.projectId } ${ role.name }`);
+      log(`${ what } is ${ role.instead ? 'a viewer\'s' : 'gone' } now`);
+    } catch (e) {
+      kept.refused.add(`${ role.projectId } ${ role.name }`);
+      log(`${ what } could not be taken away, and the rest waits for the next look: ${ e?.message || e }`);
+
+      return;
+    }
+  }
+}
+
+/**
  * Load all active person-project PRTBs from each project's `backingNamespace`.
- * Returns `{ byOwner, byOwnerUserId, loadedAt, complete, failed }`.
+ * Returns `{ byOwner, byOwnerUserId, loadedAt, complete, failed }`. `records` has those whose access to Workbench was
+ * removed too: an owner's `ownerState` comes from theirs, a member who has none is no member by Workbench's roles, and
+ * `over` is what is left of those to take away (projectMembersRolesOver).
  *
  * A read that fails is not a membership: taken as no bindings, one timeout ended every collaborator's conversations in
  * that owner's workspaces and told them they had been removed. So `previous` (the last load) stands for what could not
@@ -154,6 +232,7 @@ export async function projectMembersLoadAll({
     return kept(['projects']);
   }
   const recordByUser = new Map(records.map((r) => [String(r?.userId || ''), r]));
+  const removed = new Set(records.filter((r) => r.state === 'removed').map((r) => r.userId));
   const byOwner = new Map();
   const byOwnerUserId = new Map();
   const failed = [];
@@ -190,14 +269,18 @@ export async function projectMembersLoadAll({
       continue;
     }
     const rec = recordByUser.get(ownerUserId);
+    const prtbs = prtbList?.items || [];
+    const over = projectMembersRolesOver({ ownerUserId, projectId, backingNamespace, prtbs, removed });
     const resolved = projectMembersResolveBindings({
       ownerUserId,
-      prtbs:            prtbList?.items || [],
+      prtbs:            prtbs.filter((b) => !over.some((r) => r.lost === b.userName && r.name === b.metadata.name)),
       projectId,
       backingNamespace,
       ownerState:       rec?.state || 'active',
     });
 
+    // The owner's own is given back before their record says so (accessPeopleGrantUser), and a removal has taken it.
+    resolved.over = over.filter((r) => !r.own);
     if (resolved.owner) {
       byOwner.set(resolved.owner, resolved);
     }
@@ -265,6 +348,33 @@ export function projectMembersCallerRole({
   return 'none';
 }
 
+/** Whether who `owner` shares with was read this time: what stands from an earlier read takes nothing from anybody. */
+function projectMembersKnown(memberships, owner) {
+  return !(memberships.failed || []).some((f) => f === 'records' || f === 'projects' || personIdCanonical(f) === owner);
+}
+
+function projectMembersOwnerOf(inst) {
+  return String(inst?.metadata.labels?.['dev.rancher.io/owner'] || '').trim();
+}
+
+/**
+ * Which of the workspaces called `names` `person` may not work in though they are there: another's, who does not have
+ * them as a collaborator. Never one that is going, one of an owner who is no Rancher user by name, or one whose owner's
+ * members could not be read, since none of those says that anything was taken away.
+ */
+export function projectMembersLost({
+  person, names, memberships, instances = [],
+}) {
+  const asked = new Set(names);
+
+  return instances.filter((inst) => {
+    const owner = projectMembersOwnerOf(inst);
+
+    return asked.has(inst.metadata.name) && inst.metadata.labels?.['dev.rancher.io/workspace'] && !inst.metadata.deletionTimestamp && personIdOf(owner) && projectMembersKnown(memberships, owner) &&
+      !['owner', 'collaborator'].includes(projectMembersCallerRole({ caller: { ...person, username: person.userId }, workspace: inst, memberships }));
+  }).map((inst) => inst.metadata.name);
+}
+
 /**
  * Whether an AppInstance is a shareable workspace owned by `ownerCanonical`: a workspace on this cluster
  * (workspace-class.mjs), not private, not being deleted, and not in a namespace kept out of projects.
@@ -282,6 +392,19 @@ function projectMembersIsSharedWorkspace(inst, ownerCanonical) {
   }
 
   return String(labels['dev.rancher.io/owner'] || '').trim() === ownerCanonical;
+}
+
+/**
+ * The workspace a namespace is one of, `{ inst, owner, tool }`, `tool` '' for its own; null for any other. By its labels
+ * and its name together: `dev-a-e2e` is a tool's of the workspace `a`, and may be the workspace `a-e2e`'s, somebody else's.
+ */
+function projectMembersWorkspaceOf({ metadata: { name, labels = {} } }, workspaces) {
+  const of = labels['dev.rancher.io/tool-of'];
+  const tool = of ? String(labels['dev.rancher.io/tool']) : '';
+  const inst = workspaces.get(of || labels['dev.rancher.io/workspace']);
+  const owner = projectMembersOwnerOf(inst);
+
+  return owner && name === `dev-${ inst.metadata.name }${ tool && `-${ tool }` }` ? { inst, owner, tool } : null;
 }
 
 /** What the project a namespace names is: 'ours' (Workbench's), 'chosen' by somebody, 'gone', or 'unread'. */
@@ -324,7 +447,8 @@ export async function projectMembersPlace({
     return entry ? `${ PERSON_PROJECT_CLUSTER }:${ entry.projectId }` : '';
   };
 
-  for (const { metadata: { name, labels = {}, annotations = {}, deletionTimestamp } } of namespaces) {
+  for (const namespace of namespaces) {
+    const { name, annotations = {}, deletionTimestamp } = namespace.metadata;
     const now = annotations[PERSON_PROJECT_ANNOTATION] || '';
 
     if (deletionTimestamp) {
@@ -337,11 +461,9 @@ export async function projectMembersPlace({
       }
       continue;
     }
-    const tool = labels['dev.rancher.io/tool-of'];
-    const inst = workspaces.get(tool || labels['dev.rancher.io/workspace']);
-    const owner = String(inst?.metadata.labels['dev.rancher.io/owner'] || '');
+    const { inst, owner } = projectMembersWorkspaceOf(namespace, workspaces) || {};
 
-    if (!owner || !projectMembersIsSharedWorkspace(inst, owner) || name !== (tool ? `dev-${ tool }-${ labels['dev.rancher.io/tool'] }` : `dev-${ inst.metadata.name }`)) {
+    if (!owner || !projectMembersIsSharedWorkspace(inst, owner)) {
       continue;
     }
     if (!owners.has(owner)) {
@@ -389,6 +511,111 @@ export async function projectMembersPlace({
     } catch (e) {
       kept.refused.add(trying);
       log(`${ name } could not be moved, and the rest waits for the next look: ${ e?.message || e }`);
+
+      return;
+    }
+  }
+}
+
+const PROJECT_MEMBERS_RBAC = '/apis/rbac.authorization.k8s.io/v1';
+
+/**
+ * Let the agents that run commands in a workspace into its namespaces, and nobody else's: its owner's, which without it
+ * can't run one command there (V78), into the workspace's own and those of the tools commands are run in (`execTools`, by
+ * kind), and each collaborator's into the workspace's own. In a project or not, and whoever the owner is, except the
+ * person with the original agent, whose pod needs no leave.
+ *
+ * Who was let in before stays while who the workspace is shared with can't be read, and nothing changes without the
+ * records. As with projectMembersPlace, the count is said before the first write, one at a time, and the first refusal
+ * ends it until the next look, which comes to that one last. Whoever is to go goes first.
+ */
+export async function projectMembersExecPlace({
+  k8s, memberships, instances = [], namespaces = [], records, execTools = {}, kept, log,
+}) {
+  if (!records?.length) {
+    return;
+  }
+  const workspaces = new Map(instances.map((inst) => [inst.metadata.name, inst]));
+  const agents = new Map(records.filter((r) => r.state !== 'removed' && personPodNamespace(r)).flatMap((r) => [[r.owner, r.userId], [personIdCanonical(r.userId), r.userId]]));
+  const plan = [];
+  let held;
+
+  try {
+    held = (await k8s(`${ PROJECT_MEMBERS_RBAC }/rolebindings?labelSelector=${ encodeURIComponent('app.kubernetes.io/managed-by=dev-api') }`)).items
+      .filter((rb) => rb.metadata.name.startsWith(`${ PERSON_POD_EXEC }-`) && !rb.metadata.deletionTimestamp);
+  } catch (e) {
+    log(`whose agents may run commands could not be read: ${ e?.message || e }`);
+
+    return;
+  }
+  for (const namespace of namespaces) {
+    const { inst, owner, tool } = projectMembersWorkspaceOf(namespace, workspaces) || {};
+
+    if (!owner || (tool && !Object.hasOwn(execTools, tool)) || namespace.metadata.deletionTimestamp || inst.metadata.deletionTimestamp || !workspaceClassHere(inst)) {
+      continue;
+    }
+    const ns = namespace.metadata.name;
+    const at = `${ PROJECT_MEMBERS_RBAC }/namespaces/${ ns }`;
+    const entry = memberships.byOwner.get(owner);
+    const shared = entry && entry.ownerState !== 'removed' && !tool && projectMembersIsSharedWorkspace(inst, owner);
+    const wanted = new Map([agents.get(owner), ...(shared ? entry.collaborators : [])].map((uid) => personPodExecBinding(ns, uid)).filter(Boolean).map((rb) => [rb.metadata.name, rb]));
+    const right = new Set();
+
+    for (const { metadata: { name }, roleRef, subjects } of held.filter((rb) => rb.metadata.namespace === ns)) {
+      const want = wanted.get(name);
+
+      if (want && roleRef?.kind === 'Role' && roleRef.name === PERSON_POD_EXEC && subjects?.length === 1 && ['kind', 'name', 'namespace'].every((k) => subjects[0][k] === want.subjects[0][k])) {
+        right.add(name);
+      } else if (want || projectMembersKnown(memberships, owner)) {
+        plan.push({ out: true, ns, name, url: `${ at }/rolebindings/${ name }`, method: 'DELETE' });
+      }
+    }
+    if (!wanted.size) {
+      continue;
+    }
+    const role = personPodExecRole(ns);
+    const live = await k8s(`${ at }/roles/${ PERSON_POD_EXEC }`).catch((e) => (projectMembersIsStatus(e, 404) ? null : e));
+
+    if (live instanceof Error) {
+      log(`${ ns }'s Role ${ PERSON_POD_EXEC } could not be read: ${ live.message }`);
+      continue;
+    }
+    if (!live) {
+      plan.push({ ns, name: PERSON_POD_EXEC, url: `${ at }/roles`, method: 'POST', body: role });
+    } else if (personPodRules(live.rules) !== personPodRules(role.rules)) {
+      plan.push({ ns, name: PERSON_POD_EXEC, url: `${ at }/roles/${ PERSON_POD_EXEC }`, method: 'PUT', body: { ...role, metadata: { ...role.metadata, resourceVersion: live.metadata.resourceVersion } } });
+    }
+    for (const [name, body] of wanted) {
+      if (!right.has(name)) {
+        plan.push({ ns, name, url: `${ at }/rolebindings`, method: 'POST', body });
+      }
+    }
+  }
+  if (!plan.length) {
+    return;
+  }
+  log(`${ plan.length } change(s) to whose agents may run commands, in ${ new Set(plan.map(({ ns }) => ns)).size } namespace(s): ${ plan.filter(({ out }) => out).length } to take away`);
+  const last = ({ ns, out }) => (kept.refused.has(`commands in ${ ns }`) ? 2 : out ? 0 : 1);
+
+  for (const { ns, name, url, method, body, out } of plan.sort((a, b) => last(a) - last(b))) {
+    const write = () => k8s(url, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
+
+    try {
+      await write().catch(async(e) => {
+        if (!projectMembersIsStatus(e, out ? 404 : 409)) {
+          throw e;
+        }
+        // Made by another look just now, or by hand: one without the label the list above asks for would never be taken away.
+        if (body?.kind === 'RoleBinding' && (await k8s(`${ url }/${ name }`)).metadata.labels?.['app.kubernetes.io/managed-by'] !== 'dev-api') {
+          await k8s(`${ url }/${ name }`, { method: 'DELETE' });
+          await write();
+        }
+      });
+      kept.refused.delete(`commands in ${ ns }`);
+      log(`${ ns }: ${ name } ${ out ? 'is gone' : 'is there' } now`);
+    } catch (e) {
+      kept.refused.add(`commands in ${ ns }`);
+      log(`${ ns }: ${ name } could not be ${ out ? 'taken away' : 'made' }, and the rest waits for the next look: ${ e?.message || e }`);
 
       return;
     }
@@ -471,25 +698,21 @@ export function projectMembersMarkEndedTranscripts({
   return next;
 }
 
-/** Format bell item copy for removal, downgrade, or owner-removed events (design.md §8.2–8.4). */
-export function projectMembersBellText({ kind, ownerName, endedCount = 0 }) {
+/** What the bell tells somebody whose role in an owner's workspaces was taken away (design.md §8.2–8.4). `restarted` is their agent. */
+export function projectMembersBellText({
+  kind, ownerName, endedCount = 0, restarted = false,
+}) {
   const who = String(ownerName || 'The owner');
   const n = Math.max(0, Number(endedCount) || 0);
-  const convWord = n === 1 ? 'conversation' : 'conversations';
-  const transWord = n === 1 ? 'transcript' : 'transcripts';
+  const gone = {
+    downgraded:      `${ who } made you a viewer of their workspaces.`,
+    'owner-removed': `${ who } no longer has access to Workbench. ${ n ? 'You can still see their workspaces, but not work in them.' : 'Their workspaces are kept, and you can still see them.' }`,
+  }[kind] || `You're no longer in ${ who }'s workspaces.`;
 
-  if (kind === 'downgraded') {
-    return n > 0
-      ? `${ who } made you a viewer of their workspaces. Your ${ n } ${ convWord } in them ended; you keep the ${ transWord }.`
-      : `${ who } made you a viewer of their workspaces.`;
-  }
-  if (kind === 'owner-removed') {
-    return `${ who } no longer has access to Workbench. Their workspaces are kept, and you can read them.`;
-  }
-
-  return n > 0
-    ? `${ who } removed you from their workspaces. Your ${ n } ${ convWord } in them ended; you keep the ${ transWord }.`
-    : `${ who } removed you from their workspaces.`;
+  return [
+    gone, n ? `Your ${ n === 1 ? 'conversation' : `${ n } conversations` } in them ended; you keep the ${ n === 1 ? 'transcript' : 'transcripts' }.` : '',
+    restarted ? 'Your agent restarted, so anything else it was doing stopped.' : '',
+  ].filter(Boolean).join(' ');
 }
 
 /** Append a share-revocation/downgrade bell item to B's home (`<homeDir>/share-bell.json`). */
@@ -509,245 +732,200 @@ export function projectMembersWriteBellItem({
   return next;
 }
 
-/** Exec Role in `dev-<ws>` granting `get`/`list` on `deployments` and `pods` plus `create` on `pods/exec`. */
-export function projectMembersExecRole(namespace) {
-  const base = personPodExecRole(namespace);
+/** What `uid` may do in an owner's workspaces: 'collaborator', 'viewer' or 'none'. An owner without access has viewers alone (design 8.4). */
+function projectMembersRoleIn(entry, uid) {
+  const role = entry?.members.find((m) => m.userId === uid)?.role;
 
-  return {
-    ...base,
-    rules: [
-      { apiGroups: [''], resources: ['pods'], verbs: ['get', 'list'] },
-      { apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list'] },
-      { apiGroups: [''], resources: ['pods/exec'], verbs: ['create'] },
-    ],
-  };
-}
-
-async function projectMembersEnsureExecAccess(k8s, namespace, userId) {
-  const role = projectMembersExecRole(namespace);
-  const binding = personPodExecBinding(namespace, userId);
-
-  if (!binding) {
-    return false;
-  }
-  await k8s(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ namespace }/roles`, {
-    method: 'POST', body: JSON.stringify(role),
-  }).catch((e) => (projectMembersIsStatus(e, 409)
-    ? k8s(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ namespace }/roles/${ role.metadata.name }`, {
-      method: 'PATCH', body: JSON.stringify({ rules: role.rules }),
-    }).catch(() => null)
-    : Promise.reject(e)));
-  const created = await k8s(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ namespace }/rolebindings`, {
-    method: 'POST', body: JSON.stringify(binding),
-  }).then(() => true, (e) => (projectMembersIsStatus(e, 409) ? false : Promise.reject(e)));
-
-  return created;
-}
-
-async function projectMembersDeleteExecBinding(k8s, namespace, userId) {
-  const name = `${ PERSON_POD_EXEC }-${ userId }`;
-
-  return k8s(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ namespace }/rolebindings/${ name }`, { method: 'DELETE' })
-    .then(() => true, (e) => (projectMembersIsStatus(e, 404) ? false : Promise.reject(e)));
+  return role === 'collaborator' ? (entry.ownerState === 'removed' ? 'viewer' : role) : role === 'viewer' ? role : 'none';
 }
 
 /**
- * Reconcile collaborator RBAC (`dev-agent-exec`), per-collaborator exec Deployments (`<ws>-u-<hash>`),
- * and revocation/downgrade handling across all person projects.
+ * Keep the pods collaborators' commands run in (collab-exec.mjs) those of the collaborators there are now, and see a role
+ * that was taken away through: what its person runs in the owner's workspaces is ended, their transcripts stay theirs to
+ * read (N2.8), the owner's trees leave their pod (`takeTrees`, whether it restarts for it), and they are told.
+ *
+ * Somebody whose access to Workbench was removed has no role left (projectMembersLoadAll), and no pod that runs. They are
+ * told nothing here: they can't open Workbench, and no owner did it.
+ *
+ * A role counts as taken away once all of that but the trees is done (`kept.ending`): a list of conversations that is not
+ * heard, or one that could not be ended, is said and tried again at the next look. Who works where they may not is found
+ * by what they run as well as by comparing with the last look, so one that nobody looked at (dev-api was down, the
+ * person's pod was) is seen through too. The original agent's pod is left out of that: its person works anywhere.
+ *
+ * `conversationsOf(person)` answers `[{ id, workspace }]`, or null while it can't be said; `endConversations(person, ids)`
+ * `{ ended, why }`. Answers the `revocations` seen through now, and who is still `waiting`.
  */
 export async function projectMembersSync({
-  k8s,
-  fs = null,
-  path = null,
-  memberships,
-  prevMemberships = null,
-  instances = [],
-  displayNameOf = (u) => u,
-  homeOf = () => '',
-  listConversations = async() => [],
-  endConversation = async() => true,
-  audit = () => {},
-  log = () => {},
-  now = () => new Date().toISOString(),
+  k8s, fs = null, path = null, memberships, prevMemberships = null, instances = [], records = [], displayNameOf = (u) => u, homeOf = () => '',
+  conversationsOf = async() => [], endConversations = async() => ({ ended: [], why: '' }), takeTrees = async() => {}, audit = () => {}, log = () => {},
+  now = () => new Date().toISOString(), kept = { ending: new Map(), said: new Map() },
 }) {
-  const result = {
-    syncedOwners:       0,
-    grantedBindings:    [],
-    removedBindings:    [],
-    ensuredDeployments: [],
-    removedDeployments: [],
-    revocations:        [],
+  const workspaces = new Map(instances.map((inst) => [inst.metadata.name, inst]));
+  const { ending } = kept;
+  // Each trouble once, and again when it is another: a look comes every minute.
+  const trouble = (about, why) => {
+    if (why && kept.said.get(about) !== why) {
+      log(`${ about }, and is tried again at the next look: ${ why }`);
+    }
+    kept.said[why ? 'set' : 'delete'](about, why);
   };
-  const ownerEntries = memberships?.byOwner ? [...memberships.byOwner.values()] : [];
-  const prevByOwner = prevMemberships?.byOwner || new Map();
 
-  // An owner the last sync acted on and this load does not have: a read that succeeded left their project out (a failed
-  // one keeps the entry), so their members went with it.
-  for (const [owner, prev] of prevByOwner) {
-    if (!memberships?.byOwner?.has(owner)) {
-      ownerEntries.push({
-        ...prev, members: [], collaborators: [], viewers: [], stockMembers: [],
+  for (const inst of instances) {
+    const { name } = inst.metadata;
+    const entry = memberships.byOwner.get(projectMembersOwnerOf(inst));
+
+    if (entry && entry.ownerState !== 'removed' && entry.collaborators.length && projectMembersIsSharedWorkspace(inst, entry.owner)) {
+      const image = await collabExecWorkspaceImage(k8s, name);
+
+      for (const userId of entry.collaborators) {
+        const why = await collabExecEnsure({
+          k8s, workspace: name, userId, owner: entry.owner, image,
+        }).then(() => '', (e) => e?.message || String(e));
+
+        trouble(`the pod ${ userId }'s commands run in for ${ name } could not be made`, why);
+      }
+    }
+  }
+  // All there are, not each owner's: a workspace may have another owner since, who shares with nobody.
+  const pods = await k8s(`/apis/apps/v1/deployments?labelSelector=${ encodeURIComponent(`dev.rancher.io/kind=${ COLLAB_EXEC_KIND }`) }`).catch((e) => ({ why: e?.message || String(e) }));
+
+  trouble('whose commands have a pod of their own could not be read', pods.why || '');
+  for (const { metadata: { labels, namespace, deletionTimestamp } } of pods.items || []) {
+    const userId = labels['dev.rancher.io/user'];
+    const workspace = labels['dev.rancher.io/workspace'];
+    const person = records.find((r) => r.userId === userId) || { userId };
+
+    if (!deletionTimestamp && projectMembersLost({
+      person, names: [workspace], memberships, instances,
+    }).length) {
+      const why = await collabExecRemove({
+        k8s, workspace, namespace, userId,
+      }).then(() => '', (e) => e?.message || String(e));
+
+      trouble(`the pod ${ userId }'s commands ran in for ${ workspace } could not be removed`, why);
+    }
+  }
+
+  const running = new Map();
+  const due = (owner, uid, fromRole) => {
+    const key = `${ owner } ${ uid }`;
+
+    if (ending.get(key)?.fromRole !== 'collaborator') {
+      ending.set(key, {
+        owner, uid, fromRole, ended: [],
       });
     }
-  }
+  };
 
-  for (const entry of ownerEntries) {
-    result.syncedOwners += 1;
-    const ownerWs = (instances || [])
-      .filter((inst) => projectMembersIsSharedWorkspace(inst, entry.owner))
-      .map((inst) => String(inst.metadata.name));
-    const activeCollabs = entry.ownerState === 'removed' ? new Set() : new Set(entry.collaborators);
+  for (const [owner, prev] of prevMemberships?.byOwner || []) {
+    for (const { userId } of prev.members) {
+      const was = projectMembersRoleIn(prev, userId);
+      const is = projectMembersRoleIn(memberships.byOwner.get(owner), userId);
 
-    // 1. Grant dev-agent-exec RoleBindings and ensure <ws>-u-<hash> Deployments for active collaborators.
-    for (const ws of ownerWs) {
-      const ns = `dev-${ ws }`;
-      const wsImage = activeCollabs.size ? await collabExecWorkspaceImage(k8s, ws, ns) : '';
-
-      for (const uid of activeCollabs) {
-        const granted = await projectMembersEnsureExecAccess(k8s, ns, uid).catch(() => false);
-
-        if (granted) {
-          result.grantedBindings.push(`${ ns }/${ PERSON_POD_EXEC }-${ uid }`);
-        }
-        const ensured = await collabExecEnsure({
-          k8s, workspace: ws, namespace: ns, userId: uid, owner: entry.owner, image: wsImage,
-        }).catch(() => null);
-
-        if (ensured?.created) {
-          result.ensuredDeployments.push(`${ ns }/${ ensured.name }`);
-        }
-      }
-
-      // 2. Remove stale dev-agent-exec RoleBindings and <ws>-u-<hash> Deployments for non-collaborators.
-      const rbList = await k8s(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ ns }/rolebindings`).catch(() => ({ items: [] }));
-
-      for (const rb of rbList?.items || []) {
-        const rbName = String(rb?.metadata?.name || '');
-
-        if (!rbName.startsWith(`${ PERSON_POD_EXEC }-`) || rb?.metadata?.deletionTimestamp) {
-          continue;
-        }
-        const boundUid = rbName.slice(`${ PERSON_POD_EXEC }-`.length);
-
-        if (boundUid && boundUid !== entry.ownerUserId && !activeCollabs.has(boundUid)) {
-          const ok = await projectMembersDeleteExecBinding(k8s, ns, boundUid).catch(() => false);
-
-          if (ok) {
-            result.removedBindings.push(`${ ns }/${ rbName }`);
-          }
-        }
-      }
-      const depList = await k8s(`/apis/apps/v1/namespaces/${ ns }/deployments?labelSelector=${ encodeURIComponent(`dev.rancher.io/kind=${ COLLAB_EXEC_KIND }`) }`).catch(() => ({ items: [] }));
-
-      for (const dep of depList?.items || []) {
-        if (dep?.metadata?.deletionTimestamp) {
-          continue;
-        }
-        const depUid = String(dep?.metadata?.labels?.['dev.rancher.io/user'] || '');
-
-        if (depUid && !activeCollabs.has(depUid)) {
-          const rm = await collabExecRemove({ k8s, workspace: ws, namespace: ns, userId: depUid }).catch(() => null);
-
-          if (rm?.deleted) {
-            result.removedDeployments.push(`${ ns }/${ rm.name }`);
-          }
-        }
+      if (was !== is && was !== 'none' && is !== 'collaborator') {
+        due(owner, userId, was);
       }
     }
+  }
+  for (const person of records) {
+    const mine = await conversationsOf(person).catch(() => null);
 
-    // 3. Detect revocation, downgrade, or owner-removed transitions and handle conversations, transcripts, audit, bell.
-    const prev = prevByOwner.get(entry.owner);
+    running.set(person.userId, mine);
+    if (mine?.length && (person.state === 'removed' || personPodNamespace(person))) {
+      for (const name of projectMembersLost({
+        person, names: mine.map((c) => c.workspace), memberships, instances,
+      })) {
+        due(projectMembersOwnerOf(workspaces.get(name)), person.userId, 'collaborator');
+      }
+    }
+  }
 
-    if (!prev) {
+  const theirsIn = (owner, uid) => (running.get(uid) || []).filter((c) => projectMembersOwnerOf(workspaces.get(c.workspace)) === owner);
+  const fresh = [...ending.values()].filter((one) => !one.said);
+
+  if (fresh.length) {
+    log(`${ fresh.length } role(s) in people's workspaces are taken away: ${ fresh.reduce((n, { owner, uid }) => n + theirsIn(owner, uid).length, 0) } conversation(s) to end`);
+  }
+  const revocations = [];
+
+  for (const [key, one] of ending) {
+    const { owner, uid, fromRole, ended } = one;
+
+    one.said = true;
+    const entry = memberships.byOwner.get(owner);
+    const toRole = projectMembersRoleIn(entry, uid);
+
+    // Given back meanwhile.
+    if (toRole === 'collaborator' || toRole === fromRole) {
+      ending.delete(key);
       continue;
     }
-    const currByUser = new Map((entry.members || []).map((m) => [m.userId, m]));
-    const ownerJustRemoved = prev.ownerState !== 'removed' && entry.ownerState === 'removed';
+    if (!projectMembersKnown(memberships, owner)) {
+      continue;
+    }
+    const person = records.find((r) => r.userId === uid);
+    const out = person?.state === 'removed';
+    const theirs = `what ${ uid } runs in ${ owner }'s workspaces could not be ended`;
+    let why = '';
 
-    for (const prevMember of prev.members || []) {
-      const uid = prevMember.userId;
-      const fromRole = prevMember.role;
+    if (person && fromRole === 'collaborator') {
+      const here = theirsIn(owner, uid);
 
-      if (fromRole !== 'collaborator' && fromRole !== 'viewer') {
-        continue;
+      if (!running.get(uid)) {
+        why = 'their conversations are not listed yet';
+      } else if (here.length) {
+        const done = await endConversations(person, here.map((c) => c.id)).catch((e) => ({ ended: [], why: e?.message || String(e) }));
+
+        ended.push(...here.filter((c) => done.ended.includes(c.id) && !ended.some((e) => e.id === c.id)));
+        why = done.why;
       }
-      const curr = currByUser.get(uid);
-      const toRole = curr ? curr.role : 'none';
-      let kind = '';
+      if (!out) {
+        trouble(`${ owner }'s trees could not be taken out of ${ uid }'s agent`, await takeTrees(person).then((restarted) => {
+          one.restarted = one.restarted || restarted;
 
-      if (ownerJustRemoved && fromRole === 'collaborator') {
-        kind = 'owner-removed';
-      } else if (fromRole === 'collaborator' && toRole === 'viewer') {
-        kind = 'downgraded';
-      } else if ((fromRole === 'collaborator' || fromRole === 'viewer') && toRole === 'none') {
-        kind = 'removed';
+          return '';
+        }, (e) => e?.message || String(e)));
       }
-      if (!kind) {
-        continue;
-      }
-      const at = now();
-      const ownerName = String(displayNameOf(entry.ownerUserId, entry.owner) || entry.owner);
-      const ended = [];
+    }
+    const kind = toRole === 'none' ? 'removed' : entry.ownerState === 'removed' ? 'owner-removed' : 'downgraded';
+    const ownerName = String(displayNameOf(personIdOf(owner), owner) || owner);
+    const homeDir = homeOf(uid);
+    const at = now();
 
-      if (fromRole === 'collaborator' && ownerWs.length) {
-        const running = await listConversations(uid, ownerWs).catch(() => []);
-
-        for (const conv of running || []) {
-          const cid = typeof conv === 'string' ? conv : String(conv?.id || '').trim();
-
-          if (!cid) {
-            continue;
-          }
-          const ok = await endConversation(uid, cid).catch(() => false);
-
-          if (ok !== false) {
-            ended.push(typeof conv === 'string' ? { id: cid, workspace: '' } : { id: cid, workspace: String(conv.workspace || '') });
-          }
+    try {
+      if (homeDir && fs && path) {
+        projectMembersMarkEndedTranscripts({
+          fs, path, homeDir, conversations: ended, kind, owner, ownerName, at,
+        });
+        if (!why && !out) {
+          projectMembersWriteBellItem({
+            fs,
+            path,
+            homeDir,
+            item: {
+              id: `share-${ kind }-${ owner }-${ Date.parse(at) || Date.now() }`, kind, owner, ownerName, fromRole, toRole, endedCount: ended.length, at, text: projectMembersBellText({
+                kind, ownerName, endedCount: ended.length, restarted: one.restarted,
+              }),
+            },
+          });
         }
       }
-      const homeDir = homeOf(uid);
-
-      if (ended.length && homeDir && fs && path) {
-        projectMembersMarkEndedTranscripts({
-          fs, path, homeDir, conversations: ended, kind, owner: entry.owner, ownerName, at,
-        });
-      }
-      if (homeDir && fs && path) {
-        projectMembersWriteBellItem({
-          fs,
-          path,
-          homeDir,
-          item: {
-            id:         `share-${ kind }-${ entry.owner }-${ Date.parse(at) || Date.now() }`,
-            kind,
-            owner:      entry.owner,
-            ownerName,
-            fromRole,
-            toRole:     kind === 'owner-removed' ? 'viewer' : toRole,
-            endedCount: ended.length,
-            at,
-            text:       projectMembersBellText({ kind, ownerName, endedCount: ended.length }),
-          },
-        });
-      }
-      const event = {
-        action:             'share-revoke',
-        kind,
-        owner:              entry.owner,
-        ownerName,
-        member:             uid,
-        fromRole,
-        toRole:             kind === 'owner-removed' ? 'viewer' : toRole,
-        workspaces:         ownerWs,
-        endedConversations: ended.map((c) => c.id),
-        at,
-      };
-
-      audit(event);
-      log(`${ kind } ${ uid } on ${ entry.owner }'s workspaces: ended=${ ended.length }`);
-      result.revocations.push(event);
+    } catch (e) {
+      why = why || e?.message || String(e);
     }
+    trouble(theirs, why);
+    if (why) {
+      continue;
+    }
+    ending.delete(key);
+    const event = {
+      action: 'share-revoke', kind, owner, ownerName, member: uid, fromRole, toRole, workspaces: [...workspaces.values()].filter((inst) => projectMembersIsSharedWorkspace(inst, owner)).map((inst) => inst.metadata.name), endedConversations: ended.map((c) => c.id), at,
+    };
+
+    audit(event);
+    log(`${ kind } ${ uid } on ${ owner }'s workspaces: ended=${ ended.length }${ out && personPodNamespace(person) ? ', and what ran in their agent with it: they have no access to Workbench' : '' }`);
+    revocations.push(event);
   }
 
-  return result;
+  return { revocations, waiting: [...ending.values()].map(({ owner, uid }) => ({ owner, member: uid })) };
 }

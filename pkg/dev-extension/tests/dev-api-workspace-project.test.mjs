@@ -3,37 +3,25 @@
 // Rancher gives in the namespaces of that project alone. Only where that is needed, and never against somebody's choice.
 //
 // project-members.mjs's projectMembersPlace and access-people.mjs's accessPeopleProjectMade as they are, and server.mjs's
-// part that calls them sliced out, over an apiserver that refuses a project as Rancher does.
+// part that calls them (members-rig.mjs), over an apiserver that refuses a project as Rancher does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-import { accessPeopleProjectMade } from '../dev-api/access-people.mjs';
-import { singleFlight } from '../dev-api/housekeeping.mjs';
-import { projectMembersLoadAll, projectMembersPlace } from '../dev-api/project-members.mjs';
 import { treeVolumesNamespacePatch } from '../dev-api/tree-volumes.mjs';
+import { INSTANCES, membersParts, owned, person, SERVER, toolOf } from './members-rig.mjs';
 
-const SERVER = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-api', 'server.mjs'), 'utf8');
 const PROJECT = 'field.cattle.io/projectId';
 const NAMESPACES = '/api/v1/namespaces';
 const RANCHER = '/apis/management.cattle.io/v3';
 const PROJECTS = `${ RANCHER }/namespaces/local/projects`;
-const INSTANCES = '/fake/instances';
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
-const owned = (name, owner, more = {}) => ({
-  metadata: { name, labels: { 'dev.rancher.io/workspace': name, 'dev.rancher.io/owner': owner }, ...more }, spec: { app: 'lte-workspace', namespace: `dev-${ name }` },
-});
 const placedIn = (project) => (project ? { labels: { [PROJECT]: project.split(':').pop() }, annotations: { [PROJECT]: project } } : { labels: {}, annotations: {} });
 const spaceOf = (name, project = '', more = {}) => {
   const { labels, annotations } = placedIn(project);
 
   return { metadata: { name: `dev-${ name }`, labels: { 'dev.rancher.io/workspace': name, ...labels }, annotations, ...more } };
 };
-const toolOf = (name, kind) => ({ metadata: { name: `dev-${ name }-${ kind }`, labels: { 'dev.rancher.io/tool': kind, 'dev.rancher.io/tool-of': name } } });
-const person = (userId, more = {}) => ({ userId, owner: `local---${ userId }`, state: 'active', projectId: '', ...more });
 
 /** A cluster with a Workbench project for each of `having`, one by hand for each of `chosen`, and what else is given. */
 function cluster({
@@ -132,39 +120,9 @@ function cluster({
     return { writes: log.filter(([k]) => k === 'write').map(([, ...w]) => w), said: log.filter(([k]) => k === 'said').map(([, line]) => line), log };
   };
 
-  return Object.assign(it, parts(it));
-}
+  it.said = (line) => (/ to move: | is (?:in|left) | could not be /.test(line) ? it.log.push(['said', line]) : null);
 
-const NAMES = ['projectMembersState', 'projectMembersPlaceNew', 'projectMembersProjectMade', 'projectMembersSyncFresh', 'projectMembersSyncRun'];
-
-/** server.mjs's part that keeps the namespaces placed, from its state to the minute's sync, over `c`. */
-function parts(c) {
-  const start = SERVER.indexOf('const projectMembersState = {');
-  const source = SERVER.slice(start, SERVER.indexOf('\n});\n', SERVER.indexOf('const projectMembersSyncRun = ')) + 4);
-  const free = {
-    singleFlight,
-    fs,
-    path,
-    k8s:                           (...a) => c.k8s(...a),
-    people:                        { people: async() => c.records },
-    INSTANCES,
-    LABEL_WORKSPACE:               'dev.rancher.io/workspace',
-    installationNamed:             async(name) => c.instances.find((i) => i.metadata.name === name) || null,
-    meUsers:                       { get: async() => [] },
-    meNameOf:                      async(uid) => uid,
-    userIsAdmin:                   (uid) => c.isAdmin(uid),
-    accessPeopleOwnerDisplayNames: () => new Map(),
-    projectMembersLoadAll,
-    projectMembersPlace,
-    accessPeopleProjectMade,
-    projectMembersSync:            async() => ({ revocations: [] }),
-    kubeList:                      () => ({ items: [...c.spaces.values()].filter((ns) => ns.metadata.labels?.['dev.rancher.io/workspace']) }),
-    toolNamespacesNow:             async() => [...c.spaces.values()].filter((ns) => ns.metadata.labels?.['dev.rancher.io/tool']),
-    hubPublish:                    () => {},
-    console:                       { log: (line) => (/ to move: | is (?:in|left) | could not be /.test(line) ? c.log.push(['said', line.replace('[dev-api] project-members: ', '')]) : null), error: () => {} },
-  };
-
-  return new Function(...Object.keys(free), `${ source }\nreturn { ${ NAMES.join(', ') } };`)(...Object.values(free)); // eslint-disable-line no-new-func
+  return Object.assign(it, membersParts(it, { projectMembersExecPlace: async() => {} }));
 }
 
 /** server.mjs's function `name`, with `free` in scope. */

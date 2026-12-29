@@ -82,7 +82,7 @@ test('the rest route, end to end in the page\'s terms: dev-api, its spec, the ag
   assert.deepEqual(prefsFromStored({ closedConversations: { 'p-ws-1': '2026-12-01T10:00:00Z', bad: 3 } }).closedConversations, { 'p-ws-1': '2026-12-01T10:00:00Z' });
   assert.equal(prefsFromStored({ closedConversations: 'x' }).closedConversations, undefined);
   assert.match(read('seed/agent/state-api.mjs'), /\['\/conversations\/rest', aboutOne\(\{\}, async\(\{ id \}\) => \{\n\s+const done = await runWrite\(\['rest', id\]\);/);
-  assert.match(read('conversations.ts'), /export async function restConversation\(id: string\): Promise<void> \{\n\s+await conversationApi\(conversationPath\(id, '\/rest'\), \{ method: 'POST'/);
+  assert.match(read('conversations.ts'), /export async function restConversation\(id: string\): Promise<void> \{\n\s+try \{\n\s+await conversationApi\(conversationPath\(id, '\/rest'\), \{\n\s+method: 'POST'/);
 });
 
 test('sessions.sh rest: the mark first, then the pane; the directory, the id and the record stay; nothing to rest is said', (t) => {

@@ -13,6 +13,7 @@ import { identityOf, identityRow } from './workspace-identity.mjs';
 import { browserFallbackDue } from './dev-api/housekeeping.mjs';
 import { note } from './dev-log.mjs';
 import { runningPods, forgetPod } from './pod-memo.mjs';
+import { workspaceOwnDeployment, workspaceOwnPods, workspaceOwnRunning } from './workspace-own.mjs';
 import {
   LABEL_WORKSPACE, LABEL_APP, LABEL_CLUSTER, LABEL_ROLE,
   WORKSPACE_PORT_ANNOTATION, WORKSPACE_SCHEME_ANNOTATION, WORKSPACE_TITLE_ANNOTATION, DEFAULT_WORKSPACE_PORT, DEFAULT_WORKSPACE_SCHEME, PREVIEW_ANNOTATION,
@@ -266,25 +267,6 @@ function workspaceFrom(namespace: Json, deployment: Json | undefined, pod?: Json
 }
 
 /**
- * Whether a Deployment or a pod is the workspace itself rather than one of its sidecars.
- *
- * A sidecar carries the workspace's label too, deliberately, so that everything a workspace owns
- * can be found by one filter. That makes the label alone the wrong question here, and the two
- * readers of it answered differently: the list built a map with `set` in a loop, so the last
- * sidecar in the collection won, while the detail page used `find`, so the first did. A workspace
- * that had been stopped for an hour read Running in the list, with Stop offered, while its own
- * page offered Start.
- *
- * One predicate for both, and the absence of the sidecar label is what it asks, so a sidecar can
- * never be mistaken for the workspace whatever order the collection arrives in.
- */
-function ownedByWorkspace(candidate: Json, name: string): boolean {
-  const labels = candidate?.metadata?.labels || {};
-
-  return labels[LABEL_WORKSPACE] === name;
-}
-
-/**
  * Every workspace in the cluster.
  *
  * The namespace is the record of a workspace and the Deployment is its state, so both are
@@ -306,31 +288,12 @@ export async function listWorkspaces(cluster?: string): Promise<DevWorkspace[]> 
     devFetch(`${ from }/v1/pods?${ WORKSPACE_FILTER }`).catch(() => null),
   ]);
 
-  const byWorkspace = new Map<string, Json>();
-  const podByWorkspace = new Map<string, Json>();
-
-  for (const deployment of deployments.data || []) {
-    const workspace = deployment.metadata?.labels?.[LABEL_WORKSPACE];
-
-    if (workspace && ownedByWorkspace(deployment, workspace)) {
-      byWorkspace.set(workspace, deployment);
-    }
-  }
-
-  for (const pod of pods?.data || []) {
-    const workspace = pod.metadata?.labels?.[LABEL_WORKSPACE];
-
-    if (workspace && ownedByWorkspace(pod, workspace)) {
-      podByWorkspace.set(workspace, pod);
-    }
-  }
-
   return (namespaces.data || [])
     .filter((namespace: Json) => !!namespace.metadata?.labels?.[LABEL_WORKSPACE])
     .map((namespace: Json) => {
       const name = namespace.metadata.labels[LABEL_WORKSPACE];
 
-      return workspaceFrom(namespace, byWorkspace.get(name), podByWorkspace.get(name), cluster);
+      return workspaceFrom(namespace, workspaceOwnDeployment(name, deployments.data), workspaceOwnPods(name, pods?.data)[0], cluster);
     })
     .sort((a: DevWorkspace, b: DevWorkspace) => a.name.localeCompare(b.name));
 }
@@ -647,8 +610,8 @@ export async function getWorkspace(name: string): Promise<DevWorkspace | null> {
     return null;
   }
 
-  const deployment = (deployments?.data || []).find((candidate: Json) => ownedByWorkspace(candidate, name));
-  const pod = (pods?.data || []).find((candidate: Json) => ownedByWorkspace(candidate, name));
+  const deployment = workspaceOwnDeployment(name, deployments?.data);
+  const pod = workspaceOwnPods(name, pods?.data)[0];
 
   // What it is for, from the same Installation's labels (step 17); its row's while that read failed.
   const built = { ...workspaceFrom(record, deployment, pod), identity: instance ? identityRow(identityOf(instance)) : workspaceIdentity(name) };
@@ -917,47 +880,18 @@ export async function deleteWorkspace(store: Store, name: string, reason = ''): 
 }
 
 /**
- * A running pod in a namespace carrying all of the given labels, or null while there isn't
- * one.
- *
- * A terminal needs a pod by name because exec is a subresource of the pod, not of the
- * Deployment or the Service. `Running` is the bar rather than `Ready`: a pod that is up but
- * failing its probes is exactly the one someone wants a shell in, and the pod this dashboard
- * is served from is not Ready until it has finished compiling, which is minutes.
- *
- * Steve ignores labelSelector (see WORKSPACE_FILTER), so the matching is done here.
- */
-export async function findPod(namespace: string, labels: Record<string, string>, own?: string, base = activeBase()): Promise<string | null> {
-  return (await findRunningPod(namespace, labels, own, base))?.metadata?.name || null;
-}
-
-async function findRunningPod(namespace: string, labels: Record<string, string>, own?: string, base = activeBase()): Promise<Json | null> {
-  // Bounded, because this is asked on the way to drawing a page and the answer can be "there is
-  // no cluster to ask". Five seconds is longer than the local answer (tens of milliseconds) and
-  // shorter than anybody waits for a page; a workspace that is simply slow to answer reads as
-  // "no pod yet", which is what the next poll corrects.
-  // A refusal is no answer about the pod, and is said as one.
-  const pods = await devFetch(`${ base }/v1/pods/${ namespace }`, { timeoutMs: 5000 }).catch((e) => (e?.status === 403 ? Promise.reject(e) : null));
-
-  return (pods?.data || []).find((pod: Json) => (
-    Object.entries(labels).every(([key, value]) => pod.metadata?.labels?.[key] === value) &&
-    // A workspace's sidecars are in its namespace and carry its label, so without this a terminal
-    // could open in whichever of them the collection happened to list first.
-    (!own || ownedByWorkspace(pod, own)) &&
-    pod.status?.phase === 'Running' &&
-    !pod.metadata?.deletionTimestamp
-  )) || null;
-}
-
-/**
  * The pod running a workspace itself, or null while there isn't one. Remembered for a minute, and
  * forgotten when an exec into it fails or the workspace is started or stopped from here
- * (pod-memo.mjs): it was a LIST before every exec. It throws only when the person may not read it (403).
+ * (pod-memo.mjs): it was a LIST before every exec. Running is enough, since one that is up and failing
+ * its probes is the one somebody wants a shell in. It throws only when the person may not read it (403).
  */
 export async function workspacePod(name: string): Promise<string | null> {
   const namespace = workspaceNamespace(name);
   const pod = await runningPods.lookup(`${ activeBase() }|${ namespace }`, namespace, async() => {
-    const found = await findRunningPod(namespace, { [LABEL_WORKSPACE]: name }, name);
+    // Read whole, since Steve ignores labelSelector (see WORKSPACE_FILTER), and waited for five seconds at most, on the
+    // way to drawing a page: a slow answer reads as no pod yet, which the next look corrects.
+    const pods = await devFetch(`${ activeBase() }/v1/pods/${ namespace }`, { timeoutMs: 5000 }).catch((e) => (e?.status === 403 ? Promise.reject(e) : null));
+    const found = workspaceOwnRunning(name, pods?.data);
 
     return found ? { name: found.metadata.name, startedAt: Date.parse(found.status?.startTime || '') || 0 } : null;
   });
@@ -984,8 +918,7 @@ export async function workspaceLogTail(name: string, pod: string): Promise<strin
 export async function workspaceStartPieces(name: string): Promise<{ pod: Json | null; events: Json[]; logTail: string }> {
   const namespace = workspaceNamespace(name);
   const pods = await devFetch(`${ activeBase() }/v1/pods/${ namespace }`, { timeoutMs: 5000 }).catch(() => null);
-  const pod = (pods?.data || []).filter((candidate: Json) => ownedByWorkspace(candidate, name))
-    .sort((a: Json, b: Json) => String(b.metadata?.creationTimestamp || '').localeCompare(String(a.metadata?.creationTimestamp || '')))[0] || null;
+  const pod = workspaceOwnPods(name, pods?.data)[0] || null;
 
   if (!pod) {
     return { pod: null, events: [], logTail: '' };

@@ -47,6 +47,7 @@ const SAYS = {
   drawer:    () => /^opens its conversation in the agent drawer$/,
   place:     () => /^opens GitHub in a new tab$/,
   delete:    () => /^checks its workspace for work GitHub does not have, then asks before deleting it$/,
+  merge:     () => /^asks, then (approves and )?merges it on GitHub$/,
 };
 
 test('P2: for every task kind and every shape, the spoken text is the face\'s own press, and only a start says it makes a workspace', () => {

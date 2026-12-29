@@ -17,7 +17,15 @@ async function shell({ admin, noAccess = false }) {
 
     return [...(head ? [head[1]] : []), ...(inner ? inner[1].split(',').map((n) => n.trim().split(/\s+as\s+/).pop()).filter(Boolean) : [])];
   });
-  const T = { hosts: 0, moves: [], hooks: [], release: null, tick: null, away: '' };
+  const T = {
+    hosts: 0, moves: [], hooks: [], release: null, tick: null, away: '', reads: [],
+  };
+  /** What reads for the person, by its name; a watch of dev-api's by its path. */
+  const reads = (name, answer) => (at) => {
+    T.reads.push(typeof at === 'string' ? at : name);
+
+    return answer;
+  };
   const install = { noAccess, checked: true, admin, phase: '' };
   const me = { record: null, finish: '' };
   const nothing = () => () => undefined;
@@ -55,12 +63,18 @@ async function shell({ admin, noAccess = false }) {
       T.away = '';
       me.record = { owner: 'local---u-dana' };
     },
-    // Held, so an administrator's own reads stay out of this.
     whenSetupReleased:  (fn) => {
       T.release = fn;
 
       return () => undefined;
     },
+    VPN_PATH:           '/vpn',
+    watchApi:           reads('watchApi', () => undefined),
+    ...Object.fromEntries(['followBrowserSignin', 'watchSetupStatus', 'watchInterruptDuty'].map((name) => [name, reads(name, () => undefined)])),
+    ...Object.fromEntries(['followAssistant', 'loadAnswered', 'syncPlayedTours'].map((name) => [name, reads(name)])),
+    pageVisit:          () => ({ onVisit: reads('onVisit', () => undefined) }),
+    suseLabShown:       reads('suseLabShown', Promise.resolve(false)),
+    socketsWork:        reads('socketsWork', Promise.resolve('ok')),
   }, source);
   const self = {
     ...Shell.data.call({}),
@@ -111,16 +125,36 @@ test('anyone the pages open for has a place for a sign-in to be asked, the list 
   }
 });
 
+/** What dev-api answers each person for themselves, in the order the page starts it; the shared VPN is an administrator's. */
+const OWN = ['followAssistant', 'onVisit', 'loadAnswered', 'syncPlayedTours', 'watchInterruptDuty', 'suseLabShown', 'watchSetupStatus', '/tours', 'followBrowserSignin', 'socketsWork'];
+
+test('everybody\'s page follows what is theirs, an administrator\'s the shared VPN too, and none of it before Workbench is set up', async(t) => {
+  for (const admin of [true, false]) {
+    const page = await shell({ admin });
+
+    t.after(page.leave);
+    assert.deepEqual([page.T.reads, page.T.hooks.length], [[], 0], 'held');
+    await page.T.release();
+    await flush();
+    assert.deepEqual(page.T.reads, admin ? OWN.toSpliced(OWN.indexOf('/tours'), 0, '/vpn') : OWN);
+    assert.deepEqual(page.T.hooks, [{ owner: 'local---u-dana', admin }]);
+  }
+});
+
 test('someone refused starts nothing until access comes, then all of it, once', async() => {
   const page = await shell({ admin: false, noAccess: true });
 
-  assert.deepEqual([page.T.hosts, page.T.moves.length, page.T.hooks.length], [0, 0, 0]);
+  assert.deepEqual([page.T.hosts, page.T.moves.length, page.T.release], [0, 0, null]);
   page.self.onAccessGranted();
   await flush();
-  assert.deepEqual([page.T.hosts, page.T.hooks.map((o) => o.owner)], [1, ['local---u-dana']]);
+  assert.equal(page.T.hosts, 1);
+  await page.T.release();
+  await flush();
+  assert.deepEqual([page.T.reads, page.T.hooks.map((o) => o.owner)], [OWN, ['local---u-dana']]);
+  page.T.release = null;
   page.self.onAccessGranted();
   await flush();
-  assert.deepEqual([page.T.hosts, page.T.hooks.length], [1, 1], 'access taken away and given back');
+  assert.deepEqual([page.T.hosts, page.T.release], [1, null], 'access taken away and given back');
   page.leave();
   assert.equal(page.T.hosts, 0);
 });

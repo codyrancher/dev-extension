@@ -223,6 +223,55 @@ test('the guard says whose an unstamped row is by the list\'s rule, and C is kep
   assert.deepEqual(sent.map((s) => (typeof s === 'string' ? s : Object.keys(s).sort().join())), ['e,t', 'joined']);
 });
 
+test('a page already open hears nothing more of what its person may not see anymore, and only by a certain no', async() => {
+  const rights = { admin: false, user: true };
+  let role = 'viewer';
+  let row = async() => rows['p-lte-a-1'];
+  const g = routeGuardFor({
+    classify: async() => (rights.fails ? Promise.reject(new Error('timed out')) : {
+      class: 'person', names: [C], username: 'u-c', namespace: '', ...rights,
+    }),
+    objectOf:    objectOwnerFor({ instance: async(name) => instances[name] || null, row: (...a) => row(...a) }),
+    shareRoleOf: () => role,
+    tables:      () => [[['GET', /^\/conversations\/(p-[a-z0-9-]+-\d+)$/, null, 'p:conv1'], ['GET', /^\/conversations$/, null, 'p']]],
+    setting:     () => 'enforce',
+  });
+  const h = hub();
+  const { hubAskAgain } = built({ watches: h.watches, routeGuard: g, HUB_LINGER_MS: 0 }, [slice('leave'), slice('hubAskAgain')].join('\n'), ['hubAskAgain']);
+  const c = h.client(C);
+  const watched = async() => {
+    await hubAskAgain();
+
+    return [...c.topics].map((key) => key.split('\0')[1]);
+  };
+  const [list, one] = ['/conversations', '/conversations/p-lte-a-1'];
+
+  h.join(c, list);
+  h.join(c, one);
+  assert.deepEqual(await watched(), [list, one]);
+  // Not told: nothing is taken, and what their request is read as stays.
+  role = '';
+  for (const unknown of [{ admin: null }, { user: null }, { fails: true }]) {
+    Object.assign(rights, unknown);
+    assert.deepEqual(await watched(), [list, one], JSON.stringify(unknown));
+    Object.assign(rights, { admin: false, user: true, fails: false });
+  }
+  assert.equal((await g.caller(c.req)).user, true);
+  // Gone, not taken.
+  row = async() => null;
+  instances['lte-a-kept'] = instances['lte-a'];
+  delete instances['lte-a'];
+  assert.deepEqual(await watched(), [list, one]);
+  instances['lte-a'] = instances['lte-a-kept'];
+  delete instances['lte-a-kept'];
+  assert.deepEqual(await watched(), [list]);
+  assert.deepEqual(c.sent.map((text) => JSON.parse(text)), [{ t: one, e: 'no such conversation here, or not yours' }]);
+  rights.user = false;
+  assert.deepEqual(await watched(), []);
+  assert.equal(g.recent().count, 0, 'asked by Workbench, so it is no refusal to count');
+  assert.match(server, /setInterval\(\(\) => hubAskAgain\(\)\.catch\([^\n]*\), ACCESS_PEOPLE_REVOKE_EVERY_MS\);/);
+});
+
 test('C\'s POST /conversations into A\'s workspace is 403; into C\'s own it goes on', async() => {
   const went = Object.assign(new Error('went on'), { status: 0 });
   const { conversationCreate } = built({

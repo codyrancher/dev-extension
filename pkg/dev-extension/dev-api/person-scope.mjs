@@ -112,16 +112,17 @@ export function personScopeFor({
 
   /**
    * Everyone a loop runs for: every active record once person-adopt is applied, else nobody. Records made after a
-   * Finish that was undone are not read until Finish is done again (2.2).
+   * Finish that was undone are not read until Finish is done again (2.2). With `removed`, those whose access was taken
+   * away too, for what has to know that they had some.
    */
-  async function people() {
+  async function people({ removed = false } = {}) {
     const seen = await read();
 
     if (!seen) {
       return null;
     }
 
-    return seen.adopted ? seen.all.filter(personScopeActive) : [];
+    return seen.adopted ? seen.all.filter((r) => personScopeActive(r) || (removed && r.owner && r.state === 'removed')) : [];
   }
 
   /**

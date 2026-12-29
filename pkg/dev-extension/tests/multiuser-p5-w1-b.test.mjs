@@ -108,7 +108,7 @@ test('P5.1: workbench-user ClusterRole and three RoleTemplates match Designer §
   // Designer §2.3 exact RoleTemplate display names & descriptions
   assert.equal(access.workbenchViewerRoleTemplate.metadata.name, WORKBENCH_VIEWER_ROLE);
   assert.equal(access.workbenchViewerRoleTemplate.displayName, 'Workbench viewer');
-  assert.equal(access.workbenchViewerRoleTemplate.description, 'Sees the owner\'s workspaces and reads their conversations.');
+  assert.equal(access.workbenchViewerRoleTemplate.description, 'Follows the owner\'s workspaces: the stage, issue and pull request of each.');
 
   assert.equal(access.workbenchCollaboratorRoleTemplate.metadata.name, WORKBENCH_COLLABORATOR_ROLE);
   assert.equal(access.workbenchCollaboratorRoleTemplate.displayName, 'Workbench collaborator');

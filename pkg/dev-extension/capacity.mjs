@@ -61,9 +61,8 @@ export const CAPACITY_LATE_MS = 30 * 60_000;
 /** How long somebody's last start counts against them in the turns between people. */
 export const CAPACITY_SERVED_MS = 10 * 60_000;
 
-/** Processor pressure (the share of a minute in which something waited for a core) that makes a machine busy early. */
-const CAPACITY_PRESSURE = 40;
-const CAPACITY_PRESSURE_FROM = 60;
+/** How many conversations people may start on one full node within the time an agent takes to cost what it will. */
+export const CAPACITY_PASSES = 3;
 
 /** Pods left on a node that make it busy, and full. */
 const CAPACITY_PODS_BUSY = 10;
@@ -155,17 +154,19 @@ export function capacityComing(starts, node, settings = CAPACITY_DEFAULTS, now =
   return out;
 }
 
-/** The rank each measure gives, with every threshold lowered by `gap` points. */
+/**
+ * The rank each measure gives, with every threshold lowered by `gap` points. Pressure is none of them: what is held by a
+ * container's own limit counts as waiting for a core, so one that the governor slows would make an idle machine busy.
+ */
 function capacityMeasures(node, coming, settings, gap) {
   const room = node.cores - capacityReserve(node.cores, settings);
   const rank = (share, busy, full) => (share >= full - gap ? 2 : (share >= busy - gap ? 1 : 0));
   const cpu = (cores) => rank(100 * cores / room, settings.busyAt, settings.fullAt);
   const memory = (bytes) => (node.memory > 0 ? rank(100 * bytes / node.memory, settings.memoryBusyAt, settings.memoryFullAt) : 0);
   const left = node.podsOf > 0 ? node.podsOf - (node.pods || 0) : Infinity;
-  const pressed = (node.pressure || 0) >= CAPACITY_PRESSURE - gap && 100 * node.used / room >= CAPACITY_PRESSURE_FROM - gap;
 
   return [
-    ['processor', Math.max(cpu(node.used), pressed ? 1 : 0)],
+    ['processor', cpu(node.used)],
     ['memory', node.memoryPressure ? 2 : memory(node.memoryUsed)],
     ['pods', left < CAPACITY_PODS_FULL ? 2 : (left < CAPACITY_PODS_BUSY ? 1 : 0)],
     ['started', Math.max(cpu(node.used + coming.cores), memory(node.memoryUsed + coming.memory))],
@@ -177,7 +178,7 @@ function capacityMeasures(node, coming, settings, gap) {
  *
  * It goes up at once, and comes down only after the measures have been well under it for a minute.
  *
- * @param node `{ cores, used, pressure, memory, memoryUsed, pods, podsOf, memoryPressure }`, `used` over a minute.
+ * @param node `{ cores, used, memory, memoryUsed, pods, podsOf, memoryPressure }`, `used` over a minute.
  * @param held What this answered last for the node, or null.
  * @returns `{ level, reason, since, lowSince }`, to hand back next time.
  */
@@ -204,6 +205,13 @@ export function capacityLevel(node, coming, settings = CAPACITY_DEFAULTS, held =
   }
 
   return say(top(down), first(up, top(down)) || first(down, top(down)));
+}
+
+/** Whether a full node is short of memory or pods, and not of the processor alone. `said` is `capacityLevel`'s of it. */
+export function capacityShort(node, coming, settings, said) {
+  const beside = capacityMeasures({ ...node, used: 0 }, { cores: 0, memory: coming.memory }, settings, 0);
+
+  return said.level === 'full' && (['memory', 'pods'].includes(said.reason) || beside.some(([, rank]) => rank === 2));
 }
 
 /** The node new work goes to: the one with the least asked for of those that take pods, as the scheduler prefers. */
@@ -261,22 +269,41 @@ export function capacityOrder(entries, served = {}, now = Date.now()) {
   return out;
 }
 
+/** A conversation a person starts from the page: it is what they came for, so it does not wait for the processor. */
+export function capacityByPerson(entry) {
+  return entry.kind === 'agent' && entry.from === 'page';
+}
+
 /**
  * Each entry's place, what it waits for, and whether it may start now.
  *
  * Nobody passes somebody who waits for room. What waits only for its turn at being set up holds back nothing but the
- * other workspaces to set up.
+ * other workspaces to set up. A person's own conversation passes them all while only the processor is short; at `full`
+ * no more than its node's `passes` do, so that many started at once still take turns, and `past` says that it did.
  *
- * @param entries In `capacityOrder`'s order: `[{ kind, needs, forced }]`, `needs` the highest level it starts at. On a
- *   cluster with several nodes each carries its own `node` and `level`, and holds back only what goes to the same node.
+ * @param entries In `capacityOrder`'s order: `[{ kind, from, needs, forced, short, passes }]`, `needs` the highest level
+ *   it starts at. On a cluster with several nodes each carries its own `node` and `level`, and holds back only what goes
+ *   to the same node.
  */
 export function capacityLine(entries, { level = 'ok', settingUp = 0, most = CAPACITY_DEFAULTS.setupsAtOnce } = {}) {
   const blocked = new Set();
+  const passed = new Map();
   let turns = most - settingUp;
 
   return (entries || []).map((entry, i) => {
     const at = { entry, place: i + 1, of: entries.length };
 
+    if (!entry.forced && capacityByPerson(entry)) {
+      const past = (entry.level || level) === 'full';
+      const before = passed.get(entry.node) || 0;
+      const go = !past || (!entry.short && before < (entry.passes ?? CAPACITY_PASSES));
+
+      if (past) {
+        passed.set(entry.node, before + 1);
+      }
+
+      return { ...at, for: 'room', go, past: past && go };
+    }
     if (!entry.forced && (blocked.has(entry.node) || capacityRank(entry.level || level) > capacityRank(entry.needs))) {
       blocked.add(entry.node);
 
@@ -292,15 +319,13 @@ export function capacityLine(entries, { level = 'ok', settingUp = 0, most = CAPA
 }
 
 /**
- * How a start's `room` is read: the highest level it starts at, and whether it goes past the line.
- * Without one - an older page, an agent, an automation, a hook - it starts while busy, as it always did.
+ * How a start's `room` is read: the highest level it starts at, and whether it goes past the line. Whoever asks, it
+ * waits only while this Rancher is full: at `busy` there are cores idle, which nobody's work should stand in line for.
  */
 export function capacityAsk(room, { level = 'ok', admin = false } = {}) {
-  if (room === 'now' && (level !== 'full' || admin)) {
-    return { needs: 'full', forced: true };
-  }
+  const forced = room === 'now' && (level !== 'full' || !!admin);
 
-  return { needs: room === 'wait' ? 'ok' : 'busy', forced: false };
+  return { needs: forced ? 'full' : 'busy', forced };
 }
 
 /** Whether somebody may start an entry now: its owner while busy, an administrator while full. */
@@ -429,6 +454,8 @@ export const CAPACITY_FLOOR = 0.5;
 export const CAPACITY_WRITE_MS = 30_000;
 /** Shares of the node's cores: tighten from the first (or the second under pressure), let go from the third. */
 const CAPACITY_TIGHT = 0.9;
+/** Processor pressure: the share of a minute in which something waited for a core. */
+const CAPACITY_PRESSURE = 40;
 const CAPACITY_TIGHT_PRESSED = 0.8;
 const CAPACITY_LOOSE = 0.75;
 /** At this share the node is quiet, and every limit goes back at once. */
@@ -437,6 +464,11 @@ const CAPACITY_QUIET = 0.5;
 const CAPACITY_HELD = 0.9;
 /** A change smaller than this share is not worth a write. */
 const CAPACITY_STEP = 0.1;
+/** Room is made to this many points under where a full node stops being full, and only once it is this far off. */
+const CAPACITY_ROOM_UNDER = 5;
+const CAPACITY_ROOM_BAND = 3;
+/** How long after somebody last waited for the processor what was slowed stays slowed, or the two would take turns. */
+export const CAPACITY_ROOM_MS = 5 * 60_000;
 
 /** `250m`, `2`, `1500000000n`, or a number, in cores; null when there is none. */
 export function capacityCores(quantity) {
@@ -478,33 +510,81 @@ function capacityShares(asks, total) {
   return out;
 }
 
+/** What works by itself, and is slowed before any workspace: tests, browsers and builds, but no Rancher. */
+const capacityBackground = (c) => !!c.tool && c.tool !== 'rancher';
+
 /**
- * The limits to write on one node now, so that workspaces and tools together leave room for Workbench and Rancher.
+ * The limits that make room for somebody who waits for the processor: the background tools' first and then the
+ * workspaces', the largest brought down to the next largest, and only as far as it takes for the node to stop being full.
+ *
+ * What was lowered a moment ago still shows its old use, since a rate covers a minute: it is counted at its limit.
+ *
+ * @param mine  Those of `containers` that may be lowered.
+ * @param floor `(container) => ` the least one may be given.
+ * @returns `[{ key, limit, back }]`, as `capacityGovern`.
+ */
+function capacityMakeRoom(node, containers, mine, settings, floor) {
+  const room = node.cores - capacityReserve(node.cores, settings);
+  const aim = room * (settings.fullAt - CAPACITY_GAP - CAPACITY_ROOM_UNDER) / 100;
+  const held = (c) => Math.min(c.use, c.limit ?? c.use);
+  const sum = (some, of) => some.reduce((total, c) => total + of(c), 0);
+  let used = node.used - sum(containers, (c) => c.use - held(c));
+  const out = [];
+
+  for (const some of [mine.filter(capacityBackground), mine.filter((c) => !capacityBackground(c))]) {
+    if (used - aim > room * CAPACITY_ROOM_BAND / 100) {
+      const at = (top) => (c) => Math.min(held(c), Math.max(floor(c), top));
+      const left = sum(some, held) - (used - aim);
+      let [low, high] = [0, Math.max(0, ...some.map(held))];
+
+      // The most any of them may use, so that together they use what is `left`, or stand at their floors.
+      for (let i = 0; i < 20; i++) {
+        const top = (low + high) / 2;
+
+        [low, high] = sum(some, at(top)) > left ? [low, top] : [top, high];
+      }
+      out.push(...some.filter((c) => held(c) - at(low)(c) >= 0.05).map((c) => ({ key: c.key, limit: at(low)(c), back: false })));
+      used -= sum(some, held) - sum(some, at(low));
+    }
+  }
+
+  return out;
+}
+
+/**
+ * The limits to write on one node now, so that workspaces and tools together leave room for Workbench and Rancher, and
+ * for whoever waits for the processor.
  *
  * The template's limit is the truth: `limit` below it is ours only when `ours` says so (the field's manager), and a
  * limit somebody else changed is left alone. Nothing here is remembered, so a restart changes nothing.
  *
  * @param node `{ cores, used, pressure }`, `used` over a minute.
- * @param containers `[{ key, template, request, limit, ours, use }]` in cores; `template` null for no limit.
+ * @param containers `[{ key, tool, template, request, limit, ours, use }]` in cores; `template` null for no limit.
+ * @param waits `wanted` while somebody waits for the processor there, or was just let past it on a full node; `lately`
+ *   until nobody has for `CAPACITY_ROOM_MS`.
  * @returns `[{ key, limit, back }]`, `back` when it is the template's limit again.
  */
-export function capacityGovern(node, containers, settings = CAPACITY_DEFAULTS) {
+export function capacityGovern(node, containers, settings = CAPACITY_DEFAULTS, { wanted = false, lately = false } = {}) {
   const share = node.used / node.cores;
   const full = (c) => c.template ?? node.cores;
   const lowered = (c) => c.ours && c.limit !== null && c.limit < full(c);
   const back = (c) => ({ key: c.key, limit: full(c), back: true });
 
-  if (settings.governor === 'off' || share <= CAPACITY_QUIET) {
+  if (settings.governor === 'off' || (share <= CAPACITY_QUIET && !wanted && !lately)) {
     return containers.filter(lowered).map(back);
   }
+  const floor = (c) => Math.max(CAPACITY_FLOOR, c.request || 0);
+  const mine = containers.filter((c) => (lowered(c) || (c.limit ?? null) === c.template) && floor(c) < full(c) && (lowered(c) || c.use >= CAPACITY_FLOOR));
+
+  if (wanted) {
+    return capacityMakeRoom(node, containers, mine, settings, floor);
+  }
   const tight = share >= CAPACITY_TIGHT || (share >= CAPACITY_TIGHT_PRESSED && (node.pressure || 0) >= CAPACITY_PRESSURE);
-  const loose = share <= CAPACITY_LOOSE;
+  const loose = share <= CAPACITY_LOOSE && !lately;
 
   if (!tight && !loose) {
     return [];
   }
-  const floor = (c) => Math.max(CAPACITY_FLOOR, c.request || 0);
-  const mine = containers.filter((c) => (lowered(c) || (c.limit ?? null) === c.template) && floor(c) < full(c) && (lowered(c) || c.use >= CAPACITY_FLOOR));
   const reserve = capacityReserve(node.cores, settings);
   const others = Math.max(0, node.used - mine.reduce((sum, c) => sum + c.use, 0));
   const total = Math.max(node.cores / 2, node.cores - Math.max(reserve, others + reserve / 2));

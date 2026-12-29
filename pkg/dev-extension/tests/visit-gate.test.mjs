@@ -207,7 +207,7 @@ test('the workspace page sends prepare, presence, status/refresh and the seen PA
   assert.match(method(rail, 'stopForStage'), /if \(!pageVisit\(\)\.visited\(\)\)/);
   // The start of a stopped workspace: only from the visit. Presence went with the idle stop (designs/workspace-start).
   assert.doesNotMatch(page, /sayShowing|stopShowing/);
-  assert.match(page, /this\.startWait = pageVisit\(\)\.onVisit\(\(\) => \{[\s\S]{0,200}this\.startIt\('open'\)/);
+  assert.match(page, /this\.startWait = pageVisit\(\)\.onVisit\(\(\) => \{[\s\S]{0,240}this\.startIt\('open'\)/);
 });
 
 // The agent credential's on-load mint (credential.ts): never from an automated load, at once on a visit,

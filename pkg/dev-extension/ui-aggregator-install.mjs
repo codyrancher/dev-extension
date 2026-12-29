@@ -452,7 +452,7 @@ const WORKBENCH_SHARES = [
 export function workbenchAccessObjects({ namespace = 'dev-system' } = {}) {
   return {
     workbenchUserRole:           uiAggClusterRole(WORKBENCH_USER, Object.values(uiAggGrants()).flat()),
-    workbenchViewerRoleTemplate: workbenchRoleTemplate(WORKBENCH_VIEWER_ROLE, 'Workbench viewer', 'Sees the owner\'s workspaces and reads their conversations.', WORKBENCH_READS),
+    workbenchViewerRoleTemplate: workbenchRoleTemplate(WORKBENCH_VIEWER_ROLE, 'Workbench viewer', 'Follows the owner\'s workspaces: the stage, issue and pull request of each.', WORKBENCH_READS),
     workbenchCollaboratorRoleTemplate: workbenchRoleTemplate(
       WORKBENCH_COLLABORATOR_ROLE, 'Workbench collaborator',
       'Works in the owner\'s workspaces as themselves, and can change the code the owner\'s commands run, so can act with the owner\'s GitHub and Rancher access through it.', WORKBENCH_WORKS,
@@ -474,7 +474,7 @@ export function workbenchAccessObjects({ namespace = 'dev-system' } = {}) {
     }, {
       // Rancher's own check asks what the maker holds in the project the binding names, not where it is written: a
       // collaborator could pass on a project that isn't theirs from their own. An update can't change what it names.
-      expression: "request.operation != 'CREATE' || !(variables.role in ['workbench-viewer', 'workbench-collaborator', 'workbench-owner']) || request.namespace in [variables.pid, variables.rawPid.replace(':', '-')]",
+      expression: "request.operation != 'CREATE' || !(variables.role in ['workbench-viewer', 'workbench-collaborator', 'workbench-owner']) || request.namespace == variables.pid || request.namespace == variables.rawPid.replace(':', '-')",
       message:    WORKBENCH_ELSEWHERE_REFUSAL,
     }),
     workbenchRolesBinding:     workbenchPolicyBinding(WORKBENCH_ROLES_POLICY, namespace),

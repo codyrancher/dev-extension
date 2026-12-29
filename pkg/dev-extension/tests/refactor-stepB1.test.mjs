@@ -1238,9 +1238,9 @@ test('api.ts installs external-services-api before dev-api, through the one sour
 
   assert.ok(ensureDev.indexOf('await ensureExternalServicesApi(cluster)') < ensureDev.indexOf('ensureSourceConfigMap(base, namespace, API_NAME'), 'before dev-api is rolled onto code that calls it');
   assert.match(ensureExt, /ensureSourceConfigMap\(base, namespace, EXT_API_NAME, objects\.labels, \{ 'server\.mjs': EXT_API_SERVER, version: OUR_VERSION \}\)/);
-  const order = ['ensureSourceConfigMap(', "ensure('serviceaccounts'", "'rbac.authorization.k8s.io.clusterroles'", "'rbac.authorization.k8s.io.clusterrolebindings'", "'rbac.authorization.k8s.io.roles'", "'rbac.authorization.k8s.io.rolebindings'", "ensure('apps.deployments'", "ensure('services'"].map((s) => ensureExt.indexOf(s));
+  const order = ["ensure('serviceaccounts'", "'rbac.authorization.k8s.io.clusterroles'", "'rbac.authorization.k8s.io.clusterrolebindings'", "'rbac.authorization.k8s.io.roles'", "'rbac.authorization.k8s.io.rolebindings'", 'EXT_API_INSTALLATIONS, objects.installationsBinding', 'ensureSourceConfigMap(', 'await ensureTemplate(', 'await rollDeployment(', "ensure('apps.deployments'", "ensure('services'"].map((s) => ensureExt.indexOf(s));
 
-  assert.deepEqual([...order].sort((a, b) => a - b), order, 'the source, then who it is, then its pod, then its Service');
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'who it is and what it may do, then the source and the roll onto it, then its pod, then its Service (V85)');
   assert.ok(order.every((at) => at > 0));
   // The lessons, once, for both: the cheap version read, a later release left alone, key by key, the
   // label, and no last-applied annotation.

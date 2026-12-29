@@ -30,6 +30,9 @@ const STOCK_ROLES = [
   { kind: 'stock-readonly', label: "Rancher's Read-only role", alone: (first) => `lets ${ first } read`, also: (first) => `lets ${ first } read`, lost: 'view of' },
 ];
 
+/** How long a question waits for the members as they are now, before it says what was read last. */
+const ASK_READ_MS = 4000;
+
 /** The strongest of Rancher's own roles that somebody has, undefined for none. */
 function stockRoleOf(member) {
   return STOCK_ROLES.find((role) => member.stockRoles?.some((one) => one.kind === role.kind));
@@ -109,8 +112,8 @@ export default {
   computed: {
     introLineTwo() {
       return this.hasHooks
-        ? 'Members see every workspace you have, now and later, but not your hooks. Collaborators also start their own conversations and push as themselves; viewers only read.'
-        : 'Members see every workspace you have, now and later. Collaborators also start their own conversations and push as themselves; viewers only read.';
+        ? 'Members see every workspace you have, now and later, but not your hooks. Viewers follow each one: its stage, issue and pull request. Collaborators also work in it, with their own agent, and push as themselves.'
+        : 'Members see every workspace you have, now and later. Viewers follow each one: its stage, issue and pull request. Collaborators also work in it, with their own agent, and push as themselves.';
     },
 
     emptySearchText() {
@@ -154,7 +157,7 @@ export default {
         {
           id:          'viewer',
           label:       'Add as viewer',
-          description: 'Sees your workspaces and reads their conversations',
+          description: 'Follows each workspace: its stage, issue and pull request',
           disabled:    !this.picked || this.saving,
         },
       ];
@@ -405,14 +408,34 @@ export default {
       return [...more, ...(more.length ? [{ divider: true }] : []), { id: 'remove', label: 'Remove from your workspaces', danger: true }];
     },
 
-    onRowAction(member, actionId) {
+    /**
+     * Somebody's row as it is now, undefined once they have gone: a question about them says what ends with it, and the
+     * sheet may have stood open since before that began.
+     */
+    async readAgain(member) {
+      let timer = null;
+
+      this.rowBusy = member.userId;
+      try {
+        const data = await Promise.race([listMembers(), new Promise((resolve) => {
+          timer = setTimeout(resolve, ASK_READ_MS);
+        })]);
+
+        this.members = Array.isArray(data?.members) ? data.members : this.members;
+      } catch { /* What was read last is what there is to say. */ } finally {
+        clearTimeout(timer);
+        this.rowBusy = '';
+      }
+
+      return this.members.find((m) => m.userId === member.userId);
+    },
+
+    async onRowAction(member, actionId) {
       if (actionId === 'done' || this.rowBusy) {
         return;
       }
       const name = nameOf(member);
       const first = firstName(name);
-      const count = Number(member.activeConversations || 0);
-      const stock = stockRoleOf(member);
 
       if (actionId === 'remove-stock') {
         this.removeStockRoles(member);
@@ -431,28 +454,49 @@ export default {
 
         return;
       }
-      if (actionId === 'viewer') {
-        if (count > 0) {
-          const msg = count === 1
-            ? `${ first }'s conversation in your workspaces ends. ${ first } keeps the transcript.`
-            : `${ first }'s ${ count } conversations in your workspaces end. ${ first } keeps the transcripts.`;
-
-          this.confirmDialog = {
-            kind:         'viewer',
-            member,
-            title:        `Make ${ name } a viewer?`,
-            message:      msg,
-            confirmLabel: 'Make viewer',
-            danger:       false,
-          };
-
-          return;
-        }
-        this.changeMemberRole(member, 'workbench-viewer').then(() => this.focusFirst(this.buttonOf(member), ['unread', 'button']));
+      // To somebody with only Rancher's own role it gives something, and ends nothing.
+      if (actionId === 'viewer' && member.role !== 'collaborator') {
+        await this.changeMemberRole(member, 'workbench-viewer');
+        this.focusFirst(this.buttonOf(member), ['unread', 'button']);
 
         return;
       }
-      if (actionId === 'remove') {
+      if (actionId === 'viewer' || actionId === 'remove') {
+        const now = await this.readAgain(member);
+
+        if (now && (actionId === 'remove' || now.role === 'collaborator')) {
+          this.askWhatEnds(now, actionId);
+        } else {
+          this.focusFirst(this.buttonOf(member), ['search', 'input']);
+        }
+      }
+    },
+
+    /** Before a collaborator becomes a viewer, and before anybody is removed: what of theirs ends with it. */
+    askWhatEnds(member, actionId) {
+      const name = nameOf(member);
+      const first = firstName(name);
+      const count = Number(member.activeConversations || 0);
+      const stock = stockRoleOf(member);
+      // The owner's checkouts are taken out of that agent's pod, which is a new pod then.
+      const restarts = member.role === 'collaborator' ? ` ${ first }'s agent restarts if it is running, so anything it is doing elsewhere stops.` : '';
+
+      if (actionId === 'viewer') {
+        const ends = count > 0
+          ? (count === 1
+            ? `${ first }'s conversation in your workspaces ends, and ${ first } keeps the transcript.`
+            : `${ first }'s ${ count } conversations in your workspaces end, and ${ first } keeps the transcripts.`)
+          : `${ first } still sees your workspaces but can't work in them anymore.`;
+
+        this.confirmDialog = {
+          kind:         'viewer',
+          member,
+          title:        `Make ${ name } a viewer?`,
+          message:      `${ ends }${ restarts }`,
+          confirmLabel: 'Make viewer',
+          danger:       false,
+        };
+      } else {
         const sees = count > 0
           ? (count === 1
             ? `${ first } stops seeing your workspaces within a minute, and ${ first }'s conversation in them ends. ${ first } keeps the transcript.`
@@ -460,7 +504,7 @@ export default {
           : `${ first } stops seeing your workspaces within a minute.`;
         // Somebody with Rancher's role alone never saw them in Workbench: what they lose is what that role gave.
         const msg = isMember(member)
-          ? `${ sees }${ stock ? ` ${ stock.label } goes too.` : '' }`
+          ? `${ sees }${ stock ? ` ${ stock.label } goes too.` : '' }${ restarts }`
           : `This takes away ${ stock.label }, and with it ${ first }'s ${ stock.lost } your workspace pods.`;
 
         this.confirmDialog = {
@@ -472,6 +516,14 @@ export default {
           danger:       true,
         };
       }
+    },
+
+    /** Not after all: back to the button that asked, which was off while the members were read. */
+    cancelPendingDialog() {
+      const { member } = this.confirmDialog;
+
+      this.confirmDialog = null;
+      this.focusFirst(this.buttonOf(member));
     },
 
     async confirmPendingDialog() {
@@ -818,7 +870,7 @@ export default {
       :danger="confirmDialog.danger"
       :busy="confirmBusy"
       @confirm="confirmPendingDialog"
-      @cancel="confirmDialog = null"
+      @cancel="cancelPendingDialog"
     />
   </UiModal>
 </template>

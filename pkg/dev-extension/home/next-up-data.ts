@@ -8,6 +8,8 @@ import { ciVerdict, approvalsOf } from '../reviews';
 import { devApi } from '../http';
 import { sinceYourReview } from './next-up-since.mjs';
 import { findingsCounts } from '../next-up.mjs';
+import { askableAgain, praiseOf } from '../stage-derive.mjs';
+import { feedbackCount } from '../stage-facts.mjs';
 import { everyWhileShown } from '../read-pacing.mjs';
 import { storeScopeRun } from '../store-scope.mjs';
 import { home, readJira, liveJira, REFRESH_MS } from './home-data';
@@ -158,23 +160,12 @@ const CONTEXT_FIELDS: Record<string, string[]> = {
   threads:  ['threads'],
   since:    ['commits', 'reviewComments', 'discussion', 'reviews', 'viewer'],
   reviews:  ['reviews', 'viewer'],
+  // What waits on the person on an approved pull request of theirs, as its workspace counts it (stage-facts.mjs).
+  own:      ['threads', 'reviews', 'discussion', 'reviewComments', 'viewer'],
 };
 
-/**
- * Who a re-request asks: those whose last review commented, asked for changes or was dismissed (the pull request
- * view's rerequestEligible), never the author, you or a bot.
- */
-function askedAgain(reviews: Json[] = [], author = '', viewer = ''): string[] {
-  const latest = new Map<string, string>();
-
-  for (const r of [...reviews].sort((a, b) => (Date.parse(a.submittedAt || '') || 0) - (Date.parse(b.submittedAt || '') || 0))) {
-    if (r?.author) {
-      latest.set(r.author, r.state);
-    }
-  }
-
-  return [...latest].filter(([who, state]) => who !== author && who !== viewer && !/\[bot\]$/i.test(who) && ['CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED'].includes(state)).map(([who]) => who);
-}
+/** Who a re-request would ask, and when that was read: the queue's row says so first, and a newer review on it wins (next-up.mjs). */
+const againIn = (d: Json, author = '') => ({ again: askableAgain(d.reviews || [], [], [author, d.viewer || '']), againAt: Date.now() });
 
 /** The person's own submitted review in a PR's reviews, `{ at, state }` (next-up.mjs myReviewOf), or null: the last of any kind, and the last that took a side. */
 function myReviewIn(reviews: Json[] = [], viewer = ''): Json | null {
@@ -191,7 +182,7 @@ function myReviewIn(reviews: Json[] = [], viewer = ''): Json | null {
  * marked good (a review's), the threads, what changed since the person's review (a re-review), who a
  * re-request would ask, approvals, and the CI verdict (a red PR: flakes only or not). One read of the PR's
  * context answers every part it holds, with only the fields its card needs.
- * `rows` is `{ subject, repo, number, author?, need: ('drafts'|'findings'|'threads'|'since'|'reviews'|'ci'|'approvals')[] }`.
+ * `rows` is `{ subject, repo, number, author?, asked?, need: ('drafts'|'findings'|'threads'|'since'|'reviews'|'own'|'ci'|'approvals')[] }`.
  */
 export async function readContext(rows: Json[], now = Date.now(), { force = false }: { force?: boolean } = {}) {
   if (!force) {
@@ -273,7 +264,7 @@ export async function readContext(rows: Json[], now = Date.now(), { force = fals
           lastAt.set(root, Math.max(lastAt.get(root) || 0, Date.parse(c.createdAt || '') || 0));
         }
         out.draftsIn = out.drafts.some((draft: Json) => (lastAt.get(rootOf(Number(draft.inReplyTo ?? draft.in_reply_to))) || 0) > pushed) ? 'since-push' : 'earlier-rounds';
-        out.again = askedAgain(d.reviews || [], r.author || '', d.viewer || '');
+        Object.assign(out, againIn(d, r.author));
       }
       if (d && r.need.includes('since')) {
         const since = sinceYourReview({ ...d, meta: { author: r.author || '' } });
@@ -283,8 +274,12 @@ export async function readContext(rows: Json[], now = Date.now(), { force = fals
           commits: since.commits.length, replies: since.replies.length, newest: newest ? String(newest.text || '').split('\n')[0] : '', newestBy: newest?.author || '',
         };
       }
-      if (d && r.need.includes('reviews')) {
-        out.again = askedAgain(d.reviews || [], r.author || '', d.viewer || '');
+      if (d && (r.need.includes('reviews') || r.need.includes('own'))) {
+        Object.assign(out, againIn(d, r.author));
+      }
+      if (d && r.need.includes('own')) {
+        out.feedback = feedbackCount({ ...d, meta: { author: r.author || '', reviewers: r.asked || [] } });
+        out.praise = praiseOf(d.reviews || [], r.author || '');
       }
       // Whether the person reviewed it, and when: what decides a review card's task (next-up.mjs reviewingItems).
       if (d && Array.isArray(d.reviews) && d.viewer) {

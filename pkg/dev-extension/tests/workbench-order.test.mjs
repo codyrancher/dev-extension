@@ -77,7 +77,7 @@ test('what orders a card inside its section', () => {
   assert.equal(within({ title: 'v2.14.1', url: '', due: '', none: 'No fix version' }).milestone, 0, 'a Jira fix version');
   assert.equal(within(ms('')).milestone, 1);
   assert.equal(within(null).milestone, 1);
-  assert.deepEqual(['review-asked', 'changes-requested', 'conflicts', 'issue-in-progress', 'issue-not-started', 'pick-up', 'something-else'].map((t) => WORKBENCH_KIND[t] ?? 3), [0, 1, 2, 3, 4, 4, 3]);
+  assert.deepEqual(['review-asked', 'changes-requested', 'conflicts', 'issue-in-progress', 'issue-not-started', 'pick-up', 'something-else'].map((t) => WORKBENCH_KIND[t] ?? 5), [0, 3, 4, 5, 6, 6, 5]);
   assert.equal(workbenchWithin({ refs: at('2026-11-30T00:00:00Z', '2026-11-29T00:00:00Z') }, NOW).updated, Date.parse('2026-11-30T00:00:00Z'), 'the pull request\'s date, as the card says');
   assert.equal(workbenchWithin({ refs: at('', '2026-11-29T00:00:00Z') }, NOW).updated, Date.parse('2026-11-29T00:00:00Z'), 'else the issue\'s');
 });
@@ -140,5 +140,5 @@ test('an epic is a plan: as late as work not started', () => {
   assert.equal(workbenchEpic({ labels: ['kind/epic'] }), true);
   assert.equal(workbenchEpic({ data: { issue: { labels: [{ name: 'Epic' }] } } }), true);
   assert.equal(workbenchEpic({ title: 'Fix the epic-sized bug', labels: ['kind/bug'] }), false);
-  assert.equal(workbenchWithin({ task: 'issue-in-progress', epic: true }, NOW).kind, 4);
+  assert.equal(workbenchWithin({ task: 'issue-in-progress', epic: true }, NOW).kind, 6);
 });

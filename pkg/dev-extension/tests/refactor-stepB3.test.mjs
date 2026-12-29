@@ -520,11 +520,15 @@ const ENV_ARGS = {
 const BOTH_TOOLS = [{ tool: 'gh', version: GH_VERSION }, { tool: 'jq', version: JQ_VERSION }];
 
 test('an existing workspace is provisioned exactly as before step B3, byte for byte', () => {
-  assert.equal(sha(environmentScript(ENV_ARGS)), BEFORE_B3.env);
-  assert.equal(sha(environmentScript({
+  // V81 added one line, dev-api's addresses at the command's proof, which does nothing where there is none
+  // (workspace-browser-address.test.mjs).
+  const beforeV81 = (script) => script.split('\n').filter((line) => !line.includes('DEV_PROOF_API')).join('\n');
+
+  assert.equal(sha(beforeV81(environmentScript(ENV_ARGS))), BEFORE_B3.env);
+  assert.equal(sha(beforeV81(environmentScript({
     workspace: 'issue-1', rancher: 'token-abcde:xyz', github: '', login: 'alice', browser: '', browserCdp: 'http://x', githubCdp: 'http://y', devApi: 'http://z',
-  })), BEFORE_B3.envNoGh);
-  assert.equal(sha(environmentScript({ ...ENV_ARGS, helper: false })), BEFORE_B3.env, 'helper: false is the old script too');
+  }))), BEFORE_B3.envNoGh);
+  assert.equal(sha(beforeV81(environmentScript({ ...ENV_ARGS, helper: false }))), BEFORE_B3.env, 'helper: false is the old script too');
   // R1 added one line, the first checkout when there is no HEAD (r1-release-proof.test.mjs), which does nothing in a
   // tree that has one, as every existing workspace's does: the rest is B3's, byte for byte.
   const beforeR1 = (script) => script.split('\n').filter((line) => !line.startsWith('if [ -n "$REPO" ] && ! git rev-parse -q --verify HEAD')).join('\n');
@@ -1195,7 +1199,9 @@ test('the install: a ClusterRole of its own to read an Installation, bound to th
   assert.deepEqual(o.installationsRole.rules, [
     { apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get'] }, { apiGroups: ['management.cattle.io'], resources: ['users'], verbs: ['list'] },
     { apiGroups: [''], resources: ['namespaces'], verbs: ['get'] },
-  ], 'get by name, no list');
+    // V85: who a project is shared with, so that a collaborator's commands get their own credentials.
+    { apiGroups: ['management.cattle.io'], resources: ['projectroletemplatebindings'], verbs: ['list'] },
+  ], 'nothing it can write, and no more than it reads');
   for (const rule of o.installationsRole.rules) {
     assert.deepEqual(Object.keys(rule), [...Object.keys(rule)].sort(), 'in the order the apiserver hands back');
   }

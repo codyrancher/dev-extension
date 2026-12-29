@@ -21,6 +21,7 @@ import {
 import { DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE } from '../config/constants';
 import { linkQuery } from '../workspace-link.mjs';
 import { roomToolNotice } from '../room-words.mjs';
+import { mergeQuestion, mergeNotice } from '../merge-ways.mjs';
 import type { RoomLine } from '../room';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -34,6 +35,10 @@ export interface ActionContext {
   cat?: Json;
   /** The dialog on the workspace page the action lands in (workspace-link.mjs), when it has one. */
   view?: { open: string; focus?: string };
+  /** How many replies the person drafted on the pull request and has not sent: a merge says that it leaves them. */
+  replies?: number;
+  /** Told when the question is answered yes and the write is on its way, for a button that says so. */
+  onSend?: () => void;
   /** Where a link action goes, when it is not the row's own URL. */
   href?: string;
   /** The placeholders' values for this row (action-registry.mjs): what the person's words for an action are filled with. */
@@ -154,6 +159,7 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
 
       return { ok: true };
     case 'open-github':
+    case 'merge-github':
     case 'open-advisory':
     case 'open-jira':
       open(ctx.href || row?.url || '');
@@ -203,11 +209,13 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
       return startedAs(await startCiTriage(store, row, repo, '', editedTemplate('fix-ci', actionsDoc()), ctx.vars || {}), `Triaging checks on #${ row.number }`);
     }
     case 'merge':
-      if (!await confirmAction({ title: `Squash and merge #${ row.number }?`, message: row.title || '', confirmLabel: 'Squash and merge' })) {
+    case 'merge-commit':
+      if (!await confirmAction(mergeQuestion(id, { number: row.number, title: row.title || '', replies: ctx.replies || 0 }))) {
         return { ok: false, cancelled: true };
       }
-      await mergePr(row.number, repo);
-      announce(`#${ row.number } merged.`);
+      ctx.onSend?.();
+      await mergePr(row.number, repo, id);
+      announce(mergeNotice(id, { number: row.number, workspace: !!ctx.workspace }));
       break;
     case 'mark-ready': {
       // The rail's three steps (mark-ready.ts): the checklist, out of draft, and the issue's board.
@@ -230,17 +238,15 @@ export async function runAction(kind: string, id: string, row: Json, ctx: Action
     case 'bot-review': {
       return startedAs(await startDependabotReview(store, row, repo, editedPrompt('bot-review', ctx.vars)), `Reviewing Dependabot's #${ row.number }`);
     }
-    case 'bot-merge': {
-      if (!await confirmAction({ title: `Approve and merge #${ row.number }?`, message: `${ row.title } - approves, squash-merges, then deletes ${ row.branch }.`, confirmLabel: 'Approve and merge' })) {
+    case 'bot-merge':
+    case 'bot-merge-commit': {
+      if (!await confirmAction(mergeQuestion(id, { number: row.number, title: row.title || '' }))) {
         return { ok: false, cancelled: true };
       }
-      const r = await approveAndMerge(row.number, repo);
-      const failed = r.steps.find((step) => !step.ok);
+      ctx.onSend?.();
+      const { steps } = await approveAndMerge(row.number, repo, id);
 
-      if (failed) {
-        return { ok: false, error: `${ failed.step }: ${ (failed as Json).note || 'failed' }` };
-      }
-      announce(`#${ row.number } approved and merged.`);
+      announce(mergeNotice(id, { number: row.number, branchKept: steps.some((step) => step.step === 'delete-branch' && !step.ok) }));
       break;
     }
     case 'bot-forget':

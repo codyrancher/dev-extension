@@ -963,13 +963,15 @@ async function pageRig() {
     'const devFetch = async(url: string, init: any = {}) => rig.fetch(url, init);',
     'const forgetPushedLists = () => { rig.forgot = (rig.forgot || 0) + 1; };',
     'const noteChatStart = () => null;',
+    // The person's agent is up here; the wait for one that isn't is agent-up.test.mjs's.
+    'const agentUp = (make: any) => make();',
     'const conversationHandle = async(workspace: string, id: string, title = "", cli = "") => ({ workspace, id, title, cli });',
     lineOf(conversationsSource, 'const CONVERSATION_CALL_MS'),
     lineOf(conversationsSource, 'const launchesMade'),
     // Chats P1 (C1): what a made conversation runs on is kept beside its launch.
     lineOf(conversationsSource, 'const ADAPTERS'),
     lineOf(conversationsSource, 'const adapterOf'),
-    ...['export async function conversationApi(', 'export function conversationPath(', 'export async function createConversation(',
+    ...['export async function conversationApi(', 'async function conversationCall(', 'export function conversationPath(', 'export async function createConversation(',
       'export async function startInLine(', 'export async function startConversationPane(', 'export async function forkConversation(', 'export async function startPaneDetached('].map((h) => fnOf(conversationsSource, h)),
     lineOf(agentSource, 'export const PROJECT_NAME_RE'),
     ...['function assertProject(', 'export function isProjectSession(', 'export async function startAgentSession(', 'export async function startProjectSession(',
@@ -1188,7 +1190,7 @@ test('no lifecycle or read path of the agent pod execs, or falls back to exec', 
     }
   }
   // Gone, and not left behind under another name.
-  for (const gone of ['sessionScript', 'markSessionOrigin', 'readAgent', 'transcriptPathOf', 'startConversation', 'lastFallback', 'httpRead', 'originsScript', 'reportScript']) {
+  for (const gone of ['sessionScript', 'markSessionOrigin', 'function readAgent', 'transcriptPathOf', 'startConversation', 'lastFallback', 'httpRead', 'originsScript', 'reportScript']) {
     for (const file of ['agent.ts', 'conversations.ts', 'chat-conversation.ts']) {
       assert.doesNotMatch(read(file), new RegExp(`\\b${ gone }\\b`), `${ gone } in ${ file }`);
     }

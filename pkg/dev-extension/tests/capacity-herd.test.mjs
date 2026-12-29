@@ -44,8 +44,8 @@ async function walk(cores, agent, setups = SETUPS) {
       row.pod.wants = row.settingUp ? 0.3 : (since(row) >= CLI_MS && since(row) < CLI_MS + TURN_MS ? agent : 0.02);
     }
     for (const row of world.setups.filter((s) => s.settingUp && !s.at)) {
-      // What was let go before it comes to this much, seen or not.
-      const before = world.setups.filter((s) => s.at).map((s) => (s.settingUp ? Math.min(3, room / 2) : (since(s) < CLI_MS + TURN_MS ? agent : 0)));
+      // What was let go before it comes to this much, seen or not: no more than it is held to while others wait.
+      const before = world.setups.filter((s) => s.at).map((s) => Math.min(s.pod.limitNow(), s.settingUp ? Math.min(3, room / 2) : (since(s) < CLI_MS + TURN_MS ? agent : 0)));
 
       out.promised = Math.max(out.promised, 100 * before.reduce((sum, c) => sum + c, OTHER) / room);
       row.at = world.now;
@@ -74,7 +74,7 @@ for (const [cores, idle, works] of [[4, 45, 145], [8, 27, 57], [12, 17, 41], [32
       assert.equal(seen.minutes.length, SETUPS.length, 'all were let go');
       assert.ok(seen.last <= most, `the last was let go after ${ seen.last.toFixed(1) } minutes, ${ most } at most`);
       assert.equal(seen.atOnce, 2, 'two setups at a time');
-      assert.ok(seen.promised < CAPACITY_DEFAULTS.busyAt, `one was let go with ${ Math.round(seen.promised) }% promised already`);
+      assert.ok(seen.promised < CAPACITY_DEFAULTS.fullAt, `one was let go with ${ Math.round(seen.promised) }% promised already`);
     }
   });
 }

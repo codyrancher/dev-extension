@@ -222,3 +222,110 @@ test('whose a limit is comes from the pod itself', () => {
   assert.equal(capacityOursAt(pod('kubectl'), 'workspace'), null);
   assert.equal(capacityOursAt({ metadata: {} }, 'workspace'), null);
 });
+
+// -- Making room for who waits ---------------------------------------------------------------
+
+/** The morning of 2026-12-29: a browser drawing a scene, some work beside it, and 8.7 of 12 cores in use after more. */
+async function scene() {
+  const world = rig();
+  const dev = world.process();
+  const e2e = world.pod('lte-b', 3.9, { tool: 'e2e', request: '500m' });
+  const work = ['lte-a', 'lte-b', 'lte-c'].map((name) => world.pod(name, 1.6));
+
+  await world.run(dev, 90_000);
+  assert.equal(dev.capacity.judge().effective, 'full');
+  assert.equal(world.patches.length, 0, 'under 9.6 nobody is slowed while nobody waits');
+  work.forEach((p) => {
+    p.wants = 1.33;
+  });
+  await world.run(dev, 90_000);
+  assert.equal(dev.capacity.judge().effective, 'full', 'left only under 8');
+
+  return {
+    world, dev, e2e, work,
+  };
+}
+
+test('somebody waits while cores are idle: the background tool makes the room, it starts, and the tool gets its limit back', async() => {
+  const { world, dev, e2e, work } = await scene();
+
+  assert.equal((await dev.capacity.admit({ kind: 'tool', workspace: 'lte-a', tool: 'dev-server', owner: ANN, from: 'page', room: 'wait' }, who(ANN))).level, 'full');
+  const asked = world.now;
+
+  for (let t = 0; t < 20 && !world.begun.length; t++) {
+    await world.run(dev, 15_000);
+  }
+  assert.ok(world.begun.length && world.now - asked <= 180_000, `it started after ${ (world.now - asked) / 1000 } s`);
+  assert.deepEqual([...new Set(world.patches.map((p) => p.namespace))], ['dev-lte-b-e2e'], 'nobody else is slowed');
+  assert.equal(world.patches.length, 1, 'in one step');
+  assert.ok(e2e.limitNow() >= 2 && e2e.limitNow() < 3, `${ e2e.limitNow() }`);
+  assert.ok(work.every((p) => p.limitNow() === 4));
+  assert.match(dev.capacity.slowedNote('lte-b'), /slower for now/, 'and its workspace is told');
+  assert.equal(dev.capacity.slowedNote('lte-a'), '');
+  const began = world.now;
+
+  await world.run(dev, 270_000);
+  assert.ok(e2e.limitNow() < 3, 'not at once');
+  await world.run(dev, 60_000);
+  assert.equal(e2e.limitNow(), 4, `given back ${ (world.now - began) / 1000 } s after`);
+  assert.equal(dev.capacity.slowedNote('lte-b'), '');
+});
+
+test('a chat that went past a full machine has room made for it too', async() => {
+  const { world, dev, e2e } = await scene();
+
+  assert.equal(await dev.capacity.admit({ kind: 'agent', workspace: 'lte-a', conversation: 'p-lte-a-1', owner: ANN, from: 'page', room: 'wait' }, who(ANN)), null);
+  await world.run(dev, 15_000);
+  assert.deepEqual(world.patches.map((p) => p.namespace), ['dev-lte-b-e2e']);
+  assert.ok(e2e.limitNow() < 3);
+});
+
+test('short of memory, nobody is slowed for who waits: it would not help', async() => {
+  const world = rig({ nodes: [{ name: 'node-1', cores: 12, memoryUsed: 58 }] });
+  const dev = world.process();
+
+  world.pod('lte-b', 3.9, { tool: 'e2e' });
+  world.pod('lte-a', 4);
+  await world.run(dev, 30_000);
+  assert.equal((await dev.capacity.admit({ kind: 'tool', workspace: 'lte-a', tool: 'dev-server', owner: ANN }, who(ANN))).reason, 'memory');
+  await world.run(dev, 120_000);
+  assert.equal(world.patches.length, 0);
+});
+
+test('a limit somebody set by hand on a tool is left alone while somebody waits, and stays theirs', async() => {
+  const { world, dev, e2e, work } = await scene();
+
+  world.setLimit(e2e, '2500m', 'kubectl-patch');
+  work.forEach((p) => {
+    p.wants = 2.2;
+  });
+  await dev.capacity.admit({ kind: 'tool', workspace: 'lte-a', tool: 'dev-server', owner: ANN }, who(ANN));
+  await world.run(dev, 60_000);
+  assert.ok(world.patches.length > 0);
+  assert.ok(!world.patches.some((p) => p.namespace === 'dev-lte-b-e2e'));
+  work.forEach((p) => {
+    p.wants = 0.05;
+  });
+  await world.run(dev, 600_000);
+  assert.equal(e2e.limitNow(), 2.5);
+  assert.ok(work.every((p) => p.limitNow() === 4), 'the governor\'s own are given back');
+});
+
+test('while somebody waits, a pod is still written at most once in 30 s, and never under half a core', async() => {
+  const world = rig();
+  const dev = world.process();
+
+  for (let i = 1; i <= 6; i++) {
+    world.pod(`lte-w${ i }`, 4, { tool: i % 2 ? 'e2e' : '' });
+  }
+  await world.run(dev, 30_000);
+  await dev.capacity.admit({ kind: 'run', run: 'r1', automation: 'nightly', owner: ANN, from: 'automation' });
+  await world.run(dev, 240_000);
+  for (const p of world.pods) {
+    const at = world.patches.filter((x) => x.namespace === p.namespace).map((x) => x.at);
+
+    assert.ok(at.every((t, i) => !i || t - at[i - 1] >= 30_000), `${ p.namespace }: ${ at }`);
+    assert.ok(p.limitNow() >= 0.5);
+  }
+  assert.deepEqual(world.begun, ['run::::r1']);
+});

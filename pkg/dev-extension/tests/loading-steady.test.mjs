@@ -290,7 +290,7 @@ test('a card\'s press that opens the pull request view draws and reads nothing o
 
   // Only for a host's link straight onto the view (WorkspaceModal, a card's press), never a page of its own.
   assert.match(detail, /prFirst\(\) \{\n\s+return this\.embedded && !this\.linkDismissed && !this\.restShown && linkOf\(this\.link\)\?\.modal === 'pr';/);
-  assert.match(detail, /:pr-first="prFirst"\n\s+@rest="restShown = true"/);
+  assert.match(detail, /:pr-first="prFirst"\n\s+:can-share="canShare"\n\s+@rest="restShown = true"/);
   assert.match(detail, /serverComing\(\) \{\n(\s+\/\/[^\n]*\n)*\s+return !this\.prFirst && /);
 
   const rail = read('components/WorkspaceRail.vue');

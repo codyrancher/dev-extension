@@ -10,9 +10,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { ClaudeStreamAdapter, claudeAnswers } from '../seed/agent/claude-stream-adapter.mjs';
+import { ClaudeStreamAdapter } from '../seed/agent/claude-stream-adapter.mjs';
 import { hydrateClaudeTurns, richerToolInput } from '../seed/agent/adapter-history.mjs';
-import { ADAPTER_EVENT_TYPES } from '../seed/agent/provider-adapter.mjs';
+import { ADAPTER_EVENT_TYPES, answersByQuestion } from '../seed/agent/provider-adapter.mjs';
 import { makeRig, flush, socketOf, connected } from './chat-p1-page-rig.mjs';
 
 const FAKE_CLAUDE = `#!/usr/bin/env node
@@ -224,18 +224,89 @@ test('the page draws the question card with its answers and a box for one\'s own
     await flush();
     const frame = mod.rig.frames.find((f) => f.cmd === 'respond_input');
 
-    sent.push(claudeAnswers(card.questions, frame.answers));
+    sent.push(answersByQuestion(card.questions, frame.answers));
   }
   assert.deepEqual(sent, [{ 'Which color?': 'Blue' }, { 'Which color?': 'Green, like moss' }], 'what claude is given, by the question');
 });
 
-test('claudeAnswers keeps answers given by question, and gives the others to the questions left in order', () => {
+/** An adapter whose claude has passed on an MCP server's form (2.1.358's `elicitation` request), and what goes back. */
+function formed(body) {
+  const adapter = new ClaudeStreamAdapter({ id: 'conv-form', spawn: () => null });
+  const sent = [];
+
+  adapter.started = true;
+  // As its stdin has it: a field left blank is not in it.
+  adapter._writeJson = (m) => sent.push(JSON.parse(JSON.stringify(m.response || m.request)));
+  adapter._handleControlRequest({ type: 'control_request', request_id: 'form-1', request: { subtype: 'elicitation', mcp_server_name: 'tables', message: 'Details of the table', mode: 'form', ...body } });
+
+  return { adapter, sent, request: adapter.state.activeRequests[0] };
+}
+
+const TABLE = {
+  type: 'object', required: ['name', 'guests', 'time'], properties: {
+    name: { type: 'string', title: 'Name', description: 'Whose table it is' }, guests: { type: 'integer', title: 'Guests' },
+    outside: { type: 'boolean', title: 'Outside' }, time: { type: 'string', title: 'Time', enum: ['18:00', '20:00'] },
+    extras: { type: 'array', title: 'Extras', items: { type: 'string', enum: ['candle', 'cake'] } },
+  },
+};
+
+test('an MCP server\'s form is asked of the person as claude\'s questions are, and goes back by its fields', async() => {
+  const { adapter, sent, request } = formed({ requested_schema: TABLE });
+  const mod = await makeRig({ adapter: 'stream-json', cliName: 'claude' });
+  const card = () => mod.pane.value.dialog;
+  const choose = async(key, text) => {
+    await mod.choose({ ...card().options.find((o) => o.key === key), ...(text ? { text } : {}) });
+    await flush();
+  };
+  const seen = () => [card().header, card().prompt, card().options.map((o) => o.label)];
+
+  await connected(mod);
+  socketOf(mod).say({ kind: 'adapter_state', adapter: 'stream-json', state: { phase: 'question', turns: [], activeRequests: [request] } });
+  await flush();
+  assert.deepEqual(seen(), ['Details of the table', 'Name (Whose table it is)', ['Other']]);
+  await choose('other', 'Sam');
+  await choose('other', '4');
+  assert.deepEqual([...seen(), card().reply], ['Details of the table', 'Outside', ['Yes', 'No', 'Leave it blank'], undefined], 'no words of one\'s own where the form has no field for them');
+  await choose('Leave it blank');
+  assert.deepEqual(seen()[2], ['18:00', '20:00'], 'a field it needs cannot be left out');
+  await choose('20:00');
+  await choose('candle');
+  await choose('cake');
+  await mod.nextQuestion();
+  await flush();
+  await choose('submit');
+  const frame = mod.rig.frames.find((f) => f.cmd === 'respond_input');
+
+  await adapter.respondToUserInput(frame.requestId, frame.answers);
+  assert.deepEqual(sent, [{ subtype: 'success', request_id: 'form-1', response: { action: 'accept', content: { name: 'Sam', guests: 4, time: '20:00', extras: ['candle', 'cake'] } } }]);
+  assert.deepEqual(adapter.state.activeRequests, []);
+});
+
+test('an MCP server\'s form dismissed, stopped, or not one the card can draw is answered no, in the form\'s own words', async() => {
+  const dismissed = formed({ requested_schema: TABLE });
+
+  await dismissed.adapter.respondToRequest('form-1', 'cancel');
+  assert.deepEqual(dismissed.sent.map((m) => m.response), [{ action: 'decline' }]);
+
+  const stopped = formed({ requested_schema: TABLE });
+
+  await stopped.adapter.interruptTurn();
+  assert.deepEqual(stopped.sent[0].response, { action: 'cancel' });
+
+  // A page to open, which claude tells its servers it can show too.
+  const page = formed({ mode: 'url', url: 'https://example.com/sign-in' });
+
+  assert.deepEqual([page.sent.map((m) => m.response), page.request], [[{ action: 'decline' }], undefined]);
+  assert.match(page.adapter.state.turns.at(-1).text, /Workbench can't show this form, so it was declined: Details of the table/);
+});
+
+test('answersByQuestion keeps answers given by question, and gives the others to the questions left in order', () => {
   const qs = [{ question: 'A?' }, { question: 'B?' }];
 
-  assert.deepEqual(claudeAnswers(qs, { 'B?': 'b' }), { 'B?': 'b' });
-  assert.deepEqual(claudeAnswers(qs, { 'cr-1': 'a' }), { 'A?': 'a' });
-  assert.deepEqual(claudeAnswers(qs, { 'B?': 'b', 'cr-1': 'a' }), { 'B?': 'b', 'A?': 'a' });
-  assert.deepEqual(claudeAnswers([], { x: 'y' }), { x: 'y' }, 'no questions known: as given');
+  assert.deepEqual(answersByQuestion(qs, { 'B?': 'b' }), { 'B?': 'b' });
+  assert.deepEqual(answersByQuestion(qs, { 'cr-1': 'a' }), { 'A?': 'a' });
+  assert.deepEqual(answersByQuestion(qs, { 'B?': 'b', 'cr-1': 'a' }), { 'B?': 'b', 'A?': 'a' });
+  assert.deepEqual(answersByQuestion([], { x: 'y' }), { x: 'y' }, 'no questions known: as given');
 });
 
 test('several questions: the request carries them all, whole and in order, and one answer to them all reaches claude by question', async(t) => {

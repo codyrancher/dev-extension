@@ -10,14 +10,16 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel) => fs.readFileSync(path.join(here, '..', rel), 'utf8');
 
-test('the action button: the face, every action offered now with no mark and no kind pill, then Edit actions… last', () => {
+test('the action button: the face, every other action offered now with no mark and no kind pill, then Edit actions… last', () => {
   const button = read('components/actions/ActionButton.vue');
 
   assert.match(button, /export const EDIT_ACTIONS_ROW = \{ id: '__edit', label: 'Edit actions…', icon: 'icon-edit', testid: 'edit-actions' \};/);
   assert.match(button, /id: `a:\$\{ item\.id \}`, label: item\.label, testid: `action-\$\{ item\.id \}`,/);
   assert.doesNotMatch(button, /kindLabel|ACTION_KIND_LABELS/, 'no kind in the face or the menu');
   assert.doesNotMatch(button, /note:|button\\'s face/, '"face" is our word, and means nothing beside a row');
-  assert.match(button, /rows\.push\(\{ id: '__last', divider: true \}, EDIT_ACTIONS_ROW\);/, 'always, last, after a rule');
+  assert.equal((button.match(/\.danger \? \{ danger: true \} : \{\}/g) || []).length, 2, 'a delete is red in the menu and on a phone\'s sheet');
+  assert.match(button, /const items = \(this\.button\?\.items \|\| \[\]\)\.filter\(\(item\) => !item\.isFace\);/, 'the face is on the button already');
+  assert.match(button, /rows\.push\(\.\.\.\(rows\.length \? \[\{ id: '__last', divider: true \}\] : \[\]\), EDIT_ACTIONS_ROW\);/, 'always, last, after a rule');
   // An emptied button is Edit actions… alone; a phone's caret is a sheet of the same rows.
   assert.match(button, /: \[\{ id: EDIT_ACTIONS_ROW\.id, label: EDIT_ACTIONS_ROW\.label \}\];/);
   assert.match(button, /:more-sheet="useSheet"/);

@@ -481,7 +481,7 @@ test('server.mjs holds each pod\'s restart on that pod\'s listing, and says so i
   ]);
   const busyOf = (adopted, readAt) => built({
     agentsHeld: adopted, agentsHeldReadAt: readAt, agentsHeldPods: pods, AGENTS_LISTING_FLOOR_MS, agentsApiStructuredBusy,
-  }, slice('agentsApiBusyOf'), ['agentsApiBusyOf']).agentsApiBusyOf;
+  }, `${ slice('agentsListHeard') }\n${ slice('agentsApiBusyOf') }`, ['agentsApiBusyOf']).agentsApiBusyOf;
 
   assert.equal(busyOf(list([working('stream-json'), working()]), now)(''), 1, 'the adopted pod\'s');
   assert.equal(busyOf(list([]), now)(''), 0);

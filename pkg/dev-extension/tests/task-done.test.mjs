@@ -58,13 +58,13 @@ test('findings posted, replies sent, a review submitted, merged, marked ready, r
   assert.match(section, /if \(done\.rerequested\?\.length\) \{\n\s+taskDone\(\{ task: 'reviewers-requested'/);
   assert.match(rail, /const \{ notice \} = await shipWithoutComments\(pr, this\.repo, live, \{[\s\S]{0,600}\}\);\n\n\s+this\.taskFinished\('review-submitted'\);/, 'the Actions row\'s Approve, after the approval');
   assert.match(rail, /if \(runs\) \{\n\s+this\.taskFinished\('ci-rerun'\);/, 'nothing failed, nothing rerun, nothing said');
-  assert.match(rail, /await mergePr\(pr, this\.repo\);\n\s+this\.taskFinished\('merged'\);/);
+  assert.match(rail, /await mergePr\(pr, this\.repo, way, seen\)\.finally\(\(\) => \{\n\s+this\.merging = false;\n\s+\}\);\n\s+this\.taskFinished\('merged'\);/);
   assert.match(rail, /if \(!done\.ok\) \{\n\s+throw new Error\(done\.error\);\n\s+\}\n\s+this\.taskFinished\('marked-ready'\);/);
   assert.match(rail, /this\.taskFinished\('agent-started', conversation\?\.id \|\| ''\);/);
   // The rail no longer draws a reviewers picker: the pull request view's strip says it (pr-modal design §4.4).
   assert.doesNotMatch(rail, /@asked=|reviewersAsked/);
   assert.match(read('components/pr/Reviewers.vue'), /if \(!remove\) \{\n(\s+\/\/[^\n]*\n)*\s+this\.\$emit\('asked', login\);/, 'only after GitHub took the request');
-  assert.match(pr, /await mergePr\(number\.value, repo\.value\);\n\s+finished\('merged'\);/);
+  assert.match(pr, /await mergePr\(number\.value, repo\.value, way, seen\);\n\s+finished\('merged'\);/);
   // The pull request view: an approval, the findings posted and the checks re-run, each after its write; the replies
   // are sent by its tracker's FindingsSection, which says so itself (above).
   assert.match(pr, /const r = await approveWithNothing\(number\.value, repo\.value, note\);\n\n\s+finished\('review-submitted'\);/);

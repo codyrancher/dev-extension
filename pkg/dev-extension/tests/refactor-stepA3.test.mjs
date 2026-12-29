@@ -535,6 +535,8 @@ async function documentRig() {
     'const watchPath = (p: string, fn: any, opts: any) => { rig.watched.push({ p, fn, opts }); return () => {}; };',
     'const pushed = (p: string) => p === "/conversations" && rig.pushed;',
     'const requireAgents = async() => rig.api;',
+    // The person's agent is up here; one that rests is agent-up.test.mjs's.
+    'const agentLeft = (read: any) => read();',
     lineOf(text, 'const CONVERSATIONS_POLL_MS'),
     lineOf(text, 'const CONVERSATIONS_FRESH_MS'),
     lineOf(text, 'const AGENT_STATES'),

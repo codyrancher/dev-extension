@@ -196,9 +196,20 @@ function rig(t, { accepts = ['publickey'], password = crypto.randomBytes(24).toS
     return denied;
   }
 
-  /** What ssh says before it signs in at all: the address, then the pinned key. */
+  /** The config ssh is given; '' once its folder is gone, as it is for what a test left running. */
+  const configOf = (args) => {
+    const file = args[args.indexOf('-F') + 1];
+
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
+
+  /** What ssh says before it signs in at all: its config, the address, then the pinned key. */
   function reachable(args) {
-    const config = fs.readFileSync(args[args.indexOf('-F') + 1], 'utf8');
+    const config = configOf(args);
+
+    if (!config) {
+      return 'Can\'t open user config file: No such file or directory';
+    }
     const port = /Port (\d+)/.exec(config)[1];
 
     if (machine.reach === 'name') {
@@ -245,7 +256,7 @@ function rig(t, { accepts = ['publickey'], password = crypto.randomBytes(24).toS
    * The lines OpenSSH logs at INFO are left out below it, as a real ssh at ERROR ends with nothing said.
    */
   const heard = (args, text) => {
-    const level = option(args, 'LogLevel') || /LogLevel (\S+)/.exec(fs.readFileSync(args[args.indexOf('-F') + 1], 'utf8'))?.[1] || 'INFO';
+    const level = option(args, 'LogLevel') || /LogLevel (\S+)/.exec(configOf(args))?.[1] || 'INFO';
 
     return /^(INFO|VERBOSE|DEBUG)/i.test(level) ? text : text.split('\n').filter((l) => !/^(Unable to negotiate|Timeout, server|Connection closed by)/.test(l)).join('\n');
   };

@@ -189,9 +189,11 @@ test('nothing is read after the answer that decided it: the shell starts nothing
   assert.match(mounted, /^ {2}async mounted\(\) \{\n(\s+\/\/[^\n]*\n)+\s+this\.startDrawerHistory\(\);\n\s+dialogHistoryStart\(this\.\$router\);\n(\s+\/\/[^\n]*\n)+\s+const admin = await whenAdminKnown\(\)\.catch\(\(\) => true\);\n\n\s+if \(!admin && !this\.install\.checked\) \{\n\s+await probeDevApiHealth\(\);\n\s+\}\n\s+if \(this\.install\.noAccess \|\| this\.unmounted\) \{\n\s+return;\n\s+\}\n/);
   const first = mounted.indexOf('if (this.install.noAccess || this.unmounted) {');
 
-  for (const start of ['followAssistant()', 'watchSetupStatus(', 'watchApi(', 'pageVisit()', 'loadAnswered()', 'startForEveryone()', 'startHooksForSession()', 'socketsWork()', 'setInterval(', 'readLab()', 'watchInterruptDuty(']) {
+  for (const start of ['startForEveryone()', 'startForAdministrator()', 'startOwn(', 'checkQuickSetup()']) {
     assert.ok(mounted.indexOf(start) > first, `${ start } only after it`);
   }
+  // Everything else that reads is in one of those (shell-start.test.mjs runs them).
+  assert.doesNotMatch(mounted, /followAssistant\(|watchSetupStatus\(|watchApi\(|followBrowserSignin\(|pageVisit\(|loadAnswered\(|startHooksForSession\(|socketsWork\(|setInterval\(|readLab\(|watchInterruptDuty\(/);
   // The health probe asks nothing again either, should no access come after the shell started.
   assert.match(shell, /\/\/ No access is an end \(R4-M1\): nothing is asked again\.\n\s+if \(this\.install\.noAccess\) \{\n\s+return;\n\s+\}/);
   // No page is drawn, so none reads: the pages are DevShell's RouterView, drawn only when the gate holds nothing.

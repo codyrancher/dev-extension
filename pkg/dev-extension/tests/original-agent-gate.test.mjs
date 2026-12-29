@@ -322,7 +322,6 @@ const OWN_WORK = {
   browserTool:          'names the browser\'s address, which the network lets dev-api alone reach',
   autoDirInPod:         'a path, in the pod autoPodFor answered',
   adoptFound:           'reads whose the first places are, before the setup',
-  projectMembersSyncRun: 'ends the chats of people a workspace is no longer shared with',
   agentPodsRunning:     'housekeeping in every pod',
   readSystemHealth:     'the health page\'s facts',
   releaseVerifyFacts:   'whether a release came up',

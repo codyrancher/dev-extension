@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   CAPACITY_AGENT_COMING_MS, CAPACITY_COMING_MS, CAPACITY_COSTS, CAPACITY_DEFAULTS, CAPACITY_FLOOR, CAPACITY_GIB, CAPACITY_SETTLE_MS,
   capacityAsk, capacityAsksFirst, capacityComing, capacityCores, capacityCost, capacityDoing, capacityEffective, capacityGovern, capacityHealth,
-  capacityLevel, capacityLine, capacityMayStart, capacityNodeForNew, capacityOrder, capacityPlace, capacityQuantity, capacityReserve,
+  capacityLevel, capacityLine, capacityMayStart, capacityNodeForNew, capacityOrder, capacityPlace, capacityQuantity, capacityReserve, capacityShort,
   capacitySettingsFrom, capacitySetupNote, capacityText,
 } from '../capacity.mjs';
 
@@ -45,10 +45,15 @@ test('level: ok, busy and full, with what is short', () => {
   assert.equal(level({ podsOf: 0 }).level, 'ok', 'a node that does not say how many pods it takes');
 });
 
-test('level: pressure counts only on a machine that is well used, since one workspace at its own limit makes plenty', () => {
+test('level: pressure does not count, since one workspace held at its own limit makes plenty on an idle machine', () => {
   assert.equal(level({ used: 4, pressure: 95 }).level, 'ok');
   assert.equal(level({ used: 6.5, pressure: 10 }).level, 'ok');
-  assert.equal(level({ used: 6.5, pressure: 60 }).level, 'busy');
+  assert.equal(level({ used: 6.5, pressure: 60 }).level, 'ok');
+  // 2026-12-29, 11:36: 5.3 cores in use, a tool held by the governor, and `busy` for minutes.
+  const busy = level({ used: 8 });
+
+  assert.equal(busy.level, 'busy');
+  assert.equal(level({ used: 5.3, pressure: 52 }, NONE, level({ used: 5.3, pressure: 52 }, NONE, busy), NOW + 61_000).level, 'ok', 'and it is left all the same');
 });
 
 test('level: goes up at once and comes down only after a minute well under it', () => {
@@ -151,11 +156,41 @@ test('setups take turns two at a time, whatever the level, and hold nothing else
 });
 
 test('nobody passes somebody who waits for room, but one that was started by hand does', () => {
-  const list = [entry('a', 1, { needs: 'ok' }), entry('b', 2, { kind: 'tool' }), entry('a', 3, { kind: 'tool', needs: 'full', forced: true })];
+  const list = [entry('a', 1), entry('b', 2, { kind: 'tool' }), entry('a', 3, { kind: 'tool', needs: 'full', forced: true })];
 
-  assert.deepEqual(capacityLine(list, { level: 'busy' }).map((l) => [l.for, l.go]), [['room', false], ['room', false], ['room', true]]);
-  assert.deepEqual(capacityLine(list, { level: 'ok' }).map((l) => l.go), [true, true, true]);
+  assert.deepEqual(capacityLine(list, { level: 'full' }).map((l) => [l.for, l.go]), [['room', false], ['room', false], ['room', true]]);
+  assert.deepEqual(capacityLine(list, { level: 'busy' }).map((l) => l.go), [true, true, true]);
   assert.deepEqual(capacityLine([], {}), []);
+});
+
+test('a person\'s own chat passes who waits for the processor, three at a time on a full node, and no other start does', () => {
+  const chat = (at, more = {}) => entry('a', at, { kind: 'agent', from: 'page', ...more });
+  const gone = (list, options = { level: 'full' }) => capacityLine(list, options).map((l) => [l.go, !!l.past]);
+
+  assert.deepEqual(gone([entry('a', 1, { kind: 'tool' }), chat(2), chat(3), chat(4), chat(5)]), [[false, false], [true, true], [true, true], [true, true], [false, false]]);
+  assert.deepEqual(gone([chat(1, { passes: 1 }), chat(2, { passes: 1 })]), [[true, true], [false, false]], 'two went already');
+  assert.deepEqual(gone([chat(1, { short: true })]), [[false, false]], 'memory or pods are short');
+  assert.deepEqual(gone([chat(1, { passes: 0 }), chat(2, { short: true })], { level: 'busy' }), [[true, false], [true, false]], 'busy holds back nothing');
+  assert.deepEqual(gone([chat(1, { from: 'agent' })]), [[false, false]], 'one asked for by an agent waits');
+  assert.deepEqual(gone([chat(1, { from: 'automation' })]), [[false, false]], 'nor an automation\'s');
+  assert.deepEqual(gone([entry('a', 1, { from: 'page' })]), [[false, false]], 'nor a workspace of the person\'s');
+  assert.deepEqual(gone([chat(1, { node: 'node-1', passes: 1 }), chat(2, { node: 'node-2', passes: 1 })]), [[true, true], [true, true]], 'each node by itself');
+});
+
+test('short of memory or pods, or of the processor alone', () => {
+  const none = { cores: 0, memory: 0, count: 0 };
+  const short = (more, coming = none) => {
+    const n = node(more);
+
+    return capacityShort(n, coming, CAPACITY_DEFAULTS, capacityLevel(n, coming, CAPACITY_DEFAULTS, null, NOW));
+  };
+
+  assert.equal(short({ used: 12, pressure: 90 }), false);
+  assert.equal(short({ used: 1 }, { ...none, cores: 12 }), false, 'nor by what was just started');
+  assert.equal(short({ used: 12, memoryUsed: node({}).memory * 0.95 }), true, 'of both');
+  assert.equal(short({ used: 1, pods: 107, podsOf: 110 }), true);
+  assert.equal(short({ used: 12 }, { ...none, memory: node({}).memory }), true, 'by the memory of what was just started');
+  assert.equal(short({ used: 8, memoryUsed: node({}).memory * 0.85 }), false, 'busy is not short');
 });
 
 test('on several nodes, waiting for room on one holds back nothing on another', () => {
@@ -171,7 +206,7 @@ test('a forced setup still takes its turn', () => {
 });
 
 test('how a start is asked: waiting, now, or as an older page and an agent do', () => {
-  assert.deepEqual(capacityAsk('wait', { level: 'busy' }), { needs: 'ok', forced: false });
+  assert.deepEqual(capacityAsk('wait', { level: 'busy' }), { needs: 'busy', forced: false }, 'only a full one is waited for');
   assert.deepEqual(capacityAsk(undefined, { level: 'busy' }), { needs: 'busy', forced: false });
   assert.deepEqual(capacityAsk('now', { level: 'busy' }), { needs: 'full', forced: true });
   assert.deepEqual(capacityAsk('now', { level: 'full' }), { needs: 'busy', forced: false }, 'at full it waits like any other');
@@ -324,6 +359,56 @@ test('uneven loads settle too', () => {
     assert.ok(writes.every((t) => t < 6), `${ wants }: writes at ${ writes }`);
     assert.ok(used <= 10.5, `${ wants }: ${ used }`);
   }
+});
+
+// -- Making room -----------------------------------------------------------------------------
+
+const wanted = { wanted: true, lately: true };
+const cuts = (used, boxes, waits = wanted, more = {}) => Object.fromEntries(capacityGovern(node({ used, ...more }), boxes, CAPACITY_DEFAULTS, waits).map((c) => [c.key, Math.round(c.limit * 100) / 100]));
+
+test('somebody waits: the largest background tool gives what it takes, and nobody else anything', () => {
+  // As it was on 2026-12-29: a browser drawing a scene, and four cores idle while a chat stood in line.
+  const boxes = [box('scene', 3.9, { tool: 'e2e' }), box('tests', 1.2), box('own', 0.7), box('idle', 0.1)];
+
+  assert.deepEqual(cuts(8.7, boxes), { scene: 2.7 }, 'down to 7.5 of the 10');
+  assert.deepEqual(cuts(8.7, boxes, {}), {}, 'nobody waits, nobody is slowed');
+  assert.deepEqual(cuts(7.7, boxes), {}, 'near enough: the line moves under 8');
+});
+
+test('the tools first, the largest down to the next largest; then the workspaces; and never under the floor', () => {
+  const tools = [box('e2e', 3, { tool: 'e2e' }), box('dev', 2, { tool: 'dev-server' })];
+
+  assert.deepEqual(cuts(9.5, [...tools, box('ws', 3.8)]), { e2e: 1.5, dev: 1.5 });
+  assert.deepEqual(cuts(8, [...tools, box('ws', 3)]), { e2e: 2.5 });
+  assert.deepEqual(cuts(12, [...tools, box('big', 3.9), box('small', 1.5)]), { e2e: 0.5, dev: 0.5, big: 3.4 }, 'the largest workspace, and not the small one');
+  assert.deepEqual(cuts(12, [box('e2e', 3, { tool: 'e2e', request: 1 }), box('a', 4), box('b', 4)]), { e2e: 1, a: 2.75, b: 2.75 }, 'nor under what it asked for');
+  assert.deepEqual(cuts(9, [box('rancher', 3, { tool: 'rancher', template: null, limit: null }), box('scene', 2, { tool: 'firefox' })]), { scene: 0.5 }, 'a Rancher is no background tool');
+  assert.deepEqual(cuts(11, [box('rancher', 4, { tool: 'rancher', template: null, limit: null }), box('ws', 3)]), { rancher: 1.75, ws: 1.75 }, 'it goes with the workspaces');
+});
+
+test('what was lowered a moment ago is counted at its limit, so it is not lowered again for what it used before', () => {
+  assert.deepEqual(cuts(8.7, [box('scene', 3.9, { tool: 'e2e', limit: 2.7, ours: true }), box('tests', 1.2)]), {});
+  assert.deepEqual(cuts(8.7, [box('scene', 3.9, { tool: 'e2e', limit: 2.7 }), box('tests', 1.2)]), {}, 'whoever lowered it');
+});
+
+test('a limit set by hand is left alone while somebody waits, and is not given back either', () => {
+  const byHand = box('byHand', 2.5, { tool: 'e2e', limit: 2.5 });
+
+  assert.deepEqual(cuts(9, [byHand, box('other', 2, { tool: 'dev-server' })]), { other: 0.5 });
+  assert.deepEqual(cuts(9, [byHand]), {});
+  assert.deepEqual(cuts(2, [byHand], {}), {});
+});
+
+test('given back once nobody has waited for a while, however quiet the machine is; never while somebody waits', () => {
+  const held = box('scene', 2.7, { tool: 'e2e', limit: 2.7, ours: true });
+
+  assert.deepEqual(cuts(7.5, [held]), {});
+  assert.deepEqual(cuts(7.5, [held], { wanted: false, lately: true }), {}, 'somebody did a moment ago');
+  assert.deepEqual(cuts(7.5, [held], {}), { scene: 4 });
+  assert.deepEqual(cuts(5, [held], { wanted: false, lately: true }), {}, 'nor on a quiet one');
+  assert.deepEqual(cuts(5, [held]), {});
+  assert.deepEqual(cuts(5, [held], {}), { scene: 4 });
+  assert.deepEqual(capacityGovern(node({ used: 9 }), [held], { ...CAPACITY_DEFAULTS, governor: 'off' }, wanted), [{ key: 'scene', limit: 4, back: true }], 'turned off');
 });
 
 test('health says what the governor can do here', () => {

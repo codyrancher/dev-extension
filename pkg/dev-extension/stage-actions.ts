@@ -16,6 +16,7 @@ import { isProjectConversationId } from './conversation-id.mjs';
 import { listConversations, conversationHandle } from './conversations';
 import type { ProjectConversation } from './conversations';
 import { askWorkspace } from './workspace-service';
+import { actionApplies } from './action-applies.mjs';
 
 /** One button: what it says, and the action it runs - a rail method, by name. */
 export interface StageButton {
@@ -33,6 +34,27 @@ export interface StageAction {
   tools: StageButton[];
 }
 
+/** What an approved pull request still waits for, or that merging it is up to the person. */
+function approvedDetail(facts: Record<string, unknown> | null): string {
+  if (!facts || actionApplies('merge', facts)) {
+    return 'The review is done. Merging is up to you.';
+  }
+  if (facts.ci === 'running') {
+    return 'You can merge it when its checks pass.';
+  }
+  if (facts.ci === 'failing') {
+    return 'A check is failing. You can merge it when its checks pass.';
+  }
+  if (facts.merge === 'dirty') {
+    return 'It has conflicts with its base branch. You can merge it when they are resolved.';
+  }
+  if (facts.merge === 'behind') {
+    return 'It is behind its base branch. You can merge it when it is updated.';
+  }
+
+  return actionApplies('address-feedback', facts) ? 'Some feedback still waits for your answer.' : 'GitHub doesn\'t allow merging it yet. Open it there to see why.';
+}
+
 /**
  * The stage's action, for a fix or a review workspace; null for any other kind.
  *
@@ -42,6 +64,7 @@ export interface StageAction {
  * @param docs  the issue a docs workspace writes for (docs-work.mjs docsWorkIssueOf), null for any other
  * @param docsPr whether the workspace's repository is a docs repository (the `docsPr` fact, action-applies.mjs), whose
  *              feedback the docs review skill answers whatever the workspace is named
+ * @param facts what the pull request is now (stage-facts.mjs), for what an approved one still waits for
  */
 /** What a working agent's stage says (onboarding P4, R22): the person need not watch. */
 const WORKING_LINE = 'You do not need to watch. Next up shows this when your agent needs you or when the fix is ready.';
@@ -50,7 +73,7 @@ const WORKING_LINE = 'You do not need to watch. Next up shows this when your age
 /** Restart CI: the failed jobs of every workflow run behind a failing check, run again. A fix's In review, Feedback and Approved. */
 const RESTART_CI: StageButton = { label: 'Re-run failed checks', run: 'rerunCi', title: 'Run the failed jobs of every workflow run behind a failing check again' };
 
-export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0, docs: { repo: string; number: number } | null = null, docsPr = false): StageAction | null {
+export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0, docs: { repo: string; number: number } | null = null, docsPr = false, facts: Record<string, unknown> | null = null): StageAction | null {
   if (s.kind === 'fix') {
     switch (stage) {
     case 'assess':
@@ -133,9 +156,10 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0, 
       };
     case 'approved':
       // Approved and not merged: the merge is the person's, and it waits on CI. Merge refuses while
-      // CI is red or still running, so a red run is restarted here rather than on GitHub.
+      // CI is red or still running, so a red run is restarted here rather than on GitHub. Its button is
+      // own-next.mjs's, the pull request window's and My Work's too.
       return {
-        headline: 'Approved, and ready to merge', detail: 'The review is done. Merging squashes the branch once checks pass; Re-run failed checks runs the failed jobs again. The checks state is under For review.', primary: { label: 'Merge', run: 'merge' }, tools: [RESTART_CI],
+        headline: !facts || actionApplies('merge', facts) ? 'Approved, and ready to merge' : 'Approved', detail: approvedDetail(facts), primary: { label: 'Squash and merge', run: 'merge', arg: 'merge' }, tools: [{ label: 'Merge', run: 'merge', arg: 'merge-commit' }, RESTART_CI],
       };
     case 'merged':
       // Merged is not the end of the conversation. The agent that did the work is the one
@@ -276,13 +300,21 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0, 
  * the action is about (`current`, then the one named for the PR), then the newest of the
  * workspace's own - never a discussion. dev-api says it (workspace-service.ts): a running pane is
  * typed into, a stopped one is resumed with it, and the workspace is woken and prepared on the way.
+ * The agent is up first, or a list it could not answer read as none, and a second conversation was started beside the one
+ * there is.
  * `reuse` false - an action that names a conversation of its own - starts a new one with the prompt. A new one whose
  * prompt waits on agents-api (W5's `deferred`) is no conversation yet: the workspace's setup sends it, and says so.
  */
 export async function sayInWorkspace(workspace: string, title: string, text: string, {
   reuse = !title, from = title, focused = '', current = '', pr = 0,
 }: { reuse?: boolean; from?: string; focused?: string; current?: string; pr?: number } = {}): Promise<{ conversation: ProjectConversation | null; running: boolean; started: boolean; deferred: boolean }> {
-  const own = reuse ? (await listConversations(workspace).catch(() => [] as ProjectConversation[]))
+  const own = reuse ? (await listConversations(workspace, { wake: true, again: true }).catch((e) => {
+    if (e?.agentDown) {
+      throw e;
+    }
+
+    return [] as ProjectConversation[];
+  }))
     .filter((c) => isProjectConversationId(workspace, c.id))
     .filter((c) => !isDiscussion(c.title)) : [];
   const newest = reuse ? pickConversation(own, { focused, current, pr }) as ProjectConversation | null : null;

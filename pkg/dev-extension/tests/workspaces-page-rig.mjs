@@ -115,6 +115,7 @@ export function page({ start, list = [], all = null, shared = [], me = null, fre
     DEV_PRODUCT:           'dev',
     BLANK_CLUSTER:         '_',
     WORKSPACE_ROUTE:       'workspace',
+    WORKSPACES_ROUTE:      'workspaces',
     MY_WORK_ROUTE:         'my-work',
   };
 
@@ -130,8 +131,10 @@ export function mounted(Page, query = {}) {
 
   const pushed = [];
 
-  app.config.globalProperties.$route = { query };
-  app.config.globalProperties.$router = { push: (to) => pushed.push(to) };
+  const route = Vue.reactive({ name: 'workspaces', query });
+
+  app.config.globalProperties.$route = route;
+  app.config.globalProperties.$router = { push: (to) => pushed.push(to), replace: async(to) => Object.assign(route, { query: to.query }) };
   app.config.globalProperties.$store = {};
   app.directive('clean-tooltip', {});
   const root = app.mount(host);
@@ -139,6 +142,7 @@ export function mounted(Page, query = {}) {
   return {
     host,
     pushed,
+    route,
     view:   root.$refs.page,
     button: () => host.querySelector('[data-testid="dev-workspaces-create"]'),
     unmount() {

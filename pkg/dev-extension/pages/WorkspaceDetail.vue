@@ -29,6 +29,7 @@ import ask from '../components/ask';
 import WorkspacePreview from '../components/WorkspacePreview.vue';
 import WorkspaceRail from '../components/WorkspaceRail.vue';
 import WorkspaceStart from '../components/WorkspaceStart.vue';
+import MembersSheet from '../components/MembersSheet.vue';
 import PrViewLoading from '../components/pr/PrViewLoading.vue';
 import {
   canMakeRoom, canPauseHere, levelNow, openRoom, openRoomFor, pause, readRoomAgain, room, ROOM_PREVIEW, roomAct, roomFound, roomPreviewOf, startAnswered, watchRoom, workspaceLine
@@ -46,7 +47,7 @@ import {
   getWorkspace, takeRegistrar, setWorkspaceRunning, workspacePod, workspaceLogTail, setCluster, activeCluster, workspaceFromInstance, workspaceFromSetup, missingCluster, workspaceIdentity, workspaceStartPieces,
   registrarState, meNow, readMe, markWorkspaceSeen, listSharedWorkspaces,
 } from '../api';
-import { meRecordKeeps } from '../me-record.mjs';
+import { meRecordFinished, meRecordKeeps } from '../me-record.mjs';
 import { rememberWorkspace } from '../recent';
 import {
   BLANK_CLUSTER, DEV_PRODUCT, LABEL_CLUSTER, LABEL_OWNER, LABEL_ROLE, WORKSPACES_ROUTE
@@ -75,7 +76,7 @@ export default {
   name: 'DevWorkspaceDetail',
 
   components: {
-    Box, Stack, UiBanner, UiDialog, UiEmptyState, UiLoading, UiModal, UiSplitButton, UiStatusLine, WorkspacePreview, WorkspaceRail, WorkspaceStart, PrViewLoading,
+    Box, MembersSheet, Stack, UiBanner, UiDialog, UiEmptyState, UiLoading, UiModal, UiSplitButton, UiStatusLine, WorkspacePreview, WorkspaceRail, WorkspaceStart, PrViewLoading,
   },
 
   mixins: [ask],
@@ -150,6 +151,8 @@ export default {
       autoStarted:  false,
       /** The person paused it, or took it out of line: this open never starts it again on its own. */
       heldStopped:  false,
+      // Seen running since this page opened: a pause after that is somebody's, and stays.
+      sawRunning:   false,
       /** The room there is on this Rancher (room.ts). */
       room,
       /** dev-api's answer when opening it started nothing, `{ level, mayStartNow }`: this Rancher was busy or full. */
@@ -186,6 +189,10 @@ export default {
       linkDismissed: false,
       /** The pull request view a host opened on its own has closed, and the rest of the workspace is drawn (`prFirst`). */
       restShown:     false,
+      /** Members, open over the page: who else can see its owner's workspaces. */
+      membersOpen:   readKept(`members.${ this.name || this.$route?.params?.workspace }`, 'session') === '1',
+      /** The host's link Members was opened for, which stays as it is: closed, Members is not opened for it again. */
+      membersTaken:  null,
     };
   },
 
@@ -237,6 +244,19 @@ export default {
       }
 
       return !meRecordKeeps(meNow.record, this.owner);
+    },
+
+    /**
+     * Whether who else sees this workspace is the viewer's to say: their own only. Somebody it is shared with has no say,
+     * and an administrator changes another person's members in Rancher (designs/multi-user, 4.1).
+     */
+    canShare() {
+      return !!this.workspace && !this.isSharedWorkspace && meRecordFinished(meNow.record) && meRecordKeeps(meNow.record, this.owner);
+    },
+
+    /** Whether the address, or the host's link, asks for Members. */
+    membersLinked() {
+      return !!linkOf(this.link || this.$route?.query)?.members;
     },
 
     /**
@@ -507,6 +527,20 @@ export default {
       }
     },
 
+    /** Members kept open over a reload, like the page's other views (the rail's `modal`). */
+    membersOpen(on) {
+      writeKept(`members.${ this.wsName }`, on ? '1' : '', 'session');
+    },
+
+    membersLinked() {
+      this.takeMembers();
+    },
+
+    /** A link to Members waits until the page knows whose the workspace is. */
+    canShare() {
+      this.takeMembers();
+    },
+
     notYours(on) {
       if (on) {
         this.startWait?.();
@@ -612,6 +646,22 @@ export default {
     },
 
     focusTab,
+
+    /** Open Members for the link that asks for it, once, and take it off the page's own address, as the rail does its own. */
+    takeMembers() {
+      if (!this.membersLinked || !this.canShare || (this.link && this.membersTaken === this.link)) {
+        return;
+      }
+      this.membersTaken = this.link;
+      this.membersOpen = true;
+      if (this.link || this.embedded) {
+        return;
+      }
+      const query = { ...this.$route.query };
+
+      delete query.open;
+      this.$router.replace({ query, hash: this.$route.hash }).catch(() => {});
+    },
 
     /**
      * Point BASE at this workspace's own cluster before anything reads the workspace.
@@ -955,13 +1005,15 @@ export default {
       }
 
       // Opening a paused workspace starts it: a workspace is here because someone came to use it,
-      // whoever or whatever paused it. Once per open; the next poll reads it as `starting`. On a
+      // whoever or whatever paused it. Once per open; the next poll reads it as `starting`. One paused
+      // while its page stood open stays paused: the page of a tab nobody looked at undid every pause. On a
       // Rancher with no room for it, it is only opened (`open`): the page says why it did not start.
       // ── workspace design ── Starting a pod is a write: only once a person is here (visit-gate.mjs),
       // never under a preview, never after the person paused it here, and never while it waits in line.
-      if (!this.autoStarted && !this.heldStopped && !this.startPreview && !ROOM_PREVIEW && !this.roomLine && !this.isSharedViewer && this.workspace?.state === 'stopped' && !this.startWait) {
+      this.sawRunning = this.sawRunning || fresh?.replicas > 0;
+      if (!this.autoStarted && !this.sawRunning && !this.heldStopped && !this.startPreview && !ROOM_PREVIEW && !this.roomLine && !this.isSharedViewer && this.workspace?.state === 'stopped' && !this.startWait) {
         this.startWait = pageVisit().onVisit(() => {
-          if (this.gone || this.autoStarted || this.heldStopped || this.workspace?.state !== 'stopped') {
+          if (this.gone || this.autoStarted || this.sawRunning || this.heldStopped || this.workspace?.state !== 'stopped') {
             return;
           }
           this.autoStarted = true;
@@ -1325,7 +1377,9 @@ export default {
       :link="linkDismissed ? null : link"
       :embedded="embedded"
       :pr-first="prFirst"
+      :can-share="canShare"
       @rest="restShown = true"
+      @members="membersOpen = true"
       @deleted="$emit('deleted')"
     />
 
@@ -1337,6 +1391,10 @@ export default {
     >
       <WorkspacePreview :workspace="workspace" />
     </Box>
+    <MembersSheet
+      v-if="membersOpen && canShare"
+      @close="membersOpen = false"
+    />
     <UiDialog
       v-if="asking"
       v-bind="asking.question"

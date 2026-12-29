@@ -7,23 +7,29 @@
  * has feedback, a pass's findings are there to post, and "CI n failing" is a red CI. Everything else waits for the read.
  */
 import { reviewerStates, requestedNow, rerequestEligible } from './components/pr/pr-view.mjs';
-import { feedbackOf, CHECKS_LABEL } from './stage-derive.mjs';
+import { feedbackOf, praiseOf, CHECKS_LABEL } from './stage-derive.mjs';
 import { ciStateOf } from './action-applies.mjs';
 import { docsWorkCodeRepoOf } from './docs-work.mjs';
 
+/** How much waits on a pull request's author, by its detail as the store holds it: threads, standing change requests, remarks. */
+export function feedbackCount(detail) {
+  const { threads, changes, remarks } = feedbackOf(detail);
+
+  return threads + changes.length + remarks;
+}
+
 /**
  * The facts for `actionApplies`, from `status`, the store's `detail` (null until read), `viewer` (the person's GitHub
- * login, '' while unknown), `findings` (the findings still to post that the page has drawn) and `repo` (the
- * workspace's repository).
+ * login, '' while unknown), `findings` (the findings still to post that the page has drawn), `drafted` (the drafted
+ * replies, `{ all, good }`, null for none) and `repo` (the workspace's repository).
  */
 export function stageFacts({
-  status = null, detail = null, viewer = '', findings = 0, repo = '',
+  status = null, detail = null, viewer = '', findings = 0, drafted = null, repo = '',
 } = {}) {
   const s = status || {};
   const m = detail?.meta || null;
   const author = String(m?.author || '');
   const rows = m ? reviewerStates(m, detail.reviews || []) : [];
-  const feedback = m ? feedbackOf(detail) : null;
   const spoke = Number(s.spokeAt) || 0;
   const label = String(s.label || '');
 
@@ -37,8 +43,11 @@ export function stageFacts({
     merge:      String(m?.mergeableState || '').toLowerCase(),
     asked:      requestedNow(rows).length,
     again:      rerequestEligible(rows, author).length,
-    feedback:   feedback ? feedback.threads + feedback.changes.length + feedback.remarks : (s.stage === 'feedback' ? 1 : 0),
+    feedback:   m ? feedbackCount(detail) : (s.stage === 'feedback' ? 1 : 0),
     findings:   Math.max(Number(findings) || 0, s.kind === 'review' && s.stage === 'findings' && label !== 'nothing left to review' ? 1 : 0),
+    replies:    Number(drafted?.all) || 0,
+    repliesToGo: Math.max(0, (Number(drafted?.all) || 0) - (Number(drafted?.good) || 0)),
+    praise:     praiseOf(detail?.reviews || [], author),
     own:        !!viewer && !!author && viewer.toLowerCase() === author.toLowerCase(),
     reviewed:   !!s.reviewed,
     newCommits: (detail?.commits || []).filter((c) => (Date.parse(c.date || '') || 0) > spoke).length,

@@ -69,10 +69,10 @@ test('Order v2, inside group 2: post your review, findings, new commits, request
   assert.deepEqual(ids(got), ['review-post', 'review-findings', 'review-response', 'review-asked', 'review-unstarted']);
 });
 
-test('Order v2, inside group 3: drafted replies, changes requested, threads, re-request', () => {
+test('Order v2, a re-request, then drafted replies, changes requested and threads (the person, 2026-12-28)', () => {
   const got = rank(['rerequest', 'fix-feedback', 'changes-requested', 'reply-drafts'].map((t, n) => item(t, { n, age: 100 - n })));
 
-  assert.deepEqual(ids(got), ['reply-drafts', 'changes-requested', 'fix-feedback', 'rerequest']);
+  assert.deepEqual(ids(got), ['rerequest', 'reply-drafts', 'changes-requested', 'fix-feedback']);
 });
 
 test('Order v2, inside group 4 on interrupt duty: urgent Jira, stalled, in progress, other Jira, not started by board, pick-up last', () => {
@@ -115,7 +115,8 @@ test('Order v2, inside group 6: agents first, with group 1\'s order', () => {
 
 test('every task has a needs line, Dependabot is the last of group 5 and pick-up the last of group 4', () => {
   for (const task of allTasks()) {
-    assert.ok(TASKS[task]?.label, `${ task } has no needs line`);
+    // A draft's red checks are the same task in a place of their own (placedAs).
+    assert.ok(TASKS[task === 'draft-red' ? 'pr-red' : task]?.label, `${ task } has no needs line`);
   }
   const smaller = NEXT_UP_ORDER.find((g) => g.id === 'smaller').tasks;
   const issues = NEXT_UP_ORDER.find((g) => g.id === 'issues').tasks;
@@ -187,11 +188,11 @@ test('interrupt duty on: Blocker and Critical lead group 4, the Major bug follow
   const items = [
     ...bugs,
     item('stalled', { n: 1, age: 9000 }), item('issue-in-progress', { n: 2, age: 9000 }), item('issue-not-started', { n: 3, age: 9000 }),
-    item('pr-red', { n: 4, age: 9000 }), item('dependabot', { n: 5, age: 9000, data: { rank: 0 } }),
+    item('conflicts', { n: 4, age: 9000 }), item('dependabot', { n: 5, age: 9000, data: { rank: 0 } }),
   ];
   const got = nextUp(items, { interruptDuty: true }).items;
 
-  assert.deepEqual(got.map((i) => i.key || i.task).slice(0, 7), ['bug:SURE-1', 'bug:SURE-3', 'stalled:1', 'issue-in-progress:2', 'bug:SURE-2', 'issue-not-started:3', 'pr-red:4']);
+  assert.deepEqual(got.map((i) => i.key || i.task).slice(0, 7), ['bug:SURE-1', 'bug:SURE-3', 'stalled:1', 'issue-in-progress:2', 'bug:SURE-2', 'issue-not-started:3', 'conflicts:4']);
   assert.ok(got.findIndex((i) => i.task === 'dependabot') > got.findIndex((i) => i.key === 'bug:SURE-2'));
 });
 
@@ -289,12 +290,12 @@ test('a working agent, an ended or rested conversation never appear', () => {
   assert.deepEqual(got, []);
 });
 
-test('defect 1: a stored lowercase merge verdict is a cleared bump, and leads with Approve & merge only when green', () => {
+test('defect 1: a stored lowercase merge verdict is a cleared bump, and leads with approving and merging it only when green', () => {
   const [cleared] = dependabotItems({ prs: [{ number: 3, ci: { failing: 0, pending: 0, total: 4 } }], reviews: { 3: { verdict: 'merge' } }, repo: 'rancher/dashboard' });
 
   assert.equal(cleared.data.kind, 'cleared');
-  // The merge is the PR view's own control: the face names it with "…" (nextup-workspace-modal.md §2.2).
-  assert.equal(nextUpRowActions(cleared).primary.label, 'Approve & merge…');
+  // Its press asks and merges from the card (the person, 2026-12-29), so the label has no "…".
+  assert.equal(nextUpRowActions(cleared).primary.label, 'Approve, squash and merge');
 });
 
 test('defect 2: two PRs with the same number in two repositories both appear', () => {
@@ -403,7 +404,7 @@ test('every task\'s face has a rule and a link, and nothing but "Go to the works
     const { primary, menu } = nextUpRowActions(item(task, { workspace: 'lte-issue-1', url: 'https://github.com/x', conversation: task.startsWith('agent') ? 'c' : undefined }));
     const leaving = [primary, ...menu].filter((a) => a.leaves);
 
-    assert.ok(['workspace', 'start', 'pr', 'drawer', 'place', 'delete'].includes(primary.rule), `${ task }: ${ primary.rule }`);
+    assert.ok(['workspace', 'start', 'pr', 'drawer', 'place', 'delete', 'merge'].includes(primary.rule), `${ task }: ${ primary.rule }`);
     assert.ok(primary.link && primary.link.open, `${ task } has a link`);
     if (task !== 'pick-up') {
       assert.deepEqual(leaving.map((a) => a.label), ['Go to the workspace page'], task);
@@ -494,7 +495,7 @@ test('the faces read §2.2\'s words, and a label naming a write the press does n
   assert.equal(face('review-response'), 'See the new commits');
   assert.equal(face('reply-drafts', { data: { drafts: [{ id: 1 }, { id: 2 }, { id: 3 }] } }), 'Review 3 replies');
   assert.equal(face('conflicts'), 'See the conflicts');
-  for (const [task, label] of [['behind', 'Update branch…'], ['merge', 'Merge…'], ['draft-green', 'Mark ready…'], ['rerequest', 'Re-request review…'], ['needs-reviewers', 'Request reviewers…']]) {
+  for (const [task, label] of [['behind', 'Update branch…'], ['merge', 'Squash and merge'], ['draft-green', 'Mark ready…'], ['rerequest', 'Re-request review…'], ['needs-reviewers', 'Request reviewers…']]) {
     assert.equal(face(task), label, task);
   }
   assert.equal(face('thin'), 'See the description');
@@ -532,9 +533,10 @@ test('Look first only on a card whose face starts an agent, and never on an issu
 });
 
 test('a decision on a PR with no workspace opens its PR view; a drawer agent opens the drawer', () => {
-  const merge = nextUpRowActions(item('merge', { repo: 'rancher/dashboard', number: 7 })).primary;
+  const behind = nextUpRowActions(item('behind', { repo: 'rancher/dashboard', number: 7 })).primary;
 
-  assert.deepEqual([merge.rule, merge.pr, merge.link], ['pr', { repo: 'rancher/dashboard', number: 7 }, { open: 'pr', focus: 'merge' }]);
+  assert.deepEqual([behind.rule, behind.pr, behind.link], ['pr', { repo: 'rancher/dashboard', number: 7 }, { open: 'pr', focus: 'merge' }]);
+  assert.equal(faceRuleOf(item('merge', { repo: 'rancher/dashboard', number: 7 })), 'merge', 'but merging, which the card does after its question');
   assert.equal(faceRuleOf(item('agent-question', { conversation: 'c', cls: 'other' })), 'drawer');
   assert.equal(faceRuleOf(item('agent-question', { conversation: 'c', workspace: 'lte-pr-1' })), 'workspace');
   const pick = nextUpRowActions(item('pick-up', { url: 'https://github.com/rancher/dashboard/issues' })).primary;

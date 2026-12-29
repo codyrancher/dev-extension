@@ -17,6 +17,7 @@ import {
   SIGNIN_TITLE, SIGNIN_STEPS, SIGNIN_PREVIEW_URL, SIGNIN_PREVIEW_TOOLS, SIGNIN_COPY, SIGNIN_ALIVE_MS, SIGNIN_OLD_MS,
   signinNeeded, signinStart, signinSubmit, signinResume, signinAlive, signinKeptOf, signinKeepable,
 } from './agent-signin.mjs';
+import { agentNow } from './agent-now';
 import { devFetch, DEV_API } from './api';
 import { installState } from './install-state';
 import { askHosted } from './connect';
@@ -77,6 +78,7 @@ async function pageIo(): Promise<Json> {
   const c = await import('./conversations');
 
   return {
+    agent:  () => c.agentReady(),
     health: () => signinHealthRead(15_000),
     // Made, then started on its own: a start the agent pod refuses while it installs Claude Code is tried again once the
     // install is done (signinStart), on the conversation already made. The drawer's, so the pane it starts has its tab
@@ -169,6 +171,34 @@ function signedIn(step: 'done' | 'already'): void {
   }, 1000);
 }
 
+/** How often a sheet whose agent did not start looks whether its Try again was pressed. */
+const AGENT_LOOK_MS = 500;
+
+/**
+ * The person's agent up, before anything is asked of it: a new person's has never run, and one that rests refuses the
+ * sign-in. The sheet says how it comes up in the agent's own words, and one that did not start has its Try again there
+ * (AgentSignin.vue), so the sign-in waits for that and then carries on. False once the sheet it was for has closed.
+ */
+async function agentThere(io: Json, mine: number): Promise<boolean> {
+  for (;;) {
+    try {
+      await io.agent();
+
+      return mine === run;
+    } catch (e: Json) {
+      if (!e?.agentDown) {
+        throw e;
+      }
+    }
+    while (mine === run && agentNow.agent?.state === 'failed') {
+      await new Promise((resolve) => setTimeout(resolve, AGENT_LOOK_MS));
+    }
+    if (mine !== run) {
+      return false;
+    }
+  }
+}
+
 /**
  * Bring a sign-in page to the sheet: the kept one when it still waits (unless `fresh`, Get a new link), else the CLI's
  * sign-in started in a conversation of its own.
@@ -202,6 +232,10 @@ async function begin(fresh = false): Promise<void> {
       },
       gone: () => mine !== run,
     };
+
+    if (!await agentThere(io, mine)) {
+      return;
+    }
     const kept = signinKeptOf(readKept(KEPT_KEY));
     let replaced = false;
 

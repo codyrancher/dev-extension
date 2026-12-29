@@ -328,7 +328,8 @@ export async function machineAgent({
       child.once('close', (code) => end(code ?? 255));
       child.stdin.write(rest);
       sock.on('data', (d) => child.stdin.write(d));
-      sock.on('end', () => child.stdin.end());
+      // A short stdin has ended before the machine answered, and says so once: a hook reading it would wait for ever.
+      sock.readableEnded ? child.stdin.end() : sock.on('end', () => child.stdin.end());
 
       return sock.resume();
     }

@@ -1077,6 +1077,8 @@ async function pageRig() {
     "const DEV_API = '/dev-api';",
     'const devFetch = async(url: string, init: any = {}) => rig.fetch(url, init);',
     'const forgetPushedLists = () => {};',
+    // The person's agent is up here; the wait for one that isn't is agent-up.test.mjs's.
+    'const agentUp = (make: any) => make();',
     lineOf(conversationsSource, 'const CONVERSATION_CALL_MS'),
     lineOf(conversationsSource, 'const PANE_CALL_MS'),
     lineOf(conversationsSource, 'const PANE_READ_CALL_MS'),
@@ -1086,7 +1088,7 @@ async function pageRig() {
     lineOf(conversationsSource, 'const adapterOf = '),
     lineOf(conversationsSource, 'const startedAs = '),
     fnOf(conversationsSource, 'const SEND_FAILURE'),
-    ...['export async function conversationApi(', 'export function conversationPath(', 'export async function startInLine(', 'export async function startConversationPane(', 'export async function sendToPane(',
+    ...['export async function conversationApi(', 'async function conversationCall(', 'export function conversationPath(', 'export async function startInLine(', 'export async function startConversationPane(', 'export async function sendToPane(',
       'export async function typeIntoConversation(', 'export async function pressConversationKeys(', 'export async function readConversationPlace(',
       'export async function conversationReady(', 'export async function setConversationThinking(', 'export async function writeConversationImage('].map((h) => fnOf(conversationsSource, h)),
   ]);

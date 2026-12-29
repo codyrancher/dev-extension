@@ -1,7 +1,7 @@
 <script>
 /**
  * Every automated action as one split button (the person, 2026-12-01): the face is the place's most likely press, the
- * caret holds every action the place can run now in the person's order, then the place's own
+ * caret holds every other action the place can run now in the person's order, then the place's own
  * rows that are not actions (Next up's Snooze, Done, look first, leave), and always, last, Edit actions….
  *
  * `button` is action-registry.mjs's `actionButton()` for the place; the host decides what a press does (`run` with
@@ -165,16 +165,21 @@ export default {
 
     /** The caret: the place's leading rows, every action offered now, the place's own rows, then Edit actions…. */
     menu() {
-      const actions = (this.button?.items || []).map((item) => ({
-        id: `a:${ item.id }`, label: item.label, testid: `action-${ item.id }`, ...(item.description ? { description: item.description } : {}), ...(item.disabled ? { disabled: true } : {}),
-      }));
+      // The face is on the button already, so its row is not repeated under it.
+      const items = (this.button?.items || []).filter((item) => !item.isFace);
+      const actions = items.flatMap((item, i) => [
+        ...(i && (item.group || '') !== (items[i - 1].group || '') ? [{ id: `a:divider-${ i }`, divider: true }] : []),
+        {
+          id: `a:${ item.id }`, label: item.label, testid: `action-${ item.id }`, ...(item.description ? { description: item.description } : {}), ...(item.disabled ? { disabled: true } : {}), ...(item.danger ? { danger: true } : {}),
+        },
+      ]);
       const own = (this.extra || []).map((row) => ({ ...row, id: `x:${ row.id }` }));
       const rows = [...this.leadRows, ...(this.leadRows.length && actions.length ? [{ id: '__lead', divider: true }] : []), ...actions];
 
       if (own.length) {
-        rows.push({ id: '__own', divider: true }, ...own);
+        rows.push(...(rows.length ? [{ id: '__own', divider: true }] : []), ...own);
       }
-      rows.push({ id: '__last', divider: true }, EDIT_ACTIONS_ROW);
+      rows.push(...(rows.length ? [{ id: '__last', divider: true }] : []), EDIT_ACTIONS_ROW);
 
       return rows;
     },
@@ -184,16 +189,16 @@ export default {
       const own = (this.sheetExtra.length ? this.sheetExtra : this.extra || []).map((row) => ({
         ...row, id: `x:${ row.id }`, ...(row.children ? { children: row.children.map((child) => ({ ...child, id: `x:${ child.id }` })) } : {}),
       }));
-      const actions = this.menu.filter((row) => String(row.id).startsWith('a:')).map((row) => ({
-        id: row.id, label: row.label, ...(row.description ? { description: row.description } : {}), ...(row.disabled ? { disabled: true } : {}),
+      const actions = this.menu.filter((row) => String(row.id).startsWith('a:')).map((row) => (row.divider ? row : {
+        id: row.id, label: row.label, ...(row.description ? { description: row.description } : {}), ...(row.disabled ? { disabled: true } : {}), ...(row.danger ? { danger: true } : {}),
       }));
 
       return [
         ...this.leadRows,
         ...(this.leadRows.length && actions.length ? [{ id: '__lead', divider: true }] : []),
         ...actions,
-        ...(own.length ? [{ id: '__own', divider: true }, ...own] : []),
-        { id: '__last', divider: true },
+        ...(own.length ? [...(this.leadRows.length || actions.length ? [{ id: '__own', divider: true }] : []), ...own] : []),
+        ...(this.leadRows.length || actions.length || own.length ? [{ id: '__last', divider: true }] : []),
         { id: EDIT_ACTIONS_ROW.id, label: EDIT_ACTIONS_ROW.label, icon: EDIT_ACTIONS_ROW.icon },
       ];
     },

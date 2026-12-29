@@ -1,9 +1,9 @@
 // Which integration ask (dev-api's GET /secrets/asks) this tab should prompt for now, if any. The person's rule
 // (2026-11-27, "Prompt wherever I am"): an ask opens its prompt on whatever Dev page is on screen, once, in one tab they
 // can see; never again after they answered it in any tab, after a refresh, or after they put that integration off with
-// "Later", and not when it is connected. Every ask is also an inbox item (inbox.ts). Dev has one person for now, and
-// they are an administrator, so an ask is theirs whoever's workspace it came from, the drawer's included. Pure, for node
-// tests; DevShell reads the asks and remembers what was answered (answered.ts).
+// "Later", and not when it is connected. Every ask is also an inbox item (inbox.ts). dev-api tells each person of their own
+// asks alone, so each one read here is the reader's. Pure, for node tests; DevShell reads the asks and remembers what was
+// answered (answered.ts).
 
 /** An ask's id: the same ask on every tab and after a refresh. */
 export function askId(ask) {

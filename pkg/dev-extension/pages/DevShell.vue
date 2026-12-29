@@ -30,7 +30,7 @@ import { readKept, writeKept } from '../page-memory.mjs';
 import VpnLogin from '../components/VpnLogin.vue';
 import GithubSignin from '../components/GithubSignin.vue';
 import SessionSigninModal from '../components/SessionSigninModal.vue';
-import { GITHUB_SIGNIN_PATH, notifyGithubSigninDone } from '../github-signin';
+import { notifyGithubSigninDone } from '../github-signin';
 import CreateWorkspaceModal from '../components/CreateWorkspaceModal.vue';
 import ConnectSheet from '../components/connect/ConnectSheet.vue';
 import AgentSignin from '../components/AgentSignin.vue';
@@ -54,7 +54,7 @@ import { watchSetupStatus } from '../setup-status';
 import { answeredState, loadAnswered, markAnswered, answeredStored } from '../answered';
 import { askToPrompt, askId } from '../ask-prompt.mjs';
 import {
-  inboxState, liveDiffNow, inboxAsks,
+  inboxState, liveDiffNow, inboxAsks, answerAsk, followBrowserSignin,
 } from '../inbox';
 import { hideLivePillWhileMounted } from '../live-pill';
 import {
@@ -479,7 +479,7 @@ export default {
         return;
       }
       if (await this.claim(`ask:${ askId(ask) }`)) {
-        void promptForSecret(ask.service, ask.reason);
+        void answerAsk(ask.service, ask.reason);
       }
     },
 
@@ -517,95 +517,10 @@ export default {
       return;
     }
     this.startForEveryone();
-    if (!admin) {
-      this.startHooksForSession();
-
-      return;
+    if (admin) {
+      this.startForAdministrator();
     }
-    if (this.liveTab) {
-      this.stopPill = hideLivePillWhileMounted();
-      // ── theme ── the live note follows the badge's
-      this.onLiveNote = (e) => {
-        this.liveNote = String(e?.detail || '');
-      };
-      window.addEventListener(LIVE_NOTE_EVENT, this.onLiveNote);
-    }
-    // Seen in another tab of this browser is seen here too.
-    this.onSwitcherSeen = (event) => {
-      if (event.key === `dev-extension.${ this.switcherSeenKey }`) {
-        this.switcherSeen = readKept(this.switcherSeenKey);
-      }
-    };
-    window.addEventListener('storage', this.onSwitcherSeen);
-    // Hold dev-api pollers, hub watches, and hooks loader until Cluster Setup is ready so pre-setup and setup screens
-    // do not fire 404/401/WS storms.
-    this.stopSetupHold = whenSetupReleased(async() => {
-      if (this.unmounted) {
-        return;
-      }
-      // The Assistant's feed, for the header's badge on every Workbench page (spec step 2a).
-      followAssistant();
-      // The saved credentials checked once a day, on a person's visit (onboarding P3, section 7): never on an automated load.
-      this.stopDaily = pageVisit().onVisit(() => {
-        dailyCheck().catch(() => undefined);
-        renewRancherToken().catch(() => undefined);
-      });
-      loadAnswered();
-      void syncPlayedTours();
-      this.stopDuty = watchInterruptDuty(() => undefined);
-      this.readLab();
-      this.startHooksForSession();
-      this.stopSetup = watchSetupStatus((s) => {
-        this.setup = s;
-      });
-      this.stopVpn = watchApi(VPN_PATH, (value) => {
-        this.vpn = value || null;
-      }, { every: 5000 });
-      this.stopTours = watchApi('/tours', (list) => {
-        this.tours = Array.isArray(list) ? list : [];
-      }, { every: LIVE_FEED_EVERY_MS });
-      this.stopGithubSignin = watchApi(GITHUB_SIGNIN_PATH, (value) => {
-        this.githubSignin = value || null;
-        if (value?.signedIn) {
-          notifyGithubSigninDone();
-        }
-      }, { every: 30000 });
-      // One probe, so a page whose websockets cannot connect says so once instead of leaving
-      // every terminal dead and the console full of the same line. See sockets.ts.
-      if (await socketsWork() === 'blocked') {
-        this.socketsBlocked = true;
-        this.ownAddress = await rancherOwnAddress(this.$store);
-      }
-      if (!this.unmounted && !this.install.checked) {
-        await probeDevApiHealth();
-      }
-    });
-    let ticks = 0;
-
-    this.healthTimer = setInterval(() => {
-      ticks++;
-      // A page told Dev is not answering asks every half minute rather than every five seconds: it lifts only
-      // when an administrator fixes the services, which takes longer than that.
-      const waitingOnAdmin = this.install.phase === 'needs-admin';
-
-      // No access is an end (R4-M1): nothing is asked again.
-      if (this.install.noAccess) {
-        return;
-      }
-
-      // Do not probe dev-api while waiting for Cluster Setup consent or before setup services are ready.
-      if (setupHeld() || this.install.phase === 'needs-consent') {
-        return;
-      }
-
-      // And while a set-up cluster's dev-api has not answered this load (a slow link): the page draws from what it has,
-      // and finds the service again within seconds of it answering.
-      const unanswered = this.install.setUp && this.install.checked && !this.install.devApiReachable;
-
-      if ((this.blockingSetup && (!waitingOnAdmin || ticks % 6 === 0)) || unanswered || this.install.phase === 'upgrading' || this.install.phase === 'degraded') {
-        probeDevApiHealth();
-      }
-    }, 5000);
+    this.startOwn(admin);
     this.checkQuickSetup();
   },
 
@@ -658,6 +573,103 @@ export default {
       if (notesKept()) {
         import('../strata/stores').then(({ sendKept }) => sendKept()).catch(() => undefined);
       }
+    },
+
+    /** What only an administrator has: the Live build beside the release, and a page that waits on their own setup. */
+    startForAdministrator() {
+      if (this.liveTab) {
+        this.stopPill = hideLivePillWhileMounted();
+        // ── theme ── the live note follows the badge's
+        this.onLiveNote = (e) => {
+          this.liveNote = String(e?.detail || '');
+        };
+        window.addEventListener(LIVE_NOTE_EVENT, this.onLiveNote);
+      }
+      // Seen in another tab of this browser is seen here too.
+      this.onSwitcherSeen = (event) => {
+        if (event.key === `dev-extension.${ this.switcherSeenKey }`) {
+          this.switcherSeen = readKept(this.switcherSeenKey);
+        }
+      };
+      window.addEventListener('storage', this.onSwitcherSeen);
+      let ticks = 0;
+
+      this.healthTimer = setInterval(() => {
+        ticks++;
+        // A page told Dev is not answering asks every half minute rather than every five seconds: it lifts only
+        // when an administrator fixes the services, which takes longer than that.
+        const waitingOnAdmin = this.install.phase === 'needs-admin';
+
+        // No access is an end (R4-M1): nothing is asked again.
+        if (this.install.noAccess) {
+          return;
+        }
+
+        // Do not probe dev-api while waiting for Cluster Setup consent or before setup services are ready.
+        if (setupHeld() || this.install.phase === 'needs-consent') {
+          return;
+        }
+
+        // And while a set-up cluster's dev-api has not answered this load (a slow link): the page draws from what it has,
+        // and finds the service again within seconds of it answering.
+        const unanswered = this.install.setUp && this.install.checked && !this.install.devApiReachable;
+
+        if ((this.blockingSetup && (!waitingOnAdmin || ticks % 6 === 0)) || unanswered || this.install.phase === 'upgrading' || this.install.phase === 'degraded') {
+          probeDevApiHealth();
+        }
+      }, 5000);
+    },
+
+    /**
+     * What dev-api answers each person for themselves, on every page (V82): what waits on them, their agents' browser's
+     * sign-in, their Assistant, hooks, tours and saved tokens. An administrator's page has the shared VPN too.
+     */
+    startOwn(admin) {
+      // Hold dev-api pollers, hub watches, and hooks loader until Cluster Setup is ready so pre-setup and setup screens
+      // do not fire 404/401/WS storms.
+      this.stopSetupHold = whenSetupReleased(async() => {
+        if (this.unmounted) {
+          return;
+        }
+        // The Assistant's feed, for the header's badge on every Workbench page (spec step 2a).
+        followAssistant();
+        // The saved credentials checked once a day, on a person's visit (onboarding P3, section 7): never on an automated load.
+        this.stopDaily = pageVisit().onVisit(() => {
+          dailyCheck().catch(() => undefined);
+          renewRancherToken().catch(() => undefined);
+        });
+        loadAnswered();
+        void syncPlayedTours();
+        this.stopDuty = watchInterruptDuty(() => undefined);
+        this.readLab();
+        this.startHooksForSession();
+        this.stopSetup = watchSetupStatus((s) => {
+          this.setup = s;
+        });
+        if (admin) {
+          this.stopVpn = watchApi(VPN_PATH, (value) => {
+            this.vpn = value || null;
+          }, { every: 5000 });
+        }
+        this.stopTours = watchApi('/tours', (list) => {
+          this.tours = Array.isArray(list) ? list : [];
+        }, { every: LIVE_FEED_EVERY_MS });
+        this.stopGithubSignin = followBrowserSignin((value) => {
+          this.githubSignin = value || null;
+          if (value?.signedIn) {
+            notifyGithubSigninDone();
+          }
+        });
+        // One probe, so a page whose websockets cannot connect says so once instead of leaving
+        // every terminal dead and the console full of the same line. See sockets.ts.
+        if (await socketsWork() === 'blocked') {
+          this.socketsBlocked = true;
+          this.ownAddress = await rancherOwnAddress(this.$store);
+        }
+        if (!this.unmounted && !this.install.checked) {
+          await probeDevApiHealth();
+        }
+      });
     },
 
     /**
@@ -1002,7 +1014,7 @@ export default {
       probeDevApiHealth();
       if (!this.stopSetupHost) {
         this.startForEveryone();
-        this.startHooksForSession();
+        this.startOwn(this.install.admin === true);
       }
     },
 

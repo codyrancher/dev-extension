@@ -312,7 +312,7 @@ export const OPENAPI = {
       post: {
         operationId: 'setWorkspaceRunning',
         summary:     'Start or pause it: `{"running": true|false}`. `"manual": true` marks a person\'s Restart, after which nothing restarts it automatically.',
-        description: 'With `"running": false, "pause": true` its agents are rested and its tools stopped as well. A start may have to wait for room: `room` is `wait` (it waits while this Rancher is busy or full), `now` (it starts anyway; at full an administrator\'s alone), `open` (a page that only shows it: neither started nor put in line, answered `held`), or left out (it waits only while full). `front` puts it next.',
+        description: 'With `"running": false, "pause": true` its agents are rested and its tools stopped as well. A start may have to wait for room: `room` is `wait`, or left out (it waits while this Rancher is full), `now` (it starts anyway; at full an administrator\'s alone), or `open` (a page that only shows it: while busy or full neither started nor put in line, answered `held`). `front` puts it next.',
         responses:   { 200: { description: '{name, running}, with `line` when it waits, `held` when it was only opened, or `paused`, `rested` and `stopped`.' }, 404: { description: 'No such workspace.' }, 502: { description: 'Not paused: what still runs.' } },
       },
     },

@@ -1629,6 +1629,7 @@ function workspacesPage({ start = null, answer = true, removedAnswer = { removed
     DEV_PRODUCT:           'dev',
     BLANK_CLUSTER:         '_',
     WORKSPACE_ROUTE:       'workspace',
+    WORKSPACES_ROUTE:      'workspaces',
     MY_WORK_ROUTE:         'my-work',
   };
   const Page = compile('pages/WorkspacesPage.vue', deps);

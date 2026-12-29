@@ -90,7 +90,7 @@ export const home = reactive({
   /** A notice for the page's toast after an action started something. */
   notice:           null as { text: string; workspace?: string; open?: (() => void) | null } | null,
   /** A question the page asks with its dialog before something is sent (Merge). */
-  asking:           null as { title: string; message: string; confirmLabel: string; answer: (yes: boolean) => void } | null,
+  asking:           null as { title: string; message: string; note?: string; confirmLabel: string; answer: (yes: boolean) => void } | null,
 });
 
 /** The repository My Work is about: the default app's, or the first app that names one. */
@@ -444,7 +444,7 @@ export function announce(text: string, workspace = '') {
 }
 
 /** Ask before sending; the page draws the dialog. */
-export function confirmAction(question: { title: string; message: string; confirmLabel: string }): Promise<boolean> {
+export function confirmAction(question: { title: string; message: string; note?: string; confirmLabel: string }): Promise<boolean> {
   return new Promise((resolve) => {
     home.asking?.answer(false);
     home.asking = {

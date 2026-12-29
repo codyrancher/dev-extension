@@ -156,12 +156,12 @@ test('with room it starts by being opened; with a level nobody can read it does 
   }
 });
 
-test('opened while busy it stays paused, out of line; Wait in line puts it there and opens no sheet', async() => {
-  const line = { ...roomPreviewCapacity('busy', AT).line[0], workspace: NAME, kind: 'start', place: 3 };
-  const it = await open({ capacity: roomPreviewCapacity('busy', AT), answers: [{ running: false, held: { level: 'busy', reason: 'processor', mayStartNow: true } }, { running: false, line }] });
+test('opened while full it stays paused, out of line; Wait in line puts it there and opens no sheet', async() => {
+  const line = { ...roomPreviewCapacity('full', AT).line[0], workspace: NAME, kind: 'start', place: 3 };
+  const it = await open({ capacity: roomPreviewCapacity('full', AT), answers: [{ running: false, held: { level: 'full', reason: 'processor', mayStartNow: false } }, { running: false, line }] });
 
-  assert.match(it.text(), /“issue-101” is paused\s*This Rancher is busy, so it did not start by itself\./);
-  assert.deepEqual(it.buttons(), ['Wait in line', 'Start now', 'Make room']);
+  assert.match(it.text(), /“issue-101” is paused\s*This Rancher is full, so it did not start by itself\./);
+  assert.deepEqual(it.buttons(), ['Wait in line', 'Make room']);
   assert.deepEqual(it.starts, [[NAME, 'open']]);
   await it.press('wait');
   assert.deepEqual(it.starts[1], [NAME, 'wait']);
@@ -174,6 +174,8 @@ test('Start now from there does not wait; and once there is room again it is onl
   const held = { running: false, held: { level: 'busy', reason: 'processor', mayStartNow: true } };
   const now = await open({ capacity: roomPreviewCapacity('busy', AT), answers: [held] });
 
+  assert.match(now.text(), /“issue-101” is paused\s*This Rancher is busy, so it did not start by itself\./);
+  assert.deepEqual(now.buttons(), ['Start now', 'Make room']);
   await now.press('start');
   assert.deepEqual(now.starts, [[NAME, 'open'], [NAME, 'now']]);
   now.close();

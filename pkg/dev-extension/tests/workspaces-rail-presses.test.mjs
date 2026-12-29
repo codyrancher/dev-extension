@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import ts from 'typescript';
 
 import { read } from './sfc-mount-rig.mjs';
-import { prFace, reviewerStates } from '../components/pr/pr-view.mjs';
+import { prFace, prMenu, reviewerStates } from '../components/pr/pr-view.mjs';
+import { mergeQuestion, mergeNotice } from '../merge-ways.mjs';
+import { actionApplies } from '../action-applies.mjs';
 
 const rail = read('components/WorkspaceRail.vue');
 const findings = read('components/review/FindingsSection.vue');
@@ -23,21 +25,21 @@ test('a question answered no leaves the button as it was; one answered yes says 
   let yes = false;
   const merged = [];
   const page = over(rail, ['run', 'merge', 'submitFindings'], {
-    mergePr: async(pr) => merged.push(pr), uploadBlocker: async() => '', postFindings: async() => 'posted', REVIEW_NOTE_LINE: '', REVIEW_NOTE_BOX: {},
+    mergePr: async(...sent) => merged.push(sent), mergeQuestion, mergeNotice, uploadBlocker: async() => '', postFindings: async() => 'posted', REVIEW_NOTE_LINE: '', REVIEW_NOTE_BOX: {},
   }, {
-    busy: '', error: '', notice: '', done: null, status: { pr: 7 }, repo: 'acme/app', shownComments: [], findingCount: 1, evidenceToUpload: () => [], taskFinished() {}, settle: async() => {}, noteError(e) { this.error = String(e); },
+    busy: '', error: '', notice: '', done: null, status: { pr: 7 }, repo: 'acme/app', prMeta: { headSha: 'abc', title: 'Menu stays open' }, draftedReplies: null, shownComments: [], findingCount: 1, evidenceToUpload: () => [], taskFinished() {}, settle: async() => {}, noteError(e) { this.error = String(e); },
     finished(key) { this.done = key; }, askQuestion: async() => yes, askText: async() => (yes ? '' : null),
   });
 
-  for (const run of ['merge', 'submitFindings']) {
+  for (const [run, arg] of [['merge', 'merge-commit'], ['submitFindings']]) {
     yes = false;
-    await page.run({ run });
+    await page.run({ run, arg });
     assert.equal(page.done, null, run);
     yes = true;
-    await page.run({ run });
+    await page.run({ run, arg });
     assert.equal(page.done, run);
   }
-  assert.deepEqual(merged, [7]);
+  assert.deepEqual(merged, [[7, 'acme/app', 'merge-commit', 'abc']], 'once, the way that was pressed, at the head that was on show');
 });
 
 test('findings still to go through are shown rather than posted, before the box for the review is asked for', async() => {
@@ -54,7 +56,7 @@ test('commits pushed since the review are read before they are approved', async(
   const js = ts.transpileModule(read('stage-actions.ts'), { compilerOptions: { module: 'commonjs', target: 'es2022' } }).outputText;
   const exports = {};
 
-  new Function('require', 'exports', js)(() => ({}), exports);
+  new Function('require', 'exports', js)((name) => (name === './action-applies.mjs' ? { actionApplies } : {}), exports);
   const at = (pushedSince) => exports.stageAction({ kind: 'review', pr: 7, pushedSince }, 'submitted');
 
   assert.deepEqual([at(true).primary.run, at(true).tools.map((t) => t.run)], ['reviewAgain', ['openApprove']]);
@@ -67,7 +69,10 @@ test('approved, green and one reviewer who only commented: the view merges, as t
   const state = { own: true, hosted: true, viewer: 'me', meta, reviewers, eligible: [{ login: 'reviewer-two' }], everReviewed: true };
 
   assert.equal(prFace(state).id, 'merge');
-  assert.equal(prFace({ ...state, meta: { ...meta, mergeableState: 'blocked' } }).id, 'rerequest', 'and asks again while it cannot be merged');
+  const blocked = { ...state, meta: { ...meta, mergeableState: 'blocked' } };
+
+  assert.equal(prFace(blocked).id, 'open-github', 'while GitHub will not merge it, nothing is the person\'s to do');
+  assert.ok(prMenu(blocked).some((row) => row.id === 'rerequest'), 'asking again is one press away');
 });
 
 test('a save that ends late leaves the editor opened since; a post waits for the writes still queued', async() => {

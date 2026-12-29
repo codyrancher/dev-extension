@@ -70,6 +70,8 @@ export function extApiObjects({ namespace, workspacesHostPath, usersHostPath = N
     // a local principal (../person-id.mjs); the token itself is read by a Role in that namespace alone.
     // Multi-user phase 2: `get` on a namespace by name, to read a person record only where it may be one, in the
     // user's own namespace in no project (ext-api/person-store.mjs). A namespace says nothing more than its labels.
+    // V85: `list` on who a project is shared with, names and roles only, to give a collaborator's commands their own
+    // credentials in the owner's workspace and nobody else's (ext-api/server.mjs, memberRoleOf).
     installationsRole: {
       apiVersion: 'rbac.authorization.k8s.io/v1',
       kind:       'ClusterRole',
@@ -77,6 +79,7 @@ export function extApiObjects({ namespace, workspacesHostPath, usersHostPath = N
       rules:      [
         { apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get'] }, { apiGroups: ['management.cattle.io'], resources: ['users'], verbs: ['list'] },
         { apiGroups: [''], resources: ['namespaces'], verbs: ['get'] },
+        { apiGroups: ['management.cattle.io'], resources: ['projectroletemplatebindings'], verbs: ['list'] },
       ],
     },
     installationsBinding: {

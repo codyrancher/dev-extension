@@ -1,8 +1,8 @@
-// A structured claude chat's AskUserQuestion, stepped on the page as the terminal's dialog steps it (chat-dialog.mjs
-// questionDialog): one question at a time, a multi-select ticked here and moved on with Next, the review after the last
-// of several, and the answers sent once, at the end, keyed by each question's text (claude-stream-adapter.mjs
-// claudeAnswers keeps them as they are). The adapter's request carries every question (`questions`) and stays open
-// through the steps; what has been answered so far is this page's until it is sent.
+// A structured chat's questions (claude's AskUserQuestion, agy's form), stepped on the page as the terminal's dialog
+// steps claude's (chat-dialog.mjs questionDialog): one question at a time, a multi-select ticked here and moved on with
+// Next, the review after the last of several, and the answers sent once, at the end, keyed by each question's text
+// (provider-adapter.mjs answersByQuestion keeps them as they are). The adapter's request carries every question
+// (`questions`) and stays open through the steps; what has been answered so far is this page's until it is sent.
 
 /**
  * Where the person is in one request's questions: the question, the answers so far, the ticks on the multi-select
@@ -18,11 +18,11 @@ export function freshSteps(id = '') {
   };
 }
 
-/** The questions a structured claude request asks, whole; [] for any other card. */
+/** The questions a structured chat's request asks, whole; [] for any other card. */
 export function stepQuestions(dialog) {
   const questions = Array.isArray(dialog?.questions) ? dialog.questions : [];
 
-  return dialog?.type === 'question' && dialog.cli === 'claude' && questions.length && questions.every((q) => q?.question && Array.isArray(q.options)) ? questions : [];
+  return dialog?.type === 'question' && questions.length && questions.every((q) => q?.question && Array.isArray(q.options)) ? questions : [];
 }
 
 const textOf = (q) => String(q?.question || '');
@@ -83,8 +83,11 @@ export function stepDialog(base, steps) {
     ...(o?.preview ? { preview: String(o.preview).slice(0, 4000) } : {}),
   }));
 
-  // An answer of one's own, as the terminal's single-select offers one; a message typed below is that answer too.
-  if (!multi) {
+  // An answer of one's own, as the terminal's single-select offers one; a message typed below is that answer too. A form's
+  // choice may have no field for one (`closed`).
+  const own = !multi && !q.closed;
+
+  if (own) {
     options.push({
       key: 'other', label: 'Other', selected: false, input: true, action: 'other', ...(given && !picked ? { text: given } : {}),
     });
@@ -100,8 +103,8 @@ export function stepDialog(base, steps) {
     step:     of > 1 ? { at: at + 1, of } : undefined,
     next:     multi ? (of === 1 ? 'Submit' : 'Next') : undefined,
     back:     at > 0 || undefined,
-    otherKey: multi ? undefined : 'other',
-    reply:    multi ? undefined : 'other',
+    otherKey: own ? 'other' : undefined,
+    reply:    own ? 'other' : undefined,
     answers:  undefined,
     stepped:  true,
   };

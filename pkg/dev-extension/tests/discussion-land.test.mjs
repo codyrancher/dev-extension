@@ -650,7 +650,7 @@ test('the wiring: the view draws at its top what it has no place for, the worksp
   assert.ok(prView.indexOf('v-if="topDiscussion"') > prView.indexOf('id="pr-view-conversation"'), 'inside the Conversation tab');
   // The workspace page's own landing: the status first, then the view whenever there is a pull request.
   assert.match(rail, /if \(found && !this\.railConversations\.some\(\(c\) => c\.id === named\)\) \{\n(\s+\/\/[^\n]*\n)*\s+if \(\(!this\.status \|\| !this\.prefsRead\) && !late\) \{\n\s+return;\n\s+\}\n\s+this\.linkWant = null;/);
-  assert.match(rail, /\|\$\{ this\.status \? this\.status\.pr \|\| 0 : '-' \}\|\$\{ this\.prefsRead \}`;/, 'the status and the person\'s entries arriving run the link again');
+  assert.match(rail, /\|\$\{ this\.status \? this\.status\.pr \|\| 0 : '-' \}\|\$\{ this\.prefsRead \}\|\$\{ this\.listWaits \}`;/, 'the status and the person\'s entries arriving run the link again, and the list that waited for their agent');
   const away = rail.slice(rail.indexOf('    landAway('), rail.indexOf('    async loadWindowAnchor('));
 
   assert.match(away, /if \(anchorReach\(\{ want: anchorOfTitle\(title\) \|\| \(key \? \{ key \} : null\), pr: !!this\.status\?\.pr \}\) === 'pr'\) \{\n\s+this\.modal = 'pr';\n\s+this\.prFocus = `discussion:\$\{ key \? `\$\{ key \}@\$\{ id \}` : id \}`;\n\n\s+return;/);

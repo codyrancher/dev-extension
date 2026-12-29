@@ -378,10 +378,10 @@ test('agents-api\'s policy per person\'s namespace: dev-api alone on 8111, and t
   assert.match(server, /personNamespaces:\s+await networkPolicyPersonNamespaces\(\),/);
 });
 
-test('the exec Role and binding a person\'s pod gets in each workspace namespace it owns (wired in P3.8)', () => {
+test('the exec Role and binding a person\'s pod gets in a workspace\'s namespace it runs commands in (dev-api-agent-commands.test.mjs)', () => {
   assert.deepEqual(personPodExecRole('dev-ws-one').rules, [
     { apiGroups: [''], resources: ['pods'], verbs: ['get', 'list'] },
-    { apiGroups: ['apps'], resources: ['deployments'], verbs: ['get'] },
+    { apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list'] },
     { apiGroups: [''], resources: ['pods/exec'], verbs: ['create'] },
   ]);
   const binding = personPodExecBinding('dev-ws-one', 'u-b');

@@ -11,6 +11,7 @@ import {
 import { moduleOf } from './module-of.mjs';
 import * as items from '../inbox-items.mjs';
 import * as marks from '../inbox-state.mjs';
+import * as record from '../me-record.mjs';
 import * as history from '../history-entry.mjs';
 import * as hookWords from '../hooks/ui-state.mjs';
 
@@ -26,20 +27,28 @@ const DISMISSED_BEFORE = 'dev.hooks.adminNoticeDismissed';
  * and `version` the Workbench this page is.
  */
 async function page(t, {
-  prefs = {}, notices = [], stockMembers = null, version = '0.0.1',
+  prefs = {}, notices = [], stockMembers = null, version = '0.0.1', admin = false,
 } = {}) {
   const heard = {};
   const kept = {};
   const went = [];
   const waits = [];
+  const beats = [];
+  const credential = { reads: 0 };
   const loader = moduleOf('hooks/loader.ts', {
     reactive: Vue.reactive, readHooksTabState: () => 'on', STOCK_ROUTES: {}, normalizeHookPath: (p) => p,
     settingsSource: { settings: {} }, watchApi: () => none, listMyHooks: () => new Promise(none), followHooks: (state) => store.followHooks(state),
   }, ['applyHooksPayloadMeta', 'hooksState', 'startHooksLoader']);
   const store = moduleOf('inbox.ts', {
-    ...items, ...marks, ...history, ...ROUTES, viewOf: items.inboxView,
-    reactive: Vue.reactive, vueWatch: Vue.watch, storeScopeRun: (fn) => fn(), scopedKey: (key) => key, setInterval: () => 0,
-    installState: Vue.reactive({ checked: true, phase: 'ready', devApiReachable: true, admin: false, steps: [] }),
+    ...items, ...marks, ...record, ...history, ...ROUTES, viewOf: items.inboxView,
+    reactive: Vue.reactive, vueWatch: Vue.watch, storeScopeRun: (fn) => fn(), scopedKey: (key) => key, setInterval: (fn) => beats.push(fn),
+    installState: Vue.reactive({
+      checked: true, phase: 'ready', devApiReachable: true, admin, steps: [],
+    }),
+    readAgentCredential: async() => {
+      credential.reads++;
+    },
+    releasePin: () => new Promise(none),
     room: Vue.reactive({ state: 'none', capacity: null }), ROOM_PREVIEW: '', releaseNotice: {}, meNow: { record: null, known: true }, updates: {}, updatesView: () => ({ inbox: null }), ANNOUNCEMENTS: [], OUR_VERSION: version, hookUpgradeInboxItems: hookWords.hookUpgradeInboxItems,
     ...Object.fromEntries(['watchReleaseNotice', 'watchUpdates', 'onReleaseNews', 'watchSetupStatus', 'onPrefs', 'watchRoom', 'subscribeNow'].map((name) => [name, none])),
     watchApi: (path, cb) => {
@@ -120,7 +129,7 @@ async function page(t, {
   const rows = () => [...view.host.querySelectorAll('li[data-message]')].filter((li) => li.dataset.message);
 
   return {
-    went, heard, settle,
+    went, heard, settle, beats, credential,
     /** The versions of the person's own hooks: each save of one is another. */
     versions: {},
     /** What running the person's hooks found, one after another as the loader does: these use what a release removed. */
@@ -292,6 +301,16 @@ test('a hook that a release broke is news once: it pulses until the panel was op
   later.versions['my-work'] = 4;
   await later.broke('my-work');
   assert.deepEqual(later.shows(), ['1', 'attention', 'true'], 'changed, and broken again, is news');
+});
+
+test('whom the first agent acts as is read on an administrator\'s page only, at its start and later', async(t) => {
+  for (const admin of [true, false]) {
+    const p = await page(t, { admin });
+
+    p.beats.forEach((beat) => beat());
+    await p.settle();
+    assert.equal(p.credential.reads, admin ? 2 : 0);
+  }
 });
 
 test('three such hooks are one item, seen and dismissed for each of them', async(t) => {

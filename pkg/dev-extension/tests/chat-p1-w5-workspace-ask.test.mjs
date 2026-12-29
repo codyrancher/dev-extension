@@ -120,6 +120,10 @@ async function askWith(answers) {
     'export function answerWith(list: any[]) { answers = list; }',
     'async function requestWorkspace(request: any) { asked.push(request); const next = answers.shift(); if (next instanceof Error) { throw next; } return next; }',
     'export const said: any[] = []; function startAnswered(answer: any, how: any) { said.push([answer.line || null, how.press]); }',
+    // The person's agent: what is waited for before a request, and started behind an answer.
+    'export const agent: string[] = []; export const its = { original: false };',
+    'async function agentReady() { agent.push(`ready before ${ asked.length + 1 }`); } function agentOriginal() { return its.original; }',
+    'async function readAgent() { return null; } async function agentWake() { agent.push(`woken after ${ asked.length }`); }',
   ].join('\n'));
 
   mod.answerWith(answers);
@@ -150,6 +154,25 @@ test('askWorkspace: waits in line when there is no room, unless a hook asked, an
   await mod.askWorkspace({ name: 'fake-ws', room: '' }, undefined, { press: false });
   assert.deepEqual(mod.asked, [{ name: 'fake-ws', room: 'wait' }, { name: 'fake-ws' }]);
   assert.deepEqual(mod.said, [[line, true], [null, false]]);
+});
+
+test('askWorkspace: the person\'s agent is up before a message to a workspace that is there; one being made does not wait for it', async() => {
+  const mod = await askWith([MADE, MADE, DEFERRED, { ...DEFERRED, line: { id: 'q-1', place: 3 } }, DEFERRED]);
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+  await mod.askWorkspace({ name: 'fake-ws', create: false, message: { prompt: 'go' } });
+  assert.deepEqual(mod.agent.splice(0), ['ready before 1']);
+  await mod.askWorkspace({ name: 'fake-ws', message: { prompt: 'go' } });
+  await settled();
+  assert.deepEqual(mod.agent.splice(0), [], 'made with its message taken: the agent was up');
+  await mod.askWorkspace({ name: 'fake-ws', message: { prompt: 'go' } });
+  await settled();
+  assert.deepEqual(mod.agent.splice(0), ['woken after 3'], 'its message waits for an agent, so one is started');
+  await mod.askWorkspace({ name: 'fake-ws', message: { prompt: 'go' } });
+  mod.its.original = true;
+  await mod.askWorkspace({ name: 'fake-ws', message: { prompt: 'go' } });
+  await settled();
+  assert.deepEqual(mod.agent, [], 'not for one that waits for room, nor the original, which is never at rest');
 });
 
 test('askWorkspace: a held 503 from a dev-api before W5 is asked again, with when it goes said (UP-4)', async(t) => {
@@ -213,7 +236,8 @@ test('Ask the agent: a new conversation whose prompt waits is none yet, and is n
     'let answer: any = null; let own: any[] = []; export function answerWith(a: any, list: any[] = []) { answer = a; own = list; }',
     'export const asked: any[] = [];',
     'async function askWorkspace(request: any) { asked.push(request); return { ...answer, conversation: answer.conversation || null, deferred: !answer.conversation && !!answer.deferred }; }',
-    'async function listConversations() { return own; }',
+    'export const listed: any[] = []; export const its: any = { fails: null };',
+    'async function listConversations(workspace: string, how: any) { listed.push(how); if (its.fails) { throw its.fails; } return own; }',
     'const isProjectConversationId = () => true; const isDiscussion = () => false;',
     'const pickConversation = (list: any[]) => list[0] || null;',
     'async function conversationHandle(workspace: string, id: string, title: string) { return { workspace, id, title }; }',
@@ -229,6 +253,13 @@ test('Ask the agent: a new conversation whose prompt waits is none yet, and is n
 
   mod.answerWith(DEFERRED, [kept]);
   assert.equal((await mod.sayInWorkspace('fake-ws', '', 'again')).conversation, kept, 'one that is there is still the one');
+
+  // An agent at rest says nothing of the conversations there are: it is started for the list, or a second was made.
+  assert.deepEqual(mod.listed, [{ wake: true, again: true }]);
+  mod.asked.length = 0;
+  mod.its.fails = Object.assign(new Error('Your agent didn\'t start.'), { agentDown: true });
+  await assert.rejects(mod.sayInWorkspace('fake-ws', '', 'again'), /didn't start/);
+  assert.equal(mod.asked.length, 0);
 });
 
 /* ── UP-3n: the setup stage, while the setup keeps a first message ─────────────────────────── */

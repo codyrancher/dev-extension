@@ -114,6 +114,7 @@ test('while the record is not made the rows say so, nothing opens, and the next 
     forgetSecretStore:      () => asked.push('store'),
     resetUiAggReadRoad:     () => {},
     installPodsRunningSince: () => 0,
+    installRightRefused:    () => null,
     serviceReadinessOf:     () => ({ state: 'ready', reason: '' }),
     markInstallWritten:     () => {},
     releaseSetupHold:       () => released++,

@@ -389,6 +389,7 @@ export function routeGuardRule(caller, parsed, object = null, opts = null) {
  *   - `check(req, method, pathname)`: decides and counts; answers the refusal to send only in enforce mode, else null.
  *     It never throws, and in report mode the request need not wait for it.
  *   - `topic(req, path)`: the same for a hub subscription, as a GET by the subscriber.
+ *   - `again(req, path)`: the same for one that was let through a while ago, by who they are now.
  */
 export function routeGuardFor({
   classify, objectOf, shareRoleOf = null, defaultsEditor = null, tables, setting = () => '', workspaceSetting = () => '', local = async() => false, byDefault = ROUTE_GUARD_ENFORCE_BY_DEFAULT,
@@ -569,6 +570,29 @@ export function routeGuardFor({
     return judge(req, 'GET', pathname, `GET ${ shape(pathname) } (hub)`);
   }
 
+  /**
+   * The refusal of a person who may not watch `path` anymore, else null. By a certain no alone: rights that could not
+   * be told, and a thing that is gone, are no reason to stop. Not counted, and `req` keeps who they are as told now.
+   */
+  async function again(req, path) {
+    if (mode() !== 'enforce') {
+      return null;
+    }
+    const caller = await Promise.resolve().then(() => classify(req)).catch(() => null);
+
+    if (caller?.class !== 'person' || typeof caller.admin !== 'boolean' || typeof caller.user !== 'boolean') {
+      return null;
+    }
+    req.routeGuardCaller = Promise.resolve(caller);
+    if (caller.admin) {
+      return null;
+    }
+    const pathname = String(path || '').split('?')[0];
+    const { decision } = await decide(caller, routeGuardFind(tables(), 'GET', pathname), req, 'GET', pathname).catch(() => ({ decision: { pass: true } }));
+
+    return decision.status === 403 && decision.why !== 'absent' ? decision : null;
+  }
+
   /** Refusals in the last `ms`, to the hour: how many, and when the last was. */
   function recent(ms = ROUTE_GUARD_DAY_MS) {
     const from = Math.floor((now() - ms) / ROUTE_GUARD_HOUR_MS);
@@ -611,6 +635,6 @@ export function routeGuardFor({
   }
 
   return {
-    check, topic, caller: callerFor, enforcing: () => mode() === 'enforce', recent, report,
+    check, topic, again, caller: callerFor, enforcing: () => mode() === 'enforce', recent, report,
   };
 }

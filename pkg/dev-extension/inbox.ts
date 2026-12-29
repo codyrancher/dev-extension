@@ -7,6 +7,8 @@
 //   closeInbox()                close it; resolves once the phone sheet's history entry is gone
 //   runInboxAction(item)        do what the item's button says; resolves true when it is done
 //   dismissInboxItem(item), restoreInboxItem(item), markInboxRead() (the open panel's items seen, its FYI read)
+//   inboxAsks(), answerAsk(service, reason) the integration asks still open, and one of them answered
+//   followBrowserSignin(cb)     the sign-in of the agents' browser, for whoever has one
 //
 // Item ids are stable: dev-api, apiservice, service-<id>, setup-<row>, github, github-default, cli, credential,
 // ask-<service>, vpn, github-signin, github-scope, dev-version (onboarding P5: every state of Dev's version, in one
@@ -19,7 +21,7 @@
 import { reactive, watch as vueWatch } from 'vue';
 import { installState, retryClusterInstall } from './install-state';
 import {
-  probeDevApiHealth, currentOwner, releasePin, OUR_VERSION, meNow, readMe,
+  probeDevApiHealth, currentOwner, releasePin, OUR_VERSION, meNow, readMe, setSecretKeys,
 } from './api';
 import { watchSetupStatus, setupHealth } from './setup-status';
 import { releaseNotice, watchReleaseNotice } from './release-notice';
@@ -38,7 +40,7 @@ import {
 } from './history-entry.mjs';
 import { subscribeNow } from './now';
 import {
-  inboxItems, inboxView as viewOf, inboxLater, inboxPreview, inboxAskPage, inboxRoomSpell,
+  INBOX_ADMIN_ONLY, inboxItems, inboxView as viewOf, inboxLater, inboxPreview, inboxAskPage, inboxRoomSpell,
 } from './inbox-items.mjs';
 import {
   openRoom, room, ROOM_PREVIEW, watchRoom,
@@ -46,6 +48,7 @@ import {
 import { hookUpgradeInboxItems } from './hooks/ui-state.mjs';
 import { inboxStateMerge, inboxStateMark, inboxStateCarryOver, inboxSeen } from './inbox-state.mjs';
 import { liveDiffers } from './live-differs.mjs';
+import { meRecordAdopted, meRecordAgentOwn } from './me-record.mjs';
 import { storeScopeRun } from './store-scope.mjs';
 import { releasePinLine, releasePinStops } from './release-pin.mjs';
 import { onReleaseNews } from './release-install';
@@ -84,9 +87,9 @@ export const inboxState = reactive<{
 const src = reactive<{
   setup: Json; credential: Json; live: Json; asks: Json[]; sessionAsks: Json[]; vpnStatus: Json; signinStatus: Json; pin: string; connections: Json; ends: Json;
   owner: string; local: Record<string, Mark>; prefs: Record<string, Mark> | null; asked: Record<string, { at: string; reason: string }>; now: number;
-  releaseNews: Json[]; room: RoomKept; members: Json[]; notices: Json[]; hookItems: Json[];
+  releaseNews: Json[]; room: RoomKept; members: Json[]; notices: Json[]; hookItems: Json[]; authorSaved: boolean;
 }>({
-  setup: null, credential: null, live: null, asks: [], sessionAsks: [], vpnStatus: null, signinStatus: null, pin: '', connections: null, ends: null, owner: '', local: {}, prefs: null, asked: {}, now: Date.now(), releaseNews: [], room: {}, members: [], notices: [], hookItems: [],
+  setup: null, credential: null, live: null, asks: [], sessionAsks: [], vpnStatus: null, signinStatus: null, pin: '', connections: null, ends: null, owner: '', local: {}, prefs: null, asked: {}, now: Date.now(), releaseNews: [], room: {}, members: [], notices: [], hookItems: [], authorSaved: false,
 });
 
 const listeners = new Set<(view: Json) => void>();
@@ -182,6 +185,17 @@ function carriedMarks(items: Json[], marks: Record<string, Mark>): Record<string
   return { ...marks, 'dev-version': { ...old, fp: String(item.fp) } };
 }
 
+/** The integration asks still to be answered, of those this person can answer: the VPN's are an administrator's. */
+function openAsks(): Json[] {
+  return src.asks.filter((ask: Json) => {
+    if (installState.admin === false && INBOX_ADMIN_ONLY.test(`ask-${ ask.service }`)) {
+      return false;
+    }
+
+    return ask.service === 'author' ? !src.authorSaved : (src.setup?.steps || []).find((s: Json) => s.id === ask.service)?.state !== 'done';
+  });
+}
+
 function recompute(): void {
   const vpnAsk = src.asked.vpn;
   const signinAsk = src.asked.signin;
@@ -194,7 +208,7 @@ function recompute(): void {
     credential:    src.credential,
     connections:   src.connections,
     ends:          src.ends,
-    asks:          src.asks.filter((a: Json) => (src.setup?.steps || []).find((s: Json) => s.id === a.service)?.state !== 'done'),
+    asks:          openAsks(),
     sessionAsks:   src.sessionAsks,
     vpn:           vpnAsk && src.vpnStatus?.phase !== 'connected' ? vpnAsk : null,
     signin:        signinAsk && !src.signinStatus?.signedIn ? signinAsk : null,
@@ -321,6 +335,15 @@ function carryOver(): void {
   }
 }
 
+/** Whether the person's commit author is saved, which no setup step says: dev-api keeps the ask for a day all the same. */
+async function readAuthor(): Promise<void> {
+  const keys = await setSecretKeys().catch(() => null);
+
+  if (keys) {
+    src.authorSaved = ['GIT_NAME', 'GIT_EMAIL'].every((key) => keys.includes(key));
+  }
+}
+
 function start(): void {
   if (started) {
     return;
@@ -345,6 +368,7 @@ function follow(): void {
     readConnectionMeta().then((meta) => {
       src.connections = meta;
     }).catch(() => undefined);
+    void readAuthor();
   });
   onPrefs((prefs: Json) => {
     src.prefs = prefs?.inbox && typeof prefs.inbox === 'object' ? prefs.inbox : {};
@@ -396,24 +420,17 @@ function follow(): void {
   });
   // dev-api's documents are watched once it answers: for somebody it refuses they would only be a 403 a minute.
   let watching = false;
-  // The bell is an administrator's until phase 5 (decision 17): its documents answer only them, so nobody else's page
-  // asks.
+  // Only what is an administrator's: the shared VPN (dev-api tells anybody else no more than that), the live slot and
+  // the release's pin.
   const whenUp = (up: boolean) => {
     if (!up || watching || installState.admin !== true) {
       return;
     }
     watching = true;
-    watchApi('/secrets/asks', (value: Json) => {
-      src.asks = Array.isArray(value?.asks) ? value.asks : [];
-    }, { every: 60_000 });
     watchApi(VPN_PATH, (value: Json) => {
       src.vpnStatus = value || null;
       rememberAsk('vpn', value?.asks, value?.phase === 'connected');
     }, { every: 5000 });
-    watchApi(GITHUB_SIGNIN_PATH, (value: Json) => {
-      src.signinStatus = value || null;
-      rememberAsk('signin', value?.asks, !!value?.signedIn);
-    }, { every: 30000 });
     // The live slot: an administrator's tab follows it anyway (live-feed.ts), so this shares that watch.
     watchApi('/live', (record: Json) => {
       src.live = record || null;
@@ -424,14 +441,21 @@ function follow(): void {
   };
 
   vueWatch(() => installState.devApiReachable && installState.admin === true, whenUp, { immediate: true });
-  // Generic per-person session-expired asks apply to any authenticated user (not admin-only).
-  let watchingSessionAsks = false;
+  // What waits on the person themself, which dev-api tells each of them (V82): everybody's bell has theirs.
+  let watchingOwn = false;
 
   vueWatch(() => installState.devApiReachable, (reachable) => {
-    if (!reachable || watchingSessionAsks) {
+    if (!reachable || watchingOwn) {
       return;
     }
-    watchingSessionAsks = true;
+    watchingOwn = true;
+    watchApi('/secrets/asks', (value: Json) => {
+      src.asks = Array.isArray(value?.asks) ? value.asks : [];
+    }, { every: 60_000 });
+    followBrowserSignin((value: Json) => {
+      src.signinStatus = value || null;
+      rememberAsk('signin', value?.asks, !!value?.signedIn);
+    });
     // When each saved token ends (dev-api's token-ends.mjs): each person's own, so everyone's bell has theirs.
     watchApi('/me/token-ends', (value: Json) => {
       src.ends = value?.tokens || null;
@@ -467,16 +491,14 @@ function follow(): void {
   // Before the list is derived below, so that what started in front of the person is never listed for a frame.
   vueWatch([() => room.capacity, () => room.state, () => inboxState.ready], noteRoom, { immediate: true });
   const readCredential = () => {
-    readAgentCredential().then((c) => {
-      src.credential = c;
-    }).catch(() => undefined);
+    if (installState.admin === true) {
+      readAgentCredential().then((c) => {
+        src.credential = c;
+      }).catch(() => undefined);
+    }
   };
 
-  vueWatch(() => installState.admin, (admin) => {
-    if (admin) {
-      readCredential();
-    }
-  }, { immediate: true });
+  vueWatch(() => installState.admin, readCredential, { immediate: true });
   setInterval(readCredential, 10 * 60_000);
   subscribeNow(60_000, (t) => {
     src.now = t;
@@ -492,6 +514,26 @@ function follow(): void {
   }, recompute);
   vueWatch(() => src.prefs, carryOver);
   recompute();
+}
+
+/**
+ * The sign-in of the agents' browser, told to `cb` as it changes; answers the stop. For whoever has an agent with a
+ * browser of its own. Not for somebody who has Workbench's first agent and is no administrator any more: dev-api refuses
+ * them that one's browser (agent-gate.mjs).
+ */
+export function followBrowserSignin(cb: (status: Json) => void): () => void {
+  let stop: (() => void) | null = null;
+  const theirs = () => installState.admin === false && meRecordAgentOwn(meNow.record, meNow.known) === true && meRecordAdopted(meNow.record, meNow.known) === false;
+  const stopLooking = vueWatch(() => installState.admin === true || theirs(), (yes) => {
+    if (yes && !stop) {
+      stop = watchApi(GITHUB_SIGNIN_PATH, cb, { every: 30_000 });
+    }
+  }, { immediate: true });
+
+  return () => {
+    stopLooking();
+    stop?.();
+  };
 }
 
 let stopHooks: (() => void) | undefined;
@@ -741,7 +783,7 @@ export async function runInboxAction(item: Json): Promise<boolean> {
   case 'connect':
     await closeInbox();
 
-    return promptForSecret(action.service, item.why);
+    return answerAsk(action.service, item.why);
   case 'vpn':
   case 'github-signin':
     await closeInbox();
@@ -797,9 +839,27 @@ export async function runInboxAction(item: Json): Promise<boolean> {
   }
 }
 
-/** The integration asks as last read, for DevShell's one-tab prompt (ask-prompt.mjs). */
+/**
+ * What an ask is for, set up: its sheet, or for the commit author the person's GitHub account, which says it with nothing
+ * asked. With no account to say it (no token saved), its own sheet asks. True once it is saved.
+ */
+export async function answerAsk(service: string, reason = ''): Promise<boolean> {
+  const saved = await promptForSecret(service, reason);
+
+  if (service !== 'author') {
+    return saved;
+  }
+  await readAuthor();
+  if (!src.authorSaved && await askConnect('author', { mode: 'replace' })) {
+    await readAuthor();
+  }
+
+  return src.authorSaved;
+}
+
+/** The integration asks as the bell lists them, for DevShell's one-tab prompt (ask-prompt.mjs). */
 export function inboxAsks(): Json[] {
   start();
 
-  return src.asks;
+  return openAsks();
 }

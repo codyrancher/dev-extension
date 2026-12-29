@@ -1212,7 +1212,8 @@ async function readIdentity(lib, id, transcript, deadline) {
     ? transcript
     : (cli === 'agy' && /^[A-Za-z0-9_-]{8,128}$/.test(agyId) ? `${ AGY_BRAIN_DIR }/${ agyId }/.system_generated/logs/transcript.jsonl` : '');
   const agyRecorded = agyTranscript ? await agyCostOf(lib, agyTranscript, deadline) : null;
-  const asking = cli === 'agy' && agyTranscript ? await agyAskingOf(agyTranscript) : false;
+  // A structured chat's adapter says what it asks: a question agy was ended with has no answer in its transcript, ever.
+  const asking = cli === 'agy' && agyTranscript && !isStructuredMode(adapterFlag) ? await agyAskingOf(agyTranscript) : false;
   // agy names a conversation in an annotation of its own (`title:"..."`), not in its transcript, so
   // every agy conversation was listed by its id (AGY-F09).
   const agyTitle = !ai && cli === 'agy' && /^[A-Za-z0-9_-]{8,128}$/.test(agyId)

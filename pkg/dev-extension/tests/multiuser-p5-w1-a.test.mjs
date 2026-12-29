@@ -27,6 +27,7 @@ import {
 } from '../dev-api/route-guard.mjs';
 import {
   WORKBENCH_ELSEWHERE_REFUSAL, WORKBENCH_NAMESPACES_POLICY, WORKBENCH_NAMESPACES_REFUSAL, WORKBENCH_ROLES_POLICY, WORKBENCH_ROLES_REFUSAL,
+  workbenchAccessObjects,
 } from '../ui-aggregator-install.mjs';
 import {
   askNamespaces, askRoles, workbenchNamespacesBinding, workbenchNamespacesPolicy, workbenchRolesBinding, workbenchRolesPolicy,
@@ -140,6 +141,16 @@ test('P5.1 S28: CEL evaluator enforces Workbench roles on Workbench projects', (
   });
 
   assert.equal(other.allowed, true);
+});
+
+test('V84: every list in a policy holds plain strings: the apiserver refuses one with a computed value in it, and keeps the old policy', () => {
+  for (const [name, object] of Object.entries(workbenchAccessObjects()).filter(([, o]) => o.kind === 'ValidatingAdmissionPolicy')) {
+    for (const { expression } of [...(object.spec.variables || []), ...object.spec.validations]) {
+      for (const [, list] of expression.matchAll(/ in \[([^\]]*)\]/g)) {
+        assert.match(list, /^'[^']*'(?:, '[^']*')*$/, `${ name }: ${ expression }`);
+      }
+    }
+  }
 });
 
 test('V76: a project is shared from its own namespace, so nobody passes on one that is not theirs', () => {

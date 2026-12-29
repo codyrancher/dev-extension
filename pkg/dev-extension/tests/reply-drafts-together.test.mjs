@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { askableAgain } from '../stage-derive.mjs';
 
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 
@@ -33,11 +34,35 @@ test('the send: refused until every reply is marked good, then one review with e
   assert.ok(uiAggDevApiAllowed('POST', '/my-work/pr/rancher/dashboard/19913/reply-drafts/send'));
 });
 
-test('a review asked for again: of those whose last review commented or asked for changes, never the author, the asker or a bot', () => {
-  const ask = server.slice(server.indexOf('async function replyDraftsRerequest('), server.indexOf('\n}\n', server.indexOf('async function replyDraftsRerequest(')));
+test('a review asked for again: of whoever commented, asked for changes or was dismissed, never the author, the asker or a bot', async() => {
+  const ask = server.slice(server.indexOf('async function replyDraftsRerequest('), server.indexOf('\n}\n', server.indexOf('async function replyDraftsRerequest(')) + 2);
+  const asking = async(reviews) => {
+    const wrote = [];
+    const run = new Function('ghRest', 'ghWrite', 'failure', 'askableAgain', `${ ask }\nreturn replyDraftsRerequest;`)(
+      async(method, url) => (/\/reviews\?/.test(url) ? reviews : { user: { login: 'author' } }),
+      async(call) => wrote.push(call), (status, message) => Object.assign(new Error(message), { status }), askableAgain,
+    );
+    const who = await run('owner/name', 7, 'asker').catch((e) => e.status);
 
-  assert.match(ask, /login !== author && login !== viewer && !\/\\\[bot\\\]\$\/\.test\(login\) && \['CHANGES_REQUESTED', 'COMMENTED'\]\.includes\(state\)/);
-  assert.match(ask, /path: `\/repos\/\$\{ repo \}\/pulls\/\$\{ num \}\/requested_reviewers`, body: \{ reviewers: who \}/);
+    return { who, wrote };
+  };
+  const review = (login, state, at) => ({ user: { login }, state, submitted_at: `2026-01-0${ at }T00:00:00Z` });
+
+  // A push dismisses an approval: with that one alone it answered 409, on the pull request that most needs it.
+  const dismissed = await asking([review('one', 'DISMISSED', 1)]);
+
+  assert.deepEqual(dismissed.who, ['one']);
+  assert.deepEqual(dismissed.wrote, [{
+    method: 'POST', path: '/repos/owner/name/pulls/7/requested_reviewers', body: { reviewers: ['one'] }, item: { repo: 'owner/name', number: 7 },
+  }]);
+  assert.deepEqual((await asking([
+    review('one', 'CHANGES_REQUESTED', 1), review('two', 'COMMENTED', 1), review('three', 'DISMISSED', 1), review('three', 'APPROVED', 2),
+    review('author', 'COMMENTED', 1), review('asker', 'COMMENTED', 1), review('helper[bot]', 'COMMENTED', 1),
+  ])).who, ['one', 'two']);
+  const none = await asking([review('one', 'APPROVED', 1)]);
+
+  assert.equal(none.who, 409);
+  assert.deepEqual(none.wrote, []);
 });
 
 test('the panel: Mark good on each draft, no Send it, the count and Send the replies once all are good', () => {

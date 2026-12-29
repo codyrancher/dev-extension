@@ -64,8 +64,10 @@ test('the sheet: one thing can start now while busy, several cannot all, and a f
     'It has no room to start anything else right now.',
     'It has no room to start anything else right now.',
   ]);
-  assert.equal(roomSheetWords({ level: 'busy' }).next, 'What you start waits in line and starts by itself. Pause something to make room sooner.');
-  assert.equal(roomSheetWords({ level: 'full', capacity: roomPreviewCapacity('others', NOW) }).next, 'What you start waits in line and starts by itself when there is room. Other people\'s work is using most of it.');
+  assert.equal(roomSheetWords({ level: 'busy' }).next, 'You can still start work, but it may run slower. Pause something to make room.');
+  assert.equal(roomSheetWords({ level: 'full' }).next, 'A workspace or a tool you start waits in line and starts by itself when there is room. Pause something to make room sooner.');
+  assert.equal(roomSheetWords({ level: 'full', capacity: roomPreviewCapacity('others', NOW) }).next, 'A workspace or a tool you start waits in line and starts by itself when there is room. Other people\'s work is using most of it.');
+  assert.match(roomSheetWords({ level: 'full', reason: 'memory' }).next, /^What you start waits in line/, 'a chat too, when it is memory that is short');
   assert.deepEqual(roomSheetWords({ level: 'busy', eased: true }), { title: 'This Rancher has room again', what: '', next: 'What was in line is starting.' });
   // For one thing the cluster has no room for, which can be so on a Rancher that is hardly used.
   const none = (state) => Object.values(roomSheetWords({ level: 'full', capacity: roomPreviewCapacity(state, NOW), none: '“Fix #101”' }));
@@ -227,7 +229,7 @@ test('the workspace\'s own page', () => {
   assert.deepEqual(seen({ line: line({ level: 'full', mayStartNow: false }), canMake: true })[2], ['Make room', 'Take it out of line']);
   assert.deepEqual(seen({ line: line({ level: 'full' }), canMake: true })[2], ['Make room', 'Take it out of line', 'Start now anyway…']);
   assert.deepEqual(seen({ line: line({ level: 'full', mayStartNow: false }) })[2], ['Take it out']);
-  assert.deepEqual(seen({ held: { level: 'busy', mayStartNow: true }, canMake: true }), ['“lte-issue-101” is paused', 'This Rancher is busy, so it did not start by itself.', ['Wait in line', 'Start now', 'Make room']]);
+  assert.deepEqual(seen({ held: { level: 'busy', mayStartNow: true }, canMake: true }), ['“lte-issue-101” is paused', 'This Rancher is busy, so it did not start by itself.', ['Start now', 'Make room']], 'a start does not wait there');
   assert.deepEqual(seen({ held: { level: 'full', mayStartNow: true }, canMake: true })[2], ['Wait in line', 'Make room']);
   assert.deepEqual(seen({ takenOut: true }), ['“lte-issue-101” was not made', 'It was taken out of line.', ['Make it now']]);
   assert.deepEqual(seen({ takenOut: true, mayMake: false })[2], null, 'a viewer is told, and offered nothing');

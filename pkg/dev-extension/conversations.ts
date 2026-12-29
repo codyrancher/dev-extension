@@ -20,7 +20,7 @@
 // pane is drawn with. Nothing here holds a credential or opens a socket of its own.
 
 import {
-  workspaceNamespace, workspacePod, WORKSPACE_CONTAINER, DEV_API, devFetch
+  workspaceNamespace, workspacePod, WORKSPACE_CONTAINER, DEV_API, devFetch, meNow
 } from './api';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -33,7 +33,11 @@ import type { SessionMode, ConversationOrigin, AgentActivity } from './agent';
 import {
   conversationProject, conversationLabel, conversationMachine, isConversationId, locationSlug,
 } from './conversation-id.mjs';
-import { forgetPushedLists } from './pod-state';
+import {
+  agentNow, agentNotAnswering, readAgent, whenAgentUp,
+} from './agent-now';
+import { meRecordAdopted } from './me-record.mjs';
+import { forgetPushedLists, podStateBack } from './pod-state';
 import { forkTitle } from './pane-fork.mjs';
 import { socketAskSegment } from './socket-ask.mjs';
 import { uiAggStreamUrl } from './ui-aggregator-stream.mjs';
@@ -97,9 +101,20 @@ export async function conversationHandle(workspace: string, id: string, title = 
   };
 }
 
-export async function listConversations(workspace: string): Promise<ProjectConversation[]> {
+/**
+ * A workspace's conversations. `wake` is for somebody who opened its page or pressed something there: their agent is
+ * started first when it rests, and one a failure keeps down is tried again for a press only (`again`). Without it, as a
+ * page's own beat reads them, an agent that rests is left to rest and is not asked.
+ */
+export async function listConversations(workspace: string, { wake = false, again = false }: { wake?: boolean; again?: boolean } = {}): Promise<ProjectConversation[]> {
   const api = await requireAgents();
-  const sessions = await api.agent.projectSessions(workspace);
+  const read = () => api.agent.projectSessions(workspace);
+
+  // Asked about again: it may have gone to rest since this tab last heard of it, hours ago.
+  if (wake && agentNow.known && !agentOriginal()) {
+    await readAgent(true);
+  }
+  const sessions = wake ? await agentUp(read, { again }) : await agentLeft(read);
   const pod = sessions.length ? (await workspacePod(workspace).catch(() => null)) || '' : '';
 
   // `cli` carried through so the chat can name the right assistant: the pane's own record is
@@ -157,6 +172,87 @@ export function refreshConversations(): Promise<void> {
   return devFetch(`${ DEV_API }/conversations/refresh`, { method: 'POST' }).then(() => undefined).catch(() => undefined);
 }
 
+// ── The person's agent, up for what is asked of it ────────────────────────────────────────────
+//
+// Everybody but the person with the original agent has a pod of their own, which rests after two hours and has not run
+// before their first conversation. dev-api refuses what is asked of a stopped one, so it is started first, here, where
+// every page's press comes through, rather than by each page that remembers to.
+
+/** Whether the person's agent is the original one, which never rests. GET /me says it before their agent has been read. */
+export function agentOriginal(): boolean {
+  return agentNow.agent ? agentNow.agent.adopted : meRecordAdopted(meNow.record, meNow.known) === true;
+}
+
+/** dev-api's words for a write whose answer never came. */
+const MAYBE_DONE = /it may have done it/;
+
+/**
+ * Make what needs the person's agent, once it is up: one that rests or has never run is started, and waited for
+ * (whenAgentUp). `again: false` is for what nobody pressed for. The error of an agent that did not come up says
+ * `agentDown`, for a page that draws the agent's own state.
+ *
+ * Only a refusal is made again. A restart held for running replies (CC-5) is the agent's own answer, which whileHeld
+ * waits out around this, and what may have been done already is never done twice.
+ */
+export async function agentUp<T>(make: () => Promise<T>, { again = true }: { again?: boolean } = {}): Promise<T> {
+  // The original agent's person waits for no read of it: nothing is asked here that their page has not asked already.
+  if (!agentNow.known && agentOriginal()) {
+    return make();
+  }
+  let answered: { e: Json } | null = null;
+  let made: T | null = null;
+
+  try {
+    made = await whenAgentUp(() => {
+      if (!agentOriginal()) {
+        podStateBack();
+      }
+
+      return make().catch((e) => {
+        if (e?.notYet !== 'held' && !MAYBE_DONE.test(e?.message || '')) {
+          throw e;
+        }
+        answered = { e };
+
+        return null;
+      });
+    }, { again });
+  } catch (e: Json) {
+    throw e?.status || !agentNow.agent || agentNow.agent.state === 'running' ? e : Object.assign(e, { agentDown: true });
+  }
+  if (answered) {
+    throw (answered as { e: Json }).e;
+  }
+
+  return made as T;
+}
+
+/**
+ * A read nobody pressed for, of an agent that is up. One that is not is neither started, or it would never rest while a
+ * page is open, nor asked, which dev-api refuses: GET /me/agent is read again instead, as it may have come up since.
+ */
+async function agentLeft<T>(read: () => Promise<T>): Promise<T> {
+  if (agentOriginal()) {
+    return read();
+  }
+  const agent = await readAgent(['stopped', 'failed'].includes(agentNow.agent?.state || ''));
+
+  if (agent && agent.state !== 'running') {
+    throw new Error('Your agent isn\'t running.');
+  }
+
+  return read().catch((e) => {
+    // Gone to rest under an open page: known from here on.
+    void readAgent(true);
+    throw e;
+  });
+}
+
+/** The person's agent up, for a press whose own request does not wait for it. */
+export function agentReady(): Promise<void> {
+  return agentUp(async() => undefined);
+}
+
 // ── Changing a conversation ───────────────────────────────────────────────────────────────────
 //
 // dev-api's, since step A4b of the data-model refactor: making one, renaming it, ending it, queueing
@@ -173,13 +269,21 @@ const PANE_CALL_MS = 45_000;
 const PANE_READ_CALL_MS = 70_000;
 
 /**
- * One of dev-api's conversation routes: its answer, or a thrown error saying why not.
+ * One of dev-api's conversation routes: its answer, or a thrown error saying why not. A change is a person's press, so
+ * their agent is started for it when it rests (agentUp), unless `wake` is false; a read never starts it.
+ */
+export async function conversationApi(path: string, { wake = true, ...init }: RequestInit & { timeoutMs?: number; wake?: boolean } = {}): Promise<Json> {
+  return wake && (init.method || 'GET') !== 'GET' ? agentUp(() => conversationCall(path, init)) : conversationCall(path, init);
+}
+
+/**
+ * The call itself.
  *
  * Its own 404 ("No such path.", with no route behind it) is a dev-api from before these routes, for
  * the minute a release takes to replace it; that is said as such, rather than as the conversation
  * not being there.
  */
-export async function conversationApi(path: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<Json> {
+async function conversationCall(path: string, init: RequestInit & { timeoutMs?: number }): Promise<Json> {
   try {
     const answer = await devFetch(`${ DEV_API }${ path }`, { timeoutMs: CONVERSATION_CALL_MS, ...init });
 
@@ -587,7 +691,7 @@ export async function conversationStatesById(workspace = ''): Promise<Map<string
  */
 export async function workspaceAgentStates(workspace: string): Promise<Record<string, AgentActivity>> {
   const api = await requireAgents();
-  const [sessions, states] = await Promise.all([api.agent.projectSessions(workspace), conversationStatesById(workspace)]);
+  const [sessions, states] = await Promise.all([agentLeft(() => api.agent.projectSessions(workspace)), conversationStatesById(workspace)]);
 
   if (!states) {
     throw new Error('dev-api has not said what this workspace\'s conversations are doing.');
@@ -778,7 +882,16 @@ export async function renameConversation(workspace: string, id: string, title: s
  * stay, the listing says it is resting, and the next start or message resumes it. A tab's "Stop the agent" and "Close".
  */
 export async function restConversation(id: string): Promise<void> {
-  await conversationApi(conversationPath(id, '/rest'), { method: 'POST', body: '{}', timeoutMs: CONVERSATION_CALL_MS });
+  try {
+    await conversationApi(conversationPath(id, '/rest'), {
+      method: 'POST', body: '{}', timeoutMs: CONVERSATION_CALL_MS, wake: false,
+    });
+  } catch (e) {
+    // An agent that rests runs no conversation, so this one has stopped already and nothing is started to stop it.
+    if (agentOriginal() || !agentNotAnswering(e) || (await readAgent(true))?.state !== 'stopped') {
+      throw e;
+    }
+  }
 }
 
 /**

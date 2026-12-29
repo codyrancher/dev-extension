@@ -61,7 +61,7 @@ import {
 import { parseWorkspaceFilter, workspaceFilterMatches, workspaceRepoOf } from '../workspace-filter.mjs';
 import { attentionRank } from '../stage-derive.mjs';
 import {
-  LEGACY_WORKSPACE_APPS, DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, MY_WORK_ROUTE,
+  LEGACY_WORKSPACE_APPS, DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, WORKSPACES_ROUTE, MY_WORK_ROUTE,
 } from '../config/constants';
 
 /** How often the list is read when there is no socket to hear it on, as the old table did. */
@@ -371,16 +371,18 @@ export default {
     scope() {
       this.readScope();
     },
+
+    /** The bell's Open Members, pressed while this is the page on show. */
+    '$route.query'() {
+      if (this.$route.name === WORKSPACES_ROUTE) {
+        this.takeLink();
+      }
+    },
   },
 
   mounted() {
     readMe().catch(() => null);
-    if (this.$route?.query?.open === 'members') {
-      this.membersOpen = true;
-    }
-    if (this.$route?.query?.tab === 'shared') {
-      this.scope = 'shared';
-    }
+    this.takeLink();
     this.stopRoom = watchRoom();
     this.stopHeard = onConversations((answer) => {
       this.heard = answer;
@@ -420,6 +422,28 @@ export default {
   methods: {
     openRoom,
     quoted: identityQuoted,
+
+    /** What the address asks for: Members (`?open=members`), or Shared with me (`?tab=shared`). */
+    takeLink() {
+      const { open, tab } = this.$route?.query || {};
+
+      if (open === 'members') {
+        this.membersOpen = true;
+      }
+      if (tab === 'shared') {
+        this.scope = 'shared';
+      }
+    },
+
+    /** Its link goes off the address with it, so that the bell's next press is a link again. */
+    closeMembers() {
+      this.membersOpen = false;
+      const { open, ...query } = this.$route?.query || {};
+
+      if (open === 'members') {
+        this.$router.replace({ query, hash: this.$route.hash }).catch(() => {});
+      }
+    },
 
     /** A /registrar frame: the rows, and their statuses asked for behind them. */
     takeList(doc) {
@@ -855,7 +879,8 @@ export default {
   >
     <!--
       Create workspace, where Members was (the person, 2026-12-20: "it should be a create workspace button and it should
-      just have the same pattern of opening an agent with a prefilled prompt"). A workspace's own members are its rail's.
+      just have the same pattern of opening an agent with a prefilled prompt"). Members is in the caret of the stage
+      button on a workspace's page, for its owner (WorkspaceRail `canShare`).
     -->
     <template #actions>
       <!-- With a machine, the caret makes one on each (designs/machines/screens-s1.md, section 7). -->
@@ -1336,7 +1361,7 @@ export default {
     <!-- The inbox's Open Members lands here (`?open=members`), for a member whose roles need a fix. -->
     <MembersSheet
       v-if="membersOpen"
-      @close="membersOpen = false"
+      @close="closeMembers"
       @changed="onMembersChanged"
     />
   </Page>

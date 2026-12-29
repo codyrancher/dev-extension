@@ -174,6 +174,19 @@ it('a hook of the machine\'s own files runs there with its stdin; Workbench\'s o
   assert.equal(m.held.sshs.length, asked + 1, 'one with more after it is not Workbench\'s');
 });
 
+it('a hook whose stdin ended before the machine answered is told of its end', async(t) => {
+  const state = {};
+  const m = await chatOn(t, { state });
+  let asked = 0;
+
+  state.down = () => ++asked && asked < 20;
+  // Nothing to read, so its end is all that comes, while the machine is still away.
+  const child = m.claude('"$CLAUDE_CODE_SHELL_PREFIX" "cat; echo over" </dev/null');
+
+  assert.deepEqual(await child.over, { code: 0, out: 'over\n', err: '' });
+  assert.ok(asked >= 20, 'the machine was away for a while');
+});
+
 it('a drop is said, and the next command waits until the machine is back', async(t) => {
   const state = {};
   let drop = false;

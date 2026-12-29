@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import {
   startReading, startVerdict, startDecide, START_LIMITS, START_CONFIRM_MS,
 } from '../workspace-start.mjs';
+import { workspaceOwnPods } from '../workspace-own.mjs';
 import { singleFlight } from '../dev-api/housekeeping.mjs';
 import { openCapacity } from './capacity-open.mjs';
 
@@ -85,7 +86,7 @@ function fakeCluster(clock) {
 
       return structuredClone(it.deployment);
     }
-    if (p.startsWith(`/api/v1/namespaces/dev-${ NAME }/pods?`)) {
+    if (p === `/api/v1/namespaces/dev-${ NAME }/pods`) {
       return { items: structuredClone(it.pods) };
     }
     if (p.startsWith(`/api/v1/namespaces/dev-${ NAME }/events?`)) {
@@ -112,7 +113,7 @@ function dev({ cluster, rows, clock, holder = true }) {
   const deps = {
     k8s:               cluster.k8s,
     k8sText:           cluster.k8sText,
-    LABEL_WORKSPACE:   'dev.rancher.io/workspace',
+    workspaceOwnPods,
     capacity:          openCapacity,
     installationNamed: async() => null,
     startReading,
@@ -171,7 +172,7 @@ test('GET /workspaces/<name>/start answers every field, \'\' or null where one d
 
   // A release Job's pod beside it carries the workspace label too (lte-live's namespace has them), and is newer.
   const job = {
-    metadata: { name: 'dev-release-0-3-893-lsjq4', creationTimestamp: at(30), labels: { 'dev.rancher.io/workspace': NAME, app: 'dev-release' } },
+    metadata: { name: 'dev-release-0-3-893-lsjq4', namespace: `dev-${ NAME }`, creationTimestamp: at(30), labels: { 'dev.rancher.io/workspace': NAME, app: 'dev-release' } },
     spec:     { containers: [{ name: 'push', image: 'node:24' }] },
     status:   { phase: 'Succeeded', containerStatuses: [{ name: 'push', image: 'node:24', imageID: 'sha256:1', state: { terminated: { reason: 'Completed' } } }] },
   };

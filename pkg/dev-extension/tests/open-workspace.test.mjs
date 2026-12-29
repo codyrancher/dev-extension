@@ -85,7 +85,7 @@ test('with a workspace it opens that one, where the badge lands, also where the 
     assert.equal(row.makes, undefined, task);
     assert.equal(row.description, undefined, `${ task }: no second line, it makes nothing`);
   }
-  assert.equal(faceRuleOf(card('merge', { workspace: 'lte-pr-8' })), 'workspace', 'the face opens the same workspace, and the row stays');
+  assert.equal(faceRuleOf(card('changes-requested', { workspace: 'lte-pr-8' })), 'workspace', 'the face opens the same workspace, and the row stays');
 });
 
 test('every task: Open workspace at most once, never leaving My Work, never in a new tab', () => {
@@ -204,8 +204,8 @@ test('a subject\'s workspace stays on its card whichever of its tasks ranks firs
   assert.deepEqual(one.chips, [TASKS['review-unstarted'].label]);
   assert.equal(nextUpRowActions(one, now).primary.label, 'Start the review', 'the face is the same press');
   assert.equal(oneRowPerSubject([card('review-response'), card('review-response', { workspace: 'lte-pr-8' })])[0].workspace, 'lte-pr-8');
-  // The card that ranks first keeps a workspace of its own (draft-to-read ranks above merge).
-  const [own] = oneRowPerSubject([card('merge', { workspace: 'lte-b' }), card('draft-to-read', { workspace: 'lte-a' })]);
+  // The card that ranks first keeps a workspace of its own (draft-to-read ranks above draft-green).
+  const [own] = oneRowPerSubject([card('draft-green', { workspace: 'lte-b' }), card('draft-to-read', { workspace: 'lte-a' })]);
 
   assert.deepEqual([own.task, own.workspace], ['draft-to-read', 'lte-a']);
 });
@@ -401,7 +401,7 @@ const withMade = method('withMade(actions, item)');
 const actionsOf = method('actionsOf(item)', { withReasonRows, nextUpRowActions, readyToAskAgain });
 const askContextOf = method('askContextOf(item)');
 const board = (made = {}, context = {}) => ({
-  made, started: {}, reasons: [], data: { context }, work: { login: 'me' }, withMade, askContextOf, prOf: () => null,
+  made, started: {}, reasons: [], data: { context }, work: { login: 'me' }, withMade, askContextOf, prOf: () => null, stepsOf: () => null,
 });
 
 test('an agent counts as started in a workspace only once the conversations say so', () => {
@@ -572,8 +572,8 @@ test('the card routes Open workspace to its press, and draws its rows above the 
   const widget = read('components/home/widgets/NextUpWidget.vue');
 
   assert.match(widget, /\} else if \(m\.id === 'open-workspace'\) \{\n\s+await this\.openWorkspaceRow\(item, m\);/);
-  assert.match(widget, /for \(const m of menu\.filter\(\(one\) => one\.group !== 'workspace'\)\) \{/);
-  assert.match(widget, /menu\.filter\(\(m\) => !\['look', 'workspace'\]\.includes\(m\.group\) && !snoozing\(m\)\)/);
+  assert.match(widget, /const opens = steps \? menu\.filter\(\(m\) => \['workspace', 'leave'\]\.includes\(m\.group\)\)\.map\(\(m\) => \(\{ m, group: 'leave' \}\)\) : \[\];/);
+  assert.match(widget, /menu\.filter\(\(m\) => !\['look', 'workspace', \.\.\.\(steps \? \['leave'\] : \[\]\)\]\.includes\(m\.group\) && !snoozing\(m\)\)/);
   assert.match(widget, /:lead="leadOf\(item\)"/);
   assert.match(widget, /workspaceNameOf\(item\) \{\n\s+return String\(item\.workspace \|\| this\.made\[item\.key\] \|\| ''\);/);
 });

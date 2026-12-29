@@ -177,14 +177,14 @@ test('a script is run by the workspace\'s agent, as written', () => {
 
 test('the document: normalized, the old edits read as edits of their actions, and handed back to the rail\'s own presses', () => {
   assert.deepEqual(normalizeActionsDoc(null), {
-    v: 1, contexts: {}, edited: {}, custom: {},
+    v: 2, contexts: {}, edited: {}, custom: {},
   });
   const cleaned = normalizeActionsDoc({
     contexts: { 'fix-code': ['create-pr', 'create-pr', 3] }, edited: { 'merge': { body: 'x', label: 'Squash' }, nope: { label: 'x' }, 'fix-ci': { kind: 'builtin' } }, custom: { merge: { label: 'x', kind: 'prompt' }, mine: { label: 'Mine', kind: 'bogus' } }, other: 1,
   });
 
   assert.deepEqual(cleaned, {
-    v: 1, contexts: { 'fix-code': ['create-pr'] }, edited: { merge: { label: 'Squash', body: 'x' } }, custom: {},
+    v: 2, contexts: { 'fix-code': ['create-pr'] }, edited: { merge: { label: 'Squash', body: 'x' } }, custom: {},
   });
   const legacy = { answerFeedback: 'Be quick on {{ pr }}', 'my-pr-address-feedback': 'older', startFix: 'Fix {{ issue }} now', unrelated: 'x' };
   const doc = withLegacyPrompts({ edited: { 'fix-issue': { body: 'Mine wins' } } }, legacy);
@@ -196,4 +196,19 @@ test('the document: normalized, the old edits read as edits of their actions, an
   assert.deepEqual(legacyPromptsOf(doc), { startFix: 'Mine wins', answerFeedback: 'Be quick on {{ pr }}', 'my-pr-address-feedback': 'Be quick on {{ pr }}' });
   // The round trip: what a save writes reads back the same.
   assert.deepEqual(normalizeActionsDoc(JSON.parse(JSON.stringify(doc))), doc);
+});
+
+test('Delete the workspace is a red row in every caret, and no other row is', () => {
+  const button = actionButton('fix-approved', { offered: ['merge', 'open-pr-view', 'delete-workspace'], face: 'merge' });
+
+  assert.deepEqual(button.items.filter((item) => item.danger).map((item) => item.id), ['delete-workspace']);
+});
+
+test('a button a person ordered before there were two ways to merge has the other one after it, once', () => {
+  const saved = { contexts: { 'fix-approved': ['merge', 'rerun-ci'], 'row-bot': ['bot-review', 'bot-merge'], 'fix-code': ['create-pr'] } };
+  const doc = normalizeActionsDoc(saved);
+
+  assert.deepEqual(doc.contexts, { 'fix-approved': ['merge', 'merge-commit', 'rerun-ci'], 'row-bot': ['bot-review', 'bot-merge', 'bot-merge-commit'], 'fix-code': ['create-pr'] });
+  // Saved since, one they took out stays out.
+  assert.deepEqual(normalizeActionsDoc({ ...doc, contexts: { 'fix-approved': ['merge'] } }).contexts, { 'fix-approved': ['merge'] });
 });

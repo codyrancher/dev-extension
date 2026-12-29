@@ -71,6 +71,8 @@ function rail(over = {}) {
     ...over,
   };
 
+  page.agentHere = member('agentHere').call(page);
+  page.agentAway = member('agentAway').call(page);
   page.agentBodyOf = member('agentBodyOf');
   page.canStart = member('canStart').call(page);
   page.refusedBody = member('refusedBody').call(page);
@@ -94,6 +96,9 @@ const refused = {
 };
 /** The empty strip's body: the one drawn from `refusedBody`. */
 const why = places((n) => n.tag === 'AgentStateBody' && n.props.some((p) => p.exp?.content === 'refusedBody' && p.name === 'bind'));
+/** Its body while the agent is on its way, waits for room or didn't start: the one drawn from `agentAway`. */
+const away = places((n) => n.tag === 'AgentStateBody' && n.props.some((p) => p.exp?.content === 'agentAway' && p.name === 'bind'));
+const unread = byTestid('dev-conversations-again');
 
 for (const [id, where] of Object.entries(NEW)) {
   test(`${ id }: offered while the agent is theirs, and not once it is refused, nor to a viewer`, () => {
@@ -101,7 +106,10 @@ for (const [id, where] of Object.entries(NEW)) {
 
     assert.equal(place.length, 1);
     for (const state of ['running', 'stopped', 'starting', 'failed', 'no-room']) {
-      assert.equal(drawn(place, rail({ ...where, agentNow: { ...refused, agent: { state } } })), true, state);
+      // In the empty strip itself the agent's own words stand while it isn't up; the strip's + and the phone's row stay.
+      const said = id === 'dev-conversation-new-first' && ['starting', 'failed', 'no-room'].includes(state);
+
+      assert.equal(drawn(place, rail({ ...where, agentNow: { ...refused, agent: { state } } })), !said, state);
     }
     assert.equal(drawn(place, rail({ ...where, agentNow: { ...refused, agent: null } })), true, 'unread');
     assert.equal(drawn(place, rail({ ...where, agentNow: refused })), false, 'refused');
@@ -125,6 +133,33 @@ test('an empty strip with nothing to press says why, on both sizes, in the agent
     assert.equal(page.refusedBody.action, null);
     for (const over of [{}, { agentNow: refused, isViewer: true }, { agentNow: refused, conversationsRead: 'failed' }, { agentNow: refused, conversationsRead: '' }]) {
       assert.equal(drawn(why, rail({ narrow, ...over })), false, JSON.stringify([narrow, Object.keys(over), over.conversationsRead]));
+    }
+  }
+});
+
+test('while the agent is not up its own words are drawn where the list would be, never that the list could not be read', () => {
+  assert.equal(away.length, 2);
+  assert.equal(unread.length, 2);
+  const now = (agent, more = {}) => ({ ...refused, agent, ...more });
+
+  for (const narrow of [true, false]) {
+    for (const conversationsRead of ['', 'ok', 'failed']) {
+      for (const [state, title] of [['starting', 'Starting your agent…'], ['no-room', 'Your agent is waiting for room on this Rancher.'], ['failed', 'Your agent didn\'t start'], ['restarting', 'Restarting your agent…']]) {
+        const page = rail({ narrow, conversationsRead, agentNow: now({ state }) });
+
+        assert.equal(page.agentAway.title, title);
+        assert.equal(drawn(away, page), true, `${ state } ${ conversationsRead }`);
+        assert.equal(drawn(unread, page), false, `${ state } ${ conversationsRead }`);
+      }
+      // At rest it is on its way from the press that starts it.
+      assert.equal(rail({ narrow, conversationsRead, agentNow: now({ state: 'stopped' }, { pressing: 'start' }) }).agentAway.title, 'Starting your agent…');
+      // Up, unread, a viewer's, or the original one, which is drawn as it was.
+      for (const over of [{ agentNow: now({ state: 'running' }) }, { agentNow: now(null) }, { agentNow: now({ state: 'starting' }), isViewer: true }, { agentNow: now({ state: 'restarting', adopted: true }) }]) {
+        const page = rail({ narrow, conversationsRead, ...over });
+
+        assert.equal(drawn(away, page), false);
+        assert.equal(drawn(unread, page), conversationsRead === 'failed');
+      }
     }
   }
 });

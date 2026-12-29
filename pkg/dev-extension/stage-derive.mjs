@@ -28,6 +28,25 @@ const latest = latestOf;
 export const isBot = (login) => /\[bot\]$/i.test(login || '') || /-bot$/i.test(login || '') || /^(github-actions|dependabot|codecov|renovate)/i.test(login || '');
 
 /**
+ * Who can be asked to look again: whoever's verdict is changes requested, dismissed or only a comment, and who is not asked
+ * now (`asked`). Never a bot, nor anyone in `not` (the author, the person). A comment after a verdict leaves it standing.
+ * The one rule for it: My Work's queue row and its read of the pull request, the pull request view, and fixWork's words.
+ */
+export function askableAgain(reviews = [], asked = [], not = []) {
+  const who = (r) => String(r?.login || r?.author || '');
+  const out = new Set([...asked, ...not].map((login) => String(login || '').toLowerCase()));
+  const verdicts = new Map();
+
+  for (const r of [...(reviews || [])].sort((a, b) => latest([a?.at || a?.submittedAt]) - latest([b?.at || b?.submittedAt]))) {
+    if (who(r) && r.state !== 'PENDING' && !(r.state === 'COMMENTED' && verdicts.has(who(r)))) {
+      verdicts.set(who(r), r.state);
+    }
+  }
+
+  return [...verdicts].filter(([login, state]) => ['CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED'].includes(state) && !out.has(login.toLowerCase()) && !isBot(login) && !/^copilot/i.test(login)).map(([login]) => login);
+}
+
+/**
  * A question outranks work in progress. A workspace's state is the busiest of its conversations',
  * and with `working` on top a question went invisible behind a sibling that happened to be busy.
  */
@@ -273,6 +292,22 @@ export function feedbackOf(d) {
   return { threads, changes, remarks };
 }
 
+/**
+ * How many reviewers approved with words of their own: nothing to answer (feedbackOf leaves them out), but something to
+ * read, so Read the feedback stays offered for them. `said` is the store's; a review read with its words has a `body`.
+ */
+export function praiseOf(reviews = [], author = '') {
+  const latestBy = new Map();
+
+  for (const r of [...(reviews || [])].sort((a, b) => latest([a?.submittedAt]) - latest([b?.submittedAt]))) {
+    if (r?.author && r.author !== author && !isBot(r.author) && OPINIONS.includes(r.state)) {
+      latestBy.set(r.author, r);
+    }
+  }
+
+  return [...latestBy.values()].filter((r) => r.state === 'APPROVED' && (r.said || String(r.body || '').trim())).length;
+}
+
 /** What a developer has to do about their feedback, in a few words: "2 threads to answer · changes requested by a". */
 export function feedbackLabel({ threads, changes, remarks }) {
   return [
@@ -348,8 +383,13 @@ export function fixWork(d, agent, coded = false) {
   // A PR ready for review with no human reviewer requested (and no human review yet) still needs
   // the author to assign someone: yellow attention tone and "Needs reviewer" stage label so it
   // sorts above PRs already waiting on an assigned reviewer.
-  const hasReviewer = (m.reviewers || []).some((login) => login && login !== m.author && !isBot(login))
-    || (d.reviews || []).some((r) => r.author && r.author !== m.author && !isBot(r.author));
+  const asked = (m.reviewers || []).some((login) => login && login !== m.author && !isBot(login));
+
+  // Reviewed before, and nobody is asked now: it waits on its author, who has to ask again.
+  if (!asked && askableAgain(d.reviews, m.reviewers, [m.author]).length) {
+    return { label: 'nobody is asked to look again', tone: 'attention', stage: 'review' };
+  }
+  const hasReviewer = asked || (d.reviews || []).some((r) => r.author && r.author !== m.author && !isBot(r.author));
 
   if (!hasReviewer) {
     return {

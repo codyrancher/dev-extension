@@ -21,6 +21,7 @@ import {
   actionButton, actionPrompt, placeActionId, defaultSelection, fillTemplate, editedTemplate, LEGACY_PROMPT_KEYS, railActionId, railContextId, ACTION_CONTEXTS,
 } from '../action-registry.mjs';
 import { actionApplies, applicableAction, withDelete } from '../action-applies.mjs';
+import { goesTo } from '../own-next.mjs';
 import { ACTIONS, needsOf, rowActions } from '../row-actions.mjs';
 import {
   SKILLS_GATE_NEEDS, SKILLS_GATE_ALL, skillsGateRefusal, skillsGateNeed,
@@ -464,7 +465,7 @@ test('dev-api sends the docs review skill\'s words for a docs pull request\'s re
 
 test('a docs workspace says whose docs it writes, and its draft press opens them with the docs skill', async() => {
   const { stageAction } = await pageModule('stage-actions.ts', {
-    './workspace-rail': { skillsFor: () => [], ACTION_TEMPLATES: {} }, './conversation-pick.mjs': {}, './conversation-id.mjs': {}, './conversations': {}, './workspace-service': {},
+    './workspace-rail': { skillsFor: () => [], ACTION_TEMPLATES: {} }, './conversation-pick.mjs': {}, './conversation-id.mjs': {}, './conversations': {}, './workspace-service': {}, './action-applies.mjs': { actionApplies },
   });
   const docs = docsWorkIssueOf({ name: 'lte-doc-9513', repo: 'harvester/docs' });
 
@@ -487,7 +488,7 @@ test('a docs workspace says whose docs it writes, and its draft press opens them
 
   const rail = read('components/WorkspaceRail.vue');
 
-  assert.match(rail, /applicableAction\(stageAction\(s, stage, this\.issue, docsWorkIssueOf\(this\.workspace\), this\.actionFacts\.docsPr\), this\.actionFacts\)/);
+  assert.match(rail, /applicableAction\(stageAction\(s, stage, this\.issue, docsWorkIssueOf\(this\.workspace\), this\.actionFacts\.docsPr, this\.prDetail \? this\.actionFacts : null\), this\.actionFacts\)/);
   assert.match(rail, /async openPr\(\) \{\n\s+const docs = docsWorkIssueOf\(this\.workspace\);\n\n\s+await this\.say\('', this\.promptOf\('openPr'\)/, 'its press sends promptOf\'s words, the docs skill\'s there');
 });
 
@@ -625,7 +626,7 @@ test('the docs workspace\'s Feedback button, pressed the way the rail presses it
     return vue.slice(start, end + 6);
   };
   const methods = built({
-    docsWorkPressPrompt, railActionId, railContextId, actionButton, actionPrompt, OPEN_PR: 'open-pr-view', actionsDoc: () => null, skillPrompt: rail.skillPrompt, skillTemplate: rail.skillTemplate, ACTION_TEMPLATES: rail.ACTION_TEMPLATES,
+    docsWorkPressPrompt, railActionId, railContextId, actionButton, actionPrompt, OPEN_PR: 'open-pr-view', OPEN_GITHUB: 'open-github', STEP: 'step:', goesTo, MEMBERS: 'members', actionsDoc: () => null, skillPrompt: rail.skillPrompt, skillTemplate: rail.skillTemplate, ACTION_TEMPLATES: rail.ACTION_TEMPLATES,
   }, `const methods = { ${ ['railButton', 'runRailAction', 'pickSplit', 'runSkill', 'keyOf', 'templateOf'].map(member).join(',\n') } };`, 'methods');
   const press = async(repo, name) => {
     const sent = [];
@@ -634,7 +635,7 @@ test('the docs workspace\'s Feedback button, pressed the way the rail presses it
     };
     const status = { kind: 'fix', stage: 'feedback', pr: 1200 };
     const self = {
-      busy: '', error: '', notice: '', done: null, issue: 0, pr: 0, prompts: {}, status, repo, shown: 'feedback', workspace: { name, repo }, railVars: {},
+      busy: '', error: '', notice: '', done: null, issue: 0, pr: 0, prompts: {}, status, repo, shown: 'feedback', workspace: { name, repo }, railVars: {}, ownSteps: null,
       actionFacts: stageFacts({ status, repo }), actionLayout: { lead: { chosen: entry, actions: [entry] } },
       say: async(title, text) => sent.push(text), finished: () => {}, run: () => assert.fail('not the skill'), sendPrompt: () => assert.fail('not the skill'),
     };
@@ -659,7 +660,7 @@ test('the docs workspace\'s Feedback button, pressed the way the rail presses it
 
 test('the Feedback stage says the agent drafts the replies wherever the button sends mode C: by repository, not by name', async() => {
   const { stageAction } = await pageModule('stage-actions.ts', {
-    './workspace-rail': { skillsFor: () => [], ACTION_TEMPLATES: {} }, './conversation-pick.mjs': {}, './conversation-id.mjs': {}, './conversations': {}, './workspace-service': {},
+    './workspace-rail': { skillsFor: () => [], ACTION_TEMPLATES: {} }, './conversation-pick.mjs': {}, './conversation-id.mjs': {}, './conversations': {}, './workspace-service': {}, './action-applies.mjs': { actionApplies },
   });
   // The rail's own `action` computed, as WorkspaceRail.vue writes it, over the real rule and facts.
   const vue = read('components/WorkspaceRail.vue');
@@ -775,7 +776,7 @@ test('a docs pull request offers no Fix checks anywhere, and Re-run failed check
   assert.equal(checksOf('rancher/dashboard').face.id, 'fix-ci');
 
   // The workspace's rail.
-  assert.match(read('components/WorkspaceRail.vue'), /findings: this\.findingCount, repo: this\.repo,/);
+  assert.match(read('components/WorkspaceRail.vue'), /findings: this\.findingCount, drafted: this\.draftedReplies, repo: this\.repo,/);
 });
 
 test('a docs pull request\'s Checks failing card opens its checks instead of fixing them, and the fix refuses one anyway', () => {
@@ -1049,7 +1050,7 @@ test('dev-api makes a Longhorn `doc` message\'s workspace under Longhorn\'s name
 
 test('a Longhorn docs workspace\'s page: whose docs it writes, its draft press, its Feedback text and button by repository', async() => {
   const { stageAction } = await pageModule('stage-actions.ts', {
-    './workspace-rail': { skillsFor: () => [], ACTION_TEMPLATES: {} }, './conversation-pick.mjs': {}, './conversation-id.mjs': {}, './conversations': {}, './workspace-service': {},
+    './workspace-rail': { skillsFor: () => [], ACTION_TEMPLATES: {} }, './conversation-pick.mjs': {}, './conversation-id.mjs': {}, './conversations': {}, './workspace-service': {}, './action-applies.mjs': { actionApplies },
   });
   const docs = docsWorkIssueOf(LONGHORN_WS);
   const before = stageAction({ kind: 'fix', agent: 'none' }, 'assess', 0, docs);

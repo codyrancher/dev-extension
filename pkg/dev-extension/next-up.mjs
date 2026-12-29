@@ -21,12 +21,14 @@ import { queueFacts } from './stage-facts.mjs';
 import { workspaceItemName } from './first-run-copy.mjs';
 import { wokeBy, reasonSnoozable } from './snooze-reasons.mjs';
 import { docsWorkRepoFor, docsWorkCodeRepoOf } from './docs-work.mjs';
-import { STAGE_LABELS } from './stage-derive.mjs';
+import { STAGE_LABELS, askableAgain, isBot } from './stage-derive.mjs';
 import { meRecordKeeps } from './me-record.mjs';
 import { conversationPrivate } from './conversation-id.mjs';
 import { conversationPermission, conversationQuestion } from './ask-chips.mjs';
 import { plural } from './format.mjs';
 import { changesStand } from './next-up-refs.mjs';
+import { mergeWay } from './merge-ways.mjs';
+import { goesTo } from './own-next.mjs';
 
 export { workClassOf, workspaceClass, devRepos, LIVE_WORKSPACE, isDevRepo } from './work-class.mjs';
 
@@ -210,7 +212,10 @@ export const NEXT_UP_ORDER = [
   { id: 'cleanup', title: 'Ready to delete', empty: 'No workspace is ready to delete.', cls: 'work', tasks: ['workspace-merged'] },
   { id: 'agents', title: 'Agents waiting on you', empty: 'No agent is waiting on you on issue or review work.', cls: 'work', tasks: AGENT_TASKS },
   { id: 'reviews', title: 'Reviews for others', empty: 'No review is waiting on you.', cls: 'work', tasks: ['review-post', 'review-findings', 'review-response', 'review-look-again', 'review-running', 'review-asked', 'review-unstarted'] },
-  { id: 'responding', title: 'Reviewers answered you', empty: 'No reviewer is waiting on an answer.', cls: 'work', tasks: ['reply-drafts', 'changes-requested', 'fix-feedback', 'rerequest'] },
+  // The person's open pull requests that stand still until they act (the person, 2026-12-28: "if it has failing CI we should
+  // see it in my work after reviews in priority", then the one nobody is asked to review again).
+  { id: 'own-pr', title: 'Your open pull requests', empty: 'None of your open pull requests has failing checks or a review to ask for again.', cls: 'work', tasks: ['pr-red', 'rerequest'] },
+  { id: 'responding', title: 'Reviewers answered you', empty: 'No reviewer is waiting on an answer.', cls: 'work', tasks: ['reply-drafts', 'changes-requested', 'fix-feedback'] },
   // Jira only on interrupt duty (the person's flag): Blocker and Critical first, the rest after the GitHub
   // issues in progress, by priority.
   { id: 'issues', title: 'Issues and bugs', empty: 'No issue or bug is waiting.', cls: 'work', tasks: ['jira-urgent', 'stalled', 'fix-running', 'issue-in-progress', 'jira-bug', 'issue-not-started', 'docs-not-started', 'pick-up'] },
@@ -219,7 +224,7 @@ export const NEXT_UP_ORDER = [
     // advisory (the person, 2026-12-23: "I should see my workspaces that are already in code or draft pr to come before
     // dependabot"). Reviews for others stay above, in their own group.
     id: 'smaller', title: 'Smaller tasks', empty: 'Nothing small is waiting.', cls: 'work',
-    tasks: ['conflicts', 'pr-red', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'docs-in-progress', 'pr-ongoing', 'merge', 'dependabot'],
+    tasks: ['conflicts', 'draft-red', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'docs-in-progress', 'pr-ongoing', 'merge', 'dependabot'],
   },
   {
     id: 'other', title: 'Other: Workbench and drawer', note: 'Not about issues or reviews: the drawer, the live build, other workspaces.', empty: 'Nothing else is waiting.', cls: 'other',
@@ -239,13 +244,21 @@ export function orderFor({ interruptDuty = false, order = NEXT_UP_ORDER } = {}) 
   return order.map((g) => ({ ...g, tasks: g.tasks.filter((t) => !DUTY_TASKS.includes(t)) }));
 }
 
+/**
+ * The task a card is placed by, in this table and the Workbench's (workbench-order.mjs WORKBENCH_KIND): a draft's red checks
+ * wait for nobody, so they keep their own place; a feedback card with everything answered stands with the re-requests (`step`).
+ */
+export function placedAs(item) {
+  return item?.task === 'pr-red' && item.data?.draft ? 'draft-red' : item?.step || item?.task || '';
+}
+
 /** The group an item is in: other-class items in the last group, work items in the group that lists their task. */
 export function groupOf(item, order = NEXT_UP_ORDER) {
   if (item.cls === 'other') {
     return order[order.length - 1];
   }
 
-  return order.find((g) => g.cls === 'work' && g.tasks.flat().includes(item.task)) || null;
+  return order.find((g) => g.cls === 'work' && g.tasks.flat().includes(placedAs(item))) || null;
 }
 
 /**
@@ -258,7 +271,8 @@ export function tierOf(item, order = NEXT_UP_ORDER) {
   if (!group) {
     return Infinity;
   }
-  const at = group.tasks.findIndex((t) => (Array.isArray(t) ? t.includes(item.task) : t === item.task));
+  const task = placedAs(item);
+  const at = group.tasks.findIndex((t) => (Array.isArray(t) ? t.includes(task) : t === task));
 
   if (at >= 0) {
     return at;
@@ -266,7 +280,7 @@ export function tierOf(item, order = NEXT_UP_ORDER) {
   const star = group.tasks.indexOf('*');
   const sequence = order.filter((g) => g.cls === 'work').flatMap((g) => g.tasks.flat());
 
-  return star >= 0 ? star + (sequence.indexOf(item.task) + 1) / 1000 : Infinity;
+  return star >= 0 ? star + (sequence.indexOf(task) + 1) / 1000 : Infinity;
 }
 
 /**
@@ -314,6 +328,8 @@ export function factsOf(item) {
 
 const time = (when) => Date.parse(when || '') || 0;
 const lower = (text) => String(text || '').trim().toLowerCase();
+/** The latest of some dates, as it was given. */
+const latest = (...dates) => dates.reduce((a, b) => (time(b) > time(a) ? b : a), '');
 const prKey = (repo, number) => `${ lower(repo) }#${ Number(number) }`;
 const ciGreen = (checks) => !!checks && !checks.failing && !checks.pending && Number(checks.total) > 0;
 const FINISHED = new Set(['merged', 'approved', 'bug-done']);
@@ -338,7 +354,6 @@ const TIES = {
   'changes-requested': () => 0,
   'review-response':   (a, b) => Number(!!b.data.byName) - Number(!!a.data.byName),
   'review-asked':      (a, b) => Number(!!b.data.byName) - Number(!!a.data.byName) || Number(!!a.data.red) - Number(!!b.data.red),
-  'pr-red':            (a, b) => Number(!!a.data.draft) - Number(!!b.data.draft),
   dependabot:          (a, b) => (a.data.rank ?? 9) - (b.data.rank ?? 9),
   'jira-bug':          (a, b) => jiraRank(a) - jiraRank(b),
   'jira-urgent':       (a, b) => jiraRank(a) - jiraRank(b),
@@ -849,7 +864,6 @@ export function draftsToGo(drafts = []) {
   return (drafts || []).filter((d) => d?.status !== 'approved').length;
 }
 
-/** The person's own PRs: drafted replies, changes requested, re-request, conflicts, red, reviewers, a green draft, behind, thin, merge. */
 /**
  * What an own pull request with nothing to do on it is waiting on, in words, and its state: `{ why, data: { state } }`.
  * A draft is the person's to finish; otherwise it waits on its checks, or on its reviewers - named - or approval.
@@ -868,6 +882,53 @@ function ongoingOf(pr) {
   return { why: checks, data: { state: checks ? 'checks' : 'review' } };
 }
 
+/** Who can be asked again on an own pull request: its last read's answer (`again`), unless the queue's row has a newer review. */
+function againOn(pr, ctx) {
+  const newest = Math.max(0, ...(pr.reviews || []).map((r) => time(r.at)));
+  const asked = (pr.reviewers || []).map(lower);
+
+  return Array.isArray(ctx.again) && !(ctx.againAt && newest > ctx.againAt)
+    ? ctx.again.filter((who) => !asked.includes(lower(who)))
+    : askableAgain(pr.reviews, asked, [pr.author]);
+}
+
+/**
+ * What an own pull request's reviews leave to do now, `{ task, why, data }`, or null: answer them, or ask for them again.
+ * Asking again is the step once it is open, not approved, with no check failing or still running, nobody asked now, and
+ * nothing of theirs unanswered. `data.answered`: nothing is, by its threads as read, so a feedback card asks again too.
+ */
+function reviewStep(pr, { ctx, facts, again, changes }) {
+  const nobody = !(pr.reviewers || []).length;
+  const canAsk = facts.open && !pr.draft && nobody && pr.reviewDecision !== 'APPROVED' && !['failing', 'running'].includes(facts.ci) && (again.length > 0 || changes);
+  const open = (ctx.threads || []).filter((t) => !t.resolved);
+  const unanswered = open.some((t) => lower(t.lastAuthor) !== lower(pr.author) && !isBot(t.lastAuthor));
+  const by = (pr.changesBy || []).map(lower);
+  const asked = (pr.reviews || []).filter((r) => by.includes(lower(r.login))).map((r) => time(r.at));
+  // The person's own comment is not news to them: any last comment counts only on a row that does not say whose it is.
+  const pushedSince = nobody && time(pr.pushedAt) > Math.max(0, ...asked, time(pr.heardAt ?? pr.commentedAt));
+  const comment = !!pr.heardAt && time(pr.heardAt) >= time(pr.commentedAt);
+  const answered = !!ctx.threads && canAsk && !unanswered && !comment && (open.length > 0 || pushedSince);
+
+  if (changes && pushedSince && !unanswered) {
+    if (canAsk) {
+      return { task: 'rerequest', why: 'You pushed since the changes were asked for, and nobody is asked to look again.', data: { answered } };
+    }
+    if (facts.ci === 'running') {
+      return null;
+    }
+  }
+  if (changes) {
+    return { task: 'changes-requested', why: 'Changes were requested.', data: { changes: true, answered } };
+  }
+  if (canAsk) {
+    // rancher/dashboard#19667: a review dismissed and nobody asked since. Asking them again, not new reviewers.
+    return unanswered ? { task: 'fix-feedback', why: 'A thread waits for your answer.' } : { task: 'rerequest', why: 'Reviewed before, and nobody is asked to look again.', data: { reviewedBefore: true, again } };
+  }
+
+  return null;
+}
+
+/** The person's own PRs: drafted replies, changes requested, re-request, conflicts, red, reviewers, a green draft, behind, thin, merge. */
 export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = {}) {
   const out = [];
 
@@ -881,32 +942,26 @@ export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = 
     // Not once whoever asked for them is asked to look again: then it waits on them (rancher/dashboard#20199).
     const changes = changesStand(pr);
     const asked = (pr.reviewers || []).length > 0;
-    const drafts = context[subject]?.drafts || [];
-
-    if (drafts.length) {
-      push('reply-drafts', { data: { drafts, draftsIn: context[subject]?.draftsIn || '' } });
-    }
-    // Who reviewed and would be asked again (their last review commented, asked for changes or was dismissed), as the
-    // pull request view's Re-request offers them (pr-view.mjs rerequestEligible); read with its drafts.
-    const again = context[subject]?.again || [];
-
-    if (changes && !asked && time(pr.pushedAt) > time(pr.commentedAt)) {
-      push('rerequest', { why: 'You pushed since the changes were asked for, and nobody is asked to look again.' });
-    } else if (changes) {
-      push('changes-requested', { why: 'Changes were requested.', data: { changes: true } });
-    } else if (!asked && !pr.draft && pr.reviewDecision !== 'APPROVED' && again.length) {
-      // rancher/dashboard#19667: a review dismissed and nobody asked since. Asking them again, not new reviewers.
-      push('rerequest', { why: 'Reviewed before, and nobody is asked to look again.', data: { reviewedBefore: true, again } });
-    }
+    const ctx = context[subject] || {};
+    const drafts = ctx.drafts || [];
     // What the pull request view and the workspace's actions row would offer, by the same rule (action-applies.mjs).
     const facts = queueFacts(pr);
 
+    if (drafts.length) {
+      push('reply-drafts', { data: { drafts, draftsIn: ctx.draftsIn || '' } });
+    }
+    const again = againOn(pr, ctx);
+    const next = reviewStep(pr, { ctx, facts, again, changes });
+
+    if (next) {
+      push(next.task, { ...next, changedAt: latest(base.changedAt, ...(pr.reviews || []).map((r) => r.at)) });
+    }
     if (actionApplies('resolve-conflicts', facts)) {
       push('conflicts', { why: 'Checks mean nothing until it merges.' });
     }
     // Its checks are failing, whether or not the agent may fix them: a docs pull request's are run again (faceRuleOf).
     if (facts.open && facts.ci === 'failing') {
-      push('pr-red', { why: `${ pr.checks.failing } check${ pr.checks.failing === 1 ? '' : 's' } failing`, data: { verdict: context[subject]?.verdict || null } });
+      push('pr-red', { why: `${ pr.checks.failing } check${ pr.checks.failing === 1 ? '' : 's' } failing`, data: { verdict: ctx.verdict || null } });
     }
     if (!pr.draft && !asked && !changes && pr.reviewDecision !== 'APPROVED' && !again.length) {
       push('needs-reviewers', { why: 'Open, and nobody is asked to look at it.' });
@@ -1165,14 +1220,39 @@ export function jiraItems(queue, { triageOf = () => '', interruptDuty = false } 
   return out;
 }
 
+/** The tasks a reviewer's word makes, whose card asks for the review again once all of it is answered (`step`). */
+const FEEDBACK_TASKS = ['changes-requested', 'fix-feedback'];
+
 /**
- * One row per subject: the highest-ranked task wins, and the others ride along as chips. A subject's key
+ * Which of one pull request's tasks is its card: its next step, which is the list's order but for two. Red checks come
+ * before everything but an agent that asks, a finished discussion too; and asking again comes after what the reviewers
+ * said and after conflicts, since it is no step while either waits. One that can be merged now is its merge card before
+ * anything else it could be, drafted replies included (the person, 2026-12-29), but for an agent that asks.
+ */
+function nextStepOrder(order) {
+  return order.map((g) => {
+    const tasks = g.tasks.filter((t) => !['pr-red', 'rerequest', 'merge'].includes(t));
+
+    if (tasks[0] === AGENT_TASKS[0]) {
+      tasks.splice(1, 0, 'pr-red', 'merge');
+    }
+
+    if (tasks.includes('conflicts')) {
+      tasks.splice(tasks.indexOf('conflicts') + 1, 0, 'rerequest');
+    }
+
+    return { ...g, tasks };
+  });
+}
+
+/**
+ * One row per subject: its next step wins (nextStepOrder), and the others ride along as chips. A subject's key
  * carries its repository, so two PRs with the same number in two repositories stay two rows.
  */
 export function oneRowPerSubject(items, order = NEXT_UP_ORDER) {
   const best = new Map();
 
-  for (const item of rank(items, order)) {
+  for (const item of rank(items, nextStepOrder(order))) {
     const held = best.get(item.subject);
 
     if (!held) {
@@ -1189,7 +1269,7 @@ export function oneRowPerSubject(items, order = NEXT_UP_ORDER) {
     }
   }
 
-  return [...best.values()];
+  return [...best.values()].map((item) => (FEEDBACK_TASKS.includes(item.task) && item.data.answered ? { ...item, step: 'rerequest' } : item));
 }
 
 const n = (count, one, many) => `${ count } ${ count === 1 ? one : many }`;
@@ -1385,7 +1465,7 @@ export const PREP_LINE = {
   'fix-feedback':      (item, ctx) => PREP_LINE['changes-requested'](item, ctx),
   rerequest:           (item, ctx) => (item.data?.reviewedBefore
     ? text(`${ atNames(ctx?.again || item.data.again || []) } reviewed it · nobody is asked now`)
-    : text(ctx?.again?.length ? `${ atNames(ctx.again) } · every thread answered` : 'Every thread is answered')),
+    : text(item.data?.answered ? `${ ctx?.again?.length ? `${ atNames(ctx.again) } · e` : 'E' }very thread is answered` : 'You pushed since the changes were asked for · nobody is asked now')),
   'jira-urgent':       (item) => text([item.data?.bug?.priority, item.data?.bug?.status].filter(Boolean).join(' · ')),
   'jira-bug':          (item) => text([item.data?.bug?.priority, item.data?.bug?.status].filter(Boolean).join(' · ')),
   // None: an issue card's labels and board are its own line under the title (next-up-labels.mjs), and its milestone
@@ -1545,9 +1625,9 @@ const DONE_TASKS = {
   answered:              ['discussion-question', 'agent-question', 'agent-plan', 'agent-permission'],
   replied:               ['agent-report', 'stalled', 'discussion-done', 'discussion-question'],
   'findings-posted':     ['review-findings', 'review-post'],
-  'replies-sent':        ['reply-drafts', 'rerequest'],
+  'replies-sent':        ['reply-drafts'],
   'review-submitted':    ['review-response', 'review-look-again', 'review-asked', 'review-unstarted', 'review-findings', 'review-post'],
-  merged:                ['merge', 'dependabot', 'conflicts', 'behind'],
+  merged:                ['merge', 'dependabot', 'conflicts', 'behind', 'reply-drafts', 'thin', 'pr-ongoing'],
   'marked-ready':        ['draft-green', 'draft-to-read'],
   'reviewers-requested': ['needs-reviewers', 'rerequest'],
   'ci-rerun':            ['pr-red'],
@@ -1570,7 +1650,7 @@ export function doneMatches(item, detail) {
   if (conversation && !detail.task) {
     return false;
   }
-  if (tasks && !tasks.includes(item.task)) {
+  if (tasks && !tasks.includes(item.task) && !tasks.includes(item.step)) {
     return false;
   }
   const samePr = !!detail.number && Number(item.number) === Number(detail.number) && (!detail.repo || !item.repo || lower(detail.repo) === lower(item.repo));
@@ -1582,11 +1662,21 @@ export function doneMatches(item, detail) {
 /**
  * Whether a finished task still hides a card: `finished` is `[{ detail, at }]`, each when the workspace said it was
  * done. The card stays away until a read shows a newer reason for it (its `changedAt` after the mark), so a slow read
- * cannot bring it back for a moment, while a new question or a new agent turn does.
+ * cannot bring it back for a moment, while a new question or a new agent turn does. Two things have no newer reason to
+ * show: checks that fail again after a rerun (RED_AWAY_MS), and feedback read before its review was asked for again, by its
+ * workspace (`readAt`) or the queue, whose row then still has nobody asked.
  */
-export function finishedHides(item, finished = []) {
-  return (finished || []).some((mark) => doneMatches(item, mark.detail) && time(item.changedAt) <= Number(mark.at || 0));
+export function finishedHides(item, finished = [], now = Date.now()) {
+  return (finished || []).some(({ detail, at = 0 }) => {
+    const before = { 'fix-feedback': Number(item.data?.status?.readAt) <= at, 'changes-requested': item.data?.pr?.reviewers?.length === 0 };
+    const stale = detail?.task === 'reviewers-requested' && !!before[item.task];
+
+    return !(item.task === 'pr-red' && now - at > RED_AWAY_MS) && doneMatches(item, stale ? { ...detail, task: item.task } : detail) && time(item.changedAt) <= at;
+  });
 }
+
+/** How long a rerun, or a fix just started, keeps a red card away: longer than a slow read, for checks that fail again with no push. */
+const RED_AWAY_MS = 10 * 60_000;
 
 /** Whether a snooze still hides an item. */
 export function stillSnoozed(until, now = Date.now()) {
@@ -1618,7 +1708,7 @@ export function nextUp(items, {
   const asleep = [];
 
   for (const item of rows) {
-    if (stillDone(item, done[item.key]) || finishedHides(item, finished)) {
+    if (stillDone(item, done[item.key]) || finishedHides(item, finished, now)) {
       continue;
     }
     const forReason = reasonSnoozable(item) && snoozedFor?.[item.key];
@@ -1675,6 +1765,7 @@ const ALWAYS_STARTS = new Set(['review-asked', 'review-unstarted', 'issue-not-st
  * - `drawer` (4): a drawer agent: the agent drawer at its conversation;
  * - `place` (5): GitHub in a new tab (Pick one, and the issue of a docs card whose docs repository is not known);
  * - `delete`: its workspace deleted, after a check for work GitHub does not have and a question (DeleteWorkspace.vue);
+ * - `merge`: merged from the card, after the question over My Work; nothing opens (the person, 2026-12-29);
  * - `machine-workspace`: a machine workspace's conversation, on its page.
  */
 export function faceRuleOf(item) {
@@ -1682,6 +1773,9 @@ export function faceRuleOf(item) {
 
   if (task === 'workspace-merged') {
     return 'delete';
+  }
+  if (task === 'merge') {
+    return 'merge';
   }
   if (task === 'docs-not-started') {
     // Start doc where the docs repository is known (docs-work.mjs); else the issue on GitHub, as before Start doc.
@@ -1703,7 +1797,7 @@ export function faceRuleOf(item) {
   }
   if (task === 'dependabot') {
     if (item.data?.kind === 'cleared' && item.data.green) {
-      return item.workspace ? 'workspace' : 'pr';
+      return 'merge';
     }
 
     return 'start';
@@ -1764,7 +1858,7 @@ function faceLabel(item, rule) {
   case 'behind':
     return 'Update branch…';
   case 'merge':
-    return 'Merge…';
+    return mergeWay('merge').label;
   case 'draft-green':
     return 'Mark ready…';
   case 'rerequest':
@@ -1802,7 +1896,7 @@ function faceLabel(item, rule) {
     return item.data?.step || 'Triage';
   case 'dependabot':
     if (rule !== 'start') {
-      return 'Approve & merge…';
+      return mergeWay('bot-merge').label;
     }
     if (item.data?.kind === 'advisory') {
       return 'Start fix';
@@ -1875,7 +1969,7 @@ export function nextUpRowActions(item, now = new Date()) {
   const primary = {
     // A docs card that cannot start opens its issue (action-registry.mjs open-issue), not the pool's "Pick one".
     id: item?.task === 'docs-not-started' && rule === 'place' ? 'open-issue' : {
-      workspace: 'open', 'machine-workspace': 'open-machine-workspace', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url', delete: 'delete-workspace',
+      workspace: 'open', 'machine-workspace': 'open-machine-workspace', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url', delete: 'delete-workspace', merge: item?.task === 'dependabot' ? 'bot-merge' : 'merge',
     }[rule],
     label: faceLabel(item, rule),
     rule,
@@ -1911,6 +2005,37 @@ export function nextUpRowActions(item, now = new Date()) {
   ].filter((rows) => rows.length);
 
   return { primary, menu: groups.flat(), groups };
+}
+
+/** Where a step of the person's own pull request is done in its view (`focus`, workspace-link.mjs). */
+const STEP_AT = {
+  'go-replies': 'first:draft', 'send-replies': 'send', 'send-rerequest': 'send', 'rerequest-only': 'reviewers', 'see-checks': 'tab:checks', 'read-feedback': 'first:needs-you', rerequest: 'reviewers',
+};
+
+/**
+ * The press of one step of a card's pull request (own-next.mjs `rows`), in the shape of a face (nextUpRowActions
+ * `primary`): merged or run again from the card, started with the agent, done on GitHub in a new tab, or gone to in the
+ * pull request's view, in its workspace when it has one.
+ */
+export function stepPress(item, row) {
+  const id = row.id;
+  const press = (rule, extra = {}) => ({ id, label: goesTo(row), rule, link: workspaceLinkOf(item), ...extra });
+  const pages = { 'merge-github': '', 'update-branch': '', 'conflicts-github': '/conflicts' };
+
+  if (mergeWay(id)) {
+    return press('merge');
+  }
+  if (id in pages) {
+    return press('place', { external: true, url: `${ item.url }${ pages[id] }` });
+  }
+  if (id === 'rerun-ci') {
+    return press('rerun');
+  }
+  if (!STEP_AT[id]) {
+    return press('start', { starts: true });
+  }
+
+  return press(item.workspace ? 'workspace' : 'pr', { link: { open: 'pr', focus: STEP_AT[id] }, ...(item.workspace ? {} : { pr: { repo: item.repo, number: Number(item.number) } }) });
 }
 
 /** Where the pull request view opens, by the face's link (`focus`), in the words a screen reader says after "opens the pull request". */
@@ -1974,6 +2099,10 @@ export function faceDoes(item, primary = nextUpRowActions(item).primary) {
     return 'opens its machine workspace at the conversation';
   case 'place':
     return 'opens GitHub in a new tab';
+  case 'merge':
+    return mergeWay(primary.id)?.bot ? 'asks, then approves and merges it on GitHub' : 'asks, then merges it on GitHub';
+  case 'rerun':
+    return 'runs its failed checks again on GitHub';
   case 'delete':
     return 'checks its workspace for work GitHub does not have, then asks before deleting it';
   default:

@@ -157,6 +157,8 @@ export interface EvidenceSection {
    * findings and drafted replies to go and the comments new to the person, all of them. Null with none.
    */
   covered?: { count: number; said: string } | null;
+  /** The pull request's drafted replies, all of them and those marked good (review-findings.ts repliesTally); null with none. */
+  drafted?: { all: number; good: number } | null;
   /** Drawn shut, for a section that is reference rather than news. The page remembers the rest. */
   collapsed?: boolean;
   /**
@@ -1525,7 +1527,9 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
 
   if (pull && d) {
     const toGo = prToGo(d, { reviews: have.reviews?.list ?? null, findings: !sections.some((s) => FINDINGS_SECTIONS.includes(s.id)) });
+    const drafts = (d.replyDrafts || []).length;
 
+    pull.drafted = drafts ? { all: drafts, good: drafts - toGo.replies } : null;
     if (toGo.count) {
       pull.attention = { count: toGo.count, said: toGo.said };
     }

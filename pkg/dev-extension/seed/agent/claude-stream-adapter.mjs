@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 
 import {
-  ADAPTER_EVENT_TYPES, CliAdapter, closedError, endTurn, newTurn, newTurns, saidSince, truncateToolOutput,
+  ADAPTER_EVENT_TYPES, CliAdapter, FORM, answersByQuestion, closedError, endTurn, newTurn, newTurns, saidSince, truncateToolOutput,
 } from './provider-adapter.mjs';
 import {
   beyondTail, claudeHistory, claudeTranscriptPath, hydrateClaudeTurns, readTailLines, richerToolInput,
@@ -150,33 +150,6 @@ function extractToolResultText(content) {
   }
 
   return '';
-}
-
-/**
- * The answers to an AskUserQuestion as claude takes them: by each question's text. The page sends one answer keyed by
- * the request (chat-conversation.ts, adapterChoose); an answer keyed by a question's text is kept as it is, and any
- * other goes to the first question not yet answered.
- */
-export function claudeAnswers(questions, answers) {
-  const texts = (Array.isArray(questions) ? questions : []).map((q) => String(q?.question || '')).filter(Boolean);
-  const given = answers && typeof answers === 'object' ? answers : {};
-  const out = {};
-  const rest = [];
-
-  for (const [key, value] of Object.entries(given)) {
-    if (texts.includes(key)) {
-      out[key] = value;
-    } else {
-      rest.push(value);
-    }
-  }
-  for (const text of texts) {
-    if (!(text in out) && rest.length) {
-      out[text] = rest.shift();
-    }
-  }
-
-  return texts.length ? out : given;
 }
 
 export class ClaudeStreamAdapter extends CliAdapter {
@@ -730,6 +703,15 @@ export class ClaudeStreamAdapter extends CliAdapter {
     const requestId = String(msg.request_id || msg.id || crypto.randomBytes(6).toString('hex'));
     const body = msg.request || {};
     const subtype = body.subtype || '';
+
+    // An MCP server's form for the person: a dialog in the terminal, and here a question like claude's own.
+    if (subtype === 'elicitation') {
+      if (!this._askForm({ requestId }, body.requested_schema, body.message, body.message)) {
+        this._writeJson(this._reply({ requestId }, { action: 'decline' }));
+      }
+
+      return;
+    }
     const isQuestion = subtype === 'ask_user_question' || body.tool_name === 'AskUserQuestion';
     const questions = Array.isArray(body.questions) ? body.questions : (Array.isArray(body.input?.questions) ? body.input.questions : []);
     // AskUserQuestion comes as can_use_tool, the tool and its input: the card is its first question, with that
@@ -1347,7 +1329,7 @@ export class ClaudeStreamAdapter extends CliAdapter {
     }
 
     // Open control requests first, so the CLI does not block waiting for stdin.
-    this._cancelRequests((req) => this._reply(req, { behavior: 'deny', message: 'Interrupted by user' }));
+    this._cancelRequests((req) => this._reply(req, req.method === FORM ? { action: 'cancel' } : { behavior: 'deny', message: 'Interrupted by user' }));
 
     const active = this._activeTurn;
 
@@ -1427,6 +1409,10 @@ export class ClaudeStreamAdapter extends CliAdapter {
    */
   async respondToRequest(requestId, decision) {
     const req = this._asked(requestId);
+
+    if (req.method === FORM) {
+      return this._answer(req, { action: 'decline' });
+    }
     const denied = decision === 'deny' || decision === 'cancel' || decision === 'reject' || decision?.cancelled === true || decision?.behavior === 'deny';
 
     return this._answer(req, denied
@@ -1446,7 +1432,11 @@ export class ClaudeStreamAdapter extends CliAdapter {
    */
   async respondToUserInput(requestId, answers) {
     const req = this._asked(requestId, true);
-    const byQuestion = claudeAnswers(req.questions, answers);
+
+    if (req.method === FORM) {
+      return this._answer(req, { action: 'accept', content: this._formAnswer(req, answers).content });
+    }
+    const byQuestion = answersByQuestion(req.questions, answers);
     // claude checks the input it is given back against the tool's own: the questions as asked, with the answers.
     const input = req.toolCall?.rawInput && typeof req.toolCall.rawInput === 'object' ? req.toolCall.rawInput : {};
 

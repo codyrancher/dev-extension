@@ -32,6 +32,7 @@ import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { openCapacity } from './capacity-open.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { identityOf, identityRow } from '../workspace-identity.mjs';
+import { workspaceOwnDeployment, workspaceOwnPods } from '../workspace-own.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -537,7 +538,7 @@ function workspaceObjects(name, { cluster = 'local', role = '' } = {}) {
     instance:   named(name, { labels: { [WS]: name, 'dev.rancher.io/cluster': cluster, ...(role ? { 'dev.rancher.io/role': role } : {}) }, uid: `uid-${ name }` }),
     namespace:  named(`dev-${ name }`, { labels: { [WS]: name }, creationTimestamp: '2026-11-15T10:00:00Z' }),
     deployment: named(`dev-${ name }`, { namespace: `dev-${ name }`, labels: { [WS]: name } }),
-    pod:        named(`dev-${ name }-abc`, { namespace: `dev-${ name }`, labels: { [WS]: name } }),
+    pod:        named(`dev-${ name }-abc`, { namespace: `dev-${ name }`, labels: { [WS]: name, app: `dev-${ name }` } }),
     terminal:   named('dev-terminal', { namespace: `dev-${ name }` }),
   };
 }
@@ -595,6 +596,8 @@ async function rig({
     terminalsToRepair,
     terminalRepairOutcome,
     treeVolumesBaselineFixes,
+    workspaceOwnDeployment,
+    workspaceOwnPods,
     INSTANCES,
     APPS:               '/apis/appsplus.io/v1alpha1/apps',
     // Step 11's render check, which these events ask for; run for real in tests/refactor-step11.test.mjs.
@@ -662,7 +665,6 @@ async function rig({
     lineOf(server, 'const noInstallations = new Set();'),
     fnOf(server, 'async function installations(who) {'),
     fnOf(server, 'function kubeList(kind) {'),
-    fnOf(server, 'function byWorkspace(list) {'),
     lineOf(server, 'let registrarDoc = null;'),
     fnOf(server, 'async function keepRegistrar(workspaces) {'),
     fnOf(server, 'async function reconcileRegistrar(instances) {'),

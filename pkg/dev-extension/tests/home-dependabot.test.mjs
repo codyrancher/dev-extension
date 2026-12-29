@@ -19,6 +19,7 @@ function widgetRig(github = 'done') {
     WorkRow:        { render: () => null },
     alertRows:      () => [],
     rowActions:     () => [],
+    allowedMerges:  () => ({}),
     home:           Vue.reactive({ botReviews: {} }),
     homeRepo:       () => at.repo,
     dependabotOf:   () => ({

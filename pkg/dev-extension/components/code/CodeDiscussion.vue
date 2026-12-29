@@ -196,7 +196,14 @@ async function start(message = props.initialMessage || '') {
   const title = props.titleFor ? props.titleFor(message) : props.title;
 
   try {
-    const existing = props.reuse ? (await listConversations(props.workspace).catch(() => [])).find((c) => c.title === title) : undefined;
+    // An agent that did not come up is said, and the draft kept: read as "no such discussion", it made a second one.
+    const existing = props.reuse ? (await listConversations(props.workspace, { wake: true, again: true }).catch((e) => {
+      if (e?.agentDown) {
+        throw e;
+      }
+
+      return [];
+    })).find((c) => c.title === title) : undefined;
     const conversation = existing || await startDiscussion(props.workspace, title, props.context, props.from, message);
 
     // None yet when agents-api could not take the message (W5): the workspace's setup keeps and sends it, and says so.

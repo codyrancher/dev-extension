@@ -10,7 +10,7 @@ import {
   PROJECT_MEMBERS_SYNC_EVERY_MS, PROJECT_MEMBERS_ENDED_FILE, PROJECT_MEMBERS_BELL_FILE,
   projectMembersClassifyRole, projectMembersResolveBindings, projectMembersLoadAll,
   projectMembersCallerRole, projectMembersSharedTreesFor, projectMembersMarkEndedTranscripts,
-  projectMembersBellText, projectMembersExecRole, projectMembersSync,
+  projectMembersBellText, projectMembersSync,
 } from '../dev-api/project-members.mjs';
 import {
   COLLAB_EXEC_KIND, COLLAB_EXEC_CONTAINER, COLLAB_EXEC_IMAGE, COLLAB_EXEC_GID, COLLAB_EXEC_FS_GROUP, COLLAB_EXEC_UID_MIN, COLLAB_EXEC_UID_SPAN, COLLAB_EXEC_WS_SA,
@@ -142,7 +142,7 @@ test('P6.1: projectMembersSharedTreesFor mounts only shared workspaces, never ho
   assert.deepEqual(projectMembersSharedTreesFor({ userId: 'u-vera', memberships, instances }), []);
 });
 
-test('P6.1: sync grants dev-agent-exec & collab-exec Deployment, then revokes/downgrades ending conversations without deleting B transcripts (N2.8)', async() => {
+test('P6.1: sync makes the collab-exec Deployment, then revokes/downgrades ending conversations without deleting B transcripts (N2.8)', async() => {
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'p6-w1-a-home-'));
   const transcriptFile = path.join(tmpHome, 'conversations', 'conv-b-1.jsonl');
 
@@ -174,10 +174,8 @@ test('P6.1: sync grants dev-agent-exec & collab-exec Deployment, then revokes/do
         return {};
       }
       if (url.includes('?labelSelector=')) {
-        const prefix = url.split('?')[0];
-        const items = [...store.entries()].filter(([k]) => k.startsWith(`${ prefix }/`)).map(([, v]) => v);
-
-        return { items };
+        // Of every namespace.
+        return { items: [...store.entries()].filter(([k]) => k.includes(`/${ url.split('?')[0].split('/').pop() }/`)).map(([, v]) => v) };
       }
       if (store.has(url)) {
         return store.get(url);
@@ -197,15 +195,16 @@ test('P6.1: sync grants dev-agent-exec & collab-exec Deployment, then revokes/do
     });
     const snap1 = { byOwner: new Map([[m1.owner, m1]]) };
 
-    // Step 1: initial sync grants dev-agent-exec RoleBinding and creates <ws>-u-<hash> Deployment.
-    const r1 = await projectMembersSync({ k8s, memberships: snap1, instances });
+    const records = [{ userId: 'u-bob', owner: 'local---u-bob', state: 'active' }];
+    const bobs = `/apis/apps/v1/namespaces/dev-lte-ws1/deployments/${ collabExecDeploymentName('lte-ws1', 'u-bob') }`;
 
-    assert.equal(r1.grantedBindings.length, 1);
-    assert.equal(r1.grantedBindings[0], 'dev-lte-ws1/dev-agent-exec-u-bob');
-    assert.equal(r1.ensuredDeployments.length, 1);
-    assert.equal(r1.ensuredDeployments[0], `dev-lte-ws1/${ collabExecDeploymentName('lte-ws1', 'u-bob') }`);
+    // Step 1: initial sync creates <ws>-u-<hash> Deployment.
+    await projectMembersSync({
+      k8s, memberships: snap1, instances, records,
+    });
+    assert.ok(store.has(bobs));
 
-    // Step 2: downgrade Bob from collaborator to viewer -> ends running conversations, marks endedByShare, deletes Deployment + RoleBinding, writes audit + bell.
+    // Step 2: downgrade Bob from collaborator to viewer -> ends running conversations, marks endedByShare, deletes Deployment, writes audit + bell.
     const m2 = projectMembersResolveBindings({
       ownerUserId: 'u-alice',
       prtbs:       [{ metadata: { name: 'b-view' }, userName: 'u-bob', roleTemplateName: 'workbench-viewer' }],
@@ -221,21 +220,21 @@ test('P6.1: sync grants dev-agent-exec & collab-exec Deployment, then revokes/do
       memberships:       snap2,
       prevMemberships:   snap1,
       instances,
+      records,
       displayNameOf:     () => 'Alex Chen',
       homeOf:            () => tmpHome,
-      listConversations: async() => [{ id: 'conv-b-1', workspace: 'lte-ws1' }],
-      endConversation:   async(uid, cid) => {
-        endedIds.push([uid, cid]);
+      conversationsOf:   async() => (endedIds.length ? [] : [{ id: 'conv-b-1', workspace: 'lte-ws1' }]),
+      endConversations:  async({ userId }, ids) => {
+        endedIds.push([userId, ...ids]);
 
-        return true;
+        return { ended: ids, why: '' };
       },
       audit: (e) => audits.push(e),
       now:   () => '2026-12-13T01:00:00.000Z',
     });
 
     assert.deepEqual(endedIds, [['u-bob', 'conv-b-1']]);
-    assert.equal(r2.removedBindings.length, 1);
-    assert.equal(r2.removedDeployments.length, 1);
+    assert.ok(!store.has(bobs));
     assert.equal(r2.revocations.length, 1);
     assert.equal(r2.revocations[0].kind, 'downgraded');
     assert.equal(audits.length, 1);
@@ -268,6 +267,7 @@ test('P6.1: sync grants dev-agent-exec & collab-exec Deployment, then revokes/do
       memberships:     snap3,
       prevMemberships: snap2,
       instances,
+      records,
       displayNameOf:   () => 'Alex Chen',
       homeOf:          () => tmpHome,
       audit:           (e) => audits.push(e),
@@ -395,15 +395,7 @@ test('P6.2: collabExecPodFor resolves running collaborator pod and server.mjs wi
   assert.match(serverSrc, /execPodName:\s*execTarget\.execPod/);
 });
 
-test('N=60 Blocker 1: collabExecEnsure uses workspace container image from deploy/dev-<ws> and projectMembersExecRole grants deployments get/list', async() => {
-  const role = projectMembersExecRole('dev-lte-ws1');
-
-  assert.deepEqual(role.rules, [
-    { apiGroups: [''], resources: ['pods'], verbs: ['get', 'list'] },
-    { apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list'] },
-    { apiGroups: [''], resources: ['pods/exec'], verbs: ['create'] },
-  ]);
-
+test('N=60 Blocker 1: collabExecEnsure uses workspace container image from deploy/dev-<ws>', async() => {
   let posted = null;
   const k8sWithWs = async(url, init = {}) => {
     if (init.method === 'POST') {

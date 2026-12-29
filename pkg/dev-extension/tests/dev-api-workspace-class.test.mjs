@@ -133,7 +133,7 @@ test('a person\'s pod mounts, and a project\'s members share, only workspaces of
     failure:             (status, message) => Object.assign(new Error(message), { status }),
     workspaceClassHere,
     projectMembersSharedTreesFor,
-    projectMembersState: { current: memberships },
+    projectMembersNow:   async() => memberships,
   };
   const keys = Object.keys(stubs);
   // eslint-disable-next-line no-new-func

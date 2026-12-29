@@ -11,8 +11,9 @@ import { fileURLToPath } from 'node:url';
 
 import { conversationProject } from '../conversation-id.mjs';
 import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
+import { projectMembersLost } from '../dev-api/project-members.mjs';
 import {
-  personPodNamespace, personPodBusy, personPodIdle, personPodObjects, personPodActions, personPodDeployment, personPodWaits,
+  personPodNamespace, personPodBusy, personPodIdle, personPodObjects, personPodActions, personPodDeployment, personPodTreesOf, personPodWaits,
   personPodWaitingAdd, PERSON_POD_ANNOTATIONS, PERSON_POD_IDLE_MS,
 } from '../dev-api/person-pod.mjs';
 import {
@@ -324,7 +325,7 @@ test('an automation run goes to its owner\'s pod, started first; its stop goes t
 
 test('GET /me/agent\'s busy reads the person\'s own pod\'s listing: working and asking, with titles; unread or stale is unknown', async() => {
   const pods = new Map();
-  const { personPodConversations } = built({ agentsHeldPods: pods, agentsListingTurns, AGENTS_LISTING_FLOOR_MS: 60_000 }, slice('personPodConversations'), ['personPodConversations']);
+  const { personPodConversations } = built({ agentsHeldPods: pods, agentsListingTurns, AGENTS_LISTING_FLOOR_MS: 60_000 }, `${ slice('agentsListHeard') }\n${ slice('personPodConversations') }`, ['personPodConversations']);
 
   assert.equal(await personPodConversations(C), null, 'never heard');
   pods.set(C.owner, {
@@ -444,8 +445,10 @@ test('a waiting conversation is made in its person\'s pod, listed `waiting` in t
   // at once (no `!waiting` on the start) - the `started` line fails.
 });
 
-/** C's pod, end to end in the rig: the listing feeds the minute's tick, which sends what person-pod.mjs decides. */
-function cluster({ trees = ['ws-one'], liveTrees = ['ws-one'], since = Date.now() - 3 * 3600_000 } = {}) {
+/** C's pod, end to end in the rig: the listing feeds the minute's tick, which sends what person-pod.mjs decides. `there` is whose each workspace is. */
+function cluster({
+  trees = ['ws-one'], liveTrees = ['ws-one'], since = Date.now() - 3 * 3600_000, there = {},
+} = {}) {
   const sent = [];
   const pods = new Map();
   const live = personPodDeployment({
@@ -479,6 +482,10 @@ function cluster({ trees = ['ws-one'], liveTrees = ['ws-one'], since = Date.now(
     LIVE_RUN_STATES:    new Set(['running']),
     personPodRoots:     { get: async() => ({ nodeRoot: ROOT, treesRoot: TREES }) },
     personPodTreesFor:  async() => trees,
+    personPodTreesOf,
+    projectMembersLost,
+    projectMembersNow:  async() => ({ byOwner: new Map(), failed: [] }),
+    installations:      async() => ({ items: Object.entries(there).map(([name, owner]) => ({ metadata: { name, labels: { 'dev.rancher.io/workspace': name, 'dev.rancher.io/owner': owner } } })) }),
     AGENT_NAMESPACE:    'dev-agents',
     AGENT_SEED_MAP:     'agent-seed',
     personPodRead:      async(at) => (at.endsWith('/deployments/agent') ? live : at.endsWith('/configmaps/agent-seed') ? seedCopy : null),
@@ -495,7 +502,7 @@ function cluster({ trees = ['ws-one'], liveTrees = ['ws-one'], since = Date.now(
     personPodWaitingStart: async() => {},
     console:            { log: () => {} },
   };
-  const tick = built({ ...stubs, singleFlight: (fn) => fn }, [slice('personPodConversations'), slice('personPodBusyOf'), slice('personPodSend'), slice('personPodApply'), sliceFlight('personPodTick')].join('\n'), 'personPodTick');
+  const tick = built({ ...stubs, singleFlight: (fn) => fn }, [slice('agentsListHeard'), slice('personPodConversations'), slice('personPodTreesLost'), slice('personPodBusyOf'), slice('personPodSend'), slice('personPodApply'), sliceFlight('personPodTick')].join('\n'), 'personPodTick');
 
   return {
     tick, sent, pods, heard: (records) => pods.set(C.owner, { namespace: NS_C, held: heldOf(records), readAt: Date.now() }),
@@ -540,4 +547,24 @@ test('end to end: a new workspace restarts C\'s running pod by itself once nothi
   assert.equal(body.metadata.annotations[PERSON_POD_ANNOTATIONS.began], 'restart');
   assert.equal(body.spec.replicas, undefined, 'restarted, not stopped');
   // Mutation: personPodConversations answers null always - the restart never comes.
+});
+
+test('end to end: a tree of a workspace no longer shared with C leaves their pod at once, whatever runs in it; one of a workspace that is gone waits', async() => {
+  const trees = { trees: ['ws-one'], liveTrees: ['ws-one', 'ws-two'], since: Date.now() };
+  const taken = cluster({ ...trees, there: { 'ws-one': C.owner, 'ws-two': E.owner } });
+
+  taken.heard([record('agent-1', 'working')]);
+  await taken.tick();
+  assert.equal(taken.sent.length, 1);
+  assert.equal(taken.sent[0][2].metadata.annotations[PERSON_POD_ANNOTATIONS.began], 'restart');
+  assert.deepEqual(taken.sent[0][2].spec.template.spec.volumes.filter((v) => v.name.startsWith('t-')).map((v) => v.name), ['t-ws-one']);
+  assert.equal(taken.sent[0][2].spec.replicas, undefined, 'and runs on without it');
+
+  for (const there of [{ 'ws-one': C.owner }, { 'ws-one': C.owner, 'ws-two': C.owner }]) {
+    const gone = cluster({ ...trees, there });
+
+    gone.heard([record('agent-1', 'working')]);
+    await gone.tick();
+    assert.deepEqual(gone.sent, []);
+  }
 });

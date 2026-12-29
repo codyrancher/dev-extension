@@ -121,7 +121,7 @@ test('the card draws one split button: its caret the menu with dividers between 
   const widget = read('components/home/widgets/NextUpWidget.vue');
 
   assert.doesNotMatch(widget, /__facts|factsLine|next-up-more|icon-actions|look-closer/);
-  assert.match(widget, /if \(rows\.length && m\.group !== group\) \{\n\s+rows\.push\(\{ id: `divider-\$\{ rows\.length \}`, divider: true \}\);/);
+  assert.match(widget, /if \(rows\.length && at !== group\) \{\n\s+rows\.push\(\{ id: `divider-\$\{ rows\.length \}`, divider: true \}\);/);
   assert.match(widget, /const MENU_MIN = '200px';\nconst MENU_MAX = '320px';/);
   // One action button (ActionButton): on a phone its caret is a sheet of the same rows, Snooze's lengths under one.
   assert.match(widget, /:sheet="narrow"/);

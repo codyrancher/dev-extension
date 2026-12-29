@@ -2,21 +2,19 @@
 // conversations in the owner's workspaces were ended, and each was told they had been removed. A failed or partial read
 // keeps the members last read; only a read that succeeds and leaves someone out removes them.
 //
-// The real projectMembersLoadAll and projectMembersSync, and server.mjs's projectMembersSyncRun sliced out, over a fake
-// apiserver whose reads can fail.
+// The real projectMembersLoadAll and projectMembersSync, and server.mjs's part that calls them (members-rig.mjs), over a
+// fake apiserver whose reads can fail.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
+import { projectMembersLoadAll, projectMembersSync } from '../dev-api/project-members.mjs';
+import { personPodExecBinding, personPodExecRole } from '../dev-api/person-pod.mjs';
 import {
-  projectMembersLoadAll, projectMembersSync,
-} from '../dev-api/project-members.mjs';
-
-const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SERVER = fs.readFileSync(path.join(PKG, 'dev-api', 'server.mjs'), 'utf8');
+  agentPods, INSTANCES, membersParts, person,
+} from './members-rig.mjs';
 
 const OWNER = 'local---u-fakea';
 const PROJECTS = '/apis/management.cattle.io/v3/namespaces/local/projects';
@@ -78,11 +76,14 @@ function cluster({ second = false } = {}) {
 
       return {};
     }
-    if (p.includes('/rolebindings')) {
-      return { items: [{ metadata: { name: `dev-agent-exec-${ memberOf(p) }` } }] };
+    if (p.includes('/rolebindings?')) {
+      return { items: it.instances.map(({ spec: { namespace } }) => personPodExecBinding(namespace, memberOf(namespace))) };
+    }
+    if (p.endsWith('/roles/dev-agent-exec')) {
+      return personPodExecRole(WS);
     }
     if (p.includes('/deployments')) {
-      return p.includes('labelSelector') ? { items: [{ metadata: { name: `${ p.includes(WS_D) ? WS_D : WS }-u-x`, labels: { 'dev.rancher.io/user': memberOf(p) } } }] } : { spec: { template: { spec: { containers: [{ image: 'fake/ws:1' }] } } } };
+      return p.includes('labelSelector') ? { items: it.instances.map(({ metadata: { name }, spec: { namespace } }) => ({ metadata: { name: `${ name }-u-x`, namespace, labels: { 'dev.rancher.io/user': memberOf(namespace), 'dev.rancher.io/workspace': name } } })) } : { spec: { template: { spec: { containers: [{ image: 'fake/ws:1' }] } } } };
     }
 
     return {};
@@ -123,25 +124,34 @@ test('a load that cannot read a project\'s members, or the projects, or the reco
   assert.deepEqual([records.complete, records.failed, records.byOwner.get(OWNER).collaborators], [false, ['records'], ['u-fakeb']]);
 });
 
-/** server.mjs's projectMembersSyncRun, over the real module and `c`; `ended` the conversations it ended. */
-function syncRun(c, { instancesFail = () => false, peopleFail = () => false } = {}) {
-  const start = SERVER.indexOf('const projectMembersSyncRun = singleFlight(async() => {');
-  const source = SERVER.slice(start, SERVER.indexOf('\n});\n', start) + 4);
+/** server.mjs's sync over the real modules and `c`, B and E each with a conversation in what is shared with them; `ended` the ones it ended. */
+function syncRun(t, c, { instancesFail = () => false, peopleFail = () => false } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'members-read-'));
-  const it = { ended: [], home, told: [] };
-  const free = {
-    singleFlight:                (fn) => fn,
-    people:                      {
-      people: async() => {
-        if (peopleFail()) {
-          throw Object.assign(new Error('records timed out'), { status: 504 });
-        }
+  const pods = agentPods();
+  const it = { home, told: [] };
 
-        return ['a', 'b', 'd', 'e'].map((x) => ({ userId: `u-fake${ x }`, owner: `local---u-fake${ x }`, state: 'active' }));
-      },
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  pods.hear('local---u-fakeb', [`p-${ WS }-1`]);
+  pods.hear('local---u-fakee', [`p-${ WS_D }-1`]);
+  for (const x of ['a', 'd']) {
+    pods.hear(`local---u-fake${ x }`, []);
+  }
+  const { agentsListHeard, listingPodOf, personPodDown, conversationEnd, conversationDoc, listingTick, personPodNamespace, agentsListingInWorkspaces } = pods;
+  const { projectMembersSyncRun, projectMembersState } = membersParts({
+    get records() {
+      if (peopleFail()) {
+        throw Object.assign(new Error('records timed out'), { status: 504 });
+      }
+
+      return ['a', 'b', 'd', 'e'].map((x) => person(`u-fake${ x }`));
     },
-    k8s:                         async(p, opts) => {
-      if (p.startsWith('/fake/instances')) {
+    get spaces() {
+      return new Map(c.instances.map(({ metadata, spec }) => [spec.namespace, { metadata: { name: spec.namespace, labels: metadata.labels } }]));
+    },
+    said: () => {},
+    run:  pods.run,
+    k8s:  async(p, opts) => {
+      if (p.startsWith(INSTANCES)) {
         if (instancesFail()) {
           throw Object.assign(new Error('installations timed out'), { status: 504 });
         }
@@ -151,44 +161,28 @@ function syncRun(c, { instancesFail = () => false, peopleFail = () => false } = 
 
       return c.k8s(p, opts);
     },
-    INSTANCES:                   '/fake/instances',
-    LABEL_WORKSPACE:             'dev.rancher.io/workspace',
-    meUsers:                     { get: async() => [] },
-    accessPeopleOwnerDisplayNames: () => new Map(),
-    projectMembersLoadAll,
+  }, {
     projectMembersSync,
-    projectMembersPlace:         async() => {},
-    projectMembersPlacing:       () => ({}),
-    projectMembersSaid:          () => {},
-    kubeList:                    () => null,
-    toolNamespacesNow:           async() => [],
-    projectMembersState:         { current: null, synced: null },
-    fs,
-    path,
-    PERSON_RECORD_MOUNTS:        { users: home },
-    agentsHeldPods:              new Map([
-      ['local---u-fakeb', { held: { conversations: [{ id: `p-${ WS }-1`, workspace: WS }] } }],
-      ['local---u-fakee', { held: { conversations: [{ id: `p-${ WS_D }-1`, workspace: WS_D }] } }],
-    ]),
-    personPodNamespace:          () => 'dev-u-u-fakeb',
-    agentsApiOwn:                { of: () => ({ call: async(route, opts) => (it.ended.push(JSON.parse(opts.body).id), {}) }) },
-    agentsApiClient:             null,
+    projectMembersPlace:  async() => {},
+    PERSON_RECORD_MOUNTS: { users: home },
+    personPodApply:       async() => {},
     // What it shows a page then: whoever watches /members reads the memberships put in place just now.
-    hubPublish:                  (wanted) => ['/members', '/registrar'].filter(wanted).forEach((topic) => it.told.push([topic, it.state.current.byOwner.get(OWNER)?.collaborators.length])),
-    console:                     { log: () => {}, error: () => {} },
-  };
+    hubPublish:           (wanted) => ['/members', '/registrar'].filter(wanted).forEach((topic) => it.told.push([topic, it.state.current.byOwner.get(OWNER)?.collaborators.length])),
+    agentsListHeard, listingPodOf, personPodDown, conversationEnd, conversationDoc, listingTick, personPodNamespace, agentsListingInWorkspaces,
+  });
 
-  it.state = free.projectMembersState;
-  it.run = new Function(...Object.keys(free), `${ source }\nreturn projectMembersSyncRun;`)(...Object.values(free));
+  it.state = projectMembersState;
+  it.run = projectMembersSyncRun;
+  it.ended = () => pods.ended.map(([, id]) => id);
   it.bells = () => (fs.existsSync(path.join(home, 'u-fakeb')) ? fs.readdirSync(path.join(home, 'u-fakeb'), { recursive: true }).filter((f) => /bell/.test(String(f))) : []);
 
   return it;
 }
 
-test('the sync: a failed read revokes nobody; a read that leaves B out removes B', async() => {
+test('the sync: a failed read revokes nobody; a read that leaves B out removes B', async(t) => {
   const c = cluster();
   let instancesFail = false;
-  const s = syncRun(c, { instancesFail: () => instancesFail });
+  const s = syncRun(t, c, { instancesFail: () => instancesFail });
 
   await s.run();
   assert.equal(s.state.current.complete, true);
@@ -199,7 +193,7 @@ test('the sync: a failed read revokes nobody; a read that leaves B out removes B
 
   assert.deepEqual(failed.revocations, [], 'nobody revoked on a read that failed');
   assert.deepEqual(c.deleted, [], 'B\'s exec access and exec Deployment stay');
-  assert.deepEqual(s.ended, [], 'B\'s conversation in A\'s workspace runs on');
+  assert.deepEqual(s.ended(), [], 'B\'s conversation in A\'s workspace runs on');
   assert.deepEqual(s.bells(), [], 'B is told nothing');
   assert.deepEqual(s.state.current.byOwner.get(OWNER).collaborators, ['u-fakeb'], 'the guard still sees B as A\'s collaborator');
 
@@ -212,37 +206,37 @@ test('the sync: a failed read revokes nobody; a read that leaves B out removes B
   assert.deepEqual(waited, { skipped: 'installations', revocations: [] });
   assert.equal(s.state.current.byOwner.get(OWNER).collaborators.length, 0, 'the guard refuses B at once');
   assert.deepEqual(s.told, [['/members', 1], ['/members', 1], ['/members', 0]], 'and A\'s open pages see it, whatever else could not be read');
-  assert.deepEqual(s.ended, []);
+  assert.deepEqual(s.ended(), []);
 
   // Read whole: B is left out, so B is removed, and what B ran in A's workspace is ended.
   instancesFail = false;
   const removed = await s.run();
 
   assert.deepEqual(removed.revocations.map((r) => [r.member, r.kind]), [['u-fakeb', 'removed']]);
-  assert.deepEqual(s.ended, [`p-${ WS }-1`]);
+  assert.deepEqual(s.ended(), [`p-${ WS }-1`]);
   assert.ok(c.deleted.some((p) => p.endsWith('/rolebindings/dev-agent-exec-u-fakeb')), 'B\'s exec access goes');
   assert.equal(s.bells().length, 1, 'and B is told');
 });
 
-test('a read that succeeds without the owner\'s project removes its members; one that fails does not', async() => {
+test('a read that succeeds without the owner\'s project removes its members; one that fails does not', async(t) => {
   const c = cluster();
-  const s = syncRun(c);
+  const s = syncRun(t, c);
 
   await s.run();
   c.fail.add('projects');
   assert.deepEqual((await s.run()).revocations, []);
-  assert.deepEqual(s.ended, []);
+  assert.deepEqual(s.ended(), []);
 
   c.fail.clear();
   c.projects = false;
   assert.deepEqual((await s.run()).revocations.map((r) => [r.member, r.kind]), [['u-fakeb', 'removed']]);
-  assert.deepEqual(s.ended, [`p-${ WS }-1`]);
+  assert.deepEqual(s.ended(), [`p-${ WS }-1`]);
 });
 
-test('records that cannot be read keep the members last read', async() => {
+test('records that cannot be read keep the members last read', async(t) => {
   const c = cluster();
   let fail = false;
-  const s = syncRun(c, { peopleFail: () => fail });
+  const s = syncRun(t, c, { peopleFail: () => fail });
 
   await s.run();
   fail = true;
@@ -253,9 +247,9 @@ test('records that cannot be read keep the members last read', async() => {
   assert.deepEqual(s.state.current.byOwner.get(OWNER).collaborators, ['u-fakeb']);
 });
 
-test('one owner\'s members that cannot be read stay, while an owner a read that succeeded left out loses theirs', async() => {
+test('one owner\'s members that cannot be read stay, while an owner a read that succeeded left out loses theirs', async(t) => {
   const c = cluster({ second: true });
-  const s = syncRun(c);
+  const s = syncRun(t, c);
 
   await s.run();
   assert.deepEqual([...s.state.current.byOwner.keys()].sort(), [OWNER, OWNER_D]);
@@ -264,7 +258,7 @@ test('one owner\'s members that cannot be read stay, while an owner a read that 
   const r = await s.run();
 
   assert.deepEqual(r.revocations.map((x) => [x.member, x.kind]), [['u-fakee', 'removed']], 'D\'s project was read as gone');
-  assert.deepEqual(s.ended, [`p-${ WS_D }-1`]);
+  assert.deepEqual(s.ended(), [`p-${ WS_D }-1`]);
   assert.ok(c.deleted.some((p) => p.endsWith('/rolebindings/dev-agent-exec-u-fakee')));
   assert.ok(!c.deleted.some((p) => p.includes('u-fakeb')), 'A\'s collaborator, whose read failed, keeps access');
 });

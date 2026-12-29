@@ -27,7 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { githubService, ghSecretValue } from './github-service.mjs';
+import { failure, githubService, ghSecretValue } from './github-service.mjs';
 import { jiraService } from './jira-service.mjs';
 import { confluenceService } from './confluence-service.mjs';
 import {
@@ -201,17 +201,34 @@ const confluence = confluenceService({
   base:   () => devSettings().confluenceBase,
 });
 
+const unreadSaid = new Set();
+
+/**
+ * A read that failed says neither yes nor no: taken as "no member", collaborators' commands ran with no credentials at
+ * all (V85). Whoever asked is told to ask again, nothing is held, and the log has each cause once, without a name.
+ */
+function extUnread(what, e) {
+  const cause = `${ what } could not be read (${ e?.status || 'no answer' })`;
+
+  if (!unreadSaid.has(cause)) {
+    unreadSaid.add(cause);
+    console.error(`[external-services-api] ${ cause }`);
+  }
+  throw failure(503, `${ cause }; ask again.`);
+}
+
 /*
  * A workspace's git and gh, since step B3: whose workspace the caller is is read off its Installation
  * (cluster-scoped, `get` only: the ClusterRole `external-services-api-installations`), and the token
  * is the GitHub service's, for that owner, from the same cache - so the same rule picks it and the
  * same guard keeps it out of every other answer.
  */
+
 /*
  * Rancher's users, read only for an owner that is not a local principal (whose id is in its name), and
- * held a minute. A refusal leaves such an owner unplaced: no token, said as none kept.
+ * held a minute. An owner none of them is has no token; one looked for after a failed read is asked for again.
  */
-let usersHeld = { at: 0, value: null };
+let usersHeld = { at: 0, value: null, failed: null };
 
 async function personOf(owner) {
   const local = personIdOf(owner);
@@ -222,12 +239,21 @@ async function personOf(owner) {
   if (Date.now() - usersHeld.at > 60_000) {
     // One failed read keeps the users known before it, and is made again in a few seconds: held as nobody, it left
     // every such owner with no token for a minute.
-    const read = await k8s('/apis/management.cattle.io/v3/users').catch(() => null);
+    let failed = null;
+    const read = await k8s('/apis/management.cattle.io/v3/users').catch((e) => {
+      failed = e;
+    });
 
-    usersHeld = { at: Date.now() - (read ? 0 : 55_000), value: read || usersHeld.value };
+    usersHeld = { at: Date.now() - (read ? 0 : 55_000), value: read || usersHeld.value, failed };
+  }
+  const userId = personIdOf(owner, usersHeld.value);
+
+  // A cluster that has no such type (404) has no such users.
+  if (!userId && usersHeld.failed && usersHeld.failed.status !== 404) {
+    extUnread('Rancher\'s users', usersHeld.failed);
   }
 
-  return personIdOf(owner, usersHeld.value);
+  return userId;
 }
 
 /*
@@ -288,13 +314,14 @@ async function workspaceProject(workspace) {
   if (held && Date.now() - held.at < MEMBER_CHECK_MS) {
     return held.value;
   }
-  const ns = await k8s(`/api/v1/namespaces/dev-${ encodeURIComponent(workspace) }`).catch(() => null);
+  const ns = await k8s(`/api/v1/namespaces/dev-${ encodeURIComponent(workspace) }`).catch((e) => (e.status === 404 ? null : extUnread('A workspace\'s namespace', e)));
   const kind = String(ns?.metadata?.labels?.['dev.rancher.io/kind'] || '');
   const ann = kind === 'private-workspace' ? '' : String(ns?.metadata?.annotations?.['field.cattle.io/projectId'] || '').trim();
 
   return cachePut(nsProjectHeld, workspace, /^([a-z0-9-]+):([a-z0-9-]+)$/.test(ann) ? ann : '');
 }
 
+/** Who a project is shared with. Rancher keeps that in a namespace named for the cluster and the project, or in an older one's for the project alone. */
 async function projectBindings(projectKey) {
   const held = prtbHeld.get(projectKey);
 
@@ -302,10 +329,12 @@ async function projectBindings(projectKey) {
     return held.value;
   }
   const [cluster, project] = projectKey.split(':');
-  const read = (ns) => k8s(`/apis/management.cattle.io/v3/namespaces/${ encodeURIComponent(ns) }/projectroletemplatebindings`);
-  const list = await read(`${ cluster }-${ project }`).catch((e) => (e.status === 404 ? read(project) : Promise.reject(e))).catch(() => null);
+  // A namespace that isn't there lists as empty; a 404 is a cluster without this type, where nothing is shared.
+  const read = (ns) => k8s(`/apis/management.cattle.io/v3/namespaces/${ encodeURIComponent(ns) }/projectroletemplatebindings`)
+    .then((list) => list.items || [], (e) => (e.status === 404 ? [] : extUnread('Who a project is shared with', e)));
+  const bindings = await read(`${ cluster }-${ project }`);
 
-  return cachePut(prtbHeld, projectKey, Array.isArray(list?.items) ? list.items : []);
+  return cachePut(prtbHeld, projectKey, bindings.length ? bindings : await read(project));
 }
 
 async function memberRoleOf(where, person) {

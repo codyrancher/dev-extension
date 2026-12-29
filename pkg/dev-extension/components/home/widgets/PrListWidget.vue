@@ -19,6 +19,8 @@ import {
 import { NarrowMixin } from '../../../design/narrow';
 import { workspaceRoute, runAction } from '../../../home/run-action';
 import { knownStatus } from '../../../workspace-status';
+import { allowedMerges } from '../../../merge-ways';
+import { nextUpData } from '../../../home/next-up-data';
 import { agoWords as ago } from '../../../time-format.mjs';
 import { roomToolNotice } from '../../../room-words.mjs';
 
@@ -116,10 +118,15 @@ export default {
       return workspaceOf(prWork(pr).context, pr.repo);
     },
 
+    /** The replies drafted on it and not sent, as far as Next up has read. */
+    repliesOf(pr) {
+      return (nextUpData.context[`${ String(pr.repo || '').toLowerCase() }#${ Number(pr.number) }`]?.drafts || []).length;
+    },
+
     actionsFor(pr) {
       const ws = this.workspace(pr);
 
-      return rowActions(this.mine ? 'mine' : 'review', pr, { workspace: ws, findings: !!ws && knownStatus(ws)?.stage === 'findings' }, this.config.actions);
+      return rowActions(this.mine ? 'mine' : 'review', pr, { workspace: ws, findings: !!ws && knownStatus(ws)?.stage === 'findings', merges: () => allowedMerges(pr.repo) }, this.config.actions);
     },
 
     ago(when) {
@@ -152,7 +159,7 @@ export default {
         :title="`#${ row.number } ${ row.title }`"
         :to="workspace(row) ? route(workspace(row)) : null"
         :href="row.url"
-        :context="{ workspace: workspace(row) }"
+        :context="{ workspace: workspace(row), replies: repliesOf(row) }"
       >
         <template #meta>
           <!-- No "review requested" or "assigned" badge: it restates the widget's own title (desktop.md W3). -->

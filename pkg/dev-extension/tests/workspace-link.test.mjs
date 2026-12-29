@@ -125,7 +125,7 @@ test('nextup-workspace-modal.md §3: a section\'s focus, a discussion\'s convers
   // status sentence; the reviewers strip; the description, whole.
   const jump = prView.slice(prView.indexOf('function jumpToKey('), prView.indexOf('// ── end of the deep links ──'));
 
-  assert.match(jump, /if \(key === 'merge' \|\| key === 'mergeability'\) \{\n\s+landFaceOr\(\['merge', 'update-branch'\], ''\);/);
+  assert.match(jump, /if \(key === 'merge' \|\| key === 'mergeability'\) \{\n\s+landFaceOr\(\['merge', 'merge-commit', 'merge-github', 'update-branch'\], ''\);/);
   assert.match(jump, /if \(key === 'ready'\) \{\n\s+landFaceOr\(\['ready'\], 'Draft\. Mark ready for review\.'\);/);
   assert.match(jump, /if \(key === 'reviewers' \|\| key === 'approvals'\) \{\n\s+landReviewers\(\);/);
   assert.match(jump, /if \(key === 'description' \|\| key === 'summary' \|\| key === 'checklist'\) \{\n\s+landDescription\(\);/);

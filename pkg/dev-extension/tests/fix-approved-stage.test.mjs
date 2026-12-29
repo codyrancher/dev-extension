@@ -30,7 +30,7 @@ test('Approved offers Merge and Restart CI; Merged offers neither, and a closed 
   const approved = actions.slice(actions.indexOf("    case 'approved':\n      // Approved and not merged"), actions.indexOf("    case 'merged':"));
   const merged = actions.slice(actions.indexOf("    case 'merged':"), actions.indexOf('  if (s.kind === \'review\') {'));
 
-  assert.match(approved, /primary: \{ label: 'Merge', run: 'merge' \}, tools: \[RESTART_CI\]/);
+  assert.match(approved, /primary: \{ label: 'Squash and merge', run: 'merge', arg: 'merge' \}, tools: \[\{ label: 'Merge', run: 'merge', arg: 'merge-commit' \}, RESTART_CI\]/);
   assert.match(actions, /const RESTART_CI: StageButton = \{ label: 'Re-run failed checks', run: 'rerunCi', title: 'Run the failed jobs of every workflow run behind a failing check again' \};/);
   assert.match(merged, /headline: s\.stageLabel === 'Closed' \? 'Closed' : 'Merged'/);
   assert.match(merged, /primary: null, tools: \[\{ label: 'Delete the workspace', run: 'remove' \}\]/);
@@ -93,7 +93,7 @@ test('Restart CI from In review on: In review and Feedback have it as well as Ap
   const actions = read('stage-actions.ts');
   const fix = actions.slice(actions.indexOf("    case 'review':\n      return {\n        headline: 'Waiting for a reviewer'"), actions.indexOf("    case 'merged':"));
 
-  assert.equal((fix.match(/tools: \[RESTART_CI\]/g) || []).length, 3, 'In review, Feedback and Approved');
+  assert.equal((fix.match(/tools: \[(?:\{[^}]*\}, )?RESTART_CI\]/g) || []).length, 3, 'In review, Feedback and Approved');
   assert.match(fix, /primary: null, tools: \[RESTART_CI\]/);
   assert.match(fix, /case 'feedback':[\s\S]*?primary: null, tools: \[RESTART_CI\]/);
   // And a draft's (2026-11-20): its CI runs as well, and red is what keeps it from being marked ready.

@@ -441,15 +441,15 @@ test('UiResultLine is one polite live region whose height is kept while it is em
   assert.doesNotMatch(src.slice(src.indexOf('<template>')), /UiBanner|UiToast/);
 });
 
-test('UiSecretInput is a password field marked data-secret, with autofill, spellcheck and the managers off, and no way to show it', () => {
+test('UiSecretInput is a password field marked data-secret, with autofill, spellcheck and the managers off, shown only by its own eye', () => {
   const src = read('ui/base/UiSecretInput.vue');
   const template = src.slice(src.indexOf('<template>'), src.indexOf('</template>'));
 
-  assert.match(template, /type="password"/, 'amendment C: a CSS-masked text field hands its value to assistive technology');
+  assert.match(template, /\s:type="toggleable && shown \? 'text' : 'password'"/, 'amendment C: a CSS-masked text field hands its value to assistive technology');
   for (const attr of [':data-secret="connection"', 'autocomplete="off"', 'autocorrect="off"', 'autocapitalize="off"', 'spellcheck="false"', 'data-1p-ignore', 'data-lpignore', 'data-bwignore', '@copy="refuse"', '@cut="refuse"', '@dragstart="refuse"']) {
     assert.ok(template.includes(attr), attr);
   }
-  assert.doesNotMatch(template, /:value=|placeholder|:title|reveal|icon-show|<textarea/, 'the value is a DOM property only, and nothing shows it again');
+  assert.doesNotMatch(template, /:value=|placeholder|:title|reveal|icon-show|<textarea/, 'the value is a DOM property only');
   assert.doesNotMatch(template, /name="(password|token|username)"/);
 });
 

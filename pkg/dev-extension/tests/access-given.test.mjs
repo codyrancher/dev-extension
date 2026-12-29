@@ -50,7 +50,7 @@ async function waiting(t, answers) {
   const method = cut(read('pages/DevShell.vue'), '    async onAccessGranted() {', '\n    },\n').replace(/,\n$/, '');
   // eslint-disable-next-line no-new-func
   const { onAccessGranted } = new Function('readMe', 'meNow', 'probeDevApiHealth', `return {${ method }};`)(probe.readMe, probe.meNow, probe.probeAsPerson);
-  const host = { install, stopSetupHost: null, started: 0, startForEveryone() { this.started++; }, startHooksForSession() {} };
+  const host = { install, stopSetupHost: null, started: 0, startForEveryone() { this.started++; }, startOwn() {} };
 
   await probe.probeAsPerson();
   const page = mount(() => (install.noAccess ? Vue.h(Gate, { onGranted: () => onAccessGranted.call(host) }) : Vue.h('main', 'Workbench')));

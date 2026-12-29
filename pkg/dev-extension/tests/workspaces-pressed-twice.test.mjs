@@ -79,7 +79,7 @@ test('Fix checks with the agent, and a review, from the pull request view', asyn
     const busy = ref(false);
     const run = setupFunction('components/WorkspacePr.vue', name, {
       [flag]: busy, [start]: async() => { writes.push(name); return { conversation: { id: 'c', title: 't' } }; },
-      requireSetup: g.requireSetup, number: ref(7), repo: ref('acme/app'), store: {}, props: { issue: 0, workspace: { name: 'w' } },
+      requireSetup: g.requireSetup, agentReady: async() => {}, number: ref(7), repo: ref('acme/app'), store: {}, props: { issue: 0, workspace: { name: 'w' } },
       editedTemplate: () => '', editedPrompt: () => '', actionsDoc: () => ({}), prVars: ref({}), finished: () => {}, toast: () => {},
       reviewLive: ref(false), reviewSession: ref(null), readRun: async() => {}, showReview: () => {}, sheetNarrow: ref(false), reviewSheet: ref(false), showReviewPanel: ref(false),
     });

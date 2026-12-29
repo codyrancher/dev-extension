@@ -874,13 +874,48 @@ test('AgyAcpAdapter: a kept prompt agy is still answering is asked nothing at th
   await adapter.close();
 });
 
+test('AgyAcpAdapter: a question open on a machine when agents-api restarted is still answered by the form agy sent', async() => {
+  const first = createMockAcpServer({
+    initialize:       ({ id }, { send }) => send({ jsonrpc: '2.0', id, result: {} }),
+    'session/new':    ({ id }, { send }) => send({ jsonrpc: '2.0', id, result: { sessionId: 'sess-kept' } }),
+    'session/prompt': (_, { send }) => {
+      send({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'tool_call', toolCallId: 'call_1', title: 'Run ask_question', name: 'ask_question', status: 'pending' } } });
+      send({
+        jsonrpc: '2.0', id: '1', method: 'elicitation/create', params: {
+          toolCallId: 'call_1', message: 'The agent has a question.', requestedSchema: { type: 'object', properties: { q1: { type: 'string', title: 'Which fruit?', oneOf: [{ const: '1', title: 'apple' }, { const: '2', title: 'pear' }] }, q1_other: { type: 'string' } } },
+        },
+      });
+    },
+  });
+  const before = new AgyAcpAdapter({ id: 'm-rig-1', spawn: first.spawn, isLockHeld: () => false });
+  let kept;
+
+  await before.startSession();
+  before.sendTurn('ask me').catch(() => {});
+  await new Promise((r) => setTimeout(r, 30));
+  first.proc.emit('keep', (state) => (kept = JSON.parse(JSON.stringify(state))));
+  const second = createMockAcpServer();
+  const after = keptAdapter(second, true, { kept });
+
+  await after.startSession();
+  assert.equal(after.state.phase, 'question');
+  await after.respondToUserInput(after.state.activeRequests[0].requestId, { 'Which fruit?': 'pear' });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(second.received, [{ jsonrpc: '2.0', id: '1', result: { action: 'accept', content: { q1: '2' } } }]);
+  assert.equal(after.state.turns.at(-1).toolCalls[0].rawOutput, '"Which fruit?"="pear"');
+  await Promise.all([before.close(), after.close()]);
+});
+
 test('AgyAcpAdapter: a kept prompt whose agy was started again (a new holder) is opened as any start is, and its turn is interrupted', async() => {
   const mock = createMockAcpServer({
     'session/resume': ({ id }, { send }) => send({ jsonrpc: '2.0', id, result: {} }),
   });
   const adapter = keptAdapter(mock, false);
 
+  // What the old agy had asked is nobody's to answer.
+  adapter.state.activeRequests = [{ requestId: 'call_1-1', rpcId: '1', kind: 'question', method: 'elicitation/create', questions: [] }];
   await adapter.startSession();
+  assert.deepEqual([adapter.state.activeRequests, adapter.state.dialog], [[], null]);
   assert.deepEqual(mock.received.map((m) => m.method).slice(0, 2), ['initialize', 'session/resume']);
   assert.equal(mock.received[0].id, 8, 'ids go on from the kept one');
   // The prompt went with the agy that ended: its turn says so, and nothing waits for it.

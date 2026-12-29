@@ -36,7 +36,9 @@ test('a discussion with nothing said waits for its question, and starts with it'
 
 test('it reattaches rather than starting a second conversation for the same thing', () => {
   assert.match(source, /if \(current\.value\) \{\n\s+if \(pressed\) \{\n\s+focusConversation\(current\.value\);/, 'a known conversation is reattached, never started again');
-  assert.match(source, /const existing = props\.reuse \? \(await listConversations\(props\.workspace\)\.catch\(\(\) => \[\]\)\)\.find\(\(c\) => c\.title === title\) : undefined;/);
+  // The agent is started before the list is read, and one that did not come up is said: a list it could not answer read
+  // as "no such discussion", and a second one was made beside it.
+  assert.match(source, /const existing = props\.reuse \? \(await listConversations\(props\.workspace, \{ wake: true, again: true \}\)\.catch\(\(e\) => \{\n\s+if \(e\?\.agentDown\) \{\n\s+throw e;\n\s+\}\n\n\s+return \[\];\n\s+\}\)\)\.find\(\(c\) => c\.title === title\) : undefined;/);
   assert.match(source, /emit\('session', conversation\.id, title\);/);
 });
 

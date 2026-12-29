@@ -61,7 +61,7 @@ function open(said, { visible = true } = {}) {
   const shell = new Function(...Object.keys(deps), `return {${ method('startForEveryone()') }${ method('async lookAtAccess(now)') }${ method('async onAccessGranted()') }};`)(...Object.values(deps));
 
   Object.assign(shell, {
-    install, visible, onVisibility() {}, onKey() {}, closeListOnNavigation() {}, startHooksForSession() {},
+    install, visible, onVisibility() {}, onKey() {}, closeListOnNavigation() {}, startOwn() {},
   });
   shell.startForEveryone();
 

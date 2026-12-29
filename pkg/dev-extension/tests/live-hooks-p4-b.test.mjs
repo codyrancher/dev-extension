@@ -242,10 +242,10 @@ test('N=70 Blocker 1 & Note B: DevShell boots hooks loader for standard users (n
   const devShellSrc = read('pages/DevShell.vue');
   const barSrc = read('components/HookFailureBar.vue');
 
-  // Blocker 1: standard users (!admin) start hooks loader; noAccess users still start nothing.
+  // Blocker 1: standard users (!admin) start hooks loader; noAccess users still start nothing (shell-start.test.mjs runs it).
   assert.match(
     devShellSrc,
-    /if \(this\.install\.noAccess \|\| this\.unmounted\) \{[\s\S]{0,200}?return;\s*\}\s*this\.startForEveryone\(\);\s*if \(!admin\) \{\s*this\.startHooksForSession\(\);/,
+    /if \(this\.install\.noAccess \|\| this\.unmounted\) \{[\s\S]{0,200}?return;\s*\}\s*this\.startForEveryone\(\);\s*if \(admin\) \{\s*this\.startForAdministrator\(\);\s*\}\s*this\.startOwn\(admin\);/,
   );
   assert.match(devShellSrc, /startHooksForSession\(\) \{[\s\S]{0,400}?startHooksLoader\(/);
 

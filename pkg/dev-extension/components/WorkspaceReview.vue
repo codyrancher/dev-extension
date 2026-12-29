@@ -44,7 +44,7 @@ import DiscussionDock from './review/DiscussionDock.vue';
 import type { DiscussionItem, DiscussionPlace, OpenDiscussion } from './review/types';
 import { openLayer } from './layers';
 import { useNarrow } from '../design/narrow';
-import { listConversations } from '../conversations';
+import { agentOriginal, listConversations } from '../conversations';
 import type { ProjectConversation } from '../conversations';
 import { readInWorkspace } from '../workspace-tools';
 import { askWorkspace, deepenReviewVia } from '../workspace-service';
@@ -63,7 +63,11 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
 
-const props = defineProps<{ workspace: Json }>();
+const props = defineProps<{
+  workspace: Json;
+  /** Looked at by somebody it is shared with to view: an agent of their own is asked for nothing. */
+  viewer?: boolean;
+}>();
 const store = useStore();
 
 /**
@@ -249,11 +253,14 @@ async function fetchHistory() {
   }
 }
 
-async function refresh() {
+async function refresh(first = false) {
   const asked = rangeKey.value;
 
   try {
-    await Promise.all([readChanges(), loadConversations()]);
+    const listed = loadConversations(first);
+
+    // The first read of the conversations may wait a minute for the person's agent: the change is drawn meanwhile.
+    await Promise.all([readChanges(), first ? null : listed]);
   } catch (e: Json) {
     missing.value = e?.message || String(e);
   } finally {
@@ -787,8 +794,11 @@ watch(dockOpen, (open) => writeKept('review.dock', open ? '1' : '0'));
  */
 const madeHere = new Map<string, ProjectConversation>();
 
-async function loadConversations() {
-  const listed = await listConversations(props.workspace.name).catch(() => null);
+async function loadConversations(wake = false) {
+  if (props.viewer && !agentOriginal()) {
+    return;
+  }
+  const listed = await listConversations(props.workspace.name, { wake }).catch(() => null);
 
   if (!listed) {
     return;
@@ -1282,7 +1292,7 @@ onMounted(async() => {
   // A reload does not unmount this, so the view is written as the page goes.
   window.addEventListener('pagehide', saveView);
   repo.value = await workspaceRepo(store, props.workspace);
-  await refresh();
+  await refresh(true);
   if (gone) {
     return;
   }

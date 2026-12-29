@@ -46,7 +46,7 @@ test('the pull request view: the agent and GitHub for a review and for CI, the a
   assert.doesNotMatch(pr, /async function (doSubmit|sendReplies|shipIt)\(/);
   gated(fnOf(pr, 'async function shipWithout()'), ['github']);
   gated(fnOf(pr, 'async function rerunFailed()'), ['github']);
-  gated(fnOf(pr, 'async function doMerge()'), ['github']);
+  gated(fnOf(pr, 'async function doMerge(way: MergeWayId)'), ['github']);
   // Opening one it already had again starts nothing, so it is not asked for.
   assert.match(fnOf(pr, 'async function discuss(c: LocalComment)'), /if \(!discussionSessions\.get\(c\.id\) && !await requireSetup\(\['agent'\]/);
   assert.match(fnOf(pr, 'async function pressDiscuss('), /if \(open && !threadSessions\[key\] && !earlierDiscussion\(key\) && !await requireSetup\(\['agent'\]/);

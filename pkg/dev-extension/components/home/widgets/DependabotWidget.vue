@@ -14,6 +14,7 @@ import {
   home, homeRepo, dependabotOf, liveDependabot, serviceState,
 } from '../../../home/home-data';
 import { workspaceRoute } from '../../../home/run-action';
+import { allowedMerges } from '../../../merge-ways';
 import { agoWords as ago } from '../../../time-format.mjs';
 
 const SEVERITY_TONES = {
@@ -96,7 +97,7 @@ export default {
     },
 
     botActions(pr) {
-      return rowActions('bot', pr, { review: this.review(pr) });
+      return rowActions('bot', pr, { review: this.review(pr), merges: () => allowedMerges(pr.repo || this.repo) });
     },
 
     severityTone(severity) {

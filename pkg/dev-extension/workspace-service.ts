@@ -18,7 +18,8 @@ import { watch } from './events';
 import { forgetPod } from './pod-memo.mjs';
 import type { ConversationOrigin } from './agent';
 import { versionedStore } from './versioned-store.mjs';
-import { whileHeld } from './conversations';
+import { agentWake, readAgent } from './agent-now';
+import { agentOriginal, agentReady, whileHeld } from './conversations';
 import { readKept, writeKept } from './page-memory.mjs';
 import type { HeldStart } from './conversations';
 import { ROOM_PREVIEW, startAnswered } from './room';
@@ -164,12 +165,22 @@ export async function requestWorkspace(request: WorkspaceRequest): Promise<Works
  * - A held restart from a dev-api from before W5 (a 503): asked again until it goes, `onHeld` saying when (UP-4).
  * - In line (`line`): there is no room for it now. The one sheet about that opens by itself, except for what nobody
  *   pressed here (`press: false`, a hook's).
+ *
+ * The person's agent, when it rests or has never run, is started for the message: first, for a workspace that is there
+ * already; behind the answer for one being made, which does not wait for it and whose setup sends the message.
  */
 export async function askWorkspace(request: WorkspaceRequest, onHeld: (held: HeldStart | null) => void = () => {}, { press = true }: { press?: boolean } = {}): Promise<WorkspaceAnswer & { deferred: boolean }> {
   const { room = 'wait', ...asked } = request;
+
+  if (asked.create === false && asked.message) {
+    await agentReady();
+  }
   const answer = await whileHeld(() => requestWorkspace(room ? { ...asked, room } : asked), onHeld);
 
   startAnswered(answer, { press });
+  if (answer?.deferred && !answer.line && !agentOriginal()) {
+    readAgent(true).then(() => agentWake()).catch(() => undefined);
+  }
 
   return { ...answer, conversation: answer?.conversation || null, deferred: !answer?.conversation && !!answer?.deferred };
 }

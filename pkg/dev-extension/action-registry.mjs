@@ -27,6 +27,8 @@ import { TASKS } from './next-up.mjs';
 import { ANSWER_FEEDBACK_TEMPLATE } from './review-prompt.mjs';
 import { DOCS_WORK_PROMPT, docsWorkPressPrompt } from './docs-work.mjs';
 import { STAGE_LABELS } from './stage-derive.mjs';
+import { mergeWay, MERGE_ON_GITHUB } from './merge-ways.mjs';
+import { OWN_ORDER, OWN_AGENT_ORDER } from './own-next.mjs';
 
 /** What each kind is called where a kind is named (the modal's lists, the editor). */
 export const ACTION_KIND_LABELS = { prompt: 'Prompt', script: 'Script', builtin: 'Built in' };
@@ -124,7 +126,9 @@ const ACTION_LIST = [
   builtin('mark-ready', 'Mark ready for review', 'Takes the pull request out of draft on GitHub, ticks its checklist and moves its issue on the board.'),
   builtin('add-reviewer', 'Add reviewer', 'Opens the reviewer picker for the pull request.'),
   builtin('rerun-ci', 'Re-run failed checks', 'Runs the failed jobs behind every failing check again.'),
-  builtin('merge', 'Merge', 'Squash-merges the pull request.'),
+  builtin('merge', mergeWay('merge').label, 'Merges it, with all its commits as one.'),
+  builtin('merge-commit', mergeWay('merge-commit').label, 'Merges it with a merge commit, every commit kept.'),
+  builtin(MERGE_ON_GITHUB.id, MERGE_ON_GITHUB.label, 'Opens the pull request on GitHub, where its repository only allows rebasing.'),
   builtin('delete-workspace', 'Delete the workspace', 'Deletes the workspace; the pull request and its conversations stay.'),
   builtin('request-changes', 'Ask for changes', 'Posts your findings as a review that asks for changes.'),
   builtin('ship-with-comments', 'Ship it with comments', 'Posts your findings with an approval.'),
@@ -144,7 +148,8 @@ const ACTION_LIST = [
   builtin('copy-link', 'Copy link', 'Copies its address.'),
   builtin('unfollow', 'Unfollow', 'Takes it off the issues you follow.'),
   builtin('open-advisory', 'Open advisory', 'Opens the advisory on GitHub in a new tab.'),
-  builtin('bot-merge', 'Approve & merge', 'Approves and squash-merges the bump, then deletes its branch.'),
+  builtin('bot-merge', mergeWay('bot-merge').label, 'Approves the bump and merges it, with all its commits as one, then deletes its branch.'),
+  builtin('bot-merge-commit', mergeWay('bot-merge-commit').label, 'Approves the bump and merges it with a merge commit, every commit kept, then deletes its branch.'),
   builtin('bot-forget', 'Forget review', 'Forgets the agent\'s review of the bump.'),
   builtin('jira-triage', 'Triage', 'Starts the triage step the bug is waiting on (review, reproduce, unstick or fix) in its workspace.'),
   builtin('open-jira', 'Open in Jira', 'Opens the bug in Jira in a new tab.'),
@@ -199,6 +204,9 @@ const context = (id, host, name, scope, vars, offers, extra = {}) => ({
   id, host, name, scope, vars, offers, ...extra,
 });
 
+/** An own pull request's steps, in the one order every button lists them (own-next.mjs). */
+const OWN_STEPS = [...OWN_ORDER, ...OWN_AGENT_ORDER];
+
 /**
  * A workspace's stage row: what stage-actions.ts and the rail offer at each stage, its primary first. Delete the
  * workspace is last at every stage, so it is always in the menu and never the face until the work is done (the person,
@@ -211,7 +219,7 @@ const RAIL_OFFERS = {
     draft:    ['mark-ready', 'add-reviewer', 'rerun-ci', 'open-pr-view', 'delete-workspace'],
     review:   ['rerun-ci', 'open-pr-view', 'delete-workspace'],
     feedback: ['address-feedback', 'rerun-ci', 'open-pr-view', 'delete-workspace'],
-    approved: ['merge', 'rerun-ci', 'open-pr-view', 'delete-workspace'],
+    approved: [...OWN_STEPS, 'open-pr-view', 'open-github', 'delete-workspace'],
     merged:   ['delete-workspace'],
   },
   review: {
@@ -231,6 +239,9 @@ const NEXT_STARTS = {
 };
 const NEXT_AGENT = /^(agent-|discussion-)/;
 
+/** The cards that are about the person's own open pull request (next-up.mjs mineItems): what it asks of them next. */
+export const OWN_PR_TASKS = ['reply-drafts', 'changes-requested', 'fix-feedback', 'pr-red', 'conflicts', 'needs-reviewers', 'draft-green', 'behind', 'thin', 'merge', 'rerequest', 'pr-ongoing'];
+
 /** What a Next up card of `task` can fill and run: its face's start, its workspace at the item, its PR's view. */
 function nextContext(task) {
   const label = TASKS[task]?.label || task;
@@ -242,13 +253,16 @@ function nextContext(task) {
   // An issue's docs track (link-rules.mjs): not started writes its docs (or opens its issue where Start doc does not
   // know its docs repository); its docs pull request opens in its view.
   const docs = { 'docs-not-started': ['doc-issue', 'open-issue'], 'docs-in-progress': ['open-pr-view', 'open-at-item'] }[task];
-  const offers = docs || (task === 'pick-up' ? ['pick-one'] : task === 'workspace-merged' ? ['delete-workspace'] : task === 'dependabot' ? ['bot-review', 'alert-fix', 'open-at-item', 'open-pr-view'] : [
+  const offers = docs || (task === 'pick-up' ? ['pick-one'] : task === 'workspace-merged' ? ['delete-workspace'] : task === 'dependabot' ? ['bot-merge', 'bot-merge-commit', MERGE_ON_GITHUB.id, 'bot-review', 'alert-fix', 'open-at-item', 'open-pr-view'] : [
     ...(NEXT_STARTS[task] ? [NEXT_STARTS[task]] : []),
     'open-at-item',
     ...(agent ? ['open-drawer'] : (issue || bug ? [] : ['open-pr-view'])),
   ]);
 
-  return context(`next-${ task }`, 'next', `Next up · ${ label }`, `every Next up card: ${ label }`, [...new Set(vars)], offers);
+  // A card about the person's own pull request can be at any of its steps, first in its button.
+  const steps = OWN_PR_TASKS.includes(task) ? [...OWN_STEPS, ...offers.filter((id) => !OWN_STEPS.includes(id))] : offers;
+
+  return context(`next-${ task }`, 'next', `Next up · ${ label }`, `every Next up card: ${ label }`, [...new Set(vars)], steps);
 }
 
 const CONTEXT_LIST = [
@@ -259,19 +273,18 @@ const CONTEXT_LIST = [
   ]),
 
   context('row-review', 'row', 'My Work · Review requests', 'every row in My Work\'s review list', [...PR_VARS, 'workspace'], ['go-findings', 'open-review', 'full-review', 'start-workspace', 'rerun-ci', 'open-github', 'copy-link']),
-  context('row-mine', 'row', 'My Work · Your pull requests', 'every row in My Work\'s list of your pull requests', [...PR_VARS, 'workspace'], ['fix-ci', 'merge', 'open-workspace', 'see-checks', 'rerun-ci', 'mark-ready', 'start-workspace', 'open-github', 'copy-link']),
+  context('row-mine', 'row', 'My Work · Your pull requests', 'every row in My Work\'s list of your pull requests', [...PR_VARS, 'workspace'], ['fix-ci', 'merge', 'merge-commit', MERGE_ON_GITHUB.id, 'open-workspace', 'see-checks', 'rerun-ci', 'mark-ready', 'start-workspace', 'open-github', 'copy-link']),
   context('row-issue', 'row', 'My Work · Issues', 'every row in My Work\'s issue lists', [...ISSUE_VARS, 'workspace'], ['open-workspace', 'fix-issue', 'start-workspace', 'unfollow', 'open-github', 'copy-link']),
   context('row-advisory', 'row', 'My Work · Dependabot advisories', 'every advisory in My Work\'s Dependabot list', ['repo', 'advisory', 'title', 'subject', 'workspace'], ['open-workspace', 'alert-fix', 'open-advisory']),
-  context('row-bot', 'row', 'My Work · Dependabot pull requests', 'every Dependabot pull request in My Work', [...PR_VARS, 'bump', 'workspace'], ['bot-merge', 'bot-review', 'bot-forget', 'open-github']),
+  context('row-bot', 'row', 'My Work · Dependabot pull requests', 'every Dependabot pull request in My Work', [...PR_VARS, 'bump', 'workspace'], ['bot-merge', 'bot-merge-commit', MERGE_ON_GITHUB.id, 'bot-review', 'bot-forget', 'open-github']),
   context('row-jira', 'row', 'My Work · Jira bugs', 'every bug in My Work\'s Jira list', [...BUG_VARS, 'workspace'], ['jira-triage', 'open-jira']),
 
   ...Object.keys(TASKS).map(nextContext),
 
   context('pr-view', 'pr', 'Pull request view', 'every pull request view', [...PR_VARS, 'workspace'], [
-    'go-replies', 'send-replies', 'send-rerequest', 'rerequest-only', 'mark-ready', 'conflicts-github', 'see-checks', 'read-feedback', 'rerequest', 'request-reviewers', 'merge',
-    'update-branch', 'show-agent', 'review-new-commits', 'look-new-commits', 'go-findings', 'post-findings', 'read-replies', 'full-review', 'finish-github',
-    'mark-all', 'post-request-changes', 'post-approve', 'post-comments-only', 'post-all-comments', 'add-summary', 'ship-without', 'rerun-ci',
-    'address-feedback', 'fix-ci', 'stop-agent', 'open-github',
+    ...OWN_ORDER, 'mark-ready', 'request-reviewers', 'show-agent', 'review-new-commits', 'look-new-commits', 'go-findings', 'post-findings', 'read-replies', 'full-review', 'finish-github',
+    'mark-all', 'post-request-changes', 'post-approve', 'post-comments-only', 'post-all-comments', 'add-summary', 'ship-without',
+    ...OWN_AGENT_ORDER, 'stop-agent', 'open-github',
   ]),
   context('pr-checks', 'pr', 'Pull request view · Checks', 'every pull request\'s checks', [...PR_VARS, 'workspace'], ['fix-ci', 'rerun-ci']),
 ];
@@ -333,6 +346,10 @@ export function railContextId(kind, stage) {
 const plain = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const KIND_IDS = ['prompt', 'script', 'builtin'];
 
+/** The document's version: 2 since a merge has two ways, `merge` and `merge-commit` (merge-ways.mjs). */
+export const ACTIONS_DOC_VERSION = 2;
+const OTHER_WAY = { merge: 'merge-commit', 'bot-merge': 'bot-merge-commit' };
+
 /**
  * The document as kept, made safe to read: `{ v, contexts: { <context>: [ids] }, edited: { <id>: { label?, kind?,
  * body? } }, custom: { <id>: { label, kind, body, does?, from } } }`. Anything else in it is dropped.
@@ -373,8 +390,15 @@ export function normalizeActionsDoc(raw) {
     }
   }
 
+  // Before version 2 `merge` was the only way to merge: a button that carries it gets the other one beside it, once.
+  if (!(Number(doc.v) >= ACTIONS_DOC_VERSION)) {
+    for (const [id, ids] of Object.entries(contexts)) {
+      contexts[id] = ids.flatMap((one) => (OTHER_WAY[one] && !ids.includes(OTHER_WAY[one]) ? [one, OTHER_WAY[one]] : [one]));
+    }
+  }
+
   return {
-    v: 1, contexts, edited, custom,
+    v: ACTIONS_DOC_VERSION, contexts, edited, custom,
   };
 }
 
@@ -575,16 +599,19 @@ export function offeredNow(action, { vars = {}, facts = {} } = {}) {
  * The button for one place now: `{ context, face, items, empty }`. `offered` is what the place's own rules offer at
  * this moment, `[{ id, label?, host?, description?, disabled? }]` by action id (`host` its own id for the press, `label`
  * its own words for it, `description` a second line it draws under them, what a verdict records on GitHub, `disabled`
- * a row shown but waiting, its description saying on what);
+ * a row shown but waiting, its description saying on what, `group` which rows it stands with);
  * `face` the id its rule picks. With none to pick it is the first that can be pressed, but never deleting the workspace
  * while its work is open: only where that is the first thing the place offers. Items are the button's actions offered now, in the person's order, each `{ id, label,
- * kind, own, host, isFace, description?, disabled? }`; `own` when the place's own press runs it. `empty` when nothing is on
- * the button at all.
+ * kind, own, host, isFace, description?, disabled?, danger? }`; `own` when the place's own press runs it. `empty` when nothing is on
+ * the button at all. `groups`: each item says its group, for a line between two of them (ActionButton.vue): the place's
+ * own word, else 'agent' for a prompt and '' for the rest.
  */
 export function actionButton(contextId, {
-  vars = {}, facts = {}, offered = [], face = '', doc = null,
+  vars = {}, facts = {}, offered = [], face = '', doc = null, groups = false,
 } = {}) {
   const ctx = ACTION_CONTEXTS[contextId];
+  // An order the person chose is theirs: its rows are not told apart by a line between groups.
+  const grouped = groups && !Array.isArray(doc?.contexts?.[contextId]);
 
   if (!ctx) {
     return {
@@ -609,7 +636,7 @@ export function actionButton(contextId, {
         deletes.add(id);
       }
       items.push({
-        id, label: actionLabel(action, vars, own && typeof place.label === 'string' ? place.label : undefined), kind: action.kind, own, host: own ? place.host || base || id : '', isFace: false, ...(own && place.description ? { description: place.description } : {}), ...(own && place.disabled ? { disabled: true } : {}),
+        id, label: actionLabel(action, vars, own && typeof place.label === 'string' ? place.label : undefined), kind: action.kind, own, host: own ? place.host || base || id : '', isFace: false, ...(own && place.description ? { description: place.description } : {}), ...(own && place.disabled ? { disabled: true } : {}), ...(base === 'delete-workspace' ? { danger: true } : {}), ...(grouped ? { group: place?.group || (action.kind === 'builtin' ? '' : 'agent') } : {}),
       });
     }
   }

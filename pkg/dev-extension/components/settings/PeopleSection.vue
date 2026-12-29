@@ -13,7 +13,7 @@ import {
 } from '../../api';
 import { agoWords } from '../../time-format.mjs';
 import {
-  askThen, personAgent, personCanLoseAccess, personIsAdmin, personName, removeAccessQuestion, stopAgentQuestion, workspacesCount,
+  SHARING_LOST, askThen, personAgent, personCanLoseAccess, personIsAdmin, personName, removeAccessQuestion, stopAgentQuestion, workspacesCount,
 } from './person-access.mjs';
 import PersonSheet from './PersonSheet.vue';
 import GiveAccessSheet from './GiveAccessSheet.vue';
@@ -259,7 +259,7 @@ export default {
 
       if (await this.askThen({
         title:        `Stop using ${ groupName }?`,
-        message:      `The ${ groupOnlyCount } ${ groupOnlyCount === 1 ? 'person who has' : 'people who have' } access only through it lose it. Their workspaces, conversations and notes are kept.`,
+        message:      `The ${ groupOnlyCount } ${ groupOnlyCount === 1 ? 'person who has access only through it loses it, and their agent' : 'people who have access only through it lose it, and their agents' } and workspaces stop. The workspaces, conversations and notes are kept. ${ SHARING_LOST }.`,
         confirmLabel: 'Stop using it',
         danger:       true,
         failed:       (e) => `Could not stop using ${ groupName }: ${ e?.message || e }.`,

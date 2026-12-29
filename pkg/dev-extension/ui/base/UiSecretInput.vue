@@ -1,7 +1,7 @@
 <script>
 // The one field a secret is typed or pasted into: tokens, passwords, one-time and sign-in codes, an access
-// key's secret half, a PEM block. Masked from the first character, with nothing that could show it again: no
-// reveal, no copy, no clear, no count, no placeholder, and the value only ever a DOM property.
+// key's secret half, a PEM block. Masked from the first character, and it stays so: no copy, no clear, no count, no
+// placeholder, and the value only ever a DOM property. Only a `toggleable` one, in Settings, has an eye that shows it.
 //
 // `type="password"`, not a text field masked by CSS. Chromium hands a text field's value to assistive
 // technology whatever the CSS draws (measured 2026-11-28 with Accessibility.getFullAXTree: a marker typed
@@ -58,7 +58,7 @@ export default {
       default: false,
     },
 
-    /** Allow the user to toggle visibility (eye button) on and off. */
+    /** Whether it has an eye that shows and hides what is in it, drawn while there is something in it. */
     toggleable: {
       type:    Boolean,
       default: false,
@@ -128,7 +128,6 @@ export default {
       :id="id || undefined"
       ref="input"
       class="ui-secret-input"
-      type="password"
       :type="toggleable && shown ? 'text' : 'password'"
       name="dev-secret-field"
       :data-secret="connection"
@@ -151,7 +150,7 @@ export default {
       @dragstart="refuse"
     >
     <button
-      v-if="toggleable"
+      v-if="toggleable && modelValue"
       type="button"
       class="ui-secret-toggle"
       :aria-label="shown ? `Hide ${ ariaLabel || 'secret' }` : `Show ${ ariaLabel || 'secret' }`"

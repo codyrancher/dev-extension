@@ -264,15 +264,16 @@ export function roomSheetWords({ level, reason = '', capacity = null, eased = fa
     return { title: 'This Rancher has room again', what: '', next: 'What was in line is starting.' };
   }
   const full = level === 'full';
-  const waits = `What you start waits in line and starts by itself${ full ? ' when there is room' : '' }.`;
+  // A busy one still starts everything. On a full one a new chat passes the line, unless memory or pods are short.
+  const started = !full ? 'You can still start work, but it may run slower.' :
+    `${ ['memory', 'pods'].includes(reason) ? 'What' : 'A workspace or a tool' } you start waits in line and starts by itself when there is room.`;
   const others = (capacity?.others?.count || 0) > 0 || (capacity?.users || []).some((user) => !user.mine);
-  const last = !capacity || roomCanPause(capacity) ? ' Pause something to make room sooner.' : others ? ' Other people\'s work is using most of it.' : '';
+  const last = !capacity || roomCanPause(capacity) ? ` Pause something to make room${ full ? ' sooner' : '' }.` : others ? ' Other people\'s work is using most of it.' : '';
 
   return {
     title: full ? 'This Rancher is full' : 'This Rancher is busy',
     what:  full ? roomWhatIsShort.full[reason] || 'It has no room to start anything else right now.' : roomWhatIsShort.busy[reason] || roomWhatIsShort.busy.processor,
-    // With nothing to pause, the design has "when there is room" at both levels.
-    next:  `${ last.startsWith(' Pause') ? waits : 'What you start waits in line and starts by itself when there is room.' }${ last }`,
+    next:  `${ started }${ last }`,
   };
 }
 
@@ -478,7 +479,8 @@ export function roomWorkspaceView({
       heading: `${ called } is paused`,
       line:    `This Rancher is ${ busy ? 'busy' : 'full' }, so it did not start by itself.`,
       row:     '',
-      action:  { face: { id: 'wait', label: 'Wait in line' }, menu: [...(busy && held.mayStartNow ? [roomStartNow] : []), ...(canMake ? [roomMakeRoom] : [])] },
+      // On a busy one a start does not wait, so none is offered.
+      action:  { face: busy ? roomStartNow : { id: 'wait', label: 'Wait in line' }, menu: canMake ? [roomMakeRoom] : [] },
     };
   }
   const turn = line.for === 'turn';

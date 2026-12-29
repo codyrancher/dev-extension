@@ -23,16 +23,19 @@ import TitleWords from '../../TitleWords.vue';
 import QueueSyncLine from '../QueueSyncLine.vue';
 import NextUpSkeleton from '../NextUpSkeleton.vue';
 import {
-  actionButton, actionOf, actionPrompt, placeActionId, SHIPPED_ACTIONS,
+  actionButton, actionOf, actionPrompt, placeActionId, SHIPPED_ACTIONS, OWN_PR_TASKS,
 } from '../../../action-registry.mjs';
 import { actionsDoc } from '../../../actions-store';
 import { queueFacts } from '../../../stage-facts.mjs';
+import { ownNext, goesTo } from '../../../own-next.mjs';
+import { mergeRows } from '../../../merge-ways.mjs';
+import { allowedMerges } from '../../../merge-ways';
 import { advisoryOf, alertWorkspaceName } from '../../../reviews';
 import { ATTENTION_RANK } from '../../../stage-derive.mjs';
 import {
-  agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, startedReviews, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, groupOf, prepLineOf, agentFigure, readyToAskAgain,
+  agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, startedReviews, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, groupOf, prepLineOf, agentFigure, readyToAskAgain, placedAs,
   snoozeKeyOf, doneMatches,
-  orderSettled, ORDER_HOLD_MS, faceDoes,
+  orderSettled, ORDER_HOLD_MS, faceDoes, stepPress,
 } from '../../../next-up.mjs';
 import {
   NEXT_UP_FILTER_PREF, nextUpFilterId, nextUpEmptySentence, issuesWithMyPr, nextUpFilterCounts, filterNextUpGroups,
@@ -117,7 +120,7 @@ import { workspaceEmbeds } from '../../../home/open-workspace';
 import { markConversationRead } from '../../../conversation-reads';
 import { taskDone } from '../../../task-done';
 import { listenForPresses, pressNow } from '../../../home/next-up-presses';
-import { workspaceRoute } from '../../../home/run-action';
+import { workspaceRoute, runAction as runRowAction } from '../../../home/run-action';
 import { machineConversationRoute } from '../../../machines-api';
 import { WORKSPACE_ROUTE } from '../../../config/constants';
 import { NarrowMixin } from '../../../design/narrow';
@@ -153,7 +156,7 @@ const NEXT_UP_STARTS = {
  * was made on (review round 1, 14). `waits` is what a press put in line instead, `{ line, at }` (home/work-in-line.mjs).
  */
 const presses = reactive({
-  started: {}, made: {}, making: {}, errors: {}, notes: {}, busy: '', starting: {}, waits: {},
+  started: {}, made: {}, making: {}, errors: {}, notes: {}, busy: '', merging: '', starting: {}, waits: {},
 });
 const pressShared = (name) => ({
   get() {
@@ -167,6 +170,9 @@ const pressShared = (name) => ({
 /** Cards about the person's own pull request, and about someone else's they review: what decides `own` in the facts. */
 const OWN_TASKS = new Set(['changes-requested', 'fix-feedback', 'pr-red', 'conflicts', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'merge', 'rerequest']);
 const REVIEW_TASKS = new Set(['review-post', 'review-findings', 'review-response', 'review-look-again', 'review-asked', 'review-unstarted', 'dependabot']);
+
+/** The host of a card's step of its pull request (stepsOf), which runAction runs by its id. */
+const STEP = '__step';
 
 /** An @login in a prep line, at the start or after a space, a bracket or a quote: drawn as the person it names. */
 const LOGIN = /(?<=^|[\s(“"])(@[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?)/;
@@ -328,6 +334,7 @@ export default {
     errors:  pressShared('errors'),
     /** The card whose mark or deletion awaits its answer. */
     busy:    pressShared('busy'),
+    merging: pressShared('merging'),
     /** The cards whose starts await their answers: several at once, when they are pressed one after another. */
     starting: pressShared('starting'),
     /** What a press put in line, by card key: `{ line, at }`, until its card is offered again. */
@@ -1557,8 +1564,10 @@ export default {
      * Open workspace is above them all, as the action button's leading row (leadOf).
      */
     sheetItems(item) {
-      const { menu } = this.actionsOf(item);
-      const row = (m) => ({ id: `m${ menu.indexOf(m) }`, label: m.label, icon: m.external ? 'icon-external-link' : '' });
+      const { menu, steps } = this.actionsOf(item);
+      const row = (m) => ({
+        id: `m${ menu.indexOf(m) }`, label: m.label, icon: m.external ? 'icon-external-link' : '', ...(m.description ? { description: m.description } : {}),
+      });
       // The reasons first, then the lengths (snooze-reasons.mjs reasonRows): "Waiting on backend", "With a reason…", "1 hour".
       const snoozing = (m) => String(m.id).startsWith('snooze') || String(m.id).startsWith('reason');
       const snoozes = menu.filter(snoozing);
@@ -1567,6 +1576,8 @@ export default {
 
       return [
         // Open workspace is the action button's leading row (leadOf), above its actions, on the sheet as in the menu.
+        // Under a pull request's own steps it comes after them, with the other ways to open the work.
+        ...(steps ? [...menu.filter((m) => ['workspace', 'leave'].includes(m.group)).map(row), { id: 'divider-later', divider: true }] : []),
         ...menu.filter((m) => m.group === 'look').map(row),
         // One length is a row of its own ("Snooze 1 hour"); several open in place under "Snooze…".
         ...(snoozes.length === 1 ? [{ ...row(snoozes[0]), icon: 'icon-pause' }] : []),
@@ -1577,7 +1588,7 @@ export default {
             ...row(m), label: short(m.label), ariaLabel: `${ SNOOZE_CAPTIONS[m.group] || 'Snooze' }: ${ short(m.label) }`, ...(snoozes.some((x) => x.group === 'reasons') && (!n || m.group !== snoozes[n - 1].group) ? { caption: SNOOZE_CAPTIONS[m.group] } : {}),
           },
         ]) }] : []),
-        ...menu.filter((m) => !['look', 'workspace'].includes(m.group) && !snoozing(m)).map(row),
+        ...menu.filter((m) => !['look', 'workspace', ...(steps ? ['leave'] : [])].includes(m.group) && !snoozing(m)).map(row),
       ];
     },
 
@@ -1585,12 +1596,13 @@ export default {
      * The caret's first rows, above the actions and in a group of their own (open-workspace-brief spec v1): Open
      * workspace, with "None yet: makes one, starts no agent" under it when the card has no workspace yet. The same rows
      * on the phone's sheet. One that would make something is not where the menu's focus starts (`noFirstFocus`), so
-     * caret, Enter, Enter never makes a workspace; one that only opens may be.
+     * caret, Enter, Enter never makes a workspace; one that only opens may be. None on a card whose pull request has
+     * steps of its own (stepsOf): those come first, and Open workspace after them (menuOf).
      */
     leadOf(item) {
-      const { menu } = this.actionsOf(item);
+      const { menu, steps } = this.actionsOf(item);
 
-      return menu.filter((m) => m.group === 'workspace').map((m) => ({
+      return menu.filter((m) => m.group === 'workspace' && !steps).map((m) => ({
         id: `m${ menu.indexOf(m) }`, label: m.label, ...(m.description ? { description: m.description } : {}), ...(m.makes ? { noFirstFocus: true } : {}), testid: `next-up-menu-${ m.id }`,
       }));
     },
@@ -1601,28 +1613,30 @@ export default {
      * face is the way in. The menu opens with its first row focused.
      */
     menuOf(item) {
-      const { menu } = this.actionsOf(item);
+      const { menu, steps } = this.actionsOf(item);
       const rows = [];
       let group = '';
+      // Open workspace is drawn above the actions (leadOf); under a pull request's own steps, first of the ways to open it.
+      const opens = steps ? menu.filter((m) => ['workspace', 'leave'].includes(m.group)).map((m) => ({ m, group: 'leave' })) : [];
+      const drawn = [...opens, ...menu.filter((m) => m.group !== 'workspace' && !opens.some((one) => one.m === m)).map((m) => ({ m, group: m.group }))];
 
       const reasons = menu.some((m) => m.group === 'reasons');
 
-      // Open workspace is drawn above the actions (leadOf), not among these.
-      for (const m of menu.filter((one) => one.group !== 'workspace')) {
-        if (rows.length && m.group !== group) {
+      for (const { m, group: at } of drawn) {
+        if (rows.length && at !== group) {
           rows.push({ id: `divider-${ rows.length }`, divider: true });
         }
         // The two kinds of snooze captioned (the design review's second round: the menu said how long only on a phone).
-        if (reasons && m.group !== group && ['reasons', 'later'].includes(m.group)) {
+        if (reasons && at !== group && ['reasons', 'later'].includes(at)) {
           rows.push({ id: `caption-${ m.group }`, caption: SNOOZE_CAPTIONS[m.group], testid: `next-up-menu-caption-${ m.group }` });
         }
-        group = m.group;
+        group = at;
         // Under its caption a snooze is said without "Snooze": "Waiting on the backend", "1 hour".
         const captioned = reasons && ['reasons', 'later'].includes(m.group) && /^snooze|^reason/.test(m.id);
 
         // A caption is not read out with the row under it: the row says its kind itself to a screen reader.
         rows.push({
-          id: `m${ menu.indexOf(m) }`, label: captioned ? snoozeWords(m.label) : m.label, ...(captioned ? { ariaLabel: `${ SNOOZE_CAPTIONS[m.group] }: ${ snoozeWords(m.label) }` } : {}), icon: m.external ? 'icon-external-link' : '', testid: `next-up-menu-${ m.id }`,
+          id: `m${ menu.indexOf(m) }`, label: captioned ? snoozeWords(m.label) : m.label, ...(captioned ? { ariaLabel: `${ SNOOZE_CAPTIONS[m.group] }: ${ snoozeWords(m.label) }` } : {}), icon: m.external ? 'icon-external-link' : '', ...(m.description ? { description: m.description } : {}), testid: `next-up-menu-${ m.id }`,
         });
       }
 
@@ -1657,6 +1671,11 @@ export default {
       // The sidebar's answer for its workspace (workspace-status.ts), when it has one: the edge's first say.
       const status = item.workspace ? this.data.statuses?.[item.workspace] : null;
       const workspace = status ? { tone: attentionTone(status), reason: attentionReason(status) } : null;
+
+      // Red checks are drawn as asking in the sidebar; here only an agent that asks is, and they are the card's own.
+      if (workspace?.tone === 'asking' && status.agent !== 'input') {
+        workspace.tone = 'attention';
+      }
 
       // Working for its subagents alone, its main agent stopped: running too, in the darker blue (next-up-tone.mjs).
       if (workspace?.tone === 'working' && agentBackgroundOf(item.workspace)) {
@@ -1710,8 +1729,11 @@ export default {
     rankOf(item) {
       // A running fix is the agent's to move, never the person's turn, whatever its status says before it catches up.
       const status = item.workspace && item.task !== 'fix-running' ? this.data.statuses?.[item.workspace] : null;
+      const asks = status?.agent === 'input';
+      // The queue says nothing is left to do on it (a review just asked for): a status read before that does not say otherwise.
+      const its = !status || (item.task === 'pr-ongoing' && !asks) ? null : (status.tone === 'asking' && !asks ? { ...status, tone: 'attention' } : status);
 
-      return workbenchRank(this.infoOf(item).tone.tone, status ? attentionRank(status) : 0, item.task);
+      return workbenchRank(this.infoOf(item).tone.tone, its ? attentionRank(its) : 0, item.task);
     },
 
     /**
@@ -1770,7 +1792,7 @@ export default {
       const info = this.infoOf(item);
 
       return workbenchWithin({
-        milestone: info.milestone, refs: info.refs, task: item.task, epic: workbenchEpic(item),
+        milestone: info.milestone, refs: info.refs, task: placedAs(item), epic: workbenchEpic(item),
       });
     },
 
@@ -2030,9 +2052,16 @@ export default {
       if (this.started[item.key]) {
         return { ...actions, primary: { id: 'open-started', label: 'Open it', opens: true } };
       }
+      const steps = this.stepsOf(item);
+
+      if (steps) {
+        const face = steps.rows.find((row) => row.id === steps.face);
+
+        return { ...actions, steps: steps.rows, ...(face ? { primary: stepPress(item, face) } : {}) };
+      }
       // Every open thread answered (the design review's second round, 2026-12-01): the next step is asking the
       // reviewer to look again, so that is the button; addressing feedback stays one press away in its menu.
-      if (['changes-requested', 'fix-feedback'].includes(item.task) && readyToAskAgain(this.askContextOf(item), this.work.login)) {
+      if (['changes-requested', 'fix-feedback'].includes(item.task) && (item.step || readyToAskAgain(this.askContextOf(item), this.work.login))) {
         const ask = nextUpRowActions({ ...item, task: 'rerequest' }).primary;
         const address = { id: 'run-primary', label: actions.primary.label, primary: actions.primary, group: 'look' };
         // Open workspace stays first, in its own group (open-workspace-brief spec v1); the moved face goes after it.
@@ -2044,6 +2073,25 @@ export default {
       }
 
       return actions;
+    },
+
+    /**
+     * What a card's pull request asks next, `{ face, rows }`, as its workspace's and its own window have it (own-next.mjs):
+     * the person's own once it is approved, and a bump its review cleared. Null for any other card.
+     */
+    stepsOf(item) {
+      const merges = () => allowedMerges(item.repo);
+
+      if (OWN_PR_TASKS.includes(item.task)) {
+        return ownNext(this.factsFor(item), { merges });
+      }
+      if (item.task === 'dependabot' && item.data?.kind === 'cleared' && item.data.green) {
+        const rows = mergeRows(merges(), { bot: true });
+
+        return { face: rows[0].id, rows: [...rows, { id: 'bot-review', label: 'Review again', agent: true }] };
+      }
+
+      return null;
     },
 
     /** A card whose workspace Open workspace made this visit: its Open workspace row opens that one, with no second line. */
@@ -2162,9 +2210,10 @@ export default {
       return {
         // With the card's repository when its pull request row has none, so a docs pull request is known as one.
         ...(item.number ? queueFacts({ repo: item.repo, ...(this.prOf(item) || {}) }) : { pr: 0 }),
-        ...(OWN_TASKS.has(task) ? { own: true } : (REVIEW_TASKS.has(task) ? { own: false } : {})),
+        ...(OWN_TASKS.has(task) || OWN_PR_TASKS.includes(task) ? { own: true } : (REVIEW_TASKS.has(task) ? { own: false } : {})),
         responded: ['review-response', 'review-look-again'].includes(task),
         feedback:  ['changes-requested', 'fix-feedback'].includes(task) ? 1 : 0,
+        ...(OWN_PR_TASKS.includes(task) ? this.readFactsOf(item) : {}),
         // An issue's docs, with where Start doc writes them (action-applies.mjs start-doc). Its number is the issue's,
         // so a pull request of the same number in its repository is not its pull request.
         ...(task === 'docs-not-started' ? { pr: 0, docs: true, docsRepo: item.data?.docsRepo || '' } : {}),
@@ -2176,16 +2225,33 @@ export default {
       };
     },
 
+    /** What only the read of a card's pull request says (home/next-up-data.ts `own`), nothing until it is there. */
+    readFactsOf(item) {
+      const context = this.askContextOf(item);
+      const drafts = context.drafts || item.data?.drafts || [];
+
+      return {
+        replies: drafts.length, repliesToGo: drafts.filter((draft) => draft.status !== 'approved').length, again: (context.again || []).length, praise: context.praise || 0, ...(context.feedback === undefined ? {} : { feedback: context.feedback }),
+      };
+    },
+
     /**
      * A card's action button (action-registry.mjs): its face as nextUpRowActions picks it, and every action of its
      * kind of card that can run now. The face's own words stay its own ("Go through 3 findings").
      */
     buttonOf(item) {
-      const primary = this.primaryOf(item);
+      const { primary, steps = [] } = this.actionsOf(item);
       const face = primary.id === 'open-started' ? 'open-at-item' : placeActionId(primary.id);
+      const offered = steps.map((row) => ({
+        id: row.id, host: STEP, label: goesTo(row), description: row.description, disabled: row.disabled, group: row.agent ? 'agent' : '',
+      }));
+
+      if (face && !offered.some((one) => one.id === face)) {
+        offered.push({ id: face, host: '__primary', label: primary.label });
+      }
 
       return actionButton(`next-${ item.task }`, {
-        vars: this.varsOf(item), facts: this.factsFor(item), offered: face ? [{ id: face, host: '__primary', label: primary.label }] : [], face, doc: actionsDoc(),
+        vars: this.varsOf(item), facts: this.factsFor(item), offered, face, doc: actionsDoc(), groups: steps.length > 0,
       });
     },
 
@@ -2198,6 +2264,11 @@ export default {
       const one = button.items.find((i) => i.id === id);
 
       if (!one) {
+        return;
+      }
+      if (one.host === STEP) {
+        this.runPrimary(item, stepPress(item, this.actionsOf(item).steps.find((row) => row.id === id)));
+
         return;
       }
       if (one.own) {
@@ -2305,6 +2376,14 @@ export default {
         await this.deleteWorkspaceOf(item);
 
         return;
+      case 'merge':
+        await this.mergeOf(item, primary.id);
+
+        return;
+      case 'rerun':
+        await this.rerunOf(item);
+
+        return;
       default:
         if (primary.external && primary.url) {
           window.open(primary.url, '_blank', 'noopener');
@@ -2348,16 +2427,19 @@ export default {
         number:  item.number,
         need:    [
           ...(['fix-feedback', 'changes-requested', 'reply-drafts'].includes(item.task) || item.chips?.includes('Changes requested') ? ['drafts'] : []),
-          ...(['fix-feedback', 'changes-requested'].includes(item.task) ? ['threads'] : []),
+          ...(['fix-feedback', 'changes-requested', 'rerequest'].includes(item.task) ? ['threads'] : []),
           ...(['review-findings', 'review-post'].includes(item.task) ? ['findings'] : []),
           ...(item.task === 'pr-red' ? ['ci'] : []),
           ...(item.task === 'merge' || (item.task === 'dependabot' && item.data?.kind === 'cleared') ? ['approvals'] : []),
+          // An approved one's button: the replies drafted on it, and what waits on the person (stepsOf).
+          ...(OWN_PR_TASKS.includes(item.task) && this.prOf(item)?.approved ? ['drafts', 'own'] : []),
           // The prep lines of a re-review and a re-request.
           ...(['review-response', 'review-look-again'].includes(item.task) ? ['since'] : []),
           // Who reviewed before: a re-request rather than new reviewers (rancher/dashboard#19667).
           ...(['rerequest', 'needs-reviewers'].includes(item.task) || item.data?.checking ? ['reviews'] : []),
         ],
         author: this.prOf(item)?.author || '',
+        asked:  this.prOf(item)?.reviewers || [],
       })).filter((r) => r.need.length);
     },
 
@@ -2485,6 +2567,65 @@ export default {
         this.openWorkspace(item, done.workspace, workspaceLinkOf(item, done));
       } else {
         this.focusAfter(item, true);
+      }
+    },
+
+    /**
+     * A row's own press for a card's pull request (home/run-action.ts), so My Work's lists and its cards merge the same
+     * way: `{ ok, said }`, the notice it would have made; a failure is said on the card.
+     */
+    async pressRow(item, id, extra = {}) {
+      const pr = this.prOf(item) || {};
+
+      this.errors = { ...this.errors, [item.key]: '' };
+      this.busy = item.key;
+      const done = await runRowAction(item.task === 'dependabot' ? 'bot' : 'mine', id, { ...pr, repo: item.repo, number: Number(item.number) }, { router: this.$router, workspace: item.workspace, ...extra }).finally(() => {
+        this.busy = '';
+        this.merging = '';
+      });
+      const said = done.ok ? home.notice?.text || '' : '';
+
+      if (done.ok) {
+        // Said by the card's own outcome.
+        home.notice = null;
+      } else if (!done.cancelled) {
+        this.errors = { ...this.errors, [item.key]: done.error || 'That did not work.' };
+      }
+
+      return { ok: done.ok, said };
+    },
+
+    /** Merge a card's pull request the way `way` names (merge-ways.mjs), after the question; its card is then what happened, for a moment. */
+    async mergeOf(item, way) {
+      if (this.busy) {
+        return;
+      }
+      const done = await this.pressRow(item, way, {
+        replies: this.factsFor(item).replies || 0,
+        onSend:  () => {
+          this.merging = item.key;
+        },
+      });
+
+      if (!done.ok) {
+        return;
+      }
+      taskDone({
+        task: 'merged', repo: item.repo, number: Number(item.number), workspace: item.workspace || undefined,
+      });
+      this.settle(item, `✓ ${ done.said }`);
+      this.clear(item);
+      this.notice(done.said);
+      this.focusAfter(item, true);
+    },
+
+    /** Run a card's failed checks again; the card stays until they are read. */
+    async rerunOf(item) {
+      const done = this.busy ? { ok: false } : await this.pressRow(item, 'rerun');
+
+      if (done.ok) {
+        this.notes = { ...this.notes, [item.key]: done.said };
+        this.notice(done.said);
       }
     },
 
@@ -3834,7 +3975,7 @@ export default {
                             data-testid="next-up-face-counting"
                           />
                           <template v-else>
-                            {{ face ? face.label : 'Edit actions…' }}
+                            {{ merging === item.key ? 'Merging…' : face ? face.label : 'Edit actions…' }}
                           </template>
                         </template>
                       </ActionButton>

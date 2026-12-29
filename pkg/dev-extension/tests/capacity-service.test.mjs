@@ -199,7 +199,7 @@ test('a tool waits as one on its way, a running one is only renewed, and a perso
 
 test('an agent waits by itself, or with the workspace it is for as one entry', async() => {
   const s = await service();
-  const ask = (id, workspace, req = 'ann') => s.as(req, () => s.capacity.agent(id, { workspace, title: 'Fix #1', cli: 'claude', queued: 'Go on.' }));
+  const ask = (id, workspace, req = 'agent') => s.as(req, () => s.capacity.agent(id, { workspace, title: 'Fix #1', cli: 'claude', queued: 'Go on.' }));
 
   assert.equal((await ask('mc-lte-a-1', 'lte-a')).kind, 'agent');
   assert.deepEqual([s.capacity.agentWaits('mc-lte-a-1', 'lte-a'), s.capacity.agentWaits('mc-lte-a-2', 'lte-a')], [true, false]);
@@ -219,6 +219,23 @@ test('an agent waits by itself, or with the workspace it is for as one entry', a
   assert.deepEqual([...lines].map(([id, l]) => [id, l.kind]).sort(), [['mc-lte-a-1', 'agent'], ['mc-lte-p1-1', 'workspace']]);
   assert.equal(s.capacity.conversationLines({ names: new Set([DANA]) }).size, 0);
   assert.equal(await s.as('ann', () => s.capacity.agent('mc-1', { workspace: '' })), null, 'the drawer\'s are not weighed');
+});
+
+test('full: a person\'s own chat goes from every door of the page, and nothing else does', async() => {
+  const s = await service();
+  const review = (req, id) => {
+    const record = setupOf('lte-a');
+
+    s.api.wsSetup.records.set('lte-a', record);
+
+    return s.as(req, () => s.capacity.setup(record, 'agent', { owner: ANN, room: 'wait', conversation: { id, title: 'Review #7' } }));
+  };
+
+  assert.equal(await s.as('ann', () => s.capacity.agent('mc-lte-a-1', { workspace: 'lte-a', room: 'wait' })), null, 'the + and the chat\'s own Start');
+  assert.equal(await review('ann', 'mc-lte-a-2'), null, 'a card\'s press, with its first message');
+  assert.equal((await review('agent', 'mc-lte-a-3')).from, 'agent');
+  assert.equal((await s.capacity.agent('mc-lte-b-1', { workspace: 'lte-b' })).from, 'automation');
+  assert.equal((await s.as('ann', () => s.capacity.tool('lte-a', 'dev-server', {}, 'dev-lte-a-dev-server'))).line.for, 'room');
 });
 
 test('one start of a conversation at a time: a request waits for the line\'s, and gives up without having done anything', async() => {

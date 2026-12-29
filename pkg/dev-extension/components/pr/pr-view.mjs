@@ -5,10 +5,12 @@
 // way GitHub's own page would - what state the pull request is in, who has reviewed it and how,
 // whether it can be merged, what the checks say, and in what order everything was said - and the
 // conversation's feed, with what each entry counts under and whether it is drawn whole or folded.
-import { isBot } from '../../stage-derive.mjs';
+import { isBot, askableAgain } from '../../stage-derive.mjs';
 import { actionApplies, ciStateOf } from '../../action-applies.mjs';
 import { docsWorkCodeRepoOf } from '../../docs-work.mjs';
 import { replyEffect, bothEffect, postEffect } from '../../review-post.mjs';
+import { ownNext } from '../../own-next.mjs';
+import { MERGE_ON_GITHUB } from '../../merge-ways.mjs';
 import { plural } from '../../format.mjs';
 import { ageShort } from '../../time-format.mjs';
 
@@ -529,7 +531,7 @@ export function requestedNow(reviewers = []) {
 
 /** Who can be asked again: their latest verdict is changes requested, commented or dismissed, and nobody is asking them now. */
 export function rerequestEligible(reviewers = [], author = '') {
-  return reviewers.filter((r) => r.login !== author && ['CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED'].includes(r.state) && !r.requested).map((r) => r.login);
+  return askableAgain(reviewers, reviewers.filter((r) => r.requested).map((r) => r.login), [author]);
 }
 
 /** Who asked for changes and has not been asked to look again: once they are, the changes are theirs to judge. */
@@ -766,9 +768,12 @@ export function viewFacts(state) {
     merge:      String(m.mergeableState || '').toLowerCase(),
     asked:      requestedNow(reviewers).length,
     again:      (state.eligible || []).length,
-    feedback:   (Number(state.needsYou) || 0) + standingChanges(reviewers).length,
+    // As its workspace counts it, once the pull request is read; else what this view's own walk found.
+    feedback:   Number(state.feedback ?? ((Number(state.needsYou) || 0) + standingChanges(reviewers).length)) || 0,
+    praise:     Number(state.praise) || 0,
     findings:   state.findings?.all || 0,
     replies:    state.replies?.all || 0,
+    repliesToGo: toGo(state.replies),
     reviewed:   !!state.myReview,
     newCommits: state.since?.shas?.length || 0,
     running:    !!state.runActive,
@@ -781,7 +786,8 @@ export function viewFacts(state) {
  * The header's split button's face: the one most likely press (pr-modal design §3.2), the first matching row wins.
  * `{ id, label, variant, external, href? }`; `variant` is primary when the press writes or decides, secondary when it
  * goes somewhere. `state` is prStatusLine's, plus
- * `{ hosted, replies (repliesTally, gone drafts counted to go), findings (findingsTally), needsYou, eligible,
+ * `{ hosted, merges (what the repository allows, merge-ways.ts), feedback and praise (stage-facts.mjs, as its workspace
+ * reads them), replies (repliesTally, gone drafts counted to go), findings (findingsTally), needsYou, eligible,
  * everReviewed, myReview, runActive, runShown, runExists, runOnNewCommits (it has reported since the newest of them),
  * findingAfterNewCommits, githubPending, filed, onChecks (the Checks tab is on show) }`.
  */
@@ -805,6 +811,26 @@ function goThroughWords(findings, replies) {
   ].filter(Boolean);
 
   return `Review ${ parts.join(' and ') }`;
+}
+
+/** What this view calls some of the own pull request's steps (own-next.mjs), whose ids are the action registry's. */
+const OWN_HOSTS = { 'conflicts-github': 'conflicts', 'rerun-ci': 'rerun-failed' };
+/** The steps that write or decide: filled on the face, where the ones that only go somewhere are not. */
+const OWN_WRITES = ['merge', 'merge-commit', 'send-replies', 'rerequest', 'address-feedback', 'fix-ci', 'resolve-conflicts'];
+
+/** What an own, approved pull request asks next (own-next.mjs), as this view's rows; null for any other. */
+function ownSteps(state) {
+  const url = state.meta?.url || '';
+  const next = state.own ? ownNext(viewFacts(state), { merges: state.merges, agent: !!state.hosted }) : null;
+  const hrefs = { [MERGE_ON_GITHUB.id]: url, 'update-branch': url, 'conflicts-github': `${ url }/conflicts` };
+  const effects = { 'send-replies': replyEffect(state.replies?.all), 'send-rerequest': replyEffect(state.replies?.all, true) };
+
+  return next && {
+    face: OWN_HOSTS[next.face] || next.face,
+    rows: next.rows.map((r) => ({
+      ...r, id: OWN_HOSTS[r.id] || r.id, ...(hrefs[r.id] ? { icon: GITHUB, href: hrefs[r.id] } : {}), ...(effects[r.id] && !r.disabled ? { description: effects[r.id] } : {}),
+    })),
+  };
 }
 
 function faceOf(state) {
@@ -833,6 +859,15 @@ function faceOf(state) {
   if (closedOrMerged(m)) {
     return github;
   }
+  const steps = ownSteps(state);
+  const step = steps?.rows.find((r) => r.id === steps.face);
+
+  // Approved: what its workspace and My Work's card have on their face too, or the way to GitHub when nothing is to do.
+  if (steps) {
+    return step ? {
+      ...step, variant: OWN_WRITES.includes(step.id) ? 'primary' : 'secondary', external: !!step.href,
+    } : otherwise;
+  }
   if (state.own) {
     const reply = repliesFace();
 
@@ -856,10 +891,6 @@ function faceOf(state) {
     if (state.needsYou) {
       return { id: 'read-feedback', label: 'Read the feedback', variant: 'secondary', external: false };
     }
-    // Ready to merge comes first, as the rail and My Work have it; asking again is in the caret.
-    if (can('merge')) {
-      return { id: 'merge', label: 'Squash and merge', variant: 'primary', external: false };
-    }
     const asked = requestedNow(state.reviewers || []).length;
 
     if (can('rerequest') && !asked) {
@@ -868,10 +899,6 @@ function faceOf(state) {
     if (!asked && !state.everReviewed) {
       return { id: 'request-reviewers', label: 'Request reviewers…', variant: 'primary', external: false };
     }
-    if (facts.approved && can('update-branch')) {
-      return away('update-branch', 'Update branch on GitHub', url);
-    }
-
     return otherwise;
   }
   // What waits on the person comes before the agent at work, unless what it is at is those very commits.
@@ -963,12 +990,17 @@ export function prMenu(state = {}) {
   const can = (id) => actionApplies(id, facts);
   const first = [];
   const agent = [];
+  const steps = open ? ownSteps(state) : null;
 
+  if (steps) {
+    first.push(...steps.rows.filter((r) => !r.agent && not(r.id)));
+    agent.push(...steps.rows.filter((r) => r.agent && not(r.id)));
+  }
   if (open) {
     // Drafted replies, whatever the face (the person, 2026-12-04: "Replies needs the ability to just post as comment
     // as well, not just findings"): each send waits on the rest while one is still to go. A reply send is always a
     // review that comments, so none of them carries a verdict.
-    if (replies?.all) {
+    if (replies?.all && !steps) {
       const left = toGo(replies);
       const wait = left ? { disabled: true, description: left === 1 ? 'Mark the last one good first' : `Mark the other ${ left } good first` } : null;
 
@@ -1006,17 +1038,14 @@ export function prMenu(state = {}) {
     if (!state.own && !(findings && !findings.all && findings.skipped)) {
       first.push({ ...SHIP_WITHOUT, description: postEffect('ship', findings?.all || 0) });
     }
-    if (state.own && can('rerequest') && !replies && not('rerequest')) {
+    if (state.own && !steps && can('rerequest') && !replies && not('rerequest')) {
       first.push({ id: 'rerequest', label: 'Re-request review…' });
     }
-    if (state.own && ci.failing && not('see-checks') && !state.onChecks) {
+    if (state.own && !steps && ci.failing && not('see-checks') && !state.onChecks) {
       first.push({ id: 'see-checks', label: 'See failing checks' });
     }
-    if (state.own && can('restart-ci')) {
+    if (state.own && !steps && can('restart-ci')) {
       first.push({ id: 'rerun-failed', label: 'Re-run failed checks' });
-    }
-    if (state.own && can('merge') && not('merge')) {
-      first.push({ id: 'merge', label: 'Squash and merge' });
     }
     if (state.own && can('mark-ready') && not('ready')) {
       first.push({ id: 'ready', label: 'Mark ready for review' });
@@ -1026,14 +1055,14 @@ export function prMenu(state = {}) {
         id: 'finish-github', label: 'Finish on GitHub', icon: GITHUB, href: `${ url }/files`,
       });
     }
-    if (state.own) {
+    if (state.own && !steps) {
       if (state.hosted && can('address-feedback')) {
         agent.push({ id: 'address-feedback', label: 'Address feedback with the agent' });
       }
       if (state.hosted && can('fix-ci') && not('fix-ci')) {
         agent.push({ id: 'fix-ci', label: 'Fix checks with the agent' });
       }
-    } else {
+    } else if (!state.own) {
       if (state.hosted && !state.myReview && !state.filed && !state.runExists && not('start-review')) {
         agent.push({ id: 'start-review', label: 'Start the review' });
       }

@@ -13,7 +13,7 @@ import ConversationTab from './tabbed/ConversationTab.vue';
 import StudioTerminal from './StudioTerminal.vue';
 import AgentStateBody from './agent/AgentStateBody.vue';
 import {
-  agentNow, agentPress, agentWake, agentNoteDownstream, readAgent,
+  agentNow, agentPress, agentNoteDownstream, readAgent,
 } from '../agent-now';
 import { agentStartBody, agentStartDownstream } from '../agent-start.mjs';
 import { openAgentPanel } from '../overlay';
@@ -67,6 +67,9 @@ import WorkspaceSetupStage from './WorkspaceSetupStage.vue';
 import { postEffect, REVIEW_NOTE_BOX, REVIEW_NOTE_LINE } from '../review-post.mjs';
 import { applicableAction, actionApplies, withDelete } from '../action-applies.mjs';
 import { stageFacts } from '../stage-facts.mjs';
+import { ownNext, goesTo } from '../own-next.mjs';
+import { mergeQuestion, mergeNotice } from '../merge-ways.mjs';
+import { allowedMerges } from '../merge-ways';
 import { setTask, taskPositions } from '../pr-body.mjs';
 import { isProjectConversationId } from '../conversation-id.mjs';
 // Which conversation an action's prompt goes to, and what counts as a discussion rather than one
@@ -77,7 +80,7 @@ import { closingRefs } from '../linked-refs.mjs';
 import { markPrReady } from '../mark-ready'; // Mark ready, shared with My Work (2026-11-27)
 import {
   listConversations, startPaneDetached, workspaceAgentStates, renameConversation, forkConversation, createConversation, onConversations,
-  restConversation, conversationsHeard, whileHeld,
+  restConversation, conversationsHeard, whileHeld, agentOriginal, agentReady,
 } from '../conversations';
 import { updateWords } from '../chat-state.mjs';
 import { firstWaitsWords, keepsFirstMessage, setupNeedsWords } from '../setup-stage.mjs';
@@ -181,6 +184,12 @@ const REATTACH_GRACE_MS = 8_000;
 
 /** The stage button's own way into the pull request, by its action's id. */
 const OPEN_PR = 'open-pr-view';
+/** The button's one row that is not an action: who else can see the owner's workspaces (MembersSheet). */
+const MEMBERS = 'members';
+
+/** A step of the person's own approved pull request, before its id: a press this page runs itself (runStep). */
+const STEP = 'step:';
+const OPEN_GITHUB = 'open-github';
 
 /** What a verdict of the Actions row records on GitHub, as its second line (review-post.mjs, R27). */
 function verdictEffect(run, findings = 0) {
@@ -235,10 +244,18 @@ export default {
       type:    Boolean,
       default: false,
     },
+    /** The workspace is the viewer's own, so who else can see it is theirs to say: Members is in the stage button's caret. */
+    canShare: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
-  /** `rest`: the pull request view opened on its own has closed, and the rest of the workspace is drawn. `deleted`: it is gone. */
-  emits: ['rest', 'deleted'],
+  /**
+   * `rest`: the pull request view opened on its own has closed, and the rest of the workspace is drawn. `members`: Members
+   * was picked, which the host opens. `deleted`: it is gone.
+   */
+  emits: ['rest', 'members', 'deleted'],
 
   /*
    * The conversation on show gets a "New" divider over what the person has not read (ChatPane), from their read
@@ -260,6 +277,8 @@ export default {
       trustOpen: false,
       /** The GitHub login this dashboard acts as (github.ts githubLogin): whether the pull request is the person's own. */
       ghLogin:   '',
+      /** A merge is being sent: the button says so. */
+      merging:   false,
       /** The conversations document's rows for this workspace, by id: state, event, changedAt (conversation-unread.mjs). */
       convRows:  {},
       /** The person's read marks (`discussions`) and when they began (`seenSince`). */
@@ -334,6 +353,10 @@ export default {
       columnRead:    false,
       /** The first read of the workspace's conversations: '' while it is out, 'ok', or 'failed' until one answers. */
       conversationsRead: '',
+      /** A read of them waits for the person's agent, which is started for it: a minute, for one that rests. */
+      listWaits:     false,
+      /** What `error` says when it is about the agent not coming up: it goes once the agent is up. */
+      agentError:    '',
       // The task-box writes, one after another: see onBodyClick.
       taskWrites:    null,
       /** The stage the column currently shows, so a refresh of it is not allowed to shrink it. */
@@ -717,6 +740,28 @@ export default {
       return !this.isViewer && this.agentNow.agent?.state !== 'refused';
     },
 
+    /** A viewer has no conversation here, so an agent of their own is neither started for the page nor asked for any. */
+    asksNothing() {
+      return this.isViewer && !agentOriginal();
+    },
+
+    /** The person's agent as it is drawn here: one that rests is on its way from the press that starts it. */
+    agentHere() {
+      const agent = this.agentNow.agent;
+
+      return agent?.state === 'stopped' && this.agentNow.pressing === 'start' ? { ...agent, state: 'starting', since: '' } : agent;
+    },
+
+    /**
+     * The agent's own words while it is not up (starting, waiting for room, failed), where the conversations are; null
+     * while it runs, or rests with nothing asked of it. A viewer's page asks nothing of theirs, and says nothing of it.
+     */
+    agentAway() {
+      const agent = this.agentHere;
+
+      return !agent || agent.adopted || this.isViewer || agent.state === 'refused' ? null : agentStartBody(agent, { now: this.agentNow.now, pressed: this.agentNow.pressed });
+    },
+
     /** Why there is nothing to press in an empty strip, in the agent's own words; null when there is something. */
     refusedBody() {
       return this.canStart || this.isViewer || this.railConversations.length || this.closedConversations.length ? null : this.agentBodyOf(null);
@@ -739,13 +784,13 @@ export default {
         return '';
       }
       if (this.ownerRemoved) {
-        return `${ this.ownerDisplayName }'s workspace. ${ this.ownerFirstName } no longer has access; you can read it.`;
+        return `${ this.ownerDisplayName }'s workspace. ${ this.ownerFirstName } no longer has access; you can still see it.`;
       }
       if (this.isCollaborator) {
         return `${ this.ownerDisplayName }'s workspace. You work in it as yourself.`;
       }
 
-      return `${ this.ownerDisplayName }'s workspace. You can read it.`;
+      return `${ this.ownerDisplayName }'s workspace. You can follow it, but not work in it.`;
     },
 
     /** Exact Designer N2.12 warning shown while a collaborator has 0 conversations in this workspace (the list is their own pod's, so all of it is theirs). */
@@ -891,8 +936,23 @@ export default {
     /** What decides which of the stage's actions are offered now (action-applies.mjs): the status and the pull request read. */
     actionFacts() {
       return stageFacts({
-        status: this.status, detail: this.prDetail, viewer: this.ghLogin, findings: this.findingCount, repo: this.repo,
+        status: this.status, detail: this.prDetail, viewer: this.ghLogin, findings: this.findingCount, drafted: this.draftedReplies, repo: this.repo,
       });
+    },
+
+    /** The pull request's drafted replies, `{ all, good }`, as its link counts them; null with none. */
+    draftedReplies() {
+      return this.evidence?.find((section) => section.id === 'pull-request')?.drafted || null;
+    },
+
+    /**
+     * What the person's own approved pull request asks next (own-next.mjs), as its window and My Work's card have it:
+     * the button's face and first rows at the stage it is at. Null before it is approved, and at a stage looked back at.
+     */
+    ownSteps() {
+      const own = this.status?.kind === 'fix' && this.shown === 'approved' && !this.lookingBack;
+
+      return own ? ownNext(this.actionFacts, { merges: () => allowedMerges(this.repo) }) : null;
     },
 
     /**
@@ -1158,17 +1218,43 @@ export default {
         return null;
       }
       const lead = this.actionLayout.lead;
-      const offered = (lead?.actions || []).map((a) => ({
-        id: railActionId(a), host: a.key, label: a.label, description: a.description || '',
-      })).filter((a) => a.id);
+      const steps = this.ownSteps;
+      // An approved pull request's steps are the one list its window and My Work's card have too; of the stage's own row
+      // only deleting the workspace is left. The agent's prompts are not presses of this page's, but for the feedback's.
+      const stage = (lead?.actions || []).map((a) => ({
+        id: railActionId(a), host: a.key, label: a.label, description: a.description || '', group: 'workspace',
+      })).filter((a) => a.id && (!steps || a.id === 'delete-workspace'));
+      const offered = [
+        ...(steps?.rows || []).filter((r) => !r.agent || r.id === 'address-feedback').map((r) => ({
+          id: r.id, host: `${ STEP }${ r.id }`, label: goesTo(r), description: r.description, disabled: r.disabled, group: r.agent ? 'agent' : '',
+        })),
+        ...stage,
+      ];
 
       if (this.status.pr) {
-        offered.push({ id: OPEN_PR, host: OPEN_PR });
+        offered.push({ id: OPEN_PR, host: OPEN_PR, group: 'place' });
+      }
+      if (steps) {
+        offered.push({ id: OPEN_GITHUB, host: `${ STEP }${ OPEN_GITHUB }`, group: 'place' });
       }
 
-      return actionButton(context, {
-        vars: this.railVars, facts: { ...this.actionFacts, stage: this.shown }, offered, face: lead ? railActionId(lead.chosen) : '', doc: actionsDoc(),
+      const face = steps ? steps.face || OPEN_PR : (lead ? railActionId(lead.chosen) : '');
+      const button = actionButton(context, {
+        vars: this.railVars, facts: { ...this.actionFacts, stage: this.shown }, offered, face, doc: actionsDoc(), groups: !!steps,
       });
+
+      if (!this.canShare || !(button.items.length || button.empty)) {
+        return button;
+      }
+      // Just above Delete the workspace, wherever the person has put that, else last.
+      const at = button.items.findIndex((item) => item.host === 'delete-workspace' || item.id === 'delete-workspace');
+      const items = [...button.items];
+
+      items.splice(at < 0 ? items.length : at, 0, {
+        id: MEMBERS, host: MEMBERS, label: 'Members', kind: 'builtin', ...(items[at]?.group ? { group: items[at].group } : {}),
+      });
+
+      return { ...button, items };
     },
 
     /**
@@ -1257,7 +1343,7 @@ export default {
         return '';
       }
 
-      return `${ this.evidence.map((e) => e.id).join() }|${ this.railConversations.map((c) => `${ c.id }:${ c.agent }:${ c.title || '' }`).join() }|${ this.reading }|${ this.columnRead }|${ this.status ? this.status.pr || 0 : '-' }|${ this.prefsRead }`;
+      return `${ this.evidence.map((e) => e.id).join() }|${ this.railConversations.map((c) => `${ c.id }:${ c.agent }:${ c.title || '' }`).join() }|${ this.reading }|${ this.columnRead }|${ this.status ? this.status.pr || 0 : '-' }|${ this.prefsRead }|${ this.listWaits }`;
     },
 
     /**
@@ -1353,10 +1439,17 @@ export default {
       return this.conversationsRead ? 0 : Math.max(1, Number(readKept(`conversation-rows.${ this.workspace.name }`)) || 1);
     },
 
-    /** What the empty strip says: the closed ones when there are any, else that none was ever started. */
+    /**
+     * What the empty strip says: the closed ones when there are any, else that none was ever started. The list is of the
+     * person's own agent alone, so in somebody else's workspace it says nothing of whether its owner has any.
+     */
     emptyWords() {
-      if (this.isViewer && !this.closedConversations.length) {
-        return `${ this.ownerFirstName } has no conversations here yet.`;
+      if (!this.isOwner && !this.closedConversations.length) {
+        if (!this.isViewer) {
+          return 'You have no conversations here yet.';
+        }
+
+        return `You have no conversations here.${ this.ownerRemoved ? '' : ` To start one, ask ${ this.ownerFirstName } to make you a collaborator.` }`;
       }
 
       return this.closedConversations.length
@@ -1497,7 +1590,7 @@ export default {
       }
 
       // Only what makes sense now (the person, 2026-11-29): no Restart CI over a passing CI, no Merge before it can merge.
-      return withDelete(applicableAction(stageAction(s, stage, this.issue, docsWorkIssueOf(this.workspace), this.actionFacts.docsPr), this.actionFacts));
+      return withDelete(applicableAction(stageAction(s, stage, this.issue, docsWorkIssueOf(this.workspace), this.actionFacts.docsPr, this.prDetail ? this.actionFacts : null), this.actionFacts));
     },
   },
 
@@ -1677,6 +1770,21 @@ export default {
       this.$nextTick(() => this.watchMedia());
     },
 
+    /** The person's agent is up again: what could not be asked of it meanwhile is. */
+    'agentNow.agent.state'(state, was) {
+      if (state !== 'running' || !was || !this.restStarted || this.isViewer) {
+        return;
+      }
+      if (this.error && this.error === this.agentError) {
+        this.error = '';
+      }
+      if (!this.listWaits) {
+        this.conversationsRead = this.conversationsRead === 'failed' ? '' : this.conversationsRead;
+        this.loadConversations();
+      }
+      this.refreshLive();
+    },
+
     /** A workspace whose record arrives with its repository later still reads from the right one. */
     'workspace.repo'(repo) {
       noteRepo(this.workspace.name, repo);
@@ -1793,7 +1901,7 @@ export default {
       if (this.statusRead) {
         this.readColumn();
       }
-      this.loadConversations();
+      this.openConversations();
       this.refreshLive();
       // Which panes are up, on the same beat as the status: the panel under the action bar
       // appears and goes on its own as agents start and stop.
@@ -2151,6 +2259,13 @@ export default {
     noteError(e) {
       const message = e?.message || String(e);
 
+      // An agent that did not come up says so where the conversations are, with its Try again (agentAway).
+      if (e?.agentDown) {
+        this.agentError = message;
+        if (this.agentAway) {
+          return;
+        }
+      }
       if (/no endpoints available for service/i.test(message)) {
         this.error = 'The in-cluster API is restarting after an update. This page picks itself up in a moment.';
         this.errorTone = 'warning';
@@ -2506,7 +2621,8 @@ export default {
       const given = this.link || null;
       const link = linkOf(given || this.$route?.query);
 
-      if (!link) {
+      // Members is the host's to open: it needs nothing of what is drawn here.
+      if (!link || link.members) {
         return;
       }
       if (link.modal) {
@@ -2605,8 +2721,11 @@ export default {
 
         return;
       }
-      const id = linkedConversation(this.railConversations, want.conversation, late);
-      if (id || late) {
+      // The list may be a minute away, while the person's agent starts: a link to a conversation waits for it.
+      const last = late && !this.listWaits;
+      const id = linkedConversation(this.railConversations, want.conversation, last);
+
+      if (id || last) {
         this.linkWant = null;
         if (id) {
           // One of the strip's own: its tab switched to, in place, in the page and in the modal alike
@@ -2909,11 +3028,42 @@ export default {
       if (item.host === OPEN_PR) {
         return this.showPullRequest();
       }
+      if (item.host === MEMBERS) {
+        return this.$emit('members');
+      }
+      if (String(item.host).startsWith(STEP)) {
+        return this.runStep(item.host.slice(STEP.length));
+      }
       if (item.own) {
         return this.pickSplit(this.actionLayout.lead, item.host);
       }
 
       return this.sendPrompt(id, actionPrompt(id, this.railVars, actionsDoc()));
+    },
+
+    /**
+     * A step of the person's own approved pull request (own-next.mjs): merged, run again or handed to the agent from
+     * here; read, sent or asked for in the pull request's window, at its place; or done on GitHub, in a new tab.
+     */
+    runStep(id) {
+      const url = this.railVars.prUrl;
+      const page = {
+        'merge-github': url, 'update-branch': url, 'conflicts-github': `${ url }/conflicts`, [OPEN_GITHUB]: url,
+      }[id];
+      const run = {
+        merge: 'merge', 'merge-commit': 'merge', 'rerun-ci': 'rerunCi', 'address-feedback': 'answerFeedback',
+      }[id];
+      const at = {
+        'go-replies': 'first:draft', 'send-replies': 'send', 'send-rerequest': 'send', 'rerequest-only': 'reviewers', 'see-checks': 'tab:checks', 'read-feedback': 'first:needs-you', rerequest: 'reviewers',
+      }[id];
+
+      if (page) {
+        window.open(page, '_blank', 'noopener');
+
+        return undefined;
+      }
+
+      return run ? this.run({ run, arg: id }) : this.showPullRequest(at || '');
     },
 
     /** A prompt or a script of the person's pressed in the pull request view, or a static site sheet's example prompt: into this workspace's conversation. */
@@ -3402,7 +3552,7 @@ export default {
       const here = (restart?.workspaces || []).includes(this.workspace.name) || !!this.agentNow.preview;
       const waits = conversation?.agent === 'waiting' || (!!restart?.pending && here);
 
-      return agentStartBody(this.agentNow.agent, { now: this.agentNow.now, pressed: this.agentNow.pressed, waits });
+      return agentStartBody(this.agentHere, { now: this.agentNow.now, pressed: this.agentNow.pressed, waits });
     },
 
     /**
@@ -3436,11 +3586,12 @@ export default {
         return;
       }
       this.resuming = conversation.id;
+      this.error = '';
       try {
         const workspace = conversation.workspace || this.workspace.name;
 
-        // A stopped agent starts when one of its conversations is opened (review 5.2).
-        await agentWake().catch(() => undefined);
+        // A stopped agent starts when one of its conversations is opened (review 5.2), and is waited for.
+        await agentReady();
         const setup = workspaceSetups.byName[workspace];
 
         /*
@@ -3531,6 +3682,7 @@ export default {
      * something else re-listed the workspace.
      */
     async renameLive(conversation, title) {
+      this.error = '';
       try {
         await renameConversation(conversation.workspace || this.workspace.name, conversation.id, title);
         this.conversations = this.conversations.map((c) => (c.id === conversation.id ? { ...c, title } : c));
@@ -3605,6 +3757,7 @@ export default {
         return;
       }
       this.stopping = conversation.id;
+      this.error = '';
       const before = this.closedMarks;
       const at = new Date().toISOString();
 
@@ -3719,6 +3872,7 @@ export default {
         return;
       }
       this.stopping = conversation.id;
+      this.error = '';
       try {
         this.clearRecentLive(conversation.id);
         await restConversation(conversation.id);
@@ -3754,6 +3908,7 @@ export default {
       const rest = { ...before };
 
       delete rest[target];
+      this.error = '';
       this.closedMarks = rest;
       try {
         await patchPrefs([{ op: 'delete', path: `closedConversations.${ target }` }]);
@@ -3777,9 +3932,17 @@ export default {
      * A conversation that has never run is `none` and is not a pane; everything else is.
      */
     async refreshLive() {
+      if (this.asksNothing) {
+        return;
+      }
       const states = await workspaceAgentStates(this.workspace.name).catch(() => null);
 
       if (!states) {
+        // An agent that rests runs none of them.
+        if (this.agentNow.agent?.state === 'stopped' && !this.agentNow.agent.adopted) {
+          this.live = {};
+        }
+
         return;
       }
       const next = {};
@@ -3818,10 +3981,25 @@ export default {
     readConversationsAgain() {
       this.conversationsRead = '';
 
-      return this.loadConversations();
+      return this.openConversations();
     },
 
-    async loadConversations() {
+    /** The conversations read for somebody who opened the page or pressed something on it: their agent is started for it. */
+    async openConversations() {
+      this.listWaits = true;
+      try {
+        await this.loadConversations({ wake: true });
+      } finally {
+        this.listWaits = false;
+      }
+    },
+
+    async loadConversations({ wake = false } = {}) {
+      if (this.asksNothing) {
+        this.conversationsRead = 'ok';
+
+        return;
+      }
       /*
        * A read that failed is not a workspace with no conversations.
        *
@@ -3837,10 +4015,11 @@ export default {
        * answer is still honoured - a workspace really can have no conversations - but a failure
        * leaves what is on screen alone and waits for the next poll.
        */
-      const found = await listConversations(this.workspace.name).catch(() => null);
+      const found = await listConversations(this.workspace.name, { wake }).catch(() => null);
 
       if (!found) {
-        this.conversationsRead = this.conversationsRead || 'failed';
+        // The beat's, while the first read waits for the person's agent, says nothing of them.
+        this.conversationsRead = this.conversationsRead || (this.listWaits && !wake ? '' : 'failed');
 
         return;
       }
@@ -3988,6 +4167,7 @@ export default {
         waits = !await this.say(`Fix #${ this.issue }`, expandPrompt(edited, this.varsNow()), true);
         board = await moved;
       } else {
+        await agentReady();
         ({ board = null, boardError = '', deferred: waits = false } = await startIssueFix(this.$store, { number: this.issue, title: this.workspace.title || '' }, this.repo));
       }
       this.notice = [
@@ -4037,6 +4217,8 @@ export default {
       // ── end onboarding ──
       // A docs repository's review is the docs review skill's, which startPrReview sends (docs-work.mjs).
       const editedReview = docsWorkPressPrompt('full-review', { repo: this.repo, pr: this.pr }) ? '' : this.prompts.startReview;
+
+      await agentReady();
 
       // This workspace's repository, not the product's: a review started on a pull request in
       // another repository asked GitHub about rancher/dashboard and got somebody else's number.
@@ -4098,6 +4280,7 @@ export default {
       }
       const edited = this.prompts[JIRA_STEP_RUN[action]];
 
+      await agentReady();
       // The person's own words go into a conversation named for the step - the same path
       // startFix and startReview take when their prompt has been edited.
       const waits = edited
@@ -4365,17 +4548,20 @@ export default {
     },
 
     /** Merging, for a fix whose PR is the person's own. A reviewer never sees this. */
-    async merge() {
+    async merge(way) {
       const pr = this.status?.pr;
+      // The head on show when it was pressed: commits pushed while the question is up are not merged unread.
+      const seen = this.prMeta?.headSha || '';
 
-      if (!pr || !await this.askQuestion({
-        title: `Squash and merge #${ pr }?`, confirmLabel: 'Squash and merge',
-      })) {
+      if (!pr || !await this.askQuestion(mergeQuestion(way, { number: pr, title: this.prMeta?.title || '', replies: this.draftedReplies?.all || 0 }))) {
         return false;
       }
-      await mergePr(pr, this.repo);
+      this.merging = true;
+      await mergePr(pr, this.repo, way, seen).finally(() => {
+        this.merging = false;
+      });
       this.taskFinished('merged');
-      this.notice = `PR #${ pr } squashed and merged.`;
+      this.notice = mergeNotice(way, { number: pr, workspace: true });
       await this.settle();
     },
 
@@ -4667,7 +4853,7 @@ export default {
                 name="icon-ai"
                 size="sm"
               />
-              {{ face ? face.label : 'Edit actions…' }}
+              {{ merging ? 'Merging…' : face ? face.label : 'Edit actions…' }}
             </template>
           </ActionButton>
         </Box>
@@ -4779,8 +4965,15 @@ export default {
           v-if="refusedBody && conversationsRead === 'ok'"
           :body="refusedBody"
         />
+        <!-- The person's agent on its way, waiting for room or failed: its own words, which is why there is no list. -->
+        <AgentStateBody
+          v-if="agentAway"
+          :body="agentAway"
+          :busy="!!agentNow.pressing"
+          @pick="agentPick"
+        />
         <UiEmptyState
-          v-if="conversationsRead === 'failed'"
+          v-else-if="conversationsRead === 'failed'"
           description="The conversations could not be read."
         >
           <template #actions>
@@ -4876,7 +5069,7 @@ export default {
               name="icon-ai"
               size="sm"
             />
-            {{ face ? face.label : 'Edit actions…' }}
+            {{ merging ? 'Merging…' : face ? face.label : 'Edit actions…' }}
           </template>
         </ActionButton>
       </StickyBar>
@@ -5055,9 +5248,16 @@ export default {
             </UiEmptyState>
           </Tab>
         </ConversationTabbed>
+        <!-- The person's agent on its way, waiting for room or failed: its own words, which is why there is no list. -->
+        <AgentStateBody
+          v-if="agentAway && !railConversations.length"
+          :body="agentAway"
+          :busy="!!agentNow.pressing"
+          @pick="agentPick"
+        />
         <!-- Nothing in the strip: the conversations closed from it when there are any (W6), else that none was started. -->
         <UiEmptyState
-          v-if="conversationsRead === 'failed'"
+          v-else-if="conversationsRead === 'failed'"
           description="The conversations could not be read."
           fill
         >
@@ -5492,6 +5692,7 @@ export default {
         <WorkspaceReview
           v-if="modal === 'review'"
           :workspace="workspace"
+          :viewer="isViewer"
         />
         <WorkspacePr
           v-else-if="modal === 'pr'"
@@ -5500,6 +5701,7 @@ export default {
           :issue="issue"
           v-model:focus="prFocus"
           :verdict="findingVerdict"
+          :viewer="isViewer"
           @shot="openShot"
           @body-click="onBodyClick"
           @ready="readyFromPr"
@@ -5633,7 +5835,7 @@ export default {
                   name="icon-ai"
                   size="sm"
                 />
-                {{ face ? face.label : 'Edit actions…' }}
+                {{ merging ? 'Merging…' : face ? face.label : 'Edit actions…' }}
               </template>
             </ActionButton>
           </Row>
@@ -5741,7 +5943,7 @@ export default {
               name="icon-ai"
               size="sm"
             />
-            {{ face ? face.label : 'Edit actions…' }}
+            {{ merging ? 'Merging…' : face ? face.label : 'Edit actions…' }}
           </template>
         </ActionButton>
       </Box>

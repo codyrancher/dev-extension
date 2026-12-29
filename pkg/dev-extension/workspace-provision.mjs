@@ -302,6 +302,12 @@ export function environmentScript({
   const githubLines = helper
     ? ['# No GitHub token here: git and gh ask external-services-api for it when they need it (bin/git-credential-dev, bin/gh). For the token itself run: gh auth token']
     : [`GH_TOKEN=${ github || '$GH_KEEP' }`, `GITHUB_TOKEN=${ github || '$GH_KEEP' }`];
+  // dev-api refuses a workspace's command its browser, and whatever is a person's, at the plain address: the addresses
+  // below that are dev-api's are its proof's (seed/dev-proof) while there is one. On a line of its own, since the file
+  // is also read as text.
+  const proven = Object.entries({
+    HARNESS_API: devApi, CLAUDE_HARNESS_API: devApi, CLAUDE_BROWSER_CDP: browserCdp, GITHUB_BROWSER_CDP: githubCdp,
+  }).filter(([, url]) => `${ url }/`.startsWith(`${ devApi }/`)).map(([name, url]) => `${ name }=\\$DEV_PROOF_API${ url.slice(devApi.length) }; `);
 
   return [
     'set -e',
@@ -331,11 +337,12 @@ export function environmentScript({
     `CLAUDE_HARNESS_API=${ devApi }`,
     `HARNESS_PROJECT=${ workspace }`,
     `PROJECT_NAME=${ workspace }`,
-    // The browser an agent here drives: its own for an all-in-one workspace, the shared one, by
-    // IP, for a leased one. `.env` is sourced after the container's env, so this has to be right.
+    // The browser an agent here drives: its own for an all-in-one workspace, the person's shared one, through
+    // dev-api, for a leased one. `.env` is sourced after the container's env, so this has to be right.
     `CLAUDE_BROWSER_CDP=${ browserCdp }`,
     // The shared github-browser, which holds the one GitHub login, for media uploads.
     `GITHUB_BROWSER_CDP=${ githubCdp }`,
+    `if [ -n "\\\${DEV_PROOF_API:-}" ]; then ${ proven.join('') }fi`,
     ...githubLines,
     'KUBECONFIG=$WS/.kube/config',
     'YARN_CACHE_FOLDER=/workspaces/.shared/yarn',

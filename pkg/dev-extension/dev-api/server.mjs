@@ -65,7 +65,7 @@ import {
   AUTOMATION_BURST, SCRIPT_TIMEOUT_S, SCRIPT_TIMEOUT_MAX_S, triggersOfDef, actionOf, evaluateEvent, conditionScope, fillTemplate, cronDueAt, envFile, scriptWrapper, exitNote,
 } from './automation-rules.mjs';
 import {
-  workspaceAgents, isFixWorkspace, reviewWork, fixWork, toDerived, reconcileRecord, displayOf, activityTimes, stageInputs, STAGE_TONE,
+  workspaceAgents, isFixWorkspace, reviewWork, fixWork, askableAgain, toDerived, reconcileRecord, displayOf, activityTimes, stageInputs, STAGE_TONE,
 } from '../stage-derive.mjs';
 import { jiraStageOf, TRIAGE_ACTIONS } from '../jira-steps.mjs';
 import {
@@ -76,6 +76,7 @@ import {
   renderFingerprint, renderWanted, renderCandidates, renderSame, renderOwned, renderBundleBody, renderDue, renderRollGate,
 } from './render-bundles.mjs';
 import { startReading, startVerdict, startDecide } from '../workspace-start.mjs';
+import { workspaceOwnDeployment, workspaceOwnPods, workspaceOwnRunning } from '../workspace-own.mjs';
 import { deepenScript, parseDeepen } from '../review-deepen.mjs';
 import { stampVersion } from '../versioned-store.mjs';
 import {
@@ -111,7 +112,7 @@ import {
 } from './agents-api.mjs';
 import {
   AGENTS_LISTING_FLOOR_MS, agentsListingEmpty, agentsListingRow, agentsListingState, agentsListingApply, agentsListingDue, agentsListingRetry, agentsListingUnseen,
-  agentsListingOne, agentsListingReborn, agentsListingKey, agentsListingMerge, agentsListingTurns,
+  agentsListingOne, agentsListingReborn, agentsListingKey, agentsListingMerge, agentsListingTurns, agentsListingInWorkspaces,
 } from './agents-listing.mjs';
 import {
   SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, setupRequest, resolveName, setupPlace, newSetup, addConversation, addPending, setupToStart, setupToConfirm,
@@ -182,7 +183,7 @@ import {
   tokenEndsFor, tokenEndsClaude, tokenEndsCopiesFollow, tokenEndsCopiesOf, TOKEN_ENDS_MAP, TOKEN_ENDS_KEY, TOKEN_ENDS_TICK_MS,
 } from './token-ends.mjs';
 import {
-  personPodObjects, personPodActions, personPodState, personPodUnplaced, personPodUp, personPodBusy, personPodIdle, personPodRestart, personPodNamespace,
+  personPodObjects, personPodActions, personPodState, personPodUnplaced, personPodUp, personPodBusy, personPodIdle, personPodRestart, personPodNamespace, personPodTreesOf,
   personPodWaitingParse, personPodWaitingBody, personPodWaitingAdd, personPodWaitingDrop, personPodWaitingDue, personPodWaits,
   PERSON_POD_NAME, PERSON_POD_ANNOTATIONS, PERSON_POD_REASONS, PERSON_POD_WAITING, PERSON_POD_KIND,
 } from './person-pod.mjs';
@@ -195,8 +196,8 @@ import {
   browserRelayPath, browserRelayHttp, browserRelayUpgrade,
 } from './browser-relay.mjs';
 import {
-  PROJECT_MEMBERS_SYNC_EVERY_MS, projectMembersLoadAll, projectMembersCallerRole, projectMembersPlace, projectMembersSharedTreesFor,
-  projectMembersSync,
+  PROJECT_MEMBERS_SYNC_EVERY_MS, projectMembersLoadAll, projectMembersCallerRole, projectMembersExecPlace, projectMembersPlace, projectMembersSharedTreesFor,
+  projectMembersLost, projectMembersRolesTake, projectMembersSync,
 } from './project-members.mjs';
 import {
   membersListForOwner, membersSearchUsers, membersRecordNotify, membersReadSeen, membersMarkSeen, membersReadBell, membersMarkBellRead, membersReadEnded,
@@ -1268,9 +1269,16 @@ async function personPodTreesFor(person) {
   }
   const names = new Set([person.owner, ...(person.names || [])].map(String).filter(Boolean));
   const own = (instances.items || []).filter((i) => workspaceClassHere(i) && names.has(String(i.metadata?.labels?.['dev.rancher.io/owner'] || ''))).map((i) => i.metadata.name);
-  const shared = projectMembersSharedTreesFor({ userId: person.userId, memberships: projectMembersState.current, instances: instances.items || [] });
+  const shared = projectMembersSharedTreesFor({ userId: person.userId, memberships: await projectMembersNow(), instances: instances.items || [] });
 
   return [...new Set([...own, ...shared])].sort();
+}
+
+/** The trees `person`'s pod mounts, by its live Deployment, that they may not work in any more. */
+async function personPodTreesLost(person, deployment) {
+  return projectMembersLost({
+    person, names: personPodTreesOf(deployment), memberships: await projectMembersNow(), instances: (await installations('agent pods'))?.items,
+  });
 }
 
 /**
@@ -1279,9 +1287,9 @@ async function personPodTreesFor(person) {
  * nothing is restarted or stopped on a guess.
  */
 async function personPodConversations(person) {
-  const had = agentsHeldPods.get(String(person?.owner || ''));
+  const held = person?.owner ? agentsListHeard(person.owner) : null;
 
-  return had?.held.rev && Date.now() - had.readAt < 3 * AGENTS_LISTING_FLOOR_MS ? agentsListingTurns(had.held) : null;
+  return held && agentsListingTurns(held);
 }
 
 /** Each person's terminal and chat streams to their own pod, `{ open, at }` by user id: P3.4 counts them here as it routes them. */
@@ -1371,6 +1379,7 @@ async function personPodApply(person, {
   };
   const actions = personPodActions({
     person, want, have, start, restart, idle, state, busy: busy || (have.deployment ? await personPodBusyOf(person) : null), version: releaseCopyState.release,
+    lost: have.deployment ? await personPodTreesLost(person, have.deployment) : [],
   });
 
   await personPodSend(actions, `agent pod of ${ person.owner }`);
@@ -3555,24 +3564,17 @@ async function replyDraftsReview(data, drafts, body) {
   }
 }
 
-/** Ask for a review again from those whose last review commented or asked for changes; not the author, not the asker, not a bot. */
+/** Ask for a review again from whoever can be asked (askableAgain): not the author, not the asker, not a bot. */
 async function replyDraftsRerequest(repo, num, viewer) {
   const [pull, reviews] = await Promise.all([
     ghRest('GET', `/repos/${ repo }/pulls/${ num }`),
     ghRest('GET', `/repos/${ repo }/pulls/${ num }/reviews?per_page=100`),
   ]);
-  const author = pull?.user?.login || '';
-  const latest = new Map();
-
-  for (const r of Array.isArray(reviews) ? reviews : []) {
-    if (r?.user?.login) {
-      latest.set(r.user.login, r.state);
-    }
-  }
-  const who = [...latest].filter(([login, state]) => login !== author && login !== viewer && !/\[bot\]$/.test(login) && ['CHANGES_REQUESTED', 'COMMENTED'].includes(state)).map(([login]) => login);
+  const given = (Array.isArray(reviews) ? reviews : []).map((r) => ({ login: r?.user?.login, state: r?.state, at: r?.submitted_at }));
+  const who = askableAgain(given, [], [pull?.user?.login, viewer]);
 
   if (!who.length) {
-    throw failure(409, 'Nobody has commented on or asked for changes to this pull request, so there is no review to ask for again.');
+    throw failure(409, 'Nobody has reviewed this pull request without approving it, so there is no review to ask for again.');
   }
   await ghWrite({
     method: 'POST', path: `/repos/${ repo }/pulls/${ num }/requested_reviewers`, body: { reviewers: who }, item: { repo, number: Number(num) },
@@ -5749,9 +5751,7 @@ async function toolState(workspace, kind, req = null) {
     const state = await podTool(workspace, kind);
 
     if (req) {
-      const caller = await routeGuard.caller(req).catch(() => null);
-      const inst = await installationNamed(workspace).catch(() => null);
-      const role = caller && inst ? projectMembersCallerRole({ caller, workspace: inst, memberships: projectMembersState.current }) : 'owner';
+      const { caller, inst, role } = await workspaceRoleOf(req, workspace);
 
       if (role !== 'owner' && !(caller?.class === 'workspace' && caller?.workspace === workspace)) {
         const ownerName = await userToolOwnerDisplayName(state.ownerUid || '', state.owner || String(inst?.metadata?.labels?.['dev.rancher.io/owner'] || ''));
@@ -5780,6 +5780,18 @@ async function toolState(workspace, kind, req = null) {
   }
 
   return kind === 'browser' ? browserTool(workspace) : podTool(workspace, kind);
+}
+
+/**
+ * What the caller of `req` is in a workspace, with the caller and its Installation: 'owner' for a call of Workbench's own
+ * and where there is no Installation. A 503 while that can't be told: an owner is answered what nobody else may have.
+ */
+async function workspaceRoleOf(req, workspace) {
+  const [caller, inst] = await Promise.all([req ? routeGuard.caller(req) : null, installationRead(workspace)]).catch(() => {
+    throw failure(503, 'Workbench could not check whose workspace this is. Try again in a moment.');
+  });
+
+  return { caller, inst, role: caller && inst ? projectMembersCallerRole({ caller, workspace: inst, memberships: projectMembersState.current }) : 'owner' };
 }
 
 async function userToolOwnerDisplayName(ownerUid, fallbackOwner = '') {
@@ -8403,15 +8415,18 @@ const agentsApiOwn = agentsApiPods({
   }),
 });
 
-/**
- * How many structured turns a restart of a pod's agents-api would cut (agents-api.mjs agentsApiStructuredBusy), from its
- * list as the listing last had it: `owner`'s own pod's, or the adopted pod's for ''. Null, which holds the restart, for a
- * list never had or not had for three floors, as personPodConversations does.
- */
-function agentsApiBusyOf(owner) {
+/** A pod's list of conversations as last heard: `owner`'s own pod's, or the adopted pod's for ''. Null, which is not "none", for one never had or not had for three floors. */
+function agentsListHeard(owner) {
   const had = owner ? agentsHeldPods.get(owner) : { held: agentsHeld, readAt: agentsHeldReadAt };
 
-  return had?.held.rev && Date.now() - had.readAt < 3 * AGENTS_LISTING_FLOOR_MS ? agentsApiStructuredBusy(had.held.conversations.values()) : null;
+  return had?.held.rev && Date.now() - had.readAt < 3 * AGENTS_LISTING_FLOOR_MS ? had.held : null;
+}
+
+/** How many structured turns a restart of a pod's agents-api would cut (agents-api.mjs agentsApiStructuredBusy). Null, which holds the restart, without its list. */
+function agentsApiBusyOf(owner) {
+  const held = agentsListHeard(owner);
+
+  return held && agentsApiStructuredBusy(held.conversations.values());
 }
 
 /**
@@ -10435,11 +10450,16 @@ async function syncAutomationsFromRepo() {
   }
 }
 
-/** An Installation by name: the informer's copy when it can say, else the apiserver; null when there is none. */
-async function installationNamed(name) {
+/** An Installation by name: the informer's copy when it can say, else the apiserver; null when there is none. Rejects when that can't be told. */
+async function installationRead(name) {
   const held = kube.get('instances', name);
 
-  return held !== undefined ? held : k8s(`${ INSTANCES }/${ encodeURIComponent(name) }`).catch(() => null);
+  return held !== undefined ? held : k8s(`${ INSTANCES }/${ encodeURIComponent(name) }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+}
+
+/** The same, null as well while it can't be told. */
+async function installationNamed(name) {
+  return installationRead(name).catch(() => null);
 }
 
 /** What using Workbench's API is to the apiserver: null while the aggregator's group is not known. */
@@ -10608,7 +10628,7 @@ const treeLinks = treeLinksFor({
 
 /** Whether an image is on the node a workspace's pod runs on; when it is not, a Job there pulls it, once. */
 async function treeLinksImageReady(workspace, image) {
-  const pod = ((await k8s(`/api/v1/namespaces/dev-${ workspace }/pods?labelSelector=${ encodeURIComponent(`${ LABEL_WORKSPACE }=${ workspace }`) }`)).items || [])[0];
+  const [pod] = workspaceOwnPods(workspace, (await k8s(`/api/v1/namespaces/dev-${ workspace }/pods`)).items);
   const node = String(pod?.spec?.nodeName || '');
 
   if (!node) {
@@ -11720,7 +11740,7 @@ const routes = [
     const activeConvsByUser = new Map();
 
     for (const c of Object.values(convDoc?.items || {})) {
-      if (!c?.workspace || !ownWs.has(c.workspace) || c.state === 'ended') {
+      if (!c?.workspace || !ownWs.has(c.workspace) || c.state === 'gone') {
         continue;
       }
       const ownerRec = (records || []).find((r) => r.owner === c.owner);
@@ -11760,9 +11780,10 @@ const routes = [
 
     // The id names a folder the notice is written in, so it is one of Rancher's and never a path.
     if (personIdValid(memberUserId) && (action === 'added' || action === 'changed' || action === 'removed')) {
-      const alreadyRevoked = (synced?.revocations || []).some((r) => r.member === memberUserId && r.owner === person.owner);
+      // The sync tells them itself, now or, with something of theirs still to be ended, once it has.
+      const told = [...(synced?.revocations || []), ...(synced?.waiting || [])].some((r) => r.member === memberUserId && r.owner === person.owner);
 
-      if (!alreadyRevoked) {
+      if (!told) {
         const ownerName = await meNameOf(person.userId).catch(() => person.owner);
         const memberHomeDir = `${ PERSON_RECORD_MOUNTS.users }/${ memberUserId }`;
 
@@ -12839,12 +12860,7 @@ const routes = [
   }, 'p:me'],
   ['GET', /^\/tools\/me\/([a-z0-9-]+)\/logs$/, async(m, url, body, req) => personalToolLogs(m[1], url.searchParams.get('tail'), req), 'p:me'],
   ['GET', /^\/tools\/([a-z0-9-]+)$/, async(m, url, body, req) => {
-    const [list, caller, inst] = await Promise.all([
-      toolsOf(m[1]),
-      req ? routeGuard.caller(req).catch(() => null) : Promise.resolve(null),
-      installationNamed(m[1]).catch(() => null),
-    ]);
-    const role = caller && inst ? projectMembersCallerRole({ caller, workspace: inst, memberships: projectMembersState.current }) : 'owner';
+    const [list, { caller, inst, role }] = await Promise.all([toolsOf(m[1]), workspaceRoleOf(req, m[1])]);
     const userTools = await userToolsForWorkspace(m[1], inst, role, caller);
     const allTools = [...(list || []), ...userTools];
 
@@ -14210,19 +14226,6 @@ function statCreated(name) {
   }
 }
 
-// Index labelled objects by workspace name (last wins, as listWorkspaces' own map build does).
-function byWorkspace(list) {
-  const map = new Map();
-
-  for (const item of list?.items || []) {
-    const ws = item.metadata?.labels?.[LABEL_WORKSPACE];
-
-    if (ws) map.set(ws, item);
-  }
-
-  return map;
-}
-
 /**
  * The workspace list as last built: `{rev, changedAt, checkedAt, workspaces}`, served on /registrar
  * from here and pushed when `workspaces` changes.
@@ -14303,9 +14306,7 @@ async function reconcileRegistrar(instances) {
   // Not awaited: a namespace's objects written again must not hold the list back.
   repairTerminals(nss.items).catch((e) => console.error('[dev-api] repairing terminal scripts failed:', e.message || e));
   fitPodSecurity(nss.items, deps.items).catch((e) => console.error('[dev-api] fitting Pod Security labels failed:', e.message || e));
-  const depBy = byWorkspace(deps);
-  const podBy = byWorkspace(pods);
-  const nsBy = byWorkspace(nss);
+  const nsBy = new Map(nss.items.map((ns) => [ns.metadata.labels[LABEL_WORKSPACE], ns]));
   const downstream = (await downstreamState().catch(() => null)) || {};
   const workspaces = [];
 
@@ -14357,7 +14358,7 @@ async function reconcileRegistrar(instances) {
       // A tree and nothing else. Listed, because the work in it is still there to open.
       ws = workspaceFromDirectory(name);
     } else if (cluster === 'local' && nsBy.has(name)) {
-      ws = workspaceFromLocal(nsBy.get(name), depBy.get(name), podBy.get(name));
+      ws = workspaceFromLocal(nsBy.get(name), workspaceOwnDeployment(name, deps.items), workspaceOwnPods(name, pods.items)[0]);
     } else {
       ws = workspaceFromInstance(inst);
       if (cluster === 'local') {
@@ -15079,6 +15080,29 @@ function joinGuarded(client, path) {
       return refused ? client.send(JSON.stringify({ t: path, e: refused.body.error })) : join(client, path);
     }
   });
+}
+
+/**
+ * Every minute, in each process, since each has pages of its own: what they watch already is asked about again, by who
+ * they are now, so nobody goes on hearing of a workspace they were taken out of, or of Workbench without access to it.
+ */
+async function hubAskAgain() {
+  for (const watch of [...watches.values()]) {
+    for (const client of [...watch.subs]) {
+      const refused = await routeGuard.again(client.req, watch.path);
+
+      if (!client.topics.has(watch.key)) {
+        continue;
+      }
+      if (refused) {
+        leave(client, watch.key);
+        client.send(JSON.stringify({ t: watch.path, e: refused.body.error }));
+      } else {
+        // Read from now on as who they are now.
+        watch.req = client.req;
+      }
+    }
+  }
 }
 
 /** Start watching `path` for `client`, joining the loop if one is already running. */
@@ -20644,8 +20668,8 @@ async function wsPodReady(name, say, waitMs = WS_POD_WAIT_MS, { wanted = () => t
   let upSince = 0;
 
   for (;;) {
-    const pods = await k8s(`/api/v1/namespaces/${ namespace }/pods?labelSelector=${ encodeURIComponent(`${ LABEL_WORKSPACE }=${ name }`) }`).catch(() => null);
-    const pod = (pods?.items || []).find((p) => p.status?.phase === 'Running' && !p.metadata?.deletionTimestamp && (p.spec?.containers || []).some((c) => c.name === 'workspace'));
+    // Its own alone: what is run there has its owner's Rancher token.
+    const pod = workspaceOwnRunning(name, (await k8s(`/api/v1/namespaces/${ namespace }/pods`).catch(() => null))?.items);
 
     if (pod) {
       const statuses = pod.status?.containerStatuses || [];
@@ -21563,7 +21587,8 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
       const existingOwner = String(instance.metadata?.labels?.['dev.rancher.io/owner'] || '');
       const callerOwner = req ? await secretOwnerOf(req).catch(() => '') : String(person || (await personActing())?.owner || '');
 
-      if (existingOwner && callerOwner && existingOwner !== callerOwner) {
+      // A caller nobody can name is not the owner either.
+      if (existingOwner && (callerOwner || req) && existingOwner !== callerOwner) {
         if (asked.create !== false) {
           throw failure(409, 'That workspace name is taken.');
         }
@@ -22007,15 +22032,10 @@ async function wsStartRead(name, startedAt = 0, logs = true) {
   const namespace = `dev-${ name }`;
   const [deployment, pods] = await Promise.all([
     k8s(`/apis/apps/v1/namespaces/${ namespace }/deployments/${ namespace }`).catch((e) => (e.status === 404 ? null : Promise.reject(e))),
-    k8s(`/api/v1/namespaces/${ namespace }/pods?labelSelector=${ encodeURIComponent(`${ LABEL_WORKSPACE }=${ name }`) }`),
+    k8s(`/api/v1/namespaces/${ namespace }/pods`),
   ]);
   const replicas = Number(deployment?.spec?.replicas) || 0;
-  // The Deployment's own pods: a release Job's in lte-live's namespace carries the workspace label too.
-  const selector = Object.entries(deployment?.spec?.selector?.matchLabels || {});
-  const own = (pods?.items || []).filter((p) => selector.every(([key, value]) => p.metadata?.labels?.[key] === value));
-  // The newest; on a tie, one that is not on its way out.
-  const pod = own.sort((a, b) => String(b.metadata?.creationTimestamp || '').localeCompare(String(a.metadata?.creationTimestamp || ''))
-    || (a.metadata?.deletionTimestamp ? 1 : 0) - (b.metadata?.deletionTimestamp ? 1 : 0))[0] || null;
+  const pod = workspaceOwnPods(name, pods?.items)[0] || null;
   const read = (events = [], logTail = '') => startReading({
     replicas, pod, events, startedAt, logTail, now: Date.now(),
   });
@@ -22347,13 +22367,17 @@ function accessPeopleSweepNow() {
  * `current` is the freshest load, which the guard and the lists read; `synced` the one the last sync acted on, which the
  * next compares with, so a change a skipped sync did not act on is not lost.
  */
-const projectMembersState = { current: null, synced: null, kept: { left: new Set(), refused: new Set() } };
+const projectMembersState = {
+  current: null, synced: null, kept: {
+    left: new Set(), refused: new Set(), ending: new Map(), said: new Map(),
+  },
+};
 
 const projectMembersSaid = (line) => console.log(`[dev-api] project-members: ${ line }`);
 
 /** The memberships as last read, or read now where no sync has run yet. */
 async function projectMembersNow() {
-  return projectMembersState.current || projectMembersLoadAll({ k8s, records: await people.people().catch(() => null) });
+  return projectMembersState.current || projectMembersLoadAll({ k8s, records: await people.people({ removed: true }).catch(() => null) });
 }
 
 /** Projects being made, one call per person at a time: two at once would make two. */
@@ -22370,20 +22394,25 @@ function projectMembersProjectMade(userId) {
   return projectMembersMaking.get(userId);
 }
 
-/** What every look at where the namespaces belong is handed. */
-const projectMembersPlacing = () => ({
-  k8s, isAdmin: userIsAdmin, makeProject: ({ userId }) => projectMembersProjectMade(userId), kept: projectMembersState.kept, log: projectMembersSaid,
-});
+/** One look at `namespaces`: each where it belongs, with the agents that run commands there let in. */
+async function projectMembersLook(what) {
+  const look = {
+    k8s, isAdmin: userIsAdmin, makeProject: ({ userId }) => projectMembersProjectMade(userId), execTools: TOOL_EXEC_CONTAINERS, kept: projectMembersState.kept, log: projectMembersSaid, ...what,
+  };
 
-/** A namespace made now put where it belongs at once, not at the next sync, which puts right what goes wrong here. */
+  await projectMembersPlace(look);
+  await projectMembersExecPlace(look);
+}
+
+/** A look at a namespace made now, at once and not at the next sync, which puts right what goes wrong here. */
 async function projectMembersPlaceNew(workspace, namespace) {
   try {
     const [inst, ns, memberships, records] = await Promise.all([
-      installationNamed(workspace), k8s(`/api/v1/namespaces/${ namespace }`), projectMembersNow(), people.people().catch(() => null),
+      installationNamed(workspace), k8s(`/api/v1/namespaces/${ namespace }`), projectMembersNow(), people.people({ removed: true }).catch(() => null),
     ]);
 
-    await projectMembersPlace({
-      memberships, records, instances: inst ? [inst] : [], namespaces: [ns], ...projectMembersPlacing(),
+    await projectMembersLook({
+      memberships, records, instances: inst ? [inst] : [], namespaces: [ns],
     });
   } catch (e) {
     projectMembersSaid(`${ namespace } waits for the next look: ${ e?.message || e }`);
@@ -22402,9 +22431,51 @@ async function projectMembersSyncFresh() {
   }
 }
 
+/**
+ * The workspace conversations `person` has, `[{ id, workspace }]`: in their own pod, where none runs while it is stopped,
+ * as it is without access, or in the original agent's, by whose each is. Null while their list is not heard.
+ */
+async function projectMembersConversationsOf(person) {
+  const pod = listingPodOf(person);
+
+  if (pod && (person.state === 'removed' || personPodDown(personPodNamespace(person)))) {
+    return [];
+  }
+  const held = agentsListHeard(pod);
+  const rows = held && !pod ? (await conversationDoc()).items : {};
+
+  return held && agentsListingInWorkspaces(held).filter(({ id }) => pod || rows[id]?.owner === person.owner);
+}
+
+/**
+ * End `person`'s conversations `ids`, as closing their tabs does: `{ ended, why }`, up to the first that could not be.
+ * Their list is read again before this answers, so the next look finds none of these in it. In the original agent's pod
+ * it is Workbench that ends them, not its person, who may be refused there by now (agent-gate.mjs).
+ */
+async function projectMembersConversationsEnd(person, ids) {
+  const pod = listingPodOf(person);
+  const ended = [];
+  let why = '';
+
+  await people.run(pod ? person : null, async() => {
+    for (const id of ids) {
+      try {
+        await conversationEnd(id);
+        ended.push(id);
+      } catch (e) {
+        why = `${ id }: ${ e?.message || e }`;
+        break;
+      }
+    }
+    await listingTick({ fresh: true, pod }).catch(() => null);
+  });
+
+  return { ended, why };
+}
+
 const projectMembersSyncRun = singleFlight(async() => {
   const [records, instances, users] = await Promise.all([
-    people.people().catch(() => null),
+    people.people({ removed: true }).catch(() => null),
     k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`).then((l) => l?.items || []).catch(() => null),
     meUsers.get().catch(() => []),
   ]);
@@ -22422,8 +22493,15 @@ const projectMembersSyncRun = singleFlight(async() => {
     return { skipped: 'installations', revocations: [] };
   }
   projectMembersState.synced = memberships;
-  await projectMembersPlace({
-    memberships, instances, records, namespaces: [...(kubeList('wsNamespaces')?.items || []), ...await toolNamespacesNow().catch(() => [])], ...projectMembersPlacing(),
+  await projectMembersRolesTake({
+    k8s, memberships, kept: projectMembersState.kept, log: projectMembersSaid,
+  });
+  const [spaces, tools] = await Promise.all([
+    kubeList('wsNamespaces') || k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_WORKSPACE) }`).catch(() => null), toolNamespacesNow().catch(() => []),
+  ]);
+
+  await projectMembersLook({
+    memberships, instances, records, namespaces: [...(spaces?.items || []), ...tools],
   });
 
   return projectMembersSync({
@@ -22433,31 +22511,15 @@ const projectMembersSyncRun = singleFlight(async() => {
     memberships,
     prevMemberships,
     instances,
-    displayNameOf:     (uid, owner) => displayNames.get(uid) || displayNames.get(owner) || owner || uid,
-    homeOf:            (uid) => `${ PERSON_RECORD_MOUNTS.users }/${ uid }`,
-    listConversations: async(uid, wsNames) => {
-      const rec = (records || []).find((r) => r.userId === uid);
-      const had = rec ? agentsHeldPods.get(String(rec.owner || '')) : null;
-      const wsSet = new Set(wsNames);
-
-      return (had?.held?.conversations || [])
-        .filter((c) => c?.id && wsSet.has(String(c.workspace || '')))
-        .map((c) => ({ id: String(c.id), workspace: String(c.workspace || '') }));
-    },
-    endConversation: async(uid, cid) => {
-      const rec = (records || []).find((r) => r.userId === uid);
-
-      if (!rec) {
-        return false;
-      }
-      const ns = personPodNamespace(rec);
-      const client = ns ? agentsApiOwn.of(rec.owner, ns) : agentsApiClient;
-      const res = await client.call('/conversations/end', { method: 'POST', body: JSON.stringify({ id: cid }) }).catch(() => null);
-
-      return res !== null;
-    },
-    audit: (entry) => console.log(`[dev-api] share-audit ${ JSON.stringify(entry) }`),
-    log:   projectMembersSaid,
+    records:          records || [],
+    displayNameOf:    (uid, owner) => displayNames.get(uid) || displayNames.get(owner) || owner || uid,
+    homeOf:           (uid) => `${ PERSON_RECORD_MOUNTS.users }/${ uid }`,
+    conversationsOf:  projectMembersConversationsOf,
+    endConversations: projectMembersConversationsEnd,
+    takeTrees:        async(person) => (await personPodApply(person, { tend: true })).some((a) => a.body?.metadata?.annotations?.[PERSON_POD_ANNOTATIONS.began] === 'restart'),
+    kept:             projectMembersState.kept,
+    audit:            (entry) => console.log(`[dev-api] share-audit ${ JSON.stringify(entry) }`),
+    log:              projectMembersSaid,
   });
 });
 
@@ -24476,6 +24538,7 @@ server.listen(PORT, () => {
 
   gate();
   setInterval(gate, ACCESS_PEOPLE_REVOKE_EVERY_MS);
+  setInterval(() => hubAskAgain().catch((e) => console.error('[dev-api] what pages watch:', e?.message || e)), ACCESS_PEOPLE_REVOKE_EVERY_MS);
   // Whose the first places are, kept on the node beside them (V64).
   setInterval(() => {
     if (auto.holder) {

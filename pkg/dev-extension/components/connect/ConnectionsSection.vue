@@ -448,12 +448,6 @@ export default {
       this.inlineInit = map;
     },
 
-    async revealInlineField(id) {
-      const init = await readConnectionInlineInit(id).catch(() => ({}));
-
-      this.inlineInit = { ...this.inlineInit, [id]: init };
-    },
-
     async startInlineEdit(id) {
       if (this.editing[id]) {
         this.cancelInlineEdit(id);
@@ -680,7 +674,6 @@ export default {
               :edit-values="editing[row.id] ? (editValues[row.id] || {}) : (inlineInit[row.id] || {})"
               :edit-outcome="editOutcome[row.id] || null"
               @pick="(action) => pick(row.id, action)"
-              @reveal-field="revealInlineField(row.id)"
               @update-field="(payload) => updateInlineField(row.id, payload)"
               @save-inline="saveInlineEdit(row.id)"
               @cancel-inline="cancelInlineEdit(row.id)"

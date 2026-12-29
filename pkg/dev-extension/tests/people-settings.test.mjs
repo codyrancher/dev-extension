@@ -260,3 +260,22 @@ test('nobody to pick: the button that opens Rancher\'s users is there, in Workbe
   window.open = was;
   sheet.unmount();
 });
+
+test('who takes access away is told what stops, what is kept, and that the sharing does not come back', async() => {
+  const viaGroup = (n) => Array.from({ length: n }, (_, i) => ({ ...sam, userId: `u-group-${ i }`, access: 'group' }));
+  const lost = 'The workspaces, conversations and notes are kept. The sharing isn\'t, and giving access again doesn\'t bring it back';
+
+  for (const [n, who] of [[1, 'The 1 person who has access only through it loses it, and their agent and workspaces stop.'], [3, 'The 3 people who have access only through it lose it, and their agents and workspaces stop.']]) {
+    const page = people({ list: async() => ({ people: [sam, ...viaGroup(n)], group: { id: 'g-1', name: 'team-ui' } }) });
+
+    await flush();
+    click(page.host.querySelector('[data-row=u-sam] [data-pick=remove-access]'));
+    click(page.host.querySelector('[data-pick=stop-group]'));
+    assert.deepEqual(asked.map((question) => question.message), [
+      `Sam can no longer open Workbench, and Sam's agent and workspaces stop. ${ lost }: Sam leaves other people's workspaces, and collaborators in Sam's become viewers.`,
+      `${ who } ${ lost }.`,
+    ]);
+    await flush();
+    page.unmount();
+  }
+});

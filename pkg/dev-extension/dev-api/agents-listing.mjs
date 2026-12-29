@@ -355,3 +355,8 @@ export function agentsListingTurns(held) {
     id: record.id, state: agentsListingState(record), title: String(record.title || '').slice(0, 200), workspace: conversationProject(record.id), at: String(record.at || ''),
   }));
 }
+
+/** Every workspace conversation one pod's list holds, whatever state it is in: `[{ id, workspace }]`. */
+export function agentsListingInWorkspaces(held) {
+  return [...held.conversations.keys()].filter(isConversationId).map((id) => ({ id, workspace: conversationProject(id) })).filter(({ workspace }) => workspace);
+}

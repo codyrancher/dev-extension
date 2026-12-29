@@ -82,6 +82,8 @@ async function ensureRules(type: string, name: string, body: Json, base = active
   // object the create threw a ReferenceError, was recorded as a problem, and the role was never made. Only a fresh
   // install takes that path; a cluster that already has the roles never did.
   const stampedLabels = (labels?: Json) => ({ ...(labels || {}), [VERSION_LABEL]: OUR_VERSION });
+  // One of another cluster says which: a right refused there is not refused here (V85).
+  const what = [base.replace(/^\/k8s\/clusters\/(local$)?/, ''), `${ type }/${ name }`].filter(Boolean).join(': ');
   const existing = await devFetch(path).catch(() => null);
 
   if (!existing) {
@@ -90,9 +92,9 @@ async function ensureRules(type: string, name: string, body: Json, base = active
         method: 'POST',
         body:   JSON.stringify({ ...body, metadata: { ...body.metadata, labels: stampedLabels(body.metadata?.labels) } }),
       });
-      noteInstall(`${ type }/${ name }`, null);
+      noteInstall(what, null);
     } catch (e: any) {
-      noteFailed(`${ type }/${ name }`, e);
+      noteFailed(what, e);
     }
 
     return;
@@ -111,10 +113,13 @@ async function ensureRules(type: string, name: string, body: Json, base = active
         method: 'PUT',
         body:   JSON.stringify({ ...existing, metadata: { ...existing.metadata, labels: stampedLabels(existing.metadata?.labels) }, rules: body.rules }),
       });
-      noteInstall(`${ type }/${ name }`, null);
+      noteInstall(what, null);
     } catch (e: any) {
-      noteFailed(`${ type }/${ name }`, e);
+      noteFailed(what, e);
     }
+  } else {
+    // As it should be by now, whoever wrote it: an earlier refusal is over.
+    noteInstall(what, null);
   }
 }
 
@@ -466,10 +471,12 @@ async function ensure(type: string, namespace: string | null, name: string, body
   }
 
   const path = namespace ? `${ base }/v1/${ type }/${ namespace }/${ name }` : `${ base }/v1/${ type }/${ name }`;
+  // One of another cluster says which: a right refused there is not refused here (V85).
+  const what = [base.replace(/^\/k8s\/clusters\/(local$)?/, ''), `${ type }/${ name }`].filter(Boolean).join(': ');
   const existing = await devFetch(path).catch(() => null);
 
   if (existing) {
-    noteInstall(`${ type }/${ name }`, null);
+    noteInstall(what, null);
 
     return;
   }
@@ -478,12 +485,12 @@ async function ensure(type: string, namespace: string | null, name: string, body
 
   try {
     await devFetch(`${ base }/v1/${ type }`, { method: 'POST', body: JSON.stringify(body) });
-    noteInstall(`${ type }/${ name }`, null);
+    noteInstall(what, null);
     if (asks) {
       lookForRoom(String(namespace), name, base);
     }
   } catch (e: any) {
-    noteFailed(`${ type }/${ name }`, e);
+    noteFailed(what, e);
   }
 }
 
@@ -2078,8 +2085,8 @@ async function ensureTemplate(namespace: string, name: string, body: Json, base 
  * dev-api reaches all three only through it (ext-api/server.mjs); since B3 it also answers a
  * workspace's git and gh with their GitHub credentials. Installed here, beside dev-api and by the
  * same page load, as dev-api is: a ConfigMap holding its bundled source with the version label, a
- * ServiceAccount, the RBAC it needs (a Role to LIST the secret stores, a ClusterRole to review a
- * caller's token, and one to read a workspace's Installation), a Deployment, and a ClusterIP
+ * ServiceAccount, the RBAC it needs (a Role to read the cluster's settings, a ClusterRole to review a
+ * caller's token, and one to read whose a workspace is and who shares it), a Deployment, and a ClusterIP
  * Service. The bodies are ext-api-install.mjs's. Its Deployment's pod template is kept this release's since
  * multi-user P1's verification (ensureTemplate); everything else is made once.
  *
@@ -2093,7 +2100,19 @@ export async function ensureExternalServicesApi(cluster = ''): Promise<void> {
 
   await ensureDevNamespace(base);
 
-  // The source first, since a Deployment naming an absent ConfigMap never starts; rolled only when
+  // Its identity and its rights before its source and its pod: a new pod without a right it needs answers "ask again" to
+  // whoever needs that (V85). The rules are kept current (ensureRules); the bindings are made once.
+  await ensure('serviceaccounts', namespace, EXT_API_NAME, objects.serviceAccount, base);
+  await ensureRules('rbac.authorization.k8s.io.clusterroles', EXT_API_NAME, objects.clusterRole, base);
+  await ensure('rbac.authorization.k8s.io.clusterrolebindings', null, EXT_API_NAME, objects.clusterRoleBinding, base);
+  await ensureRules('rbac.authorization.k8s.io.roles', `${ namespace }/${ EXT_API_NAME }`, objects.role, base);
+  await ensure('rbac.authorization.k8s.io.rolebindings', namespace, EXT_API_NAME, objects.roleBinding, base);
+  // Step B3: reading a workspace's Installation, to answer its credential helper as its owner. Its
+  // own ClusterRole, which an older tab does not know and so never rewrites (ext-api-install.mjs).
+  await ensureRules('rbac.authorization.k8s.io.clusterroles', EXT_API_INSTALLATIONS, objects.installationsRole, base);
+  await ensure('rbac.authorization.k8s.io.clusterrolebindings', null, EXT_API_INSTALLATIONS, objects.installationsBinding, base);
+
+  // The source next, since a Deployment naming an absent ConfigMap never starts; rolled only when
   // this tab wrote it (ensureSourceConfigMap). An upgraded install's Deployment then gets this release's
   // template (ensureTemplate), which rolls it onto the new source as well, so it is not rolled twice.
   await noteStampedOnly(base, namespace, EXT_API_NAME, { 'server.mjs': EXT_API_SERVER }).catch(() => undefined);
@@ -2105,19 +2124,6 @@ export async function ensureExternalServicesApi(cluster = ''): Promise<void> {
     await rollOntoSource(namespace, EXT_API_NAME, base);
   }
 
-  // Its identity and its rights before its pod: the first thing it does is LIST the secret stores
-  // and review dev-api's token. The rules are kept current (ensureRules); the bindings are made once.
-  await ensure('serviceaccounts', namespace, EXT_API_NAME, objects.serviceAccount, base);
-  await ensureRules('rbac.authorization.k8s.io.clusterroles', EXT_API_NAME, objects.clusterRole, base);
-  await ensure('rbac.authorization.k8s.io.clusterrolebindings', null, EXT_API_NAME, objects.clusterRoleBinding, base);
-  await ensureRules('rbac.authorization.k8s.io.roles', `${ namespace }/${ EXT_API_NAME }`, objects.role, base);
-  await ensure('rbac.authorization.k8s.io.rolebindings', namespace, EXT_API_NAME, objects.roleBinding, base);
-  // Step B3: reading a workspace's Installation, to answer its credential helper as its owner. Its
-  // own ClusterRole, which an older tab does not know and so never rewrites (ext-api-install.mjs).
-  // Written in the same pass as the roll above and before the new pod can be Ready; a workspace
-  // that asks in between is told to ask again (a 503), which its helper does.
-  await ensureRules('rbac.authorization.k8s.io.clusterroles', EXT_API_INSTALLATIONS, objects.installationsRole, base);
-  await ensure('rbac.authorization.k8s.io.clusterrolebindings', null, EXT_API_INSTALLATIONS, objects.installationsBinding, base);
   // Made marked as rolled onto the source this load holds (rollOntoSource): `ensure` only creates.
   Object.assign(objects.deployment.spec.template.metadata, { annotations: sourceAnnotations(base, namespace, EXT_API_NAME) });
   await ensure('apps.deployments', namespace, EXT_API_NAME, objects.deployment, base);

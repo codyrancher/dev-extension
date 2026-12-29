@@ -30,6 +30,11 @@ import type { WorkspaceAnswer, WorkspaceRequest } from './workspace-service';
 import type { RoomLine } from './room';
 import { ciFromRest } from './ci-runs.mjs';
 import {
+  MERGE_HELD, mergeWay, mergeRefused, refusedMethod,
+} from './merge-ways.mjs';
+import { noteRefusedMerge } from './merge-ways';
+import type { MergeWayId } from './merge-ways';
+import {
   rerunFailed, setIssueStatus, githubReadNow, githubLogin
 } from './github';
 import type { GithubBoardStatus } from './github';
@@ -428,14 +433,29 @@ export function quoted(body: string): string {
     .join('\n') }\n\n`;
 }
 
+/** The newest head a refused merge told the person about, by pull request. */
+const toldHeads = new Map<string, string>();
+
 /**
  * The pull request's head, once CI is not red or still running: the newest run of each check, as the
  * CI beside the button and GitHub's own page read it (ci-runs.mjs), not every run the commit has had.
+ * `seen` is the head the person was looking at: commits pushed since are not merged unread.
  */
-async function headToMerge(num: number, repo: string): Promise<Json> {
+async function headToMerge(num: number, repo: string, seen = ''): Promise<Json> {
   const meta = await gh('GET', `/repos/${ repo }/pulls/${ num }`);
   const sha = meta.head?.sha;
+  const key = `${ repo }#${ num }`.toLowerCase();
 
+  // A list the page read earlier may still offer it: nothing is sent, and a bot's is not approved once more.
+  if (meta.merged || meta.state === 'closed') {
+    throw new Error(meta.merged ? MERGE_HELD.merged(num) : MERGE_HELD.closed(num));
+  }
+
+  // Said once per head: the page may still draw the old one, and the person who presses again has been told.
+  if (seen && sha && seen !== sha && toldHeads.get(key) !== sha) {
+    toldHeads.set(key, sha);
+    throw new Error(MERGE_HELD.moved(num));
+  }
   if (sha) {
     const [checks, status] = await Promise.all([
       gh('GET', `/repos/${ repo }/commits/${ sha }/check-runs?per_page=100`).catch(() => null),
@@ -444,57 +464,93 @@ async function headToMerge(num: number, repo: string): Promise<Json> {
     const ci = ciFromRest(checks, status);
 
     if (ci?.failing) {
-      throw new Error('Checks are failing on this PR. Fix or re-run them first.');
+      throw new Error(MERGE_HELD.failing(num));
     }
     if (ci?.pending) {
-      throw new Error('Checks are still running on this PR. Wait for them.');
+      throw new Error(MERGE_HELD.running(num));
     }
   }
 
   return meta.head;
 }
 
-function squash(num: number, repo: string, sha: string): Promise<Json> {
-  return gh('PUT', `/repos/${ repo }/pulls/${ num }/merge`, { merge_method: 'squash', sha });
+/** The pull requests being merged now, from any window of this page: a second press while the first runs sends nothing. */
+const mergesUnderWay = new Set<string>();
+
+/** One merge of a pull request at a time. */
+async function mergeOnce<T>(num: number, repo: string, work: () => Promise<T>): Promise<T> {
+  const key = `${ repo }#${ num }`.toLowerCase();
+
+  if (mergesUnderWay.has(key)) {
+    throw new Error(MERGE_HELD.twice(num));
+  }
+  mergesUnderWay.add(key);
+  try {
+    return await work();
+  } finally {
+    mergesUnderWay.delete(key);
+  }
 }
 
-/** Squash-merge, unless its checks say not to. */
-export async function mergePr(num: number, repo = DEFAULT_REPO): Promise<void> {
-  await squash(num, repo, (await headToMerge(num, repo))?.sha);
+/** The merge itself, the way `way` names (merge-ways.mjs), at the head whose checks were read; GitHub's refusal in plain words. */
+async function sendMerge(num: number, repo: string, way: MergeWayId, sha: string, approved = false): Promise<void> {
+  const method = mergeWay(way)?.method;
+
+  // A merge can't be undone, so one that names no way is not sent as whichever GitHub would take it for.
+  if (!method || !sha) {
+    throw new Error(`#${ num } isn't merged: ${ method ? 'its newest commit could not be read' : 'nothing says how to merge it' }.`);
+  }
+  try {
+    await gh('PUT', `/repos/${ repo }/pulls/${ num }/merge`, { merge_method: method, sha });
+  } catch (e: Json) {
+    const refused = refusedMethod(e);
+
+    if (refused) {
+      noteRefusedMerge(repo, refused);
+    }
+    throw e?.status === 401 && !approved ? e : Object.assign(new Error(mergeRefused(way, e, { number: num, approved })), { status: e?.status });
+  }
+}
+
+/** Merge the person's own pull request the way they chose (`way`, an action id of merge-ways.mjs), unless its checks say not to. */
+export async function mergePr(num: number, repo: string, way: MergeWayId, seen = ''): Promise<void> {
+  await mergeOnce(num, repo, async() => sendMerge(num, repo, way, (await headToMerge(num, repo, seen))?.sha));
 }
 
 export interface MergeStep { step: string; ok: boolean; note?: string }
 
 /**
- * Approve, squash-merge, delete the branch: the harness's "Approve & merge" for a bot PR. The checks are read before
- * the approval, so one that cannot be merged is not left approved in the person's name.
+ * Approve, merge the way they chose, delete the branch: a bot's pull request. The checks are read before the approval,
+ * so one that cannot be merged is not left approved in the person's name.
  */
-export async function approveAndMerge(num: number, repo = DEFAULT_REPO): Promise<{ steps: MergeStep[] }> {
-  const steps: MergeStep[] = [];
-  const head = await headToMerge(num, repo);
+export async function approveAndMerge(num: number, repo: string, way: MergeWayId): Promise<{ steps: MergeStep[] }> {
+  return mergeOnce(num, repo, async() => {
+    const steps: MergeStep[] = [];
+    const head = await headToMerge(num, repo);
 
-  await gh('POST', `/repos/${ repo }/pulls/${ num }/reviews`, { event: 'APPROVE' });
-  steps.push({ step: 'approve', ok: true });
-  await squash(num, repo, head?.sha);
-  steps.push({ step: 'merge', ok: true });
+    await gh('POST', `/repos/${ repo }/pulls/${ num }/reviews`, { event: 'APPROVE' });
+    steps.push({ step: 'approve', ok: true });
+    await sendMerge(num, repo, way, head?.sha, true);
+    steps.push({ step: 'merge', ok: true });
 
-  const branch = head?.ref;
-  const fork = head?.repo?.full_name && head.repo.full_name !== repo;
+    const branch = head?.ref;
+    const fork = head?.repo?.full_name && head.repo.full_name !== repo;
 
-  if (branch && !fork) {
-    try {
-      await gh('DELETE', `/repos/${ repo }/git/refs/heads/${ branch }`);
-      steps.push({ step: 'delete-branch', ok: true });
-    } catch (e: Json) {
-      const gone = /422|Reference does not exist/.test(String(e?.message));
+    if (branch && !fork) {
+      try {
+        await gh('DELETE', `/repos/${ repo }/git/refs/heads/${ branch }`);
+        steps.push({ step: 'delete-branch', ok: true });
+      } catch (e: Json) {
+        const gone = /422|Reference does not exist/.test(String(e?.message));
 
-      steps.push({ step: 'delete-branch', ok: gone, note: gone ? 'already deleted' : String(e?.message || e).slice(0, 120) });
+        steps.push({ step: 'delete-branch', ok: gone, note: gone ? 'already deleted' : String(e?.message || e).slice(0, 120) });
+      }
+    } else {
+      steps.push({ step: 'delete-branch', ok: true, note: 'branch is on a fork - left alone' });
     }
-  } else {
-    steps.push({ step: 'delete-branch', ok: true, note: 'branch is on a fork - left alone' });
-  }
 
-  return { steps };
+    return { steps };
+  });
 }
 
 /**

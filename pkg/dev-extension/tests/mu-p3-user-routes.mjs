@@ -275,7 +275,7 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'GET /github/signin', now: 'p:me', where: 'Settings and setup; the bell; every page: DevShell; Tools and Ranchers; My Work, Next up and a workspace\'s PR tabs', decision: 'own',
-    from: ['browser-start.ts:startPersonBrowser', 'components/connect/ConnectionsSection.vue:load', 'components/connect/ConnectionsSection.vue:readBrowserSession', 'inbox.ts:follow (hub)', 'pages/DevShell.vue:mounted (hub)', 'pages/Tools.vue:browserPhase', 'pages/Tools.vue:browserStarting', 'pages/Tools.vue:mounted (hub)', 'pages/Tools.vue:signInBrowser', 'reviews.ts:api'],
+    from: ['browser-start.ts:startPersonBrowser', 'components/connect/ConnectionsSection.vue:load', 'components/connect/ConnectionsSection.vue:readBrowserSession', 'inbox.ts:followBrowserSignin (hub)', 'pages/Tools.vue:browserPhase', 'pages/Tools.vue:browserStarting', 'pages/Tools.vue:mounted (hub)', 'pages/Tools.vue:signInBrowser', 'reviews.ts:api'],
   },
   {
     call: 'POST /github/signin/cancel', now: 'p:me', where: 'Settings and setup', decision: 'own',
@@ -709,7 +709,7 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'GET /tours', now: 'p', where: 'Live dev; every page: DevShell', decision: 'own',
-    from: ['components/LiveTourRow.vue:row (hub)', 'pages/DevShell.vue:mounted (hub)', 'tour-play.ts:listTours'],
+    from: ['components/LiveTourRow.vue:row (hub)', 'pages/DevShell.vue:startOwn (hub)', 'tour-play.ts:listTours'],
   },
   {
     call: 'GET /tours/{x}', now: 'p', where: 'every page: DevShell', decision: 'own',
@@ -717,7 +717,7 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'GET /vpn', now: 'p:me', where: 'Settings and setup; the bell; every page: DevShell; Tools and Ranchers', decision: 'own',
-    from: ['components/connect/ConnectionsSection.vue:load', 'inbox.ts:follow (hub)', 'pages/DevShell.vue:mounted (hub)', 'pages/Tools.vue:mounted (hub)'],
+    from: ['components/connect/ConnectionsSection.vue:load', 'inbox.ts:follow (hub)', 'pages/DevShell.vue:startOwn (hub)', 'pages/Tools.vue:mounted (hub)'],
   },
   // Phase 4 routes: per-person browser (P4.1), per-person EC2 ranchers (P4.5), shared settings read (P4.7), admin-only fs (P4.8).
   {

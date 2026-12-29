@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripTypeScriptTypes } from 'node:module';
 import {
-  NEXT_UP_ORDER, nextUp, workspaceItems, mineItems, reviewingItems, dependabotItems, otherItems,
+  NEXT_UP_ORDER, nextUp, workspaceItems, mineItems, reviewingItems, dependabotItems, otherItems, placedAs,
 } from '../next-up.mjs';
 import {
   nextUpRefs, nextUpMilestone, milestoneDue, repoBadge, codePrs, updatedLine, prDecision, prReviewers,
@@ -97,8 +97,8 @@ test('a review for others, then the person\'s own work at Code and Draft and on,
 test('Dependabot is the last of Smaller tasks; every other task keeps its place', () => {
   const smaller = NEXT_UP_ORDER.find((g) => g.id === 'smaller');
 
-  assert.deepEqual(smaller.tasks, ['conflicts', 'pr-red', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'docs-in-progress', 'pr-ongoing', 'merge', 'dependabot']);
-  assert.deepEqual(NEXT_UP_ORDER.map((g) => g.id), ['cleanup', 'agents', 'reviews', 'responding', 'issues', 'smaller', 'other'], 'a workspace to delete first, and reviews still above the person\'s work');
+  assert.deepEqual(smaller.tasks, ['conflicts', 'draft-red', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'docs-in-progress', 'pr-ongoing', 'merge', 'dependabot']);
+  assert.deepEqual(NEXT_UP_ORDER.map((g) => g.id), ['cleanup', 'agents', 'reviews', 'own-pr', 'responding', 'issues', 'smaller', 'other'], 'a workspace to delete first, and reviews still above the person\'s work');
   assert.equal(NEXT_UP_ORDER.filter((g) => g.tasks.flat().includes('dependabot')).length, 1, 'in one group only');
 });
 
@@ -145,7 +145,7 @@ function drawn(groups, { statuses, workspaceRows, issueRows }) {
     work: { login: 'a-person' }, data: { statuses, heard: true, conversations: [] }, workspaceRows, queueRows: { prRows: {}, issueRows }, filterContext: {}, openByIssue: new Map(),
     infoOf,
     rankOf:          widget('rankOf(item)', { workbenchRank, attentionRank }),
-    withinOf:        widget('withinOf(item)', { workbenchWithin, workbenchEpic }),
+    withinOf:        widget('withinOf(item)', { workbenchWithin, workbenchEpic, placedAs }),
     docsIssueOf:     widget('docsIssueOf(item)', { isDocsRepo }),
     workspaceNameOf: widget('workspaceNameOf(item)'),
   };
@@ -239,8 +239,8 @@ test('Dependabot is the last kind of work in a section, after not started, and k
   const bump = workbenchWithin({ task: 'dependabot', milestone: { title: 'v9.1.0', due: soonDue }, refs: [{ kind: 'pr', updatedAt: ago(1) }] }, AT);
   const own = workbenchWithin({ task: 'no-pr', milestone: { title: 'v9.1.0', due: soonDue }, refs: [{ kind: 'pr', updatedAt: ago(1) }] }, AT);
 
-  assert.deepEqual(bump, { soon: 1, due: 0, kind: 5, theirs: 2, milestone: 1, updated: 0 }, 'no milestone, due date or change of its own moves it');
-  assert.deepEqual(own, { soon: 0, due: Date.parse(soonDue), kind: 3, theirs: 1, milestone: 0, updated: AT - 60_000 }, 'the person\'s own still are');
+  assert.deepEqual(bump, { soon: 1, due: 0, kind: 7, theirs: 2, milestone: 1, updated: 0 }, 'no milestone, due date or change of its own moves it');
+  assert.deepEqual(own, { soon: 0, due: Date.parse(soonDue), kind: 5, theirs: 1, milestone: 0, updated: AT - 60_000 }, 'the person\'s own still are');
   const cards = [{ key: 'b1', task: 'dependabot' }, { key: 'b2', task: 'dependabot' }, { key: 'b3', task: 'dependabot' }];
   const dates = { b1: ago(600), b2: ago(1), b3: ago(60) };
 

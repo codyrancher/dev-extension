@@ -58,7 +58,7 @@ export const COVERAGE = {
   'system/memory_recall':             'ignored: informational',
   'system/plugin_install':            'ignored: headless plugin installs',
   'system/mirror_error':              'ignored: SessionStore mirrors only',
-  'system/elicitation_complete':      'ignored: MCP URL elicitation, never asked of us',
+  'system/elicitation_complete':      'ignored: the end of an MCP server\'s page to open, which is declined (_askForm)',
   'system/control_request_progress':  'ignored: side questions only',
   'system/worker_shutting_down':      'ignored: bridge workers only',
   'tool_progress':                    'gap: low: no elapsed time on a long tool',

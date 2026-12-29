@@ -294,6 +294,73 @@ export function writeStructuredActiveRegistry(sessionsDir, registry) {
 }
 
 /**
+ * The answers to a request's questions, by each question's text, as claude takes them. The page sends one answer keyed by
+ * the request (chat-conversation.ts, adapterChoose); an answer keyed by a question's text is kept as it is, and any
+ * other goes to the first question not yet answered.
+ */
+export function answersByQuestion(questions, answers) {
+  const texts = (Array.isArray(questions) ? questions : []).map((q) => String(q?.question || '')).filter(Boolean);
+  const given = answers && typeof answers === 'object' ? answers : {};
+  const out = {};
+  const rest = [];
+
+  for (const [key, value] of Object.entries(given)) {
+    if (texts.includes(key)) {
+      out[key] = value;
+    } else {
+      rest.push(value);
+    }
+  }
+  for (const text of texts) {
+    if (!(text in out) && rest.length) {
+      out[text] = rest.shift();
+    }
+  }
+
+  return texts.length ? out : given;
+}
+
+/** The method of a request that is a form: agy's own questions, or an MCP server's to claude's person. */
+export const FORM = 'form';
+
+/**
+ * A form as the questions of the page's card: a field each, of one or several choices, of yes and no, or of words. `own` is
+ * the field that takes the person's own words for it, `q1_other` beside agy's `q1`; a choice without one is `closed`. A
+ * field that may be left out has a choice for that where the card has no other way. [] for a form with any other field.
+ */
+function formQuestions(schema, header = '') {
+  const properties = schema?.properties || {};
+  const questions = Object.entries(properties).filter(([key]) => !(/_other$/.test(key) && key.slice(0, -6) in properties)).map(([key, field]) => {
+    const named = (field.enum || field.items?.enum || []).map((value, i) => ({ const: value, title: field.enumNames?.[i] ?? value }));
+    const choices = field.type === 'boolean' ? [{ const: true, title: 'Yes' }, { const: false, title: 'No' }] : field.oneOf || field.items?.anyOf || named;
+    const own = [choices.length ? `${ key }_other` : key].find((k) => k in properties) || '';
+    const multiSelect = field.type === 'array';
+    const blank = multiSelect || own === `${ key }_other` || schema.required?.includes(key) ? [] : [{ title: 'Leave it blank' }];
+
+    return (choices.length || /^(?:string|number|integer)$/.test(field.type)) && {
+      key, own, closed: !own, header, number: /^(?:number|integer)$/.test(field.type), multiSelect,
+      question: `${ field.title || key }${ field.description ? ` (${ field.description })` : '' }`,
+      options:  [...choices, ...blank].map((o) => ({ label: String(o.title).trim(), value: o.const })),
+    };
+  });
+
+  return questions.every(Boolean) ? questions : [];
+}
+
+/** The options whose labels, in their order and joined by ", ", are `words`, as the page sends several choices; null for words of one's own. */
+function chosenOf(words, options) {
+  for (const [i, o] of options.entries()) {
+    const rest = words === o.label ? [] : words.startsWith(`${ o.label }, `) && chosenOf(words.slice(o.label.length + 2), options.slice(i + 1));
+
+    if (rest) {
+      return [o, ...rest];
+    }
+  }
+
+  return null;
+}
+
+/**
  * Derive the canonical `dialog` summary from the active request list.
  * Guarantees that `dialog` is non-null if and only if an open request exists.
  *
@@ -958,6 +1025,53 @@ export class CliAdapter extends ProviderAdapter {
   _ask(req) {
     this.updateState({ activeRequests: [...this.state.activeRequests, req], phase: req.kind });
     this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_OPEN, { request: { ...req } });
+  }
+
+  /**
+   * Ask the person what a form asks, as `req` with its questions. False for a form the card cannot draw, which the chat
+   * then says: whoever sent it is told no at once rather than left waiting.
+   */
+  _askForm(req, schema, message, header) {
+    const questions = formQuestions(schema, header);
+
+    if (!questions.length) {
+      this._say(this._ensureAssistantTurn(), 'text', `\n\n_Workbench can't show this form, so it was declined: ${ message || 'no message' }_\n\n`);
+
+      return false;
+    }
+    const [{ question: prompt, options, closed }] = questions;
+
+    this._ask({
+      ...req,
+      kind:      'question',
+      method:    FORM,
+      title:     header || 'Question',
+      prompt,
+      options:   [...options.map(({ label }) => ({ optionId: label, name: label })), ...(closed ? [] : [{ optionId: 'other', name: 'Other', input: true, action: 'other' }])],
+      questions,
+      createdAt: Date.now(),
+    });
+
+    return true;
+  }
+
+  /** The answers to a form: its `content`, by field, and the `words` for each question, '' for one left out. */
+  _formAnswer({ questions }, answers) {
+    const given = answersByQuestion(questions, answers);
+    const words = questions.map((q) => String(given[q.question] || '').trim());
+    const content = {};
+
+    questions.forEach((q, i) => {
+      const chosen = q.multiSelect ? chosenOf(words[i], q.options) : q.options.find((o) => o.label === words[i]);
+
+      if (chosen) {
+        content[q.key] = q.multiSelect ? chosen.map((o) => o.value) : chosen.value;
+      } else if (words[i]) {
+        content[q.own || q.key] = q.number && Number.isFinite(Number(words[i])) ? Number(words[i]) : words[i];
+      }
+    });
+
+    return { content, words };
   }
 
   /** The open request with this exact id; throws when there is none. */

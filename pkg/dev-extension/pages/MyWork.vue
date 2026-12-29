@@ -618,6 +618,7 @@ export default {
       v-if="home.asking"
       :title="home.asking.title"
       :message="home.asking.message"
+      :note="home.asking.note || ''"
       :confirm-label="home.asking.confirmLabel"
       @confirm="home.asking.answer(true)"
       @cancel="home.asking.answer(false)"

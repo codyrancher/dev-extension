@@ -395,7 +395,7 @@ test('the page: the start view in place of the old notice, Restart sent as manua
   assert.match(page, /startRefused\(e\) \{\n\s+this\.refused = \{ message: e\?\.message \|\| String\(e\) \};/);
   // Pause it holds this open's own start off, once nothing more is asked.
   assert.match(page, /pauseWorkspace\(\) \{[\s\S]{0,320}this\.heldStopped = true;/);
-  assert.match(page, /if \(!this\.autoStarted && !this\.heldStopped && !this\.startPreview && !ROOM_PREVIEW && !this\.roomLine && !this\.isSharedViewer && this\.workspace\?\.state === 'stopped' && !this\.startWait\) \{/);
+  assert.match(page, /if \(!this\.autoStarted && !this\.sawRunning && !this\.heldStopped && !this\.startPreview && !ROOM_PREVIEW && !this\.roomLine && !this\.isSharedViewer && this\.workspace\?\.state === 'stopped' && !this\.startWait\) \{/);
   // Presence went with the idle stop.
   assert.doesNotMatch(page, /sayShowing|stopShowing|SHOWING_MS|everyWhileShown|\/presence/);
   assert.doesNotMatch(read('workspace-service.ts'), /sayShowing|\/presence/);
@@ -521,4 +521,35 @@ test('a roll: a remembered pod, not ready, whose start reads starting, slow or c
   assert.match(page, /const following = this\.workspace\.replicas > 0 && \(!this\.pod \|\| !\(this\.workspace\.ready > 0\)\);\n\n\s+if \(following\) \{\n[^\n]*\n\s+if \(!this\.member\) \{\n\s+await this\.readStart\(\);/);
   assert.match(page, /if \(!\(this\.workspace\.ready > 0\)\) \{\n\s+await this\.readStart\(\);/, 'a member\'s start is read for their pod');
   assert.doesNotMatch(page, /this\.start\?\.state === 'running'\)\) \{/, 'a running answer no longer stops the reads');
+});
+
+test('an open page starts the workspace it found paused, and leaves alone one that is paused while it stands open', () => {
+  const page = read('pages/WorkspaceDetail.vue');
+  const from = page.indexOf('      this.sawRunning = this.sawRunning');
+  const read1 = new Function('fresh', 'ROOM_PREVIEW', 'pageVisit', page.slice(from, page.indexOf('      // Someone started it: whatever refused', from)));
+  // Each reading as `{ state, replicas }`; `visit` is when somebody is there: at once, or after the readings.
+  const starts = (readings, { late = false } = {}) => {
+    const presses = [];
+    const waiting = [];
+    const self = {
+      autoStarted: false, sawRunning: false, heldStopped: false, startWait: null, refresh: () => {}, startIt: async(how) => presses.push(how),
+    };
+
+    for (const fresh of readings) {
+      self.workspace = fresh;
+      read1.call(self, fresh, false, () => ({ onVisit: (then) => (late ? waiting.push(then) : then()) || true }));
+    }
+    waiting.forEach((then) => then());
+
+    return presses;
+  };
+  const running = { state: 'running', replicas: 1 };
+  const paused = { state: 'stopped', replicas: 0 };
+
+  assert.ok(from > 0);
+  assert.deepEqual(starts([paused]), ['open'], 'opened while it was paused');
+  assert.deepEqual(starts([paused, paused, paused]), ['open'], 'once');
+  assert.deepEqual(starts([running, paused, paused]), [], 'paused from My Work, by an administrator, or to make room');
+  assert.deepEqual(starts([{ state: 'starting', replicas: 1 }, paused]), [], 'paused while it was starting');
+  assert.deepEqual(starts([paused, running, paused], { late: true }), [], 'nobody was there until after it had run and was paused again');
 });

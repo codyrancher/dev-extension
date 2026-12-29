@@ -17,7 +17,7 @@ import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
 import { AGENT_NS, AGENT_OBJECT } from './pod';
 import { serviceReadinessOf, serviceReadinessApiService } from './service-readiness.mjs';
 import {
-  installPodFailure, installApiServiceFailure, installDownloadOf, installPodPull, installRowRetrying, installPodsRunningSince,
+  installPodFailure, installRightRefused, installApiServiceFailure, installDownloadOf, installPodPull, installRowRetrying, installPodsRunningSince,
 } from './install-messages.mjs';
 import { installSetupReady } from './install-phase.mjs';
 import { markerOf } from './install-situation.mjs';
@@ -98,10 +98,11 @@ function settleService(stepId: string, name: string, read: { state: string; reas
   }
   const downloaded = !!row.downloading && !download;
 
-  if (read.state === 'ready') {
-    if (!read.rolling) {
-      markInstallWritten(name);
-    }
+  if (read.state === 'ready' && !read.rolling) {
+    markInstallWritten(name);
+  }
+  // One that runs without a right it needs (`failure`) is not ready: it refuses the people who need that.
+  if (read.state === 'ready' && !failure) {
     setInstallStep(stepId, 'ready', read.rolling ? 'Running; moving onto the new release…' : 'Running', read.reason);
   } else if (download) {
     setInstallStep(stepId, 'running', download.pulling ? 'Downloading its image…' : 'Its download was interrupted; trying again…', download.interrupted || read.reason);
@@ -162,7 +163,9 @@ export async function readInstallReadiness(): Promise<boolean> {
       return;
     }
     let read = serviceReadinessOf(deployment, pods);
-    let failure = read.state === 'ready' ? null : installPodFailure({ pods, events: events[ns] } as Json, {
+    // Only an administrator's: anybody's page tries the installers, and is refused rights that are there.
+    const unheld = installState.admin ? installRightRefused(installState.problems, { service, name }) : null;
+    let failure = read.state === 'ready' ? unheld : installPodFailure({ pods, events: events[ns] } as Json, {
       service, version: OUR_VERSION, object: row.resourceLabel,
     });
     const download = read.state === 'ready' ? null : installDownloadOf(pods, events[ns], Date.now());

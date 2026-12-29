@@ -12,7 +12,7 @@ import {
 const USERS = [['u-ann', 'Ann Lee', 'alee'], ['u-bo', 'Bo Park', 'bpark'], ['u-kai', 'Kai Ito', 'kito'], ['u-sam', 'Sam Lee', 'slee']].map(([name, displayName, username]) => ({ metadata: { name }, displayName, username }));
 const binding = (userName, roleTemplateName) => ({ metadata: { name: `${ userName }-${ roleTemplateName }` }, userName, roleTemplateName });
 
-/** The page's listMembers over dev-api's own answer to the bindings `at.prtbs` holds. */
+/** The page's listMembers over dev-api's own answer to the bindings `at.prtbs` holds, and `at.talks`: how many conversations each has. */
 function lister(at) {
   const { listMembers } = moduleOf('api-members.ts', {
     DEV_API:  '/dev-api',
@@ -20,7 +20,7 @@ function lister(at) {
       const project = projectMembersResolveBindings({ ownerUserId: 'u-dana', prtbs: at.prtbs, projectId: 'local:p-dana', backingNamespace: 'local-p-dana' });
       const records = USERS.map((u) => ({ userId: u.metadata.name }));
 
-      return JSON.parse(JSON.stringify(membersListForOwner({ ownerUserId: 'u-dana', memberships: { byOwnerUserId: new Map([['u-dana', project]]) }, users: USERS, records })));
+      return JSON.parse(JSON.stringify(membersListForOwner({ ownerUserId: 'u-dana', memberships: { byOwnerUserId: new Map([['u-dana', project]]) }, users: USERS, records, activeConvsByUser: new Map(Object.entries(at.talks || {})) })));
     },
   }, ['listMembers']);
 
@@ -35,6 +35,7 @@ async function sheet(t, prtbs) {
       return Vue.h('div', { 'data-testid': this.testid, 'data-menu': this.menu.map((one) => (one.divider ? '-' : one.label)).join(' | ') }, [...this.options, ...this.menu].filter((one) => one.id).map((one) => Vue.h('button', { onClick: () => this.$emit('pick', one.id) }, one.label)));
     },
   };
+  const list = lister(at);
   const Sheet = compile('components/MembersSheet.vue', {
     ...Object.fromEntries(['Row', 'Stack', 'UiCombobox', 'UiField', 'UiInput', 'UiList', 'UiNoticeRow', 'UiResultLine', 'UiSkeleton', 'UiStatusLine', 'UiText', 'UiDialog'].map((name) => [name, stub(name)])),
     UiSplitButton,
@@ -42,7 +43,8 @@ async function sheet(t, prtbs) {
     UiListRow:     stub('UiListRow', { slots: ['title', 'meta', 'actions', 'detail'] }),
     NarrowMixin:   { data: () => ({ narrow: false }) },
     currentUserId: async() => 'u-dana',
-    listMembers:   lister(at),
+    listMembers:   async() => (at.reads = (at.reads || 0) + 1, at.unread ? at.unread() : list()),
+    setTimeout:    (fn, ms) => (ms === 4000 ? (at.late = fn, 0) : setTimeout(fn, ms)),
     searchMembers: async() => [],
     notifyMembers: async(payload = {}) => {
       at.told.push(payload);
@@ -149,11 +151,70 @@ test('removing somebody says what they lose, and only who saw the workspaces is 
   assert.deepEqual([both.at.prtbs, both.at.told], [[], [{ action: 'remove', userId: 'u-bo' }]]);
 });
 
+const RESTARTS = ' Bo\'s agent restarts if it is running, so anything it is doing elsewhere stops.';
+
+test('"Make viewer" of a collaborator always asks, with what ends as it is now and that their agent restarts (Q54)', async(t) => {
+  for (const [talks, said] of [
+    [0, 'Bo still sees your workspaces but can\'t work in them anymore.'],
+    [1, 'Bo\'s conversation in your workspaces ends, and Bo keeps the transcript.'],
+    [2, 'Bo\'s 2 conversations in your workspaces end, and Bo keeps the transcripts.'],
+  ]) {
+    const page = await sheet(t, [binding('u-bo', 'workbench-collaborator')]);
+
+    // Begun since the sheet was opened.
+    page.at.talks = { 'u-bo': talks };
+    await page.press('u-bo', 'Make viewer');
+    assert.equal(page.asks(), said + RESTARTS);
+    assert.deepEqual(page.at.told, [], 'nothing before the answer');
+    await page.confirm();
+    assert.deepEqual(page.at.told, [{ action: 'change', userId: 'u-bo', roleTemplateName: 'workbench-viewer' }]);
+    assert.equal(page.asks(), '');
+  }
+});
+
+test('"Remove" says it of a collaborator, after what it said before, and not of a viewer', async(t) => {
+  const page = await sheet(t, [binding('u-bo', 'project-member'), binding('u-bo', 'workbench-collaborator'), binding('u-kai', 'workbench-viewer')]);
+
+  page.at.talks = { 'u-bo': 1 };
+  await page.press('u-bo', 'Remove from your workspaces');
+  assert.equal(page.asks(), `Bo stops seeing your workspaces within a minute, and Bo's conversation in them ends. Bo keeps the transcript. Rancher's Member role goes too.${ RESTARTS }`);
+  await page.confirm();
+  await page.press('u-kai', 'Remove from your workspaces');
+  assert.equal(page.asks(), 'Kai stops seeing your workspaces within a minute.');
+});
+
+test('members that can\'t be read again, or not in a few seconds, are asked about as they were read last', async(t) => {
+  for (const unread of [async() => {
+    throw new Error('503');
+  }, () => new Promise(() => {})]) {
+    const page = await sheet(t, [binding('u-bo', 'workbench-collaborator')]);
+
+    page.at.unread = unread;
+    await page.press('u-bo', 'Make viewer');
+    page.at.late();
+    await flush(8);
+    assert.match(page.asks(), /^Bo still sees your workspaces/);
+    assert.equal(page.host.querySelector('[data-testid="members-read-error"]'), null);
+  }
+});
+
+test('somebody who has gone, or is a viewer already, is not asked about: the list says so', async(t) => {
+  for (const [now, left] of [[[], []], [[binding('u-bo', 'workbench-viewer')], ['u-bo']]]) {
+    const page = await sheet(t, [binding('u-bo', 'workbench-collaborator')]);
+
+    page.at.prtbs = now;
+    await page.press('u-bo', 'Make viewer');
+    assert.deepEqual([page.asks(), page.ids()], ['', left]);
+  }
+});
+
 test('a first role of Workbench\'s is told as a share, a later one as a change', async(t) => {
   const page = await sheet(t, [binding('u-sam', 'project-member'), binding('u-bo', 'workbench-collaborator')]);
 
   await page.press('u-sam', 'Make viewer');
+  assert.equal(page.asks(), '', 'it gives them something');
   await page.press('u-bo', 'Make viewer');
+  await page.confirm();
   assert.deepEqual(page.at.told, [
     { action: 'add', userId: 'u-sam', roleTemplateName: 'workbench-viewer' }, { action: 'change', userId: 'u-bo', roleTemplateName: 'workbench-viewer' },
   ]);
@@ -164,6 +225,7 @@ test('a further binding that could not be deleted is told, and nobody hears of a
 
   page.at.refuse = 'not allowed';
   await page.press('u-bo', 'Make viewer');
+  await page.confirm();
   assert.match(page.host.querySelector('[data-testid="members-add-error"]').textContent, /not allowed/);
   assert.deepEqual(page.at.told, []);
 });
@@ -173,5 +235,6 @@ test('after a change that stopped halfway the row says what they are now', async
 
   page.at.refuse = 'not allowed';
   await page.press('u-bo', 'Make viewer');
+  await page.confirm();
   assert.match(page.menu('u-bo') + page.face('u-bo'), /Make collaborator/);
 });

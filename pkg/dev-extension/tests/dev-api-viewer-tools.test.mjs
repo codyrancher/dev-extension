@@ -25,10 +25,10 @@ function handler(entry, scope) {
 
   assert.ok(at > 0, `${ entry } is a route`);
 
-  return new Function('scope', `with (scope) { ${ ['function viewerTool(', 'async function toolNamespacesNow('].map(fnOf).join('\n') } return (${ code }); }`)(scope); // eslint-disable-line no-new-func
+  return new Function('scope', `with (scope) { ${ ['function viewerTool(', 'async function toolNamespacesNow(', 'async function workspaceRoleOf('].map(fnOf).join('\n') } return (${ code }); }`)(scope); // eslint-disable-line no-new-func
 }
 
-function scopeFor(role) {
+function scopeFor(role, unread = {}) {
   const tool = (kind) => ({
     kind, workspace: 'lte-one', running: true, ready: true, proxy: `/k8s/proxy/${ kind }/`, login: { username: 'admin', password: 'FAKE' }, userTool: kind.startsWith('u-'),
   });
@@ -47,12 +47,14 @@ function scopeFor(role) {
     userToolOwnerDisplayName:    async() => 'Fake Owner',
     projectMembersState:         { current: {} },
     projectMembersCallerRole:    () => role,
-    installationNamed:           async() => INSTANCE,
+    installationRead:            async() => INSTANCE,
+    failure:                     (status, message) => Object.assign(new Error(message), { status }),
     podTool:                     async(ws, kind) => tool(kind),
     toolsOf:                     async() => [tool('rancher')],
     userToolsForWorkspace:       async() => [tool('u-notes')],
     // Nothing waits for room here: tests/capacity*.test.mjs hold what a waiting tool answers.
     capacity:                    { who: async() => null, toolsOf: () => [], toolAnswer: (t) => t, toolWaits: async() => null, slowedNote: () => '' },
+    ...unread,
   }, { has: (t, k) => k in t });
 }
 
@@ -66,3 +68,11 @@ for (const [entry, m] of [["['GET', /^\\/tools$/", []], ["['GET', /^\\/tools\\/(
     }
   });
 }
+
+test('who can\'t be told is not answered as the owner, with the Rancher tool\'s password', async() => {
+  const no = () => Promise.reject(new Error('timed out'));
+
+  for (const unread of [{ routeGuard: { caller: no } }, { installationRead: no }]) {
+    await assert.rejects(handler("['GET', /^\\/tools\\/([a-z0-9-]+)$/", scopeFor('viewer', unread))(['', 'lte-one'], null, null, {}), { status: 503 });
+  }
+});

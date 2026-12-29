@@ -19,6 +19,7 @@
  *   ?tab=findings | replies | conversation | overview | commits | checks | files   the same, `open=pr` implied
  *   ?open=review                  The change
  *   ?open=browser | share         the browser, a share
+ *   ?open=members                 Members, for the workspace's owner; WorkspaceDetail opens it, whether or not it runs
  *   ?open=reviewers               the pull request view on its reviewers strip (the Add reviewers dialog it
  *                                 was is gone: pr-modal design §4.4)
  *   ?open=section:<id>            one of the column's sections, once the column has it (`since-review`,
@@ -59,6 +60,9 @@ export function linkOf(query) {
   }
   if (!open && tab) {
     return { modal: 'pr', prFocus: focus };
+  }
+  if (open === 'members') {
+    return { members: true };
   }
   if (open === 'reviewers') {
     return { modal: 'pr', prFocus: 'reviewers' };

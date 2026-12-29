@@ -48,6 +48,11 @@ import {
 } from '../action-registry.mjs';
 import { actionsDoc } from '../actions-store';
 import { editedPrompt, runPromptAction } from '../home/run-action';
+import { feedbackCount } from '../stage-facts.mjs';
+import { praiseOf } from '../stage-derive.mjs';
+import { mergeWay, mergeQuestion, mergeNotice } from '../merge-ways.mjs';
+import { allowedMerges } from '../merge-ways';
+import type { MergeWayId } from '../merge-ways';
 import CommentDiscussion from './pr/CommentDiscussion.vue';
 import CodeDiscussion from './code/CodeDiscussion.vue';
 import DiscussionContext from './code/DiscussionContext.vue';
@@ -69,7 +74,7 @@ import {
 } from '../reviews';
 import type { LocalComment as LocalCommentData, ReviewRun } from '../reviews';
 import {
-  paneCommand, listConversations, heardConversations, onConversations
+  agentOriginal, agentReady, paneCommand, listConversations, heardConversations, onConversations
 } from '../conversations';
 import { workspaceRepo } from '../workspace-status';
 import {
@@ -135,6 +140,8 @@ const props = defineProps<{
   focus?: string;
   /** The stage's own verdict for posting the findings (the rail's findingVerdict); '' asks for changes. */
   verdict?: string;
+  /** Looked at by somebody it is shared with to view: an agent of their own is asked for nothing. */
+  viewer?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -406,7 +413,7 @@ async function begin() {
   readCommentStyle().then((style: Json) => {
     commentStyle.value = style;
   }).catch(() => {});
-  readConversations();
+  readConversations(true);
   mergeShared(await sharedDiscussions(repo.value, number.value).catch(() => ({})));
   pruneDiscussions();
   /*
@@ -1247,6 +1254,7 @@ async function startReview() {
       return;
     }
     reviewSession.value = null;
+    await agentReady();
     const started = await startPrReview(store, { number: number.value, issue: props.issue ? { number: props.issue } : null }, repo.value, props.workspace.name, editedPrompt('full-review', prVars.value));
 
     // None yet while its first message waits on agents-api (W5): the workspace's setup says so, and starts it.
@@ -1268,7 +1276,7 @@ async function adoptExistingReview() {
   if (reviewSession.value) {
     return;
   }
-  const conversations = await listConversations(props.workspace.name).catch(() => []);
+  const conversations = props.viewer && !agentOriginal() ? [] : await listConversations(props.workspace.name).catch(() => []);
   const review = conversations.find((c) => c.title === `Review #${ number.value }`);
 
   if (review) {
@@ -1310,6 +1318,7 @@ async function triageCi() {
     if (!await requireSetup(['github', 'agent', 'author'], `Fixing #${ number.value }'s checks needs GitHub and your coding agent.`, { repo: repo.value })) {
       return;
     }
+    await agentReady();
     const started = await startCiTriage(store, { number: number.value, issue: props.issue ? { number: props.issue } : null }, repo.value, props.workspace.name, editedTemplate('fix-ci', actionsDoc()), prVars.value);
 
     finished('agent-started', started?.conversation?.id || '');
@@ -1323,29 +1332,30 @@ async function triageCi() {
   }
 }
 
-// ── Squash-merge ──
+// ── Merging, squashed or with a merge commit (merge-ways.mjs) ──
 const merging = ref(false);
 
-async function doMerge() {
-  if (merging.value || !detail.value) {
+async function doMerge(way: MergeWayId) {
+  if (merging.value || !detail.value || !mergeWay(way)) {
     return;
   }
+  // The head on show when it was pressed: commits pushed while the question is up are not merged unread.
+  const seen = detail.value.meta.headSha || '';
+
   if (!await requireSetup(['github'], `Merging #${ number.value } is done on GitHub as you.`)) {
     return;
   }
-  if (!await ask({
-    title: `Squash and merge #${ number.value }?`, message: detail.value.meta.title, confirmLabel: 'Squash and merge'
-  })) {
+  if (!await ask(mergeQuestion(way, { number: number.value, title: detail.value.meta.title, replies: repliesCount.value?.all || 0 }))) {
     return;
   }
   merging.value = true;
   try {
-    await mergePr(number.value, repo.value);
+    await mergePr(number.value, repo.value, way, seen);
     finished('merged');
-    toast(`#${ number.value } squashed and merged. The workspace stays until you delete it.`);
+    toast(mergeNotice(way, { number: number.value, workspace: hosted.value }));
     await load();
   } catch (e: Json) {
-    toast(`Merge failed: ${ e?.message || e }`, 'error');
+    toast(e?.message || String(e), 'error');
   } finally {
     merging.value = false;
   }
@@ -2499,6 +2509,9 @@ const viewState = computed(() => ({
   repo:                   repo.value,
   own:                    ownPr.value,
   hosted:                 hosted.value,
+  merges:                 () => allowedMerges(repo.value),
+  feedback:               detail.value ? feedbackCount(detail.value) : undefined,
+  praise:                 praiseOf(detail.value?.reviews || [], detail.value?.meta?.author || ''),
   viewer:                 viewerLogin(),
   meta:                   detail.value?.meta || {},
   reviewers:              reviewerRows.value,
@@ -2540,17 +2553,20 @@ const prVars = computed(() => {
     repo: repo.value, pr: `#${ n }`, prNumber: String(n), prUrl: detail.value?.meta?.url || `https://github.com/${ repo.value }/pull/${ n }`, subject: `${ repo.value } PR #${ n }`, title: detail.value?.meta?.title || '', context: `$CLAUDE_HARNESS_API/my-work/pr/${ n }`, contextClause: ` - its context: $CLAUDE_HARNESS_API/my-work/pr/${ n }.`, failures: `(read them from $CLAUDE_HARNESS_API/my-work/pr/${ n }/ci)`, workspace: props.workspace?.name || '',
   };
 });
+/** The rows of the caret that are the agent's, a group of their own (pr-view.mjs prMenu). */
+const AGENT_ROWS = ['address-feedback', 'fix-ci', 'start-review', 'review-new-commits', 'show-agent', 'hide-agent', 'stop-agent'];
 /**
  * The header's action button (action-registry.mjs): the face and caret pr-view.mjs picks as the view's own presses,
  * and every other action a pull request view can run now, in the person's order.
  */
 const prButton = computed(() => {
-  const offered = [face.value, ...menuRows.value.filter((r: Json) => !r.divider)].map((r: Json) => ({
-    id: prActionId(r.id), host: r.id, label: r.label, description: r.description, disabled: r.disabled,
+  // Resolving conflicts is a prompt sent into the workspace's conversation (pressAction), no press of this view's own.
+  const offered = [face.value, ...menuRows.value.filter((r: Json) => !r.divider)].filter((r: Json) => r.id !== 'resolve-conflicts').map((r: Json) => ({
+    id: prActionId(r.id), host: r.id, label: r.label, description: r.description, disabled: r.disabled, group: r.id === 'open-github' ? 'place' : (AGENT_ROWS.includes(r.id) ? 'agent' : ''),
   })).filter((r: Json) => r.id);
 
   return actionButton('pr-view', {
-    vars: prVars.value, facts: viewFacts(viewState.value), offered, face: prActionId(face.value.id), doc: actionsDoc(),
+    vars: prVars.value, facts: viewFacts(viewState.value), offered, face: prActionId(face.value.id), doc: actionsDoc(), groups: true,
   });
 });
 /**
@@ -2766,7 +2782,8 @@ function runAction(id: string) {
     rerunFailed();
     break;
   case 'merge':
-    doMerge();
+  case 'merge-commit':
+    doMerge(id);
     break;
   case 'show-agent':
   case 'hide-agent':
@@ -2812,11 +2829,25 @@ function goClause(to: string) {
   }
 }
 
-async function readConversations() {
+/** The view's first read of the conversations, which starts the person's agent when it rests; one asked for meanwhile is that one. */
+let firstList: Promise<void> | null = null;
+
+function readConversations(first = false): Promise<void> {
+  if (first && hosted.value) {
+    firstList = readList(true).finally(() => {
+      firstList = null;
+    });
+  }
+
+  return firstList || readList();
+}
+
+async function readList(wake = false): Promise<void> {
   if (!hosted.value) {
     return;
   }
-  const [read, heard] = await Promise.all([listConversations(props.workspace.name).catch(() => null), heardConversations().catch(() => null)]);
+  const mine = props.viewer && !agentOriginal() ? Promise.resolve(null) : listConversations(props.workspace.name, { wake }).catch(() => null);
+  const [read, heard] = await Promise.all([mine, heardConversations().catch(() => null)]);
 
   if (heard) {
     heardDoc.value = heard;
@@ -3000,6 +3031,9 @@ function landCommit(sha: string, said = '', tries = 0) {
   }, tries ? 300 : 60));
 }
 
+/** The newest approving review with words of its own, by its id; 0 for none. */
+const approvalSaid = computed(() => [...timelineItems.value].reverse().find((e: Json) => e.kind === 'review' && !e.review?.byAuthor && e.review?.body && String(e.review.state || '').toUpperCase() === 'APPROVED')?.review.id || 0);
+
 /**
  * The first thing in the walk that needs the person (`first:needs-you`): a thread with new comments or waiting on their
  * answer, else a staged item still to go.
@@ -3015,6 +3049,9 @@ function landNeedsYou(said = '') {
       landBox(at, said);
     } else if (stillWaiting() && !threadList.value.length) {
       setTimeout(() => landNeedsYou(said), 400);
+    } else if (approvalSaid.value) {
+      // Nothing to answer, but an approval came with words: they are what there is to read.
+      landWalk(`r:${ approvalSaid.value }`, said, 0, () => announce('Nothing in the conversation needs you.', elOf(rootEl.value)));
     } else {
       announce('Nothing in the conversation needs you.', elOf(rootEl.value));
     }
@@ -3474,7 +3511,7 @@ function jumpToKey(key: string) {
     return;
   }
   if (key === 'merge' || key === 'mergeability') {
-    landFaceOr(['merge', 'update-branch'], '');
+    landFaceOr(['merge', 'merge-commit', 'merge-github', 'update-branch'], '');
 
     return;
   }
@@ -3869,7 +3906,7 @@ function commitUrl(sha: string): string {
               :button="prButton"
               :vars="prVars"
               :label="prButton.face ? prButton.face.label : 'Edit actions…'"
-              :variant="prButton.face && prButton.face.own && prButton.face.id === prActionId(face.id) ? face.variant : 'secondary'"
+              :variant="prButton.face && prButton.face.id === prActionId(face.id) ? face.variant : 'secondary'"
               :busy="!!faceBusy"
               :right-icon="face.external && prButton.face && prButton.face.id === prActionId(face.id) ? 'icon-external-link' : ''"
               menu-min="220px"
@@ -3897,7 +3934,7 @@ function commitUrl(sha: string): string {
               :button="prButton"
               :vars="prVars"
               :label="prButton.face ? prButton.face.label : 'Edit actions…'"
-              :variant="prButton.face && prButton.face.own && prButton.face.id === prActionId(face.id) ? face.variant : 'secondary'"
+              :variant="prButton.face && prButton.face.id === prActionId(face.id) ? face.variant : 'secondary'"
               :busy="!!faceBusy"
               :right-icon="face.external && prButton.face && prButton.face.id === prActionId(face.id) ? 'icon-external-link' : ''"
               block

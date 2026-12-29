@@ -12,25 +12,34 @@
 //
 //   node --no-warnings own-workspace-rig.mjs '<scenario JSON>'
 //
-// Scenario, beside the page rig's own: `is` (early: made so lately that dev-api's list does not have it yet, and has it 4 s
-// later; new; setup; ready; paused; pr: a review's), `as` (owner, viewer or collaborator), `admin`, `hand` (a person's
-// hand is on the page, which its writes wait for), `press` (test ids pressed in turn once it has drawn), `joinsMs` (the
+// Scenario, beside the page rig's own: `is` (early: made so lately that dev-api's list does not have it yet, and has it a
+// second after the page has said `listedOnce`; new; setup; ready; paused; pr: a review's), `as` (owner, viewer or collaborator), `admin`, `hand` (a person's
+// hand is on the page, which its writes wait for), `press` (test ids pressed in turn, each once it is drawn), `until` (what
+// the page has at the end, page-rig-wait.mjs's `settled`; `runMs` is the least it runs), `joinsMs` (the
 // workspace is in the owner's project only that long after Rancher first refused the page, which it does the owner too
 // until then), `quiet` (dev-api's list can't be read), `server` (its pod runs and its dev server is still coming up),
 // `noStart` (dev-api can't say where its start is),
-// `goneMs` (from when to when dev-api's list leaves it out), and `turns` (`{ afterMs, as }`: what it is shared as changes
-// while the page is open; '' for no longer shared).
+// `gone` (`{ once, until }`: dev-api's list leaves it out from when the page has said the one until it has said the other),
+// and `turns` (`{ once, as }`: what it is shared as changes once the page has said that; '' for no longer shared).
+//
+// `agent` is the person's agent: running unless it says `stopped` (at rest, or never run), `starting`, `failed`,
+// `no-room` or `original` (the first agent, which this person has). One that isn't up refuses what is asked of it, as
+// dev-api does, and is up `agentMs` after it was started, or after it was first asked for when it was on its way already;
+// `never` keeps it from coming up. `is: 'none'` is somebody with no workspace yet, on the Workspaces page, and `signin`
+// has Claude Code signed out. A press may also be `{ text }` (a button by its words), `{ label }` (one by how its
+// accessible name begins) or `{ twice }` (a test id pressed twice at once).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { pageRoutesTables } from './mu-p3-page-routes.mjs';
+import { pageRigWaits } from './page-rig-wait.mjs';
 import { routeGuardParse, routeGuardRule } from '../dev-api/route-guard.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const asked = JSON.parse(process.argv[2] || '{}');
 const scenario = {
-  is: 'ready', as: 'owner', admin: false, hand: true, press: [], joinsMs: 0, textMax: 4000, runMs: 5000, managementMs: 200, ...asked,
+  is: 'ready', as: 'owner', admin: false, hand: true, press: [], joinsMs: 0, textMax: 4000, runMs: 5000, managementMs: 200, agent: 'running', agentMs: 1500, ...asked,
 };
 const ME = 'local---u-rigb';
 const OTHER = 'local---u-alex';
@@ -42,19 +51,61 @@ const POD = `${ NS }-0`;
 const owner = scenario.as === 'owner' ? ME : OTHER;
 const T0 = Date.now();
 /** What it is to this person now: theirs, or what it is shared with them as; '' once it isn't any more. */
-const as = () => (scenario.turns && since() > scenario.turns.afterMs ? scenario.turns.as : scenario.as);
+const as = () => (scenario.turns && saidAt(scenario.turns.once) ? scenario.turns.as : scenario.as);
 const iso = (ago = 0) => new Date(Date.now() - ago).toISOString();
 
-process.argv[2] = JSON.stringify({ path: `/dashboard/dev/c/_/workspaces/${ NAME }${ scenario.open ? `?open=${ scenario.open }` : '' }`, ...scenario });
+process.argv[2] = JSON.stringify({ path: `/dashboard/dev/c/_/workspaces${ scenario.is === 'none' ? '' : `/${ NAME }` }${ scenario.open ? `?open=${ scenario.open }` : '' }`, ...scenario });
+
+/** The page rig's record, to which this one adds. */
+let outside = {};
 
 // ── The workspace ────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** What is running of it: `paused` until it is started here, up again two seconds later. */
 const now = { is: scenario.is, startedAt: 0 };
 const up = () => ['ready', 'pr'].includes(now.is) || (!!now.startedAt && Date.now() - now.startedAt > 2000);
-const since = () => Date.now() - T0;
-const gone = () => !!scenario.goneMs && since() > scenario.goneMs[0] && since() < scenario.goneMs[1];
-const listed = () => (scenario.is !== 'early' || since() > 4000) && !gone();
+/** When the page first said what `source` matches, 0 while it hasn't: the world moves on by that, and not by the clock. */
+const saidAt = (source) => (outside.looks || []).find((look) => new RegExp(source).test(look.text))?.at || 0;
+const gone = () => !!scenario.gone && !!saidAt(scenario.gone.once) && !saidAt(scenario.gone.until);
+const early = () => scenario.is === 'early' && !(saidAt(scenario.listedOnce) && Date.now() - T0 > saidAt(scenario.listedOnce) + 1000);
+const listed = () => !early() && now.is !== 'none' && !gone();
+
+// ── The person's agent ───────────────────────────────────────────────────────────────────────────────────────────
+
+const original = scenario.agent === 'original';
+const agent = { is: original ? 'running' : scenario.agent, at: 0 };
+
+/** Its state now: one on its way, or waiting for room, is up after its time. */
+function agentIs() {
+  agent.at ||= Date.now();
+  if (['starting', 'no-room'].includes(agent.is) && !scenario.never && Date.now() - agent.at > scenario.agentMs) {
+    agent.is = 'running';
+  }
+
+  return agent.is;
+}
+
+function heard(state) {
+  outside.upAt ??= state === 'running' ? Date.now() - T0 : undefined;
+
+  return state;
+}
+
+/** What dev-api says of it. The rig prints when it first said `running`, as `upAt`. */
+const agentSays = () => ({
+  state: heard(agentIs()), owner: ME, pod: original ? 'dev-agents/agent' : 'dev-u-rigb/agent', adopted: original, reason: agent.is === 'failed' ? 'image' : '', message: '', since: new Date(agent.at).toISOString(), restart: { pending: false, workspaces: [], busy: [] },
+});
+
+/** What dev-api answers of a route the agent's pod answers, while it isn't up (agents-api.mjs); null once it is. */
+function agentRefuses(method, route) {
+  const its = route.startsWith('/agents-api/') || /^\/conversations\/[^/]+\//.test(route) || (route === '/conversations' && method === 'POST');
+
+  return its && agentIs() !== 'running' ? [503, { error: `agents-api: its person's agent is ${ agent.is === 'stopped' ? 'stopped' : 'not answering' }`, answeredBy: 'dev-api' }] : null;
+}
+
+/** The conversations made here, and what the one that signs Claude Code in shows. */
+const made = [];
+let pane = 'Not logged in · Run /login\n? for shortcuts';
 
 function counts() {
   if (up()) {
@@ -133,9 +184,9 @@ const status = () => ({
   name: NAME, agent: 'idle', label: '', tone: 'muted', title: 'Fix the list\'s order', links: [], kind: scenario.is === 'pr' ? 'review' : 'fix', stage: scenario.is === 'pr' ? 'review' : 'assess', stageLabel: '', round: 1, pr: scenario.is === 'pr' ? PR : 0, rev: 1, gen: 'g1', readAt: Date.now(),
 });
 
-const conversations = () => (['early', 'new'].includes(scenario.is) ? [] : [{
+const conversations = () => (['early', 'new', 'none'].includes(scenario.is) ? made : [{
   id: `p-${ NAME }-1`, title: 'The fix', state: 'idle', cli: 'claude', by: 'panel', workspace: NAME, owner, updatedAt: iso(60_000),
-}]);
+}, ...made]);
 
 const tools = () => ({
   workspace: NAME,
@@ -220,21 +271,43 @@ function devApi(method, route, where) {
     return { rev: 0, changedAt: '', checkedAt: '', workspaces: [] };
   }
   if (method !== 'GET') {
+    if (route === '/me/agent/start') {
+      Object.assign(agent, { is: agentIs() === 'running' ? 'running' : 'starting', at: Date.now() });
+
+      return agentSays();
+    }
+    if (/^\/conversations\/[^/]+\/(?:type|keys)$/.test(route)) {
+      pane = route.endsWith('/type') ? 'Select login method:\n1. Claude account' : 'Use the url below:\nhttps://claude.ai/oauth/authorize?code=true&client_id=abc\nPaste code here if prompted >';
+
+      return { said: 'SENT' };
+    }
     if (route === `/workspaces/${ NAME }/running`) {
       now.startedAt = Date.now();
 
       return { name: NAME, running: true };
     }
     if (route === '/conversations') {
-      return { id: `p-${ NAME }-2` };
+      const id = `p-${ NAME }-${ made.length + 2 }`;
+
+      if (scenario.agent !== 'running') {
+        made.push({
+          id, title: 'Another', state: 'idle', cli: 'claude', by: 'panel', workspace: NAME, owner, updatedAt: iso(),
+        });
+      }
+
+      return { id };
     }
 
     return {};
   }
+  if (/^\/conversations\/[^/]+\/read$/.test(route)) {
+    return { ready: true, text: pane };
+  }
 
   return {
-    '/me':                             () => ({ owner: ME, userId: 'u-rigb', name: 'Sam Lee', agentPod: 'dev-u-rigb/agent', adopted: false, moved: ['login', 'credential', 'prefs', 'conversations'] }),
-    '/me/agent':                       () => ({ state: 'running', owner: ME, pod: 'dev-u-rigb/agent', adopted: false }),
+    '/me':                             () => ({ owner: ME, userId: 'u-rigb', name: 'Sam Lee', agentPod: original ? 'dev-agents/agent' : 'dev-u-rigb/agent', adopted: original, moved: ['login', 'credential', 'prefs', 'conversations'] }),
+    '/me/agent':                       agentSays,
+    '/me/usage':                       () => (scenario.signin ? { cli: { claude: { state: 'signed-out' } } } : {}),
     '/access/check':                   () => ({ authenticated: true, allowed: true, access: true, admin: scenario.admin, userId: 'u-rigb', owner: ME, removed: false }),
     '/registrar':                      () => ({ rev: 1, changedAt: iso(), checkedAt: iso(), workspaces: listed() ? listedAs() : [] }),
     '/workspaces':                     () => ({ workspaces: (shared ? as() !== 'owner' : as() === 'owner') ? plainRows() : [] }),
@@ -262,13 +335,13 @@ const LABELS = { 'dev.rancher.io/workspace': NAME, 'dev.rancher.io/app': 'lte-wo
 
 function objects() {
   const c = counts();
-  const there = !['early', 'new'].includes(scenario.is);
+  const there = !['early', 'new', 'none'].includes(scenario.is);
 
   return {
     namespace: there ? { metadata: { name: NS, labels: LABELS, annotations: { 'dev.rancher.io/title': 'Fix the list\'s order', 'dev.rancher.io/port': '8005', 'dev.rancher.io/scheme': 'https' }, creationTimestamp: iso(3_600_000) } } : null,
     deployment: there ? { metadata: { name: NS, namespace: NS, labels: LABELS }, spec: { replicas: c.replicas, template: { spec: { containers: [{ name: 'workspace', image: 'node:22' }] } } }, status: { readyReplicas: c.ready } } : null,
     pod:       there && c.replicas ? {
-      metadata: { name: POD, namespace: NS, labels: LABELS, creationTimestamp: iso(60_000) }, spec: {}, status: { phase: 'Running', startTime: iso(60_000), containerStatuses: [{ name: 'workspace', ready: c.ready > 0, restartCount: 0 }] },
+      metadata: { name: POD, namespace: NS, labels: { ...LABELS, app: NS }, creationTimestamp: iso(60_000) }, spec: {}, status: { phase: 'Running', startTime: iso(60_000), containerStatuses: [{ name: 'workspace', ready: c.ready > 0, restartCount: 0 }] },
     } : null,
     instance:  listed() ? { metadata: { name: NAME, labels: LABELS, creationTimestamp: iso(3_600_000) }, spec: { app: 'lte-workspace', namespace: NS, values: { repo: REPO } } } : null,
   };
@@ -343,9 +416,23 @@ function rancher(method, call) {
   return null;
 }
 
-// ── What the page rig asks of it ─────────────────────────────────────────────────────────────────────────────────
+/** Press what `is` finds: the shell's button is a stand-in, which draws the words and hears no click. */
+function pressDrawn(window, is) {
+  const drawn = [window.document.querySelector('#app')._vnode];
 
-let outside = {};
+  for (const node of drawn) {
+    if (node?.component && node.props?.onClick && is(node)) {
+      [node.props.onClick].flat().forEach((fn) => fn({}));
+
+      return true;
+    }
+    drawn.push(...[node?.component?.subTree, node?.suspense?.activeBranch, ...(Array.isArray(node?.children) ? node.children : [])].filter(Boolean));
+  }
+
+  return false;
+}
+
+// ── What the page rig asks of it ─────────────────────────────────────────────────────────────────────────────────
 
 globalThis.pageRigWorld = {
   ready({ window, out }) {
@@ -372,7 +459,7 @@ globalThis.pageRigWorld = {
 
   answer(method, call) {
     if (call.kind === 'dev-api') {
-      const said = guarded(method, call.route, call.where) || [200, devApi(method, call.route, call.where)];
+      const said = guarded(method, call.route, call.where) || agentRefuses(method, call.route) || [200, devApi(method, call.route, call.where)];
 
       return said[1]?.status === 502 ? [502, { ...said[1], answeredBy: 'dev-api' }] : said;
     }
@@ -433,22 +520,41 @@ globalThis.pageRigWorld = {
     return payload?.id ? body : body.data;
   },
 
-  async done({ window, sleep }) {
-    for (const testid of scenario.press) {
-      const button = window.document.querySelector(`[data-testid="${ testid }"]`);
+  async done({ window }) {
+    const { found, settled } = pageRigWaits({ window, out: outside });
 
-      if (!button) {
-        console.error(`nothing to press: ${ testid }`);
-        continue;
+    for (const step of scenario.press) {
+      const testid = step.twice || step;
+      const is = (node) => (step.text ? node.el?.textContent?.trim() === step.text : String(node.props['aria-label'] || '').startsWith(step.label));
+      const press = () => {
+        const button = step.text ? null : window.document.querySelector(step.label ? `[aria-label^="${ step.label }"]` : `[data-testid="${ testid }"]`);
+
+        if (!button || button.disabled) {
+          return !button && !!(step.text || step.label) && pressDrawn(window, is);
+        }
+        button.click();
+        if (step.twice) {
+          button.click();
+        }
+
+        return true;
+      };
+
+      if (await found(press, `nothing to press: ${ step.text || step.label || testid }`)) {
+        await settled();
       }
-      button.click();
-      await sleep(1500);
     }
+    if (!scenario.quiet) {
+      await found(() => !early(), 'never came: what the page says before dev-api\'s list has it');
+    }
+    await settled(scenario.until);
     const all = (selector, of) => [...new Set([...window.document.querySelectorAll(selector)].map(of).filter(Boolean))];
 
     // What the browser itself would load or go to, which is no request of the page's, and what there is to press.
     outside.links = all('[src], [href]', (el) => el.getAttribute('src') || el.getAttribute('href'));
     outside.buttons = all('[data-testid]', (el) => el.getAttribute('data-testid'));
+    outside.menu = all('[data-testid^="action-"], [data-testid="edit-actions"]', (el) => el.getAttribute('data-testid'));
+    outside.address = window.location.search;
   },
 };
 
