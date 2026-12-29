@@ -1,3 +1,4 @@
+0.3.1074 2026-12-29 Your chats no longer wait behind background jobs. Squash and merge or merge, one button everywhere once approved. Antigravity's questions are cards. Paused workspaces stay paused.
 0.3.1073 2026-12-28 Setting Workbench up again after a removal that kept its folders works, and brings your notes and chats back. The first administrator's agent now opens only for an administrator.
 0.3.1072 2026-12-28 Give access under Settings, People works, for a person or a group, and lets in someone who is waiting. Removing access no longer says it failed when it was done.
 0.3.1071 2026-12-28 Deleting an installation now says when its cluster goes too. A reply cut off by an update keeps its words, with Continue. Reload Workbench tabs that were open before this update.

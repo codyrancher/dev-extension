@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1074",
+    "date": "2026-12-29",
+    "summary": "Your chats no longer wait behind background jobs. Squash and merge or merge, one button everywhere once approved. Antigravity's questions are cards. Paused workspaces stay paused."
+  },
+  {
     "version": "0.3.1073",
     "date": "2026-12-28",
     "summary": "Setting Workbench up again after a removal that kept its folders works, and brings your notes and chats back. The first administrator's agent now opens only for an administrator."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1045",
     "date": "2026-12-21",
     "summary": "A chat started in a workspace now always gets its tab. Before, a new chat that reused a closed chat's number was hidden under closed conversations."
-  },
-  {
-    "version": "0.3.1044",
-    "date": "2026-12-21",
-    "summary": "A Claude chat reopened after Workbench restarts its chat service shows every message, tool call and thought again, and its model, instead of only the last part of each reply."
   }
 ];
 
