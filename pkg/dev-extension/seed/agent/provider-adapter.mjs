@@ -1581,6 +1581,15 @@ export class ProviderAdapterManager {
       });
 
       this.sessions.set(id, adapter);
+      if (isStructuredAdapter(desiredMode) && this.sessionsDir) {
+        try {
+          // Before the start, which writes the session's id on its way: an id with no flag is a terminal's (state-api.mjs
+          // startAdapterOf), which a tab opened meanwhile was given, and the chat itself when agents-api ended there.
+          writeAdapterMode(this.sessionsDir, id, desiredMode);
+        } catch {
+          // Best-effort adapter flag persistence.
+        }
+      }
       try {
         await adapter.startSession(opts);
         wanted();
@@ -1592,11 +1601,6 @@ export class ProviderAdapterManager {
 
       this.restoring.delete(id);
       if (isStructuredAdapter(desiredMode) && this.sessionsDir) {
-        try {
-          writeAdapterMode(this.sessionsDir, id, desiredMode);
-        } catch {
-          // Best-effort adapter flag persistence.
-        }
         // Running again: no longer resting, as shell.sh takes the mark off a pane it starts.
         try {
           fs.rmSync(path.join(this.sessionsDir, `${ id }.resting`), { force: true });

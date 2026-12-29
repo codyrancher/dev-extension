@@ -85,6 +85,8 @@ function run(cmd, args, { env = process.env, input = '' } = {}) {
       stderr += chunk;
     });
     child.on('close', (code) => resolve({ code, stdout, stderr }));
+    // One that ends without reading it closes it first: what it did is what is checked.
+    child.stdin.on('error', () => {});
     child.stdin.end(input);
   });
 }

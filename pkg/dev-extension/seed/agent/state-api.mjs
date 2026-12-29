@@ -2159,6 +2159,9 @@ const ROUTES = [
     const restoringAdapter = Boolean(adapterManager?.restoring?.has(id));
 
     if ((activeAdapter && !activeAdapter.closed && !activeAdapter.paused) || restoringAdapter) {
+      // Attached still, and its CLI went by itself: whatever is said to it next starts one, which dev-api weighs.
+      const ended = !agentUp(adapterManager, id);
+
       // A running chat can still hold a first message its start could not hand over (L5).
       return {
         version: VERSION,
@@ -2166,7 +2169,8 @@ const ROUTES = [
         error:   '',
         id,
         alive:   true,
-        agent:   true,
+        agent:   !ended,
+        ended,
         queued:  queueHolds(id),
       };
     }

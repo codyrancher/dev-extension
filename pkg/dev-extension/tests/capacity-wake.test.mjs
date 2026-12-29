@@ -40,7 +40,7 @@ function agentsOf(clock) {
   const failing = {};
   const start = (chat) => {
     if (!chat.up) {
-      Object.assign(chat, { up: true, startedAt: clock.now });
+      Object.assign(chat, { up: true, ended: false, startedAt: clock.now });
       chat.starts.push(clock.now);
     }
     chat.heard.push(...chat.queue.splice(0));
@@ -85,10 +85,19 @@ function agentsOf(clock) {
   return {
     chats,
     failing,
-    add:   (id, up = false) => chats.set(id, { id, up, startedAt: 0, starts: [], heard: [], queue: [], taken: new Set() }),
+    add:   (id, up = false) => chats.set(id, { id, up, ended: false, startedAt: 0, starts: [], heard: [], queue: [], taken: new Set() }),
     write: async(route, body) => routes[route](body, chats.get(body.id)),
-    read:  async(route) => ({ ok: true, alive: chats.get(new URL(route, 'http://a').searchParams.get('id')).up }),
-    rows:  () => [...chats.values()].map((c) => ({ id: c.id, workspace: conversationProject(c.id), alive: c.up, resting: !c.up, state: c.up ? 'working' : 'idle', tabTitle: `Chat ${ c.id }`, wroteAgo: 60 })),
+    read:  async(route) => {
+      const { up, ended } = chats.get(new URL(route, 'http://a').searchParams.get('id'));
+
+      if (failing.read) {
+        throw failure(503, 'agents-api is starting');
+      }
+
+      return { ok: true, alive: up || ended, ended };
+    },
+    // One whose agent ended by itself is attached still, and listed as if it ran.
+    rows:  () => [...chats.values()].map((c) => ({ id: c.id, workspace: conversationProject(c.id), alive: c.up || c.ended, resting: !c.up && !c.ended, state: c.up ? 'working' : 'idle', tabTitle: `Chat ${ c.id }`, wroteAgo: 60 })),
     used:  () => [...chats.values()].reduce((sum, c) => sum + (c.up ? (clock.now - c.startedAt < TURN_MS ? TURN_CORES : 0.05) : 0), 0),
   };
 }
@@ -107,10 +116,11 @@ async function devApi({ chats = [], wants = 0.35, other = 1.85, on = null } = {}
         conversations: agents.rows,
         hash:          (text) => Buffer.from(text).toString('hex'),
         conversationStartNow: (...args) => routes.conversationStartNow(...args),
+        paneAsleep:           (id) => routes.paneAsleep(id),
       };
     },
   });
-  const routes = lifted(['paneOf', 'paneAlive', 'queueFirstMessage', 'typeIntoPane', 'paneWrite', 'conversationType', 'conversationQueue', 'conversationStart', 'conversationStartNow', 'conversationStartedAdapter'], {
+  const routes = lifted(['paneOf', 'paneAsleep', 'queueFirstMessage', 'typeIntoPane', 'paneWrite', 'conversationType', 'conversationQueue', 'conversationStart', 'conversationStartNow', 'conversationStartedAdapter'], {
     capacity: s.capacity, failure, conversationProject, CAPACITY_ALONE_MS, CONVERSATION_ID: /^[\w-]+$/, AGENTS_API_HOLD_PATIENCE_MS: 1000,
     agentsApi:              agents.read,
     agentsApiWrite:         agents.write,
@@ -294,6 +304,53 @@ test('a chat woken by its person at the page: what is kept is delivered by the n
     }
   });
   assert.deepEqual([s.chat('agent-2').heard, s.line()], [['Kept'], []]);
+});
+
+const CRASHED = Array.from({ length: 8 }, (_, i) => `agent-${ 30 + i }`);
+
+/** Eight chats whose agents ended by themselves at once, as on a machine out of memory, each sent a word from inside. */
+async function crashed(options) {
+  const s = await devApi({ chats: CRASHED, ...options });
+
+  CRASHED.forEach((id) => Object.assign(s.chat(id), { ended: true }));
+  // Seen by the list as running long before anybody writes to them.
+  await s.passing(5);
+
+  return { s, started: () => CRASHED.filter((id) => s.chat(id).starts.length).length, said: await Promise.all(CRASHED.map((id, i) => (i % 2 ? s.start(id) : s.type(id, `Word ${ i }`)))) };
+}
+
+test('chats whose agents ended by themselves wait like those at rest: none starts on a full machine because it is listed as alive', async() => {
+  const { s, said, started } = await crashed({ wants: 4 });
+
+  assert.deepEqual(said.map((a) => !!a.line), CRASHED.map(() => true), 'a message and a start are both weighed');
+  await s.passing(120);
+  assert.deepEqual([started(), s.line().length], [0, 8]);
+  // Nor while nobody can say whether they run.
+  s.agents.failing.read = true;
+  await s.passing(30);
+  assert.deepEqual([started(), s.line().length], [0, 8]);
+  s.agents.failing.read = false;
+  // Its person's own message starts it at once, full as it is, and what was kept goes with it; and so does one at the page.
+  assert.equal((await s.type(CRASHED[0], 'Mine', 'ann')).said, 'SENT');
+  assert.deepEqual([s.chat(CRASHED[0]).heard, started()], [['Word 0', 'Mine'], 1]);
+  assert.equal((await s.start(CRASHED[1], 'ann')).started, true);
+  Object.assign(s.chat(CRASHED[2]), { up: true, ended: false, startedAt: s.world.now });
+  await s.passing(30);
+  assert.deepEqual([s.chat(CRASHED[2]).heard, started(), s.line().length], [['Word 2'], 2, 5], 'the three their person woke have left the line, and nobody else has');
+});
+
+test('chats whose agents ended by themselves are let go a few at a time once there is room, each once', async() => {
+  const { s, started } = await crashed({ wants: 4 });
+
+  await s.passing(30);
+  s.room();
+  await s.passing(120);
+  const early = started();
+
+  assert.ok(early > 0 && early < 8, `${ early } of 8 in the first two minutes`);
+  await s.passing(900);
+  assert.deepEqual([started(), s.line().length, CRASHED.map((id) => s.chat(id).starts.length)], [8, 0, CRASHED.map(() => 1)]);
+  assert.deepEqual(CRASHED.filter((id, i) => !(i % 2)).map((id) => s.chat(id).heard.length), [1, 1, 1, 1]);
 });
 
 test('an agent that runs is not touched, whoever writes to it, and a chat with room is started at once', async() => {

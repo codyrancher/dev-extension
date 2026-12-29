@@ -477,7 +477,7 @@ export function capacityOursAt(pod, container) {
  * @param begin       By kind, `(entry) => Promise`: start it now, as its owner. `workspace` lets its setup go on.
  * @param dropped     `(entry) => Promise`: it was taken out of line.
  * @param gone        `(entry) => ` whether what it is for is not there any more.
- * @param up          `(entry) => ` whether the agent of a chat that waits for one runs already.
+ * @param up          `(entry) => ` whether the agent of a chat that waits for one runs already, or a promise of it.
  * @param deployment  `(namespace) => ` the Deployment there, whose template says what each limit is.
  * @param moved       `(entry | null) => void`: somebody's answer changed.
  */
@@ -1048,7 +1048,10 @@ export function capacityFor({
         run(entry);
       }
       // A chat whose person woke it needs no room any more: its message goes to the agent that runs.
-      for (const { id } of store.get().entries.filter((e) => e.wake && now() - e.at >= CAPACITY_UP_MS && !(e.notBefore > now()) && up(e))) {
+      const may = store.get().entries.filter((e) => e.wake && now() - e.at >= CAPACITY_UP_MS && !(e.notBefore > now()));
+      const awake = await Promise.all(may.map(up));
+
+      for (const { id } of may.filter((e, i) => awake[i])) {
         const entry = await inTurn(async() => {
           const kept = store.get().entries.find((e) => e.id === id);
 

@@ -157,6 +157,8 @@ async function runHook(args, payload) {
       });
       child.on('error', reject);
       child.on('exit', resolve);
+      // One that ends without reading it closes it first: what it did is what is checked.
+      child.stdin.on('error', () => {});
       child.stdin.end(JSON.stringify(payload));
     });
     const sessions = path.join(home, 'sessions');

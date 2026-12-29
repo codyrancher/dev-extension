@@ -19141,12 +19141,21 @@ async function paneOf(id) {
     throw new Error(`Whether ${ id }'s pane is running could not be told: ${ pane?.error || 'agents-api did not say why' }.`);
   }
 
-  return { alive: !!pane.alive, agent: !!pane.agent, queued: !!pane.queued };
+  return {
+    alive: !!pane.alive, agent: !!pane.agent, queued: !!pane.queued, ended: !!pane.ended,
+  };
 }
 
 /** Whether a conversation's pane is running: a tmux session is what a person is attached to. */
 async function paneAlive(id) {
   return (await paneOf(id)).alive;
+}
+
+/** Whether a start of it starts an agent: it is at rest, or attached with its agent gone by itself. */
+async function paneAsleep(id) {
+  const pane = await paneOf(id);
+
+  return !pane.alive || pane.ended;
 }
 
 /** Context the agent is given with the first thing said, and the chat does not draw (chat-hook.mjs). */
@@ -19870,7 +19879,7 @@ async function conversationStart(id, body) {
       if (line) {
         return { id, started: false, line };
       }
-    } else if (await capacity.inside() && !await paneAlive(id).catch(() => true)) {
+    } else if (await capacity.inside() && await paneAsleep(id).catch(() => false)) {
       const line = await capacity.wake(id, { cli });
 
       if (line) {
@@ -24651,7 +24660,7 @@ const capacity = capacityServiceFor({
   LABEL_CLUSTER, LABEL_TOOL, LABEL_TOOL_OF, LABEL_WORKSPACE, PREVIEW_APP, TOOL_KINDS, AUTO_SKIPPED, NAMESPACE,
   failure, k8s, kube, people, wsSetup, wsStatus, auto, callerRequest, routeGuard, personOf, personActing, personAs, meUsers, projectMembersState, userIsAdmin,
   saToken, devSettings, hubPublish, registrarAnswer, registrarSoon, installationNamed, workspaceMoved, workspaceOwnerOf, toolsMoved, toolNamespacesNow, conversationDoc,
-  wsSetupLoad, wsSetupSave, wsSetupKick, wsDeletingNames, wsStartAsked, startTool, stopTool, startPersonalTool, conversationPrepare, conversationStartNow, conversationRest, autoRunFromLine, updateAutoRun,
+  wsSetupLoad, wsSetupSave, wsSetupKick, wsDeletingNames, wsStartAsked, startTool, stopTool, startPersonalTool, conversationPrepare, conversationStartNow, conversationRest, paneAsleep, autoRunFromLine, updateAutoRun,
   fetch:         (url, init) => fetch(url, init),
   readFile:      (file) => fs.readFileSync(file, 'utf8'),
   podName:       process.env.HOSTNAME || '',

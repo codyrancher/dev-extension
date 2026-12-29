@@ -374,6 +374,8 @@ async function ring(event, payload = {}) {
 
       child.on('error', reject);
       child.on('exit', resolve);
+      // One that ends without reading it closes it first: what it did is what is checked.
+      child.stdin.on('error', () => {});
       child.stdin.end(JSON.stringify({ hook_event_name: event, session_id: 'u1', ...payload }));
     });
 
@@ -421,6 +423,8 @@ test('a dev-api that does not answer costs the turn at most the hook\'s second',
       });
 
       child.on('exit', resolve);
+      // One that ends without reading it closes it first: what it did is what is checked.
+      child.stdin.on('error', () => {});
       child.stdin.end(JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'x' }));
     });
 

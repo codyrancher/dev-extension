@@ -369,8 +369,12 @@ before(async() => {
     "rl.on('line', (line) => {",
     '  if (!line.trim()) return;',
     '  let msg; try { msg = JSON.parse(line); } catch { return; }',
-    // claude's answer to the start's initialize (claude-stream-adapter.mjs, _answered).
-    "  if (msg.type === 'control_request' && msg.request?.subtype === 'initialize') { send({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: {} } }); return; }",
+    // claude's answer to the start's initialize (claude-stream-adapter.mjs, _answered), once nothing holds it.
+    "  if (msg.type === 'control_request' && msg.request?.subtype === 'initialize') {",
+    "    const answer = () => (require('node:fs').existsSync(process.env.HOME + '/start-held') ? setTimeout(answer, 20) : send({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: {} } }));",
+    "    answer();",
+    "    return;",
+    "  }",
     "  if (msg.type === 'control_request' && msg.request?.subtype === 'interrupt') {",
     "    if (msg.request_id) send({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id } });",
     "    if (held) { held = false; send({ type: 'result', subtype: 'interrupted', session_id: 'claude-sess-1' }); }",
@@ -658,8 +662,7 @@ test('state-api.mjs: a page that takes nothing for a while is sent the newest st
   });
   const states = (list) => list.filter((f) => f.kind === 'adapter_state');
 
-  // It comes when the chat's CLI has started, which a busy machine takes more than the usual wait for.
-  await until(() => states(frames).length, 'the slow page\'s first state', 30_000);
+  await until(() => states(frames).length, 'the slow page\'s first state');
   slow.pause();
   for (let i = 0; i < 10; i++) {
     quick.send({ cmd: 'send_turn', cmdId: `big-${ i }`, text: `${ i } ${ 'x'.repeat(300_000) }` });
@@ -692,6 +695,26 @@ test('state-api.mjs: active structured adapter reports alive=true on /conversati
   chat.ws.close();
 });
 
+test('state-api.mjs: a tab opened while a new chat\'s agent starts has that chat, not its terminal', async(t) => {
+  const id = 'agent-91';
+  const held = path.join(home, 'start-held');
+  const kept = (what) => path.join(w, 'sessions', `${ id }.${ what }`);
+
+  writeFile(held, '');
+  t.after(() => fs.rmSync(held, { force: true }));
+  const one = chatClient(chatUrl(id, { adapter: 'stream-json', cli: 'claude' }));
+
+  await until(() => fs.existsSync(kept('id')), 'the session\'s id, which claude says before it is up');
+  const other = chatClient(chatUrl(id, { adapter: 'stream-json', cli: 'claude' }));
+  const said = await other.first(() => true, 'its first frame');
+
+  assert.deepEqual([said.kind, said.state?.waking], ['adapter_state', true], JSON.stringify(said).slice(0, 300));
+  assert.equal(fs.readFileSync(kept('adapter'), 'utf8'), 'stream-json\n', 'an agents-api that ended now would leave a chat, too');
+  fs.rmSync(held);
+  await other.first((f) => f.kind === 'adapter_state' && f.state.phase === 'idle' && !f.state.waking, 'the chat, once it is up');
+  [one, other].forEach((chat) => chat.ws.close());
+});
+
 test('state-api.mjs: a chat whose terminal runs is given no second agent, by any tab, message or start, until it is brought back to Chat', async() => {
   const id = 'agent-9';
   const pane = path.join(tmp, 'panes', id);
@@ -716,7 +739,7 @@ test('state-api.mjs: a chat whose terminal runs is given no second agent, by any
   const { chat: other } = await open();
 
   assert.equal(first.state.phase, 'idle');
-  assert.equal(agent(), true);
+  await until(agent, 'the chat\'s agent');
   // One tab goes to the terminal, whose pane starts.
   one.send({ cmd: 'handoff_to_tmux', cmdId: 'h1' });
   await one.first((f) => f.kind === 'adapter_ack' && f.cmdId === 'h1', 'the handoff');

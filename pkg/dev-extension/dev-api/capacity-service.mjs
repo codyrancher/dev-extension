@@ -325,7 +325,9 @@ export function capacityServiceFor(api) {
     begin:      Object.fromEntries(['workspace', 'start', 'tool', 'agent', 'run'].map((kind) => [kind, begin])),
     dropped,
     gone:       (entry) => (entry.wake && api.conversations().some((row) => row?.id === entry.conversation && row.state === 'gone')) || (!!entry.workspace && (api.wsDeletingNames().has(entry.workspace) || (kube.get('instances', entry.workspace) === null && now() - entry.at > CAPACITY_GONE_MS))),
-    up:         (entry) => api.conversations().some((row) => row?.id === entry.conversation && row.alive && !row.resting),
+    // The list has a chat whose agent ended by itself as alive too, which nobody woke: so its pane is asked as well, and
+    // one that cannot be asked waits on.
+    up:         async(entry) => api.conversations().some((row) => row?.id === entry.conversation && row.alive && !row.resting) && !await api.paneAsleep(entry.conversation).catch(() => true),
     deployment: (namespace) => k8s(`/apis/apps/v1/namespaces/${ namespace }/deployments/${ namespace }`).catch(() => null),
     moved,
     now,

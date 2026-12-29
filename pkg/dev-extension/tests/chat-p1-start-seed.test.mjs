@@ -77,7 +77,8 @@ async function until(check, what, ms = 8_000) {
 /**
  * A fake `claude --print --input-format stream-json`. It logs every start and every user line it reads, with what
  * `.queue/<id>` held at that moment, to `<log>/<id>.claude.log`. `<log>/<id>.mode` `deaf` makes one that never
- * reads its stdin, says nothing, and exits after 600 ms.
+ * reads its stdin, says nothing, and exits after 600 ms; `late` reads nothing for the first 1.5 s it is up. A message
+ * with `FAKE exit` in it is answered, and it is gone.
  */
 const FAKE_CLAUDE = `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -103,8 +104,10 @@ if (mode === 'mute') {
 } else {
   const send = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
   const queueFile = path.join(process.env.FAKE_QUEUE_DIR, id);
-  readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line) => {
+  const lines = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  lines.on('line', (line) => {
     let msg; try { msg = JSON.parse(line); } catch { return; }
+    if (mode === 'late' && msg.type === 'control_request') { lines.pause(); setTimeout(() => lines.resume(), 1500); }
     // claude answers the start's initialize (claude-stream-adapter.mjs, _answered) before any message.
     if (msg.type === 'control_request' && msg.request && msg.request.subtype === 'initialize') { send({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: {} } }); return; }
     if (msg.type !== 'user') return;
@@ -114,6 +117,7 @@ if (mode === 'mute') {
     send({ type: 'system', subtype: 'init', session_id: 'claude-' + id, model: 'fake-model' });
     send({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Fake: ' + text.slice(0, 40) } } });
     send({ type: 'result', subtype: 'success', session_id: 'claude-' + id, result: 'Fake' });
+    if (text.includes('FAKE exit')) setTimeout(() => process.exit(0), 20);
   });
 }
 `;
@@ -546,40 +550,66 @@ test('a send_turn after the session was closed brings it back and is said once',
 
 /* ── A chat at rest, and what is kept for it (designs/capacity, G2) ─────────────────────────────── */
 
-/** A chat that has run and rests, and what its claude has read since: `since()`. */
-async function rested(agents = api) {
+/** A chat that has run and rests, and what its claude has read since. `ended`: its claude went by itself instead. */
+async function rested(agents = api, { ended = false } = {}) {
   const id = await agents.made({ adapter: 'stream-json' });
 
   await agents.post('/conversations/type', { id, text: 'FAKE before' });
   await until(() => agents.log(id, 'claude').some((l) => l.said === 'FAKE before'), 'claude to read the first message');
-  assert.equal((await agents.post('/conversations/rest', { id })).status, 200);
-  await until(async() => !(await agents.get(`/conversations/pane?id=${ id }`)).body.agent, 'it to rest');
+  if (ended) {
+    const page = agents.chat(id);
+
+    await page.find((f) => f.kind === 'adapter_state', 'the chat to open');
+    await agents.post('/conversations/type', { id, text: 'FAKE exit' });
+    await page.find((f) => /"phase":"gone"/.test(JSON.stringify(f)), 'its claude to be gone');
+    page.ws.close();
+  } else {
+    assert.equal((await agents.post('/conversations/rest', { id })).status, 200);
+    await until(async() => !(await agents.get(`/conversations/pane?id=${ id }`)).body.agent, 'it to rest');
+  }
   const starts = agents.log(id, 'claude').filter((l) => l.spawn).length;
+  const read = agents.log(id, 'claude').filter((l) => 'said' in l).length;
 
   return {
     id,
-    said:   () => agents.log(id, 'claude').filter((l) => 'said' in l).map((l) => l.said).slice(1),
+    said:   () => agents.log(id, 'claude').filter((l) => 'said' in l).map((l) => l.said).slice(read),
     starts: () => agents.log(id, 'claude').filter((l) => l.spawn).length - starts,
   };
 }
 
 test('typed with `rests: say`, a chat at rest says RESTS and starts nothing, and one that runs takes it as ever', async() => {
-  for (const open of [false, true]) {
-    const chat = await rested();
-    const page = open ? api.chat(chat.id) : null;
+  // One whose claude ended by itself, as on a machine out of memory, is attached still and no more awake.
+  for (const how of ['open nowhere', 'open on a page', 'its claude ended by itself']) {
+    const chat = await rested(api, { ended: how === 'its claude ended by itself' });
+    const page = how === 'open on a page' ? api.chat(chat.id) : null;
 
     page && await page.find((f) => f.kind === 'adapter_state', 'the chat to open');
     const typed = await api.post('/conversations/type', { id: chat.id, text: 'FAKE word', rests: 'say' });
 
-    assert.deepEqual([typed.status, typed.body.said], [200, 'RESTS'], open ? 'open on a page' : 'open nowhere');
+    assert.deepEqual([typed.status, typed.body.said], [200, 'RESTS'], how);
+    // By which dev-api knows it from one that its person woke: the list has it as alive.
+    assert.equal(!!(await api.get(`/conversations/pane?id=${ chat.id }`)).body.ended, how === 'its claude ended by itself', how);
     await sleep(300);
     assert.deepEqual([chat.starts(), chat.said(), api.file(`.queue/${ chat.id }`)], [0, [], null], 'nothing started, and nothing kept: the caller does');
     assert.equal((await api.post('/conversations/type', { id: chat.id, text: 'FAKE word' })).body.said, 'SENT', 'without it, it starts');
     assert.equal((await api.post('/conversations/type', { id: chat.id, text: 'FAKE more', rests: 'say' })).body.said, 'SENT', 'it runs now');
     await until(() => chat.said().length === 2, 'claude to read both');
     assert.deepEqual([chat.starts(), chat.said()], [1, ['FAKE word', 'FAKE more']]);
+    assert.equal(!!(await api.get(`/conversations/pane?id=${ chat.id }`)).body.ended, false, 'it runs');
     page?.ws.close();
   }
+});
+
+test('a person\'s own message at the page starts a claude that ended by itself at once', async() => {
+  const chat = await rested(api, { ended: true });
+  const page = api.chat(chat.id);
+
+  await page.find((f) => f.kind === 'adapter_state', 'the chat to open');
+  page.send({ cmd: 'send_turn', cmdId: 'new', text: 'FAKE new' });
+  assert.equal((await page.find((f) => f.kind === 'adapter_ack' && f.cmdId === 'new', 'the ack')).ok, true);
+  await until(() => chat.said().length, 'claude to read it');
+  assert.deepEqual([chat.starts(), chat.said()], [1, ['FAKE new']]);
+  page.ws.close();
 });
 
 test('what was kept for a chat at rest goes before the message that wakes it, once, whichever way that comes', async() => {
@@ -620,12 +650,15 @@ test('what was kept for a chat at rest goes before the message that wakes it, on
 });
 
 test('a start and a message at the same moment hand what was kept over once', async() => {
-  for (const how of ['typed', 'socket']) {
+  for (const how of ['typed', 'socket', 'late']) {
     const chat = await rested();
-    const page = how === 'socket' ? api.chat(chat.id) : null;
+    const page = how === 'typed' ? null : api.chat(chat.id);
+    // Longer than a pipe holds, and nobody reads it yet: the hand-over is still under way as the other one comes.
+    const kept = how === 'late' ? UNREAD.trim() : 'FAKE kept';
 
+    how === 'late' && write(path.join(api.logs, `${ chat.id }.mode`), 'late', 0o644);
     page && await page.find((f) => f.kind === 'adapter_state', 'the chat to open');
-    await api.post('/conversations/queue', { id: chat.id, text: 'FAKE kept' });
+    await api.post('/conversations/queue', { id: chat.id, text: kept });
     // The writes of one conversation take turns with each other, and the page's socket with none of them.
     page?.send({ cmd: 'send_turn', cmdId: 'new', text: 'FAKE new' });
     const [started, sent] = await Promise.all([
@@ -636,7 +669,7 @@ test('a start and a message at the same moment hand what was kept over once', as
     assert.deepEqual([started.body.first, page ? sent.ok : sent.body.said], ['sent', page ? true : 'SENT'], how);
     await until(() => chat.said().length >= 2, 'claude to read both');
     await sleep(400);
-    assert.deepEqual([[...chat.said()].sort(), chat.starts()], [['FAKE kept', 'FAKE new'], 1], how);
+    assert.deepEqual([[...chat.said()].sort(), chat.starts()], [['FAKE new', how === 'late' ? `long:${ kept.length }` : kept].sort(), 1], how);
     page?.ws.close();
   }
 });

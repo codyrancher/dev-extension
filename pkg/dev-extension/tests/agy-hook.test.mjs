@@ -63,6 +63,8 @@ function pod() {
         });
         child.on('error', reject);
         child.on('close', () => resolve(out));
+        // One that ends without reading it closes it first: what it did is what is checked.
+        child.stdin.on('error', () => {});
         child.stdin.end(JSON.stringify(payload));
       });
     },

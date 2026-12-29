@@ -298,6 +298,8 @@ test('the helper, as the Job writes it, binds its token to the Job\'s pod and se
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (err += d));
     child.on('close', (code) => resolve({ code, out, err }));
+    // One that ends without reading it closes it first: what it did is what is checked.
+    child.stdin.on('error', () => {});
     child.stdin.end(`${ GIT_ASK }\n`);
   });
 

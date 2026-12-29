@@ -78,6 +78,7 @@ export async function service({ wants = 4, replicas = {}, rows = [], holdBack = 
     conversationPrepare: async() => true,
     conversationStartNow: async(id, cli) => said('agent', id, cli),
     conversationRest:    async(id) => said('rest', id),
+    paneAsleep:          async() => false,
     autoRunFromLine:     async(name, id) => said('run', name, id),
     updateAutoRun:       (name, id, changes) => said('update', name, id, changes.state),
     newId:               () => `${ world.now }${ calls.length }${ Math.random().toString(36).slice(2, 8) }`,
