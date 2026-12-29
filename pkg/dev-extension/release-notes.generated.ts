@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1075",
+    "date": "2026-12-29",
+    "summary": "Each pull request offers the same next step on its card, in its window and in its workspace. Pausing makes room at once. A chat started while your agent starts no longer fails."
+  },
+  {
     "version": "0.3.1074",
     "date": "2026-12-29",
     "summary": "Your chats no longer wait behind background jobs. Squash and merge or merge, one button everywhere once approved. Antigravity's questions are cards. Paused workspaces stay paused."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1046",
     "date": "2026-12-22",
     "summary": "Antigravity chats get the same tools as Claude, starting with Figma, and every tool added later reaches every chat program automatically. A tool added by hand to one is shared with the others."
-  },
-  {
-    "version": "0.3.1045",
-    "date": "2026-12-21",
-    "summary": "A chat started in a workspace now always gets its tab. Before, a new chat that reused a closed chat's number was hidden under closed conversations."
   }
 ];
 

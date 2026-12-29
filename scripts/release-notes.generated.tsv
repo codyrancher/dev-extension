@@ -1,1 +1,1 @@
-0.3.1074	19c4e946b44b0aed	Your chats no longer wait behind background jobs. Squash and merge or merge, one button everywhere once approved. Antigravity's questions are cards. Paused workspaces stay paused.
+0.3.1075	19c4e946b44b0aed	Each pull request offers the same next step on its card, in its window and in its workspace. Pausing makes room at once. A chat started while your agent starts no longer fails.
