@@ -499,17 +499,24 @@ export default {
 
       return held ? updateWords('start', held) : '';
     },
-    /** A new conversation in line for room (chat-line.ts): its place and what its message does, or how it left the line. */
+    /**
+     * A conversation in line for room (chat-line.ts): its place and what its message does, or how it left the line. One
+     * at rest says it of what was kept for it.
+     */
     lineWords() {
       if (this.chatLine) {
         return roomChatWords(this.chatLine);
       }
 
-      return this.chatOut ? (this.chatOut.why || ROOM_RUN_TAKEN_OUT) : '';
+      return this.chatOut ? (this.chatOut.why || ROOM_RUN_TAKEN_OUT) : this.keptWords;
+    },
+    /** Its place in line, whether it has never run or rests. */
+    placeInLine() {
+      return this.chatLine || this.keptLine;
     },
     /** What can be done about its place: none for somebody whose conversation it is not. */
     lineAction() {
-      return this.chatLine && !this.typedBy ? roomChatAction(this.chatLine, room.capacity) : null;
+      return this.placeInLine && !this.typedBy ? roomChatAction(this.placeInLine, room.capacity) : null;
     },
     /** Made by this tab a moment ago: there is nothing to read yet, so the chat does not say it is reading. */
     madeHere() {
@@ -521,7 +528,7 @@ export default {
      */
     restingShown() {
       // A structured chat rests with nothing said too (CC-1): its box is what wakes it.
-      return !!(this.polledAt && this.cliKnown && this.state.phase === 'absent' && (this.messages.length || this.structured)) && this.restart.step !== 'restarting';
+      return !!(this.polledAt && this.cliKnown && this.state.phase === 'absent' && (this.messages.length || this.structured)) && this.restart.step !== 'restarting' && !this.endedWhy;
     },
     /**
      * At rest, said otherwise than ST-4: its terminal has it, why a warm did not start it (ST-9, or ST-7 for agy), or a
@@ -543,7 +550,7 @@ export default {
     },
     /** "Not running", but not before a poll and CLI have settled or between a restart's stop and its start. */
     goneShown() {
-      return !!(this.polledAt && this.cliKnown && this.pane.gone) && this.restart.step !== 'restarting' && !this.reconnecting;
+      return !!(this.polledAt && this.cliKnown && this.pane.gone) && this.restart.step !== 'restarting' && !this.reconnecting && !this.endedWhy;
     },
     /** The subagent whose transcript is on show. */
     viewedRow() {
@@ -822,7 +829,7 @@ export default {
   methods: {
     /** The one link after a conversation's place in line: start it now, or see what could be paused to make room. */
     async actOnLine() {
-      const line = this.chatLine;
+      const line = this.placeInLine;
 
       this.lineBusy = true;
       try {
@@ -1746,6 +1753,9 @@ export default {
             <template v-if="!attached && !polledAt && !(structured && madeHere) && !lineWords">
               Reading this conversation…
             </template>
+            <template v-else-if="endedWhy">
+              Its transcript wasn't found.
+            </template>
             <template v-else-if="!attached && !structured">
               Nothing is running in this conversation yet. Say something to start it.
             </template>
@@ -1879,7 +1889,7 @@ export default {
                       :tone="m.tone === 'error' ? 'error' : m.tone === 'warning' ? 'attention' : 'muted'"
                       uppercase
                     >
-                      {{ m.role === 'user' ? 'You' : m.role === 'summary' ? 'Summary' : m.role === 'note' ? (m.tone === 'error' ? 'Error' : isClaude ? 'Claude Code' : agentName) : agentName }}
+                      {{ m.role === 'user' ? (m.lined === 'kept' ? 'Sent here' : 'You') : m.role === 'summary' ? 'Summary' : m.role === 'note' ? (m.tone === 'error' ? 'Error' : isClaude ? 'Claude Code' : agentName) : agentName }}
                     </UiText>
                     <!-- One state, one tone: where the badge says it, the time is muted beside it. -->
                     <UiText
@@ -2764,17 +2774,18 @@ export default {
                     v-else-if="lineWords || wakeWords"
                     gap="2"
                     :align="narrow ? 'baseline' : 'center'"
-                    :data-testid="chatLine ? 'chat-in-line' : (lineWords ? 'chat-out-of-line' : 'chat-workspace-starts')"
+                    :data-testid="placeInLine ? 'chat-in-line' : (lineWords ? 'chat-out-of-line' : 'chat-workspace-starts')"
                   >
                     <UiDot
-                      v-if="!chatOut"
+                      v-if="placeInLine || !lineWords"
                       tone="waiting"
                       size="sm"
                     />
+                    <!-- What was kept for it is said whole, on a second line where the row has no room for it. -->
                     <UiText
                       size="sm"
-                      :tone="chatOut ? 'muted' : 'waiting'"
-                      :truncate="!narrow"
+                      :tone="placeInLine || !lineWords ? 'waiting' : 'muted'"
+                      :truncate="!narrow && !keptWords"
                       :title="lineWords || wakeWords"
                     >
                       {{ lineWords || wakeWords }}
@@ -3190,7 +3201,7 @@ export default {
         tone="muted"
         data-testid="chat-reader-line"
       >
-        {{ typedBy === 'nobody' ? 'This conversation ended. You can still read it.' : `Only ${ typedBy } can type here.` }}
+        {{ endedWhy ? `This conversation ${ endedWhy }.${ rendered.length ? ' You can still read it.' : '' }` : `Only ${ typedBy } can type here.` }}
       </UiText>
     </Box>
     <slot

@@ -29,6 +29,7 @@ import { DOCS_WORK_PROMPT, docsWorkPressPrompt } from './docs-work.mjs';
 import { STAGE_LABELS } from './stage-derive.mjs';
 import { mergeWay, MERGE_ON_GITHUB } from './merge-ways.mjs';
 import { OWN_ORDER, OWN_AGENT_ORDER } from './own-next.mjs';
+import { REVIEW_ORDER } from './review-next.mjs';
 
 /** What each kind is called where a kind is named (the modal's lists, the editor). */
 export const ACTION_KIND_LABELS = { prompt: 'Prompt', script: 'Script', builtin: 'Built in' };
@@ -82,7 +83,7 @@ export function fillTemplate(text, vars = {}) {
 // ── The shipped actions ─────────────────────────────────────────────────────────────────────────────────────────
 
 const own = (f) => f.own !== false;
-const others = (f) => f.own !== true;
+const others = (f) => f.own !== true && !f.bump;
 
 const prompt = (id, label, body, extra = {}) => ({
   id, label, kind: 'prompt', body, ...extra,
@@ -90,6 +91,9 @@ const prompt = (id, label, body, extra = {}) => ({
 const builtin = (id, label, does, extra = {}) => ({
   id, label, kind: 'builtin', body: '', does, needs: [], ...extra,
 });
+
+/** What opens a page of its own says so with this icon, wherever its row is drawn. */
+const NEW_TAB = { icon: 'icon-external-link' };
 
 const JIRA_STEP_PROMPT = (skill, step) => `Use the ${ skill } skill on {{ bug }}. The ticket, its comments and its attachments: {{ bugContext }}/detail. File what you conclude for a person to approve with POST {{ bugContext }}/recommendation, and report where you are with POST {{ bugContext }}/run/${ step }.`;
 
@@ -124,16 +128,11 @@ const ACTION_LIST = [
   // ── Built in: a workspace's stage row ──
   builtin('reply', 'Reply', 'Shows the conversation that is waiting for your answer.', { needs: ['workspace'], when: (f) => f.agent === 'input' }),
   builtin('mark-ready', 'Mark ready for review', 'Takes the pull request out of draft on GitHub, ticks its checklist and moves its issue on the board.'),
-  builtin('add-reviewer', 'Add reviewer', 'Opens the reviewer picker for the pull request.'),
   builtin('rerun-ci', 'Re-run failed checks', 'Runs the failed jobs behind every failing check again.'),
   builtin('merge', mergeWay('merge').label, 'Merges it, with all its commits as one.'),
   builtin('merge-commit', mergeWay('merge-commit').label, 'Merges it with a merge commit, every commit kept.'),
-  builtin(MERGE_ON_GITHUB.id, MERGE_ON_GITHUB.label, 'Opens the pull request on GitHub, where its repository only allows rebasing.'),
+  builtin(MERGE_ON_GITHUB.id, MERGE_ON_GITHUB.label, 'Opens the pull request on GitHub, where its repository only allows rebasing.', NEW_TAB),
   builtin('delete-workspace', 'Delete the workspace', 'Deletes the workspace; the pull request and its conversations stay.'),
-  builtin('request-changes', 'Ask for changes', 'Posts your findings as a review that asks for changes.'),
-  builtin('ship-with-comments', 'Ship it with comments', 'Posts your findings with an approval.'),
-  builtin('approve', 'Ship it', 'Approves the pull request on GitHub.'),
-  builtin('post-comments', 'Post comments', 'Posts your findings as comments, with no verdict.'),
   builtin('jira-apply', 'Read it and apply', 'Opens the agent\'s conclusion in the triage panel, filled in. Nothing is written to the ticket until you apply it.'),
   builtin('jira-panel', 'Triage it', 'Opens the triage panel for the bug.'),
   ...TRIAGE_MOVES.map((m) => builtin(`jira-move-${ m.id }`, m.short || m.label, `Opens the triage panel on "${ m.label }", filled in. Nothing is written to the ticket until you apply it.`)),
@@ -144,7 +143,7 @@ const ACTION_LIST = [
   builtin('open-review', 'Open review', 'Opens the workspace at its pull request.'),
   builtin('see-checks', 'See the failing checks', 'Opens the pull request at its failing checks.'),
   builtin('start-workspace', 'Start a workspace without an agent', 'Makes a workspace for it, with no agent started.'),
-  builtin('open-github', 'Open on GitHub', 'Opens it on GitHub in a new tab.'),
+  builtin('open-github', 'Open on GitHub', 'Opens it on GitHub in a new tab.', NEW_TAB),
   builtin('copy-link', 'Copy link', 'Copies its address.'),
   builtin('unfollow', 'Unfollow', 'Takes it off the issues you follow.'),
   builtin('open-advisory', 'Open advisory', 'Opens the advisory on GitHub in a new tab.'),
@@ -166,13 +165,14 @@ const ACTION_LIST = [
   builtin('send-replies', 'Send replies', 'Sends your drafted replies to GitHub as comments, with no verdict.'),
   builtin('send-rerequest', 'Send and re-request review', 'Sends your drafted replies as comments, with no verdict, and asks the reviewers to look again.'),
   builtin('rerequest-only', 'Re-request review only…', 'Asks the reviewers to look again, without sending your replies.'),
-  builtin('conflicts-github', 'Resolve conflicts on GitHub', 'Opens the pull request\'s conflicts on GitHub in a new tab.'),
+  builtin('conflicts-github', 'Resolve conflicts on GitHub', 'Opens the pull request\'s conflicts on GitHub in a new tab.', NEW_TAB),
   builtin('read-feedback', 'Read the feedback', 'Goes to the first comment that needs you.'),
+  builtin('look-again', 'Look again', 'Goes to what was said since your review.'),
   builtin('read-replies', 'Read the replies', 'Goes to the first reply that needs you.'),
   builtin('rerequest', 'Re-request review…', 'Asks the reviewers who reviewed to look again.'),
   builtin('request-reviewers', 'Request reviewers…', 'Opens the reviewers, to ask someone.'),
-  builtin('update-branch', 'Update branch on GitHub', 'Opens the pull request on GitHub, to update its branch.'),
-  builtin('finish-github', 'Finish on GitHub', 'Opens your pending review on GitHub in a new tab.'),
+  builtin('update-branch', 'Update branch on GitHub', 'Opens the pull request on GitHub, to update its branch.', NEW_TAB),
+  builtin('finish-github', 'Finish on GitHub', 'Opens your pending review on GitHub in a new tab.', NEW_TAB),
   builtin('show-agent', 'Show the agent', 'Shows or hides the review agent\'s conversation.'),
   builtin('stop-agent', 'Stop the agent', 'Stops the review agent; what it filed stays.'),
   builtin('look-new-commits', 'See the new commits', 'Goes to the commits since your review.'),
@@ -206,6 +206,11 @@ const context = (id, host, name, scope, vars, offers, extra = {}) => ({
 
 /** An own pull request's steps, in the one order every button lists them (own-next.mjs). */
 const OWN_STEPS = [...OWN_ORDER, ...OWN_AGENT_ORDER];
+/** A fix workspace's button from its pull request on: any step can be the next one at any of those stages. */
+const OWN_RAIL = [...OWN_STEPS, 'open-pr-view', 'open-github', 'delete-workspace'];
+/** A bump's steps, and a review workspace's button from its first pass on (review-next.mjs). */
+const BUMP_STEPS = ['bot-merge', 'bot-merge-commit', MERGE_ON_GITHUB.id, 'bot-review', 'bot-forget'];
+const REVIEW_RAIL = [...REVIEW_ORDER, ...BUMP_STEPS, 'open-pr-view', 'open-github', 'delete-workspace'];
 
 /**
  * A workspace's stage row: what stage-actions.ts and the rail offer at each stage, its primary first. Delete the
@@ -216,18 +221,18 @@ const RAIL_OFFERS = {
   fix: {
     assess:   ['fix-issue', 'reply', 'delete-workspace'],
     code:     ['create-pr', 'reply', 'delete-workspace'],
-    draft:    ['mark-ready', 'add-reviewer', 'rerun-ci', 'open-pr-view', 'delete-workspace'],
-    review:   ['rerun-ci', 'open-pr-view', 'delete-workspace'],
-    feedback: ['address-feedback', 'rerun-ci', 'open-pr-view', 'delete-workspace'],
-    approved: [...OWN_STEPS, 'open-pr-view', 'open-github', 'delete-workspace'],
+    draft:    OWN_RAIL,
+    review:   OWN_RAIL,
+    feedback: OWN_RAIL,
+    approved: OWN_RAIL,
     merged:   ['delete-workspace'],
   },
   review: {
-    agent:     ['full-review', 'delete-workspace'],
-    findings:  ['request-changes', 'ship-with-comments', 'approve', 'post-comments', 'review-new-commits', 'full-review', 'open-pr-view', 'delete-workspace'],
-    submitted: ['approve', 'review-new-commits', 'open-pr-view', 'delete-workspace'],
-    response:  ['review-new-commits', 'approve', 'open-pr-view', 'delete-workspace'],
-    approved:  ['delete-workspace'],
+    agent:     REVIEW_RAIL,
+    findings:  REVIEW_RAIL,
+    submitted: REVIEW_RAIL,
+    response:  REVIEW_RAIL,
+    approved:  REVIEW_RAIL,
     merged:    ['delete-workspace'],
   },
 };
@@ -239,8 +244,11 @@ const NEXT_STARTS = {
 };
 const NEXT_AGENT = /^(agent-|discussion-)/;
 
-/** The cards that are about the person's own open pull request (next-up.mjs mineItems): what it asks of them next. */
-export const OWN_PR_TASKS = ['reply-drafts', 'changes-requested', 'fix-feedback', 'pr-red', 'conflicts', 'needs-reviewers', 'draft-green', 'behind', 'thin', 'merge', 'rerequest', 'pr-ongoing'];
+/** The cards that are about the person's own open pull request (next-up.mjs mineItems, and a draft its agent left): what it asks of them next. */
+export const OWN_PR_TASKS = ['reply-drafts', 'changes-requested', 'fix-feedback', 'pr-red', 'conflicts', 'needs-reviewers', 'draft-to-read', 'draft-green', 'behind', 'thin', 'merge', 'rerequest', 'pr-ongoing'];
+
+/** The cards that are about somebody else's pull request, which the person reviews (next-up.mjs reviewingItems, workspaceItems). */
+export const REVIEW_PR_TASKS = ['review-post', 'review-findings', 'review-response', 'review-look-again', 'review-asked', 'review-unstarted'];
 
 /** What a Next up card of `task` can fill and run: its face's start, its workspace at the item, its PR's view. */
 function nextContext(task) {
@@ -253,21 +261,21 @@ function nextContext(task) {
   // An issue's docs track (link-rules.mjs): not started writes its docs (or opens its issue where Start doc does not
   // know its docs repository); its docs pull request opens in its view.
   const docs = { 'docs-not-started': ['doc-issue', 'open-issue'], 'docs-in-progress': ['open-pr-view', 'open-at-item'] }[task];
-  const offers = docs || (task === 'pick-up' ? ['pick-one'] : task === 'workspace-merged' ? ['delete-workspace'] : task === 'dependabot' ? ['bot-merge', 'bot-merge-commit', MERGE_ON_GITHUB.id, 'bot-review', 'alert-fix', 'open-at-item', 'open-pr-view'] : [
+  const offers = docs || (task === 'pick-up' ? ['pick-one'] : task === 'workspace-merged' ? ['delete-workspace'] : task === 'dependabot' ? [...BUMP_STEPS, 'alert-fix', 'open-at-item', 'open-pr-view', 'open-github'] : [
     ...(NEXT_STARTS[task] ? [NEXT_STARTS[task]] : []),
     'open-at-item',
     ...(agent ? ['open-drawer'] : (issue || bug ? [] : ['open-pr-view'])),
   ]);
 
-  // A card about the person's own pull request can be at any of its steps, first in its button.
-  const steps = OWN_PR_TASKS.includes(task) ? [...OWN_STEPS, ...offers.filter((id) => !OWN_STEPS.includes(id))] : offers;
+  // A card about a pull request, the person's own or one they review, can be at any of its steps, first in its button.
+  const steps = OWN_PR_TASKS.includes(task) ? OWN_STEPS : (REVIEW_PR_TASKS.includes(task) ? REVIEW_ORDER : []);
 
-  return context(`next-${ task }`, 'next', `Next up · ${ label }`, `every Next up card: ${ label }`, [...new Set(vars)], steps);
+  return context(`next-${ task }`, 'next', `Next up · ${ label }`, `every Next up card: ${ label }`, [...new Set(vars)], [...steps, ...offers.filter((id) => !steps.includes(id))]);
 }
 
 const CONTEXT_LIST = [
   ...Object.entries(RAIL_OFFERS.fix).map(([stage, offers]) => context(`fix-${ stage }`, 'rail', `Fix workspace · ${ STAGE_LABELS[stage] }`, `every fix workspace at the ${ STAGE_LABELS[stage] } stage`, RAIL_VARS, offers)),
-  ...Object.entries(RAIL_OFFERS.review).map(([stage, offers]) => context(`review-${ stage }`, 'rail', `Review workspace · ${ STAGE_LABELS[stage] }`, `every review workspace at the ${ STAGE_LABELS[stage] } stage`, RAIL_VARS, offers)),
+  ...Object.entries(RAIL_OFFERS.review).map(([stage, offers]) => context(`review-${ stage }`, 'rail', `Review workspace · ${ STAGE_LABELS[stage] }`, `every review workspace at the ${ STAGE_LABELS[stage] } stage`, [...RAIL_VARS, 'bump'], offers)),
   context('jira-workspace', 'rail', 'Jira workspace', 'every Jira workspace', [...new Set([...BUG_VARS, 'workspace', 'stage', 'pr', 'prNumber', 'prUrl', 'context', 'contextClause'])], [
     'jira-apply', 'jira-review', 'jira-reproduce', 'jira-unstick', 'jira-fix', 'reply', 'jira-panel', ...MOVES, 'delete-workspace',
   ]),
@@ -276,14 +284,13 @@ const CONTEXT_LIST = [
   context('row-mine', 'row', 'My Work · Your pull requests', 'every row in My Work\'s list of your pull requests', [...PR_VARS, 'workspace'], ['fix-ci', 'merge', 'merge-commit', MERGE_ON_GITHUB.id, 'open-workspace', 'see-checks', 'rerun-ci', 'mark-ready', 'start-workspace', 'open-github', 'copy-link']),
   context('row-issue', 'row', 'My Work · Issues', 'every row in My Work\'s issue lists', [...ISSUE_VARS, 'workspace'], ['open-workspace', 'fix-issue', 'start-workspace', 'unfollow', 'open-github', 'copy-link']),
   context('row-advisory', 'row', 'My Work · Dependabot advisories', 'every advisory in My Work\'s Dependabot list', ['repo', 'advisory', 'title', 'subject', 'workspace'], ['open-workspace', 'alert-fix', 'open-advisory']),
-  context('row-bot', 'row', 'My Work · Dependabot pull requests', 'every Dependabot pull request in My Work', [...PR_VARS, 'bump', 'workspace'], ['bot-merge', 'bot-merge-commit', MERGE_ON_GITHUB.id, 'bot-review', 'bot-forget', 'open-github']),
+  context('row-bot', 'row', 'My Work · Dependabot pull requests', 'every Dependabot pull request in My Work', [...PR_VARS, 'bump', 'workspace'], [...BUMP_STEPS, 'open-github']),
   context('row-jira', 'row', 'My Work · Jira bugs', 'every bug in My Work\'s Jira list', [...BUG_VARS, 'workspace'], ['jira-triage', 'open-jira']),
 
   ...Object.keys(TASKS).map(nextContext),
 
-  context('pr-view', 'pr', 'Pull request view', 'every pull request view', [...PR_VARS, 'workspace'], [
-    ...OWN_ORDER, 'mark-ready', 'request-reviewers', 'show-agent', 'review-new-commits', 'look-new-commits', 'go-findings', 'post-findings', 'read-replies', 'full-review', 'finish-github',
-    'mark-all', 'post-request-changes', 'post-approve', 'post-comments-only', 'post-all-comments', 'add-summary', 'ship-without',
+  context('pr-view', 'pr', 'Pull request view', 'every pull request view', [...PR_VARS, 'workspace', 'bump'], [
+    ...OWN_ORDER, ...[...REVIEW_ORDER, ...BUMP_STEPS].filter((id) => !OWN_ORDER.includes(id)), 'look-new-commits', 'finish-github', 'show-agent',
     ...OWN_AGENT_ORDER, 'stop-agent', 'open-github',
   ]),
   context('pr-checks', 'pr', 'Pull request view · Checks', 'every pull request\'s checks', [...PR_VARS, 'workspace'], ['fix-ci', 'rerun-ci']),
@@ -294,7 +301,7 @@ export const ACTION_CONTEXTS = Object.fromEntries(CONTEXT_LIST.map((c) => [c.id,
 
 /** The rail's presses (WorkspaceRail.vue's methods, stage-actions.ts's `run`), as action ids. */
 const RAIL_RUN_IDS = {
-  startFix: 'fix-issue', startReview: 'full-review', reviewAgain: 'review-new-commits', answerFeedback: 'address-feedback', openPr: 'create-pr', markReady: 'mark-ready', openAddReviewer: 'add-reviewer', rerunCi: 'rerun-ci', merge: 'merge', remove: 'delete-workspace', requestChanges: 'request-changes', shipWithComments: 'ship-with-comments', openApprove: 'approve', postComments: 'post-comments', jiraReview: 'jira-review', jiraReproduce: 'jira-reproduce', jiraUnstick: 'jira-unstick', jiraFix: 'jira-fix',
+  startFix: 'fix-issue', startReview: 'full-review', reviewAgain: 'review-new-commits', answerFeedback: 'address-feedback', openPr: 'create-pr', markReady: 'mark-ready', openAddReviewer: 'request-reviewers', rerunCi: 'rerun-ci', merge: 'merge', remove: 'delete-workspace', requestChanges: 'post-request-changes', shipWithComments: 'post-approve', openApprove: 'ship-without', postComments: 'post-comments-only', jiraReview: 'jira-review', jiraReproduce: 'jira-reproduce', jiraUnstick: 'jira-unstick', jiraFix: 'jira-fix',
 };
 
 /** The action a press of the rail's row is (`{ run, arg, skill }`), or '' for one the table does not know. */
@@ -324,10 +331,10 @@ export function placeActionId(id) {
 
 /** The pull request view's presses (pr-view.mjs prFace and prMenu) that the table calls otherwise. */
 const PR_VIEW_IDS = {
-  ready: 'mark-ready', conflicts: 'conflicts-github', 'hide-agent': 'show-agent', 'start-review': 'full-review', 'see-new-commits': 'look-new-commits', 'rerun-failed': 'rerun-ci', 'post:requestChanges': 'post-request-changes', 'post:shipWithComments': 'post-approve', 'post:postComments': 'post-comments-only',
+  ready: 'mark-ready', conflicts: 'conflicts-github', 'hide-agent': 'show-agent', 'start-review': 'full-review', 'see-new-commits': 'look-new-commits', 'new-commits': 'review-new-commits', 'rerun-failed': 'rerun-ci', 'post:requestChanges': 'post-request-changes', 'post:shipWithComments': 'post-approve', 'post:postComments': 'post-comments-only',
 };
 
-/** The action a press of the pull request view is, or '' for a divider or one the table does not know. */
+/** The action a press of the pull request view, or a step of review-next.mjs, is, or '' for a divider or one the table does not know. */
 export function prActionId(id) {
   return PR_VIEW_IDS[id] || (SHIPPED_ACTIONS[id] ? id : '');
 }
@@ -346,9 +353,17 @@ export function railContextId(kind, stage) {
 const plain = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const KIND_IDS = ['prompt', 'script', 'builtin'];
 
-/** The document's version: 2 since a merge has two ways, `merge` and `merge-commit` (merge-ways.mjs). */
-export const ACTIONS_DOC_VERSION = 2;
+/**
+ * The document's version: 2 since a merge has two ways, `merge` and `merge-commit` (merge-ways.mjs); 3 since the
+ * workspace asks for reviewers, and posts a review, by the pull request view's own actions.
+ */
+export const ACTIONS_DOC_VERSION = 3;
 const OTHER_WAY = { merge: 'merge-commit', 'bot-merge': 'bot-merge-commit' };
+const RENAMED = {
+  'add-reviewer': 'request-reviewers', 'request-changes': 'post-request-changes', 'ship-with-comments': 'post-approve', 'post-comments': 'post-comments-only', approve: 'ship-without',
+};
+/** The action an id is now: the documents of the versions before 3 have the workspace's own. */
+const nowCalled = (id) => (Object.hasOwn(RENAMED, id) ? RENAMED[id] : id);
 
 /**
  * The document as kept, made safe to read: `{ v, contexts: { <context>: [ids] }, edited: { <id>: { label?, kind?,
@@ -362,10 +377,12 @@ export function normalizeActionsDoc(raw) {
 
   for (const [id, ids] of Object.entries(plain(doc.contexts) ? doc.contexts : {})) {
     if (Array.isArray(ids)) {
-      contexts[id] = [...new Set(ids.filter((one) => typeof one === 'string' && one))];
+      contexts[id] = [...new Set(ids.filter((one) => typeof one === 'string' && one).map(nowCalled))];
     }
   }
-  for (const [id, edit] of Object.entries(plain(doc.edited) ? doc.edited : {})) {
+  for (const [kept, edit] of Object.entries(plain(doc.edited) ? doc.edited : {})) {
+    const id = nowCalled(kept);
+
     if (SHIPPED_ACTIONS[id] && plain(edit)) {
       const one = {};
 
@@ -385,13 +402,13 @@ export function normalizeActionsDoc(raw) {
   for (const [id, mine] of Object.entries(plain(doc.custom) ? doc.custom : {})) {
     if (!SHIPPED_ACTIONS[id] && plain(mine) && typeof mine.label === 'string' && KIND_IDS.includes(mine.kind)) {
       custom[id] = {
-        label: mine.label, kind: mine.kind, body: typeof mine.body === 'string' ? mine.body : '', from: typeof mine.from === 'string' ? mine.from : '',
+        label: mine.label, kind: mine.kind, body: typeof mine.body === 'string' ? mine.body : '', from: typeof mine.from === 'string' ? nowCalled(mine.from) : '',
       };
     }
   }
 
   // Before version 2 `merge` was the only way to merge: a button that carries it gets the other one beside it, once.
-  if (!(Number(doc.v) >= ACTIONS_DOC_VERSION)) {
+  if (!(Number(doc.v) >= 2)) {
     for (const [id, ids] of Object.entries(contexts)) {
       contexts[id] = ids.flatMap((one) => (OTHER_WAY[one] && !ids.includes(OTHER_WAY[one]) ? [one, OTHER_WAY[one]] : [one]));
     }
@@ -602,7 +619,7 @@ export function offeredNow(action, { vars = {}, facts = {} } = {}) {
  * a row shown but waiting, its description saying on what, `group` which rows it stands with);
  * `face` the id its rule picks. With none to pick it is the first that can be pressed, but never deleting the workspace
  * while its work is open: only where that is the first thing the place offers. Items are the button's actions offered now, in the person's order, each `{ id, label,
- * kind, own, host, isFace, description?, disabled?, danger? }`; `own` when the place's own press runs it. `empty` when nothing is on
+ * kind, own, host, isFace, description?, disabled?, danger?, icon? }`; `own` when the place's own press runs it. `empty` when nothing is on
  * the button at all. `groups`: each item says its group, for a line between two of them (ActionButton.vue): the place's
  * own word, else 'agent' for a prompt and '' for the rest.
  */
@@ -636,7 +653,7 @@ export function actionButton(contextId, {
         deletes.add(id);
       }
       items.push({
-        id, label: actionLabel(action, vars, own && typeof place.label === 'string' ? place.label : undefined), kind: action.kind, own, host: own ? place.host || base || id : '', isFace: false, ...(own && place.description ? { description: place.description } : {}), ...(own && place.disabled ? { disabled: true } : {}), ...(base === 'delete-workspace' ? { danger: true } : {}), ...(grouped ? { group: place?.group || (action.kind === 'builtin' ? '' : 'agent') } : {}),
+        id, label: actionLabel(action, vars, own && typeof place.label === 'string' ? place.label : undefined), kind: action.kind, own, host: own ? place.host || base || id : '', isFace: false, ...(own && place.description ? { description: place.description } : {}), ...(own && place.disabled ? { disabled: true } : {}), ...(base === 'delete-workspace' ? { danger: true } : {}), ...(SHIPPED_ACTIONS[base]?.icon ? { icon: SHIPPED_ACTIONS[base].icon } : {}), ...(grouped ? { group: place?.group || (action.kind === 'builtin' ? '' : 'agent') } : {}),
       });
     }
   }

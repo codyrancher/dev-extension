@@ -10,7 +10,7 @@ import {
   agentsApiPods, agentsApiSupervisor, agentsApiUrlOf, AGENTS_API_URL, AGENTS_API_VERSION,
 } from '../dev-api/agents-api.mjs';
 import {
-  agentsListingApply, agentsListingKey, agentsListingMerge, agentsListingRow, agentsListingTurns,
+  agentsListingApply, agentsListingInWorkspaces, agentsListingKey, agentsListingMerge, agentsListingRow, agentsListingTurns,
 } from '../dev-api/agents-listing.mjs';
 import { personPodBusy } from '../dev-api/person-pod.mjs';
 
@@ -179,7 +179,7 @@ test('rev 1: each pod\'s listing carries every conversation\'s title and its wor
       { id: 'agent-1', rev: 1, state: 'working', title: 'FAKE fixing the tests', at: '2026-12-11T10:00:00Z' },
       { id: 'agent-2', rev: 1, state: 'input', title: 'FAKE asks which branch', at: '2026-12-11T11:00:00Z' },
       { id: 'agent-3', rev: 1, state: 'idle', title: 'FAKE done' },
-      { id: 'p-fake-ws-1', rev: 1, state: 'working', title: 'FAKE in a workspace', at: '2026-12-11T09:00:00Z' },
+      { id: 'p-fake-ws-1', rev: 1, state: 'working', title: 'FAKE in a workspace', cli: 'agy', at: '2026-12-11T09:00:00Z' },
       { id: 'agent-5', rev: 1, state: '' },
     ],
   }).held;
@@ -188,6 +188,9 @@ test('rev 1: each pod\'s listing carries every conversation\'s title and its wor
   assert.deepEqual(turns.map((t) => [t.id, t.state, t.title]), [
     ['agent-1', 'working', 'FAKE fixing the tests'], ['agent-2', 'input', 'FAKE asks which branch'], ['agent-3', 'idle', 'FAKE done'], ['p-fake-ws-1', 'working', 'FAKE in a workspace'],
   ], 'every conversation with a state it believes, and none in doubt');
+  assert.deepEqual(agentsListingInWorkspaces(held), [{
+    id: 'p-fake-ws-1', workspace: 'fake-ws', title: 'FAKE in a workspace', cli: 'agy',
+  }], 'what is kept of one that ends with a share of its workspace');
   assert.deepEqual(personPodBusy({ conversations: turns, runs: [] }), {
     known: true,
     items: [

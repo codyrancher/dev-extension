@@ -57,6 +57,8 @@ export function chatReadScript({ id, off, sub, soff, nonce, projKey, cli }) {
     `ID=${ JSON.stringify(id) }; OFF=${ off }; SUB=${ JSON.stringify(sub) }; SOFF=${ soff }; CAP=${ CHAT_READ_CAP }; N=${ JSON.stringify(nonce) }`,
     `PROJ="$HOME/.claude/projects/${ projKey }"`,
     'uuid=$(cat "$(dirname "$HOME")/sessions/$ID.id" 2>/dev/null)',
+    // Ended, its id file went with its directory (sessions.sh, `end`). What its hook last wrote stays, and names it too.
+    '[ -n "$uuid" ] || [ -d "$(dirname "$HOME")/sessions/$ID" ] || uuid=$(sed -n \'s/.*"sessionId":"\\([^"]*\\)".*/\\1/p\' "$(dirname "$HOME")/sessions/$ID.state.json" 2>/dev/null)',
     'FILE=""',
     /*
      * Where the transcript is, which is the one thing about reading a conversation that the

@@ -5,8 +5,10 @@
 //
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with `capacity` or `CAPACITY_`.
 import { capacityToolName } from '../capacity.mjs';
+import { conversationLocation, conversationMachine, conversationProject } from '../conversation-id.mjs';
 import { identityQuoted } from '../workspace-identity.mjs';
 import { accessPeopleOwnerDisplayNames } from './access-people.mjs';
+import { capacityRecorderFor } from './capacity-recorder.mjs';
 import { capacityFor, capacityReaderFor, capacityStoreFor } from './capacity.mjs';
 import { LIVE_SLOT_KIND } from './live-slot.mjs';
 import { personScopeActive } from './person-scope.mjs';
@@ -90,6 +92,7 @@ export function capacityServiceFor(api) {
     const shown = accessPeopleOwnerDisplayNames({ users, records: records || [] });
 
     return {
+      by:        String(person?.owner || ''),
       names:     new Set([person?.owner, ...(caller?.names || [])].filter(Boolean)),
       admin:     caller?.admin === true,
       many:      (records || []).filter(personScopeActive).length > 1,
@@ -106,6 +109,12 @@ export function capacityServiceFor(api) {
 
     return !req ? 'automation' : (['workspace', 'agent', 'service'].includes(caller?.class) ? 'agent' : 'page');
   }
+
+  /**
+   * Whether what is asked comes from inside the cluster - a chat, an automation, a hook - and not from somebody at a page.
+   * One nobody can place is taken for a page's, since a person's message never waits.
+   */
+  const inside = async(req) => (await from(req).catch(() => 'page')) !== 'page';
 
   /** An owner as the caller of their own tool's start, when it begins from the line with nobody asking. */
   async function callerOf(owner) {
@@ -242,8 +251,11 @@ export function capacityServiceFor(api) {
       if (entry.kind === 'start') {
         await api.wsStartAsked(entry.workspace, true);
       } else if (entry.kind === 'agent') {
-        await api.conversationPrepare(entry.workspace);
-        await alone(entry.conversation, () => api.conversationStartNow(entry.conversation, entry.body?.values?.cli || ''));
+        // A message to a chat that has run starts its agent, and never its workspace, whoever sent it.
+        if (!entry.wake) {
+          await api.conversationPrepare(entry.workspace);
+        }
+        await alone(entry.conversation, () => api.conversationStartNow(entry.conversation, entry.body?.values?.cli || '', { kept: !!entry.wake }));
       } else if (entry.kind === 'run') {
         await api.autoRunFromLine(entry.automation, entry.run);
       } else if (!entry.workspace) {
@@ -312,7 +324,8 @@ export function capacityServiceFor(api) {
     }).concat([...wsSetup.records.values()].filter((r) => r.state === 'failed').map((r) => ({ name: r.name, failed: true }))),
     begin:      Object.fromEntries(['workspace', 'start', 'tool', 'agent', 'run'].map((kind) => [kind, begin])),
     dropped,
-    gone:       (entry) => !!entry.workspace && (api.wsDeletingNames().has(entry.workspace) || (kube.get('instances', entry.workspace) === null && now() - entry.at > CAPACITY_GONE_MS)),
+    gone:       (entry) => (entry.wake && api.conversations().some((row) => row?.id === entry.conversation && row.state === 'gone')) || (!!entry.workspace && (api.wsDeletingNames().has(entry.workspace) || (kube.get('instances', entry.workspace) === null && now() - entry.at > CAPACITY_GONE_MS))),
+    up:         (entry) => api.conversations().some((row) => row?.id === entry.conversation && row.alive && !row.resting),
     deployment: (namespace) => k8s(`/apis/apps/v1/namespaces/${ namespace }/deployments/${ namespace }`).catch(() => null),
     moved,
     now,
@@ -426,6 +439,97 @@ export function capacityServiceFor(api) {
     }, await who());
   }
 
+  // -- A chat that rests and is sent a message
+
+  /** What a conversation waits as, by itself or with the setup that starts it, or null. */
+  function waitsAs(id, to) {
+    const workspace = conversationProject(id);
+    const record = wsSetup.records.get(workspace);
+    const own = core.waiting(['agent', workspace, '', id, ''].join(':'), to);
+
+    return own || (record?.inLine && (record.conversations || []).some((c) => c.id === id) ? core.lineOf(workspace, to) : null);
+  }
+
+  /**
+   * A message from inside the cluster to a chat whose agent rests, or a start of one: null when its agent may start now,
+   * else the entry it waits as (spec.md, G2). Seventeen chats were sent a word each in 95 seconds on 28 December, and
+   * their agents took more than twice the processor there was.
+   *
+   * `keep(line)` keeps the message where the start finds it. A chat that waits already is not weighed again: its start is
+   * the line's, and what is sent meanwhile goes behind what is kept. Runs within `alone`.
+   */
+  async function wake(id, { cli = '', keep = async() => {} } = {}) {
+    let already = null;
+    let line = null;
+
+    try {
+      const to = await who();
+
+      already = waitsAs(id, to);
+      line = already || await wakeAsked(id, cli, to);
+    } catch (e) {
+      log(`${ id } could not be weighed, so it starts: ${ e?.message || e }`);
+    }
+    if (line) {
+      try {
+        await keep(line);
+      } catch (e) {
+        // Its sender is told that it was not kept, so there is nothing to start its agent for.
+        if (!already) {
+          await core.leave((entry) => entry.id === line.id);
+        }
+        throw e;
+      }
+    }
+
+    return line;
+  }
+
+  async function wakeAsked(id, cli, to) {
+    const workspace = conversationProject(id);
+    const instance = workspace ? await api.installationNamed(workspace) : null;
+
+    // On a computer of the person's own, or for a workspace on another cluster: it takes none of this Rancher's room.
+    if (conversationMachine(id) || (workspace && !local(instance))) {
+      return null;
+    }
+    const title = api.conversations().find((row) => row?.id === id)?.tabTitle;
+
+    return core.admit({
+      kind: 'agent', wake: true, workspace, conversation: id, what: String(title || workspace || id), owner: String((await api.personActing())?.owner || ownerIn(instance)), from: await from(), body: cli ? { values: { cli } } : {},
+    }, to);
+  }
+
+  /** The name a message that waits with `line` is kept under: the same words, sent again while it waits, are kept once. */
+  const keptAs = (line, text) => `wake-${ line.id }-${ api.hash(text).slice(0, 32) }`;
+
+  let begun = 0;
+
+  /** Chats whose agents came to life, by the list: each is counted, whichever way it was started. */
+  async function woke(ids) {
+    const here = ids.filter((id) => !conversationMachine(id) && (!conversationProject(id) || local(kube.get('instances', conversationProject(id)))));
+
+    begun += here.length;
+    if (here.length) {
+      await core.woke(here.map((id) => ({ conversation: id, workspace: conversationProject(id), run: conversationLocation(id).startsWith('auto-') })));
+    }
+  }
+
+  // -- The machine's log
+
+  const { record } = capacityRecorderFor({
+    dir: api.recordDir, fs: api.files, readFile: api.readFile, by: String(api.podName || '').slice(-5), now, log,
+    sample: () => {
+      const since = begun;
+
+      begun = 0;
+
+      return {
+        ...core.vitals(), list: api.listRead(), agents: api.conversations(), begun: since,
+      };
+    },
+  });
+
   /** The conversations that wait and that `to` may see, by id, each with the entry it waits as: its own, or its workspace's. */
   function conversationLines(to) {
     const out = new Map();
@@ -446,9 +550,11 @@ export function capacityServiceFor(api) {
     return line ? { ...run, note: line.text, line } : run;
   }
 
-  /** Whether a conversation of a workspace waits, by itself or with its workspace. */
+  /** Whether the first start of a conversation of a workspace waits, by itself or with its workspace. */
   function agentWaits(id, workspace) {
-    return !!workspace && (!!wsSetup.records.get(workspace)?.inLine || !!core.waiting(['agent', workspace, '', id, ''].join(':')));
+    const line = workspace ? core.waiting(['agent', workspace, '', id, ''].join(':')) : null;
+
+    return !!workspace && (!!wsSetup.records.get(workspace)?.inLine || (!!line && !line.wake));
   }
 
   /** What still runs, by the names a person knows it by; one with no name of its own is only counted. */
@@ -464,7 +570,7 @@ export function capacityServiceFor(api) {
    * is stopped under an agent that could not be rested; asked again, it does what is left. Refused, it throws the reason
    * alone: the page that shows it says what was not paused.
    */
-  async function pause(name) {
+  async function pause(name, pausedBy = null) {
     const rows = Object.values((await api.conversationDoc(true))?.items || {}).filter((row) => row?.workspace === name && row.alive && !row.resting);
     const tools = (await api.toolNamespacesNow()).filter((ns) => ns.metadata?.labels?.[LABEL_TOOL_OF] === name && !ns.metadata.deletionTimestamp)
       .map((ns) => ({ kind: String(ns.metadata.labels[LABEL_TOOL] || ''), label: ns.metadata.annotations?.[USER_TOOL_LABEL_ANNOTATION] })).filter(({ kind }) => kind && kind !== LIVE_SLOT_KIND);
@@ -490,7 +596,7 @@ export function capacityServiceFor(api) {
       throw failure(502, `${ agents }${ left.length === 1 ? 'his tool' : 'hese tools' } ${ stillRuns(left) }`);
     }
 
-    const answer = await api.wsStartAsked(name, false).catch(async(e) => {
+    const answer = await api.wsStartAsked(name, false, false, pausedBy).catch(async(e) => {
       // Of a workspace that is not there nothing runs; a Deployment that could not be read is a 404 too.
       if (e.status === 404 && !(await api.installationNamed(name))) {
         throw e;
@@ -506,5 +612,6 @@ export function capacityServiceFor(api) {
 
   return {
     ...core, who, local, places, setup, setupPlaced, setupAnswer, start, tool, toolAnswer, toolWaits, agent, agentWaits, conversationLines, runSaid, alone, pause,
+    inside, waitsAs, wake, keptAs, woke, record,
   };
 }

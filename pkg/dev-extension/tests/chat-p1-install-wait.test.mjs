@@ -694,6 +694,7 @@ test('a message for an open conversation that meets a held restart is queued, as
     conversationsIn:   async() => [{ id: 'p-ws-1', title: 'Review #9' }],
     paneAlive:         async() => true,
     conversationRowFor: async() => ({ state: 'working' }),
+    capacity:          openCapacity,
     partsPerson:       () => null,
     stageContext:      async() => {},
     queueFirstMessage: async(id, text) => {
@@ -718,7 +719,7 @@ test('a message for an open conversation that meets a held restart is queued, as
   assert.deepEqual(await wsConversation('ws', {
     find: 'any', open: 'send', prompt: 'FAKE new commits', title: 'Review #9',
   }), {
-    id: 'p-ws-1', title: 'Review #9', reused: true, delivery: 'queued', queued: 'FAKE new commits',
+    id: 'p-ws-1', title: 'Review #9', reused: true, delivery: 'queued', queued: 'FAKE new commits', runs: true,
   }, 'queued, which the setup types in once the restart has gone (WS_STEPS.delivered, patient)');
   assert.deepEqual(done, ['type p-ws-1 FAKE new commits', 'queue p-ws-1 FAKE new commits']);
   // Mutation: only `lacking` is queued (the request fails).

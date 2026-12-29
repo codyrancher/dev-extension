@@ -62,7 +62,7 @@ export const LIST_ACTIONS = {
   ],
   mine: [
     { value: 'open-github', label: 'Open on GitHub' },
-    { value: 'fix-ci', label: 'Fix checks' },
+    { value: 'fix-ci', label: 'Fix checks with the agent' },
     { value: 'merge', label: 'Merge' },
     { value: 'open-workspace', label: 'Open the workspace' },
     { value: 'start-workspace', label: 'Start a workspace without an agent' },

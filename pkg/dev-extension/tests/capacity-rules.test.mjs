@@ -86,6 +86,7 @@ test('what was just started counts at its usual cost until it is seen, for five 
     assert.equal(capacityComing([start({ kind })], node(), CAPACITY_DEFAULTS, NOW).cores, 1.5);
     assert.equal(capacityComing([start({ kind, at: NOW - CAPACITY_AGENT_COMING_MS })], node(), CAPACITY_DEFAULTS, NOW).count, 0, `${ kind }: its use is read by then`);
   }
+  assert.equal(capacityComing([start({ kind: 'tool', tool: 'e2e', cores: 0.5, limit: 0.75 })], node(), CAPACITY_DEFAULTS, NOW).cores, 0.25, 'no more than its limit');
   assert.equal(capacityComing([start({ over: true })], node(), CAPACITY_DEFAULTS, NOW).count, 0, 'a setup that ended, as an earlier dev-api kept it');
 });
 
@@ -306,7 +307,7 @@ test('a limit somebody else changed is left alone, full or quiet', () => {
 });
 
 test('quiet: every limit of ours goes back to its template, from the pods alone', () => {
-  const out = capacityGovern(node({ used: 2 }), [box('a', 1, { limit: 1.5, ours: true }), box('tool', 0, { template: null, limit: 2, ours: true }), box('b', 0)]);
+  const out = capacityGovern(node({ used: 2 }), [box('a', 0.7, { limit: 1.5, ours: true }), box('tool', 0, { template: null, limit: 2, ours: true }), box('b', 0)]);
 
   assert.deepEqual(out, [{ key: 'a', limit: 4, back: true }, { key: 'tool', limit: 12, back: true }]);
   assert.deepEqual(capacityGovern(node({ used: 11.9 }), [box('a', 1.5, { limit: 1.5, ours: true })], { ...CAPACITY_DEFAULTS, governor: 'off' }).map((c) => c.back), [true], 'turned off, it lets go');
@@ -409,6 +410,20 @@ test('given back once nobody has waited for a while, however quiet the machine i
   assert.deepEqual(cuts(5, [held]), {});
   assert.deepEqual(cuts(5, [held], {}), { scene: 4 });
   assert.deepEqual(capacityGovern(node({ used: 9 }), [held], { ...CAPACITY_DEFAULTS, governor: 'off' }, wanted), [{ key: 'scene', limit: 4, back: true }], 'turned off');
+});
+
+test('Kubernetes is slow: all that is hungry goes to its floor at once, whether somebody waits or not', () => {
+  const boxes = [box('scene', 3, { tool: 'e2e' }), box('ws', 3.8), box('asked', 2, { request: 1 }), box('small', 0.3)];
+
+  for (const waits of [{}, wanted]) {
+    assert.deepEqual(cuts(9.5, boxes, { ...waits, slow: true }), { scene: 0.5, ws: 0.5, asked: 1 });
+    assert.deepEqual(cuts(5, boxes, { ...waits, slow: true }), {}, 'a machine that is not much used is not what slows it');
+  }
+  assert.deepEqual(cuts(5, [box('scene', 0.5, { limit: 0.5, ours: true })], { slow: true }), {}, 'and nothing is given back meanwhile');
+});
+
+test('given back, a limit that is used at most doubles in a write', () => {
+  assert.deepEqual(cuts(5, [box('used', 0.4, { limit: 0.5, ours: true }), box('idle', 0.1, { limit: 0.5, ours: true })], {}), { used: 1, idle: 4 });
 });
 
 test('health says what the governor can do here', () => {

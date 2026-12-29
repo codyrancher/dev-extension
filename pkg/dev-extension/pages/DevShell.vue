@@ -39,7 +39,7 @@ import VersionSheets from '../components/version/VersionSheets.vue';
 import RoomSheet from '../components/room/RoomSheet.vue';
 import RoomSign from '../components/room/RoomSign.vue';
 import InboxBell from '../components/InboxBell.vue';
-import { toggleAgentPanel } from '../overlay';
+import { openAssistant, toggleAgentPanel } from '../overlay';
 import { followAssistant, assistantView } from '../assistant';
 import { drawerLive } from '../drawer';
 import ClusterSetup from '../components/setup/ClusterSetup.vue';
@@ -529,6 +529,7 @@ export default {
     this.unmounted = true;
     clearTimeout(this.switcherSeenTimer);
     window.removeEventListener('storage', this.onSwitcherSeen);
+    window.removeEventListener('dev:open-conversations', this.showConversations);
     this.stopSetupHost?.();
     this.stopDaily?.();
     this.stopSetup?.();
@@ -564,6 +565,7 @@ export default {
       this.stopSetupHost = registerAskHost();
       document.addEventListener('visibilitychange', this.onVisibility);
       document.addEventListener('keydown', this.onKey);
+      window.addEventListener('dev:open-conversations', this.showConversations);
       this.stopListOnMove = this.closeListOnNavigation();
       this.stopAway = subscribeNow(5000, (now) => {
         this.away = serviceAway(now);
@@ -884,6 +886,15 @@ export default {
       this.drawer = false;
       this.conversationsResume = false;
       this.conversations = true;
+    },
+
+    /** Asked for by the bell ("Read them"): where the conversations that ended with a share are listed, on either size. */
+    showConversations() {
+      if (this.narrow) {
+        this.openConversations();
+      } else {
+        void openAssistant();
+      }
     },
 
     /** The Hooks switch, in the menu or a phone's drawer: hooks on or off in this tab. */

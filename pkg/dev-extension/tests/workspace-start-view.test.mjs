@@ -395,7 +395,7 @@ test('the page: the start view in place of the old notice, Restart sent as manua
   assert.match(page, /startRefused\(e\) \{\n\s+this\.refused = \{ message: e\?\.message \|\| String\(e\) \};/);
   // Pause it holds this open's own start off, once nothing more is asked.
   assert.match(page, /pauseWorkspace\(\) \{[\s\S]{0,320}this\.heldStopped = true;/);
-  assert.match(page, /if \(!this\.autoStarted && !this\.sawRunning && !this\.heldStopped && !this\.startPreview && !ROOM_PREVIEW && !this\.roomLine && !this\.isSharedViewer && this\.workspace\?\.state === 'stopped' && !this\.startWait\) \{/);
+  assert.match(page, /if \(!this\.autoStarted && !this\.sawRunning && !this\.heldStopped && !this\.workspace\?\.pausedBy && !this\.startPreview && !ROOM_PREVIEW && !this\.roomLine && !this\.isSharedViewer && this\.workspace\?\.state === 'stopped' && !this\.startWait\) \{/);
   // Presence went with the idle stop.
   assert.doesNotMatch(page, /sayShowing|stopShowing|SHOWING_MS|everyWhileShown|\/presence/);
   assert.doesNotMatch(read('workspace-service.ts'), /sayShowing|\/presence/);
@@ -549,6 +549,7 @@ test('an open page starts the workspace it found paused, and leaves alone one th
   assert.ok(from > 0);
   assert.deepEqual(starts([paused]), ['open'], 'opened while it was paused');
   assert.deepEqual(starts([paused, paused, paused]), ['open'], 'once');
+  assert.deepEqual(starts([{ ...paused, pausedBy: { by: 'Dana Shah', reason: 'the disk is full' } }]), [], 'an administrator paused it: the press is the person\'s');
   assert.deepEqual(starts([running, paused, paused]), [], 'paused from My Work, by an administrator, or to make room');
   assert.deepEqual(starts([{ state: 'starting', replicas: 1 }, paused]), [], 'paused while it was starting');
   assert.deepEqual(starts([paused, running, paused], { late: true }), [], 'nobody was there until after it had run and was paused again');

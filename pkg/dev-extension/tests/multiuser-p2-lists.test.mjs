@@ -200,6 +200,7 @@ export const pageVisit = () => ({ onVisit: (fn) => (fn(), () => {}) });
 `);
   const real = {
     '../me-record.mjs': 'me-record.mjs', '../workspace-identity.mjs': 'workspace-identity.mjs', '../row-actions.mjs': 'row-actions.mjs', '../first-steps.mjs': 'first-steps.mjs',
+    '../merged-prs.mjs': 'merged-prs.mjs', '../workspace-repos.mjs': 'workspace-repos.mjs',
   };
   const wire = (text) => text.replace(/from '([^']+)';/g, (all, from) => {
     if (from === 'vue') {

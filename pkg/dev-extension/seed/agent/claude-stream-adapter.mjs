@@ -706,7 +706,7 @@ export class ClaudeStreamAdapter extends CliAdapter {
 
     // An MCP server's form for the person: a dialog in the terminal, and here a question like claude's own.
     if (subtype === 'elicitation') {
-      if (!this._askForm({ requestId }, body.requested_schema, body.message, body.message)) {
+      if (!this._askForm({ requestId, asker: String(body.mcp_server_name || '') }, body.requested_schema, body.message, body.message)) {
         this._writeJson(this._reply({ requestId }, { action: 'decline' }));
       }
 

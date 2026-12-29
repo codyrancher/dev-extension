@@ -83,7 +83,9 @@ export function baseScript() {
     // From here until the last step succeeds, nothing vouches for this workspace: a run that fails
     // partway must not leave an older stamp saying everything is in place.
     `rm -f ${ READY_STAMP } 2>/dev/null || true`,
-    `mkdir -p ${ BIN } $WS/.claude $WS/artifacts/a11y $WS/.kube $WS/.queue $WS/.home/.local/bin $WS/.home/.config/gh`,
+    `mkdir -p ${ BIN } $WS/.kube $WS/.home/.local/bin $WS/.home/.config/gh`,
+    // Collaborators' commands write in these too, as the group: the boot opened the tree to it before they were there (V104).
+    '(umask 002; mkdir -p $WS/.claude $WS/artifacts/a11y $WS/.queue)',
     // In the background: a review should not wait a minute for ffmpeg it may never use. setsid so
     // it outlives the exec, and a marker older than any real run is not stopping anything.
     'if [ "$(id -u)" = 0 ] && { ! command -v ffmpeg >/dev/null 2>&1 || ! command -v lsof >/dev/null 2>&1; }; then',

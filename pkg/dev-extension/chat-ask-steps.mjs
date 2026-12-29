@@ -98,6 +98,7 @@ export function stepDialog(base, steps) {
     kind:     'options',
     header:   String(q.header || ''),
     prompt:   textOf(q),
+    note:     q.note,
     options,
     press:    multi ? 'toggle' : base.press,
     step:     of > 1 ? { at: at + 1, of } : undefined,

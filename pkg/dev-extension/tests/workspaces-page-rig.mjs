@@ -1,14 +1,18 @@
 // The Workspaces page mounted with its own script and template, over a list a test gives it.
-import { Vue, compile, stub } from './sfc-mount-rig.mjs';
+import {
+  Vue, compile, read, stub,
+} from './sfc-mount-rig.mjs';
 import { roomModule, workspacesRoom } from './room-rig.mjs';
 import { CREATE_WORKSPACE_PROMPT } from '../make-prompts.mjs';
 import { meRecordKeeps } from '../me-record.mjs';
 import { workspaceCostIn } from '../conversation-cost.mjs';
+import { conversationsOfAll } from '../conversation-person.mjs';
 import { stopQuestion } from '../conversation-close.mjs';
 import { ROLES, roleOf } from '../workspace-roles.mjs';
 import { ago } from '../chat-state.mjs';
 import { FIRST_RUN_EMPTY } from '../first-run-copy.mjs';
 import * as inventory from '../workspace-inventory.mjs';
+import { questionCheckingHolds } from '../workspace-holds.mjs';
 import * as workspaceFilter from '../workspace-filter.mjs';
 import { attentionRank } from '../stage-derive.mjs';
 import { identityQuoted } from '../workspace-identity.mjs';
@@ -35,9 +39,13 @@ const UiSplitButton = {
   },
 };
 
-/** The page over `list` (and `all`, as an administrator, `shared` with `me`), its agent path and its starts recorded; `room` is room-rig.mjs's roomModule, `started` what a start answers. */
-export function page({ start, list = [], all = null, shared = [], me = null, fresh = [], room = roomModule(), started = {}, narrow = false } = {}) {
-  const calls = { prompts: [], starts: [] };
+/**
+ * The page over `list` (and `all`, as an administrator, `shared` with `me`), its agent path and its starts recorded; `room`
+ * is room-rig.mjs's roomModule, `started` what a start answers, `holds` what a workspace is read to hold, and `over` what
+ * the page is given instead of what is here.
+ */
+export function page({ start, list = [], all = null, shared = [], me = null, fresh = [], room = roomModule(), started = {}, narrow = false, holds = async() => ({ known: false }), over = {} } = {}) {
+  const calls = { prompts: [], starts: [], deleted: [], holds: [] };
   const deps = {
     ...Object.fromEntries(UI.map((name) => [name, stub(name, { slots: name === 'Page' ? ['actions'] : [] })])),
     Page:               stub('Page', { slots: ['actions'] }),
@@ -64,10 +72,20 @@ export function page({ start, list = [], all = null, shared = [], me = null, fre
     listAllWorkspaces:   async() => list,
     listWorkspacesAll:   async() => all || [],
     listSharedWorkspaces: async() => shared,
-    markWorkspaceSeen:   async() => {},
     takeRegistrar:       () => null,
     registrarState:      {},
-    deleteWorkspace:     async() => {},
+    deleteWorkspace:     async(store, ...of) => {
+      calls.deleted.push(of);
+    },
+    questionCheckingHolds,
+    // Loaded on the press, which a test has no bundler for.
+    workspaceTools:      {
+      workspaceHolds: (...of) => {
+        calls.holds.push(of);
+
+        return holds(...of);
+      },
+    },
     ...workspacesRoom(room, async(...of) => {
       calls.starts.push(of);
 
@@ -103,6 +121,7 @@ export function page({ start, list = [], all = null, shared = [], me = null, fre
     agentOf:             () => null,
     statusDoc:           { at: 1 },
     workspaceCostIn,
+    conversationsOfAll,
     stopQuestion,
     ROLES,
     roleOf,
@@ -117,9 +136,10 @@ export function page({ start, list = [], all = null, shared = [], me = null, fre
     WORKSPACE_ROUTE:       'workspace',
     WORKSPACES_ROUTE:      'workspaces',
     MY_WORK_ROUTE:         'my-work',
+    ...over,
   };
 
-  return { calls, Page: compile('pages/WorkspacesPage.vue', deps) };
+  return { calls, Page: compile('pages/WorkspacesPage.vue', deps, read('pages/WorkspacesPage.vue').replace("await import('../workspace-tools')", 'workspaceTools')) };
 }
 
 /** Mounted with `query` as its route's, as the router gives it. */

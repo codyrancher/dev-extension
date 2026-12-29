@@ -16,7 +16,9 @@ import {
   cluster, devApiRules, EDIT, RBAC
 } from './rbac-rig.mjs';
 
-const RANCHER = '/apis/management.cattle.io/v3/namespaces';
+const RANCHER = '/apis/management.cattle.io/v3';
+const PROJECTS = `${ RANCHER }/namespaces/local/projects`;
+const BINDINGS = `${ RANCHER }/projectroletemplatebindings`;
 const A = 'local---u-a';
 const B = 'local---u-b';
 const ORIGINAL = person('u-first', { agentPod: 'dev-agents/agent' });
@@ -49,11 +51,11 @@ function workbench({ instances = [], spaces = [], records = [] }) {
     if (at.startsWith(INSTANCES)) {
       return { items: c.instances };
     }
-    if (at.startsWith(`${ RANCHER }/local/projects`)) {
+    if (at.startsWith(PROJECTS)) {
       return { items: [...shares.keys()].map((user) => ({ metadata: { name: `p-${ user }`, labels: { 'dev.rancher.io/kind': 'person-project', 'dev.rancher.io/user': user } }, status: { backingNamespace: `local-p-${ user }` } })) };
     }
-    if (at.startsWith(RANCHER)) {
-      return { items: shares.get(/\/local-p-([^/]+)\//.exec(at)[1]) };
+    if (at.startsWith(BINDINGS)) {
+      return { items: [...shares].flatMap(([user, all]) => all.map((b) => ({ ...b, metadata: { ...b.metadata, namespace: `local-p-${ user }` }, projectName: `local:p-${ user }` }))) };
     }
     if (at.startsWith('/api/v1/namespaces/')) {
       return c.spaces.get(at.split('/').pop());
@@ -174,7 +176,7 @@ test('nobody is taken out while who has access can\'t be read', async() => {
 
   c.took();
   // dev-api has just started, so nothing was read before what fails now.
-  for (const unread of [`${ RANCHER }/local/projects`, `${ RANCHER }/local-p-u-a/`]) {
+  for (const unread of [PROJECTS, BINDINGS]) {
     c.projectMembersState.current = null;
     c.unread = (at) => at.startsWith(unread);
     await c.projectMembersSyncRun();

@@ -36,6 +36,8 @@ import NewConversationModal from './NewConversationModal.vue';
 import { focusConversation } from '../chat-focus';
 import { adminHold } from '../admin-hold.mjs';
 import { chatInLine } from '../chat-line';
+import { conversationLine } from '../room';
+import { ROOM_RUN } from '../room-words.mjs';
 import { readPrefs, onPrefs, patchPrefs } from '../prefs';
 import ask from './ask';
 import Facts from './ui/Facts.vue';
@@ -61,13 +63,16 @@ import { openConversation } from '../reviews';
 // ── onboarding: the just-in-time setup gate (setup-status.ts) ──
 import { requireSetup } from '../setup-status';
 // ── end onboarding ──
-import { stageAction, sayInWorkspace } from '../stage-actions';
+import { stageAction, sayInWorkspace, sendTarget } from '../stage-actions';
 import { docsWorkIssueOf, docsWorkPressPrompt } from '../docs-work.mjs';
 import WorkspaceSetupStage from './WorkspaceSetupStage.vue';
 import { postEffect, REVIEW_NOTE_BOX, REVIEW_NOTE_LINE } from '../review-post.mjs';
 import { applicableAction, actionApplies, withDelete } from '../action-applies.mjs';
 import { stageFacts } from '../stage-facts.mjs';
 import { ownNext, goesTo } from '../own-next.mjs';
+import { reviewNext, bumpNext, reviewGoesTo } from '../review-next.mjs';
+import { bumpOf, readBumpReviews } from '../home/home-data';
+import { pressBump } from '../bump-press';
 import { mergeQuestion, mergeNotice } from '../merge-ways.mjs';
 import { allowedMerges } from '../merge-ways';
 import { setTask, taskPositions } from '../pr-body.mjs';
@@ -88,7 +93,11 @@ import { startHeldOf } from '../start-holds.mjs';
 import {
   closedPreviewOf, closedOf, closeQuestion, stopQuestion, closedLine, unmarkMade,
 } from '../conversation-close.mjs';
-import { saveArtifact, devServerState, stopDevServer } from '../workspace-tools';
+import {
+  saveArtifact, devServerState, stopDevServer, workspaceHolds,
+} from '../workspace-tools';
+import { questionCheckingHolds } from '../workspace-holds.mjs';
+import { MEMBERS_ROW } from '../workspace-start-view.mjs';
 import {
   prepareWorkspaceNow, workspaceSetups, setupActive, watchSetup, retrySetup
 } from '../workspace-service';
@@ -120,7 +129,7 @@ import {
 } from '../reviews';
 import ActionButton from './actions/ActionButton.vue';
 import {
-  actionButton, actionPrompt, legacyPromptsOf, railContextId, railActionId, LEGACY_PROMPT_KEYS,
+  actionButton, actionPrompt, legacyPromptsOf, railContextId, railActionId, prActionId, LEGACY_PROMPT_KEYS,
 } from '../action-registry.mjs';
 import { actionsDoc } from '../actions-store';
 import {
@@ -184,12 +193,18 @@ const REATTACH_GRACE_MS = 8_000;
 
 /** The stage button's own way into the pull request, by its action's id. */
 const OPEN_PR = 'open-pr-view';
-/** The button's one row that is not an action: who else can see the owner's workspaces (MembersSheet). */
-const MEMBERS = 'members';
 
-/** A step of the person's own approved pull request, before its id: a press this page runs itself (runStep). */
+/** A step of the workspace's pull request, before its id: a press this page runs itself (runStep). */
 const STEP = 'step:';
 const OPEN_GITHUB = 'open-github';
+/** The steps this page runs itself, by the method that does; the rest are in the pull request's window (runStep). */
+const STEP_RUNS = {
+  merge: 'merge', 'merge-commit': 'merge', 'mark-ready': 'markReady', 'rerun-ci': 'rerunCi', 'address-feedback': 'answerFeedback', 'start-review': 'startReview', 'new-commits': 'reviewAgain', 'post:requestChanges': 'requestChanges', 'post:shipWithComments': 'shipWithComments', 'post:postComments': 'postComments', 'ship-without': 'openApprove', 'bot-merge': 'runBump', 'bot-merge-commit': 'runBump', 'bot-review': 'runBump', 'bot-forget': 'runBump',
+};
+/** Where in that window each of the rest is (workspace-link.mjs). */
+const STEP_AT = {
+  'go-replies': 'first:draft', 'send-replies': 'send', 'send-rerequest': 'send', 'rerequest-only': 'reviewers', 'see-checks': 'tab:checks', 'read-feedback': 'first:needs-you', rerequest: 'reviewers', 'request-reviewers': 'reviewers', 'go-findings': 'first:finding', 'read-replies': 'first:needs-you', 'look-again': 'filter:since-review', 'post-all-comments': 'post', 'add-summary': 'add-summary',
+};
 
 /** What a verdict of the Actions row records on GitHub, as its second line (review-post.mjs, R27). */
 function verdictEffect(run, findings = 0) {
@@ -406,6 +421,8 @@ export default {
       stopPopouts: null,
       // This workspace's pull request as dev-api pushes it, its item and its review document; see holdPrFrames.
       stopPr:         null,
+      // It, composed of both; null until both are here. GitHub's item alone knows no finding, drafted reply or run.
+      prWhole:        null,
       // The GitHub store's subscription for this workspace's issue; see watchGithub.
       stopGithub:     [],
       // The unwatch for the pushed workspace statuses; see mounted.
@@ -930,7 +947,7 @@ export default {
     prDetail() {
       const pr = this.status?.pr;
 
-      return pr ? githubStore.items[`${ this.repo }#${ pr }`]?.detail || null : null;
+      return pr ? this.prWhole || githubStore.items[`${ this.repo }#${ pr }`]?.detail || null : null;
     },
 
     /** What decides which of the stage's actions are offered now (action-applies.mjs): the status and the pull request read. */
@@ -945,14 +962,33 @@ export default {
       return this.evidence?.find((section) => section.id === 'pull-request')?.drafted || null;
     },
 
-    /**
-     * What the person's own approved pull request asks next (own-next.mjs), as its window and My Work's card have it:
-     * the button's face and first rows at the stage it is at. Null before it is approved, and at a stage looked back at.
-     */
-    ownSteps() {
-      const own = this.status?.kind === 'fix' && this.shown === 'approved' && !this.lookingBack;
+    /** The agent's review of the bump this workspace is about (home-data.ts bumpOf); null for any other pull request. */
+    bump() {
+      return bumpOf(this.prDetail?.meta?.author || '', this.repo, this.status?.pr || 0);
+    },
 
-      return own ? ownNext(this.actionFacts, { merges: () => allowedMerges(this.repo) }) : null;
+    /**
+     * What the workspace's pull request asks next (own-next.mjs, and review-next.mjs for somebody else's and a bot's), as
+     * its window and My Work's card have it: the button's face and first rows at the stage it is at. Null with no open
+     * pull request read, and at a stage looked back at.
+     */
+    prSteps() {
+      const s = this.status;
+
+      if (!s?.pr || this.lookingBack || !['fix', 'review'].includes(s.kind)) {
+        return null;
+      }
+      const merges = () => allowedMerges(this.repo);
+
+      if (s.kind === 'fix') {
+        return ownNext(this.actionFacts, { merges });
+      }
+      const reviewed = () => (this.prWhole ? reviewNext(this.actionFacts, { verdict: this.findingVerdict, marks: false }) : null);
+      const next = this.bump ? bumpNext({ ...this.actionFacts, ...this.bump }, { merges }) : reviewed();
+
+      return next && {
+        face: prActionId(next.face), rows: next.rows.map((r) => ({ ...r, step: r.id, id: prActionId(r.id), label: reviewGoesTo(r, { posts: true }) })),
+      };
     },
 
     /**
@@ -1203,6 +1239,7 @@ export default {
         issueUrl: this.issue ? `https://github.com/${ this.repo }/issues/${ this.issue }` : '',
         bugUrl:   this.bug ? `${ jiraBase() }/browse/${ this.bug }` : '',
         failures: pr ? `(read them from $CLAUDE_HARNESS_API/my-work/pr/${ pr }/ci)` : '',
+        bump:     this.bump ? `$CLAUDE_HARNESS_API/my-work/dependabot/pr/${ pr }/review-context` : '',
       };
     },
 
@@ -1210,6 +1247,7 @@ export default {
      * The stage's action button (the person, 2026-12-01: every automated action a split button, nothing hidden): the
      * row below as the stage's own presses, its lead's face as the face, and every other action of this kind of
      * stage that can run now (action-registry.mjs), in the person's order, each run the way its button runs it.
+     * `last` is the rows under them: Members, for the workspace's owner, and Delete the workspace.
      */
     railButton() {
       const context = this.status ? railContextId(this.status.kind, this.shown) : '';
@@ -1218,15 +1256,15 @@ export default {
         return null;
       }
       const lead = this.actionLayout.lead;
-      const steps = this.ownSteps;
-      // An approved pull request's steps are the one list its window and My Work's card have too; of the stage's own row
+      const steps = this.prSteps;
+      // A pull request's steps are the one list its window and My Work's card have too; of the stage's own row
       // only deleting the workspace is left. The agent's prompts are not presses of this page's, but for the feedback's.
       const stage = (lead?.actions || []).map((a) => ({
         id: railActionId(a), host: a.key, label: a.label, description: a.description || '', group: 'workspace',
       })).filter((a) => a.id && (!steps || a.id === 'delete-workspace'));
       const offered = [
-        ...(steps?.rows || []).filter((r) => !r.agent || r.id === 'address-feedback').map((r) => ({
-          id: r.id, host: `${ STEP }${ r.id }`, label: goesTo(r), description: r.description, disabled: r.disabled, group: r.agent ? 'agent' : '',
+        ...(steps?.rows || []).filter((r) => !r.agent || STEP_RUNS[r.step || r.id]).map((r) => ({
+          id: r.id, host: `${ STEP }${ r.step || r.id }`, label: goesTo(r), description: r.description, disabled: r.disabled, group: r.group || (r.agent ? 'agent' : ''),
         })),
         ...stage,
       ];
@@ -1240,29 +1278,29 @@ export default {
 
       const face = steps ? steps.face || OPEN_PR : (lead ? railActionId(lead.chosen) : '');
       const button = actionButton(context, {
-        vars: this.railVars, facts: { ...this.actionFacts, stage: this.shown }, offered, face, doc: actionsDoc(), groups: !!steps,
+        vars: this.railVars, facts: { ...this.actionFacts, stage: this.shown, bump: !!this.bump }, offered, face, doc: actionsDoc(), groups: !!steps,
       });
 
-      if (!this.canShare || !(button.items.length || button.empty)) {
-        return button;
-      }
-      // Just above Delete the workspace, wherever the person has put that, else last.
-      const at = button.items.findIndex((item) => item.host === 'delete-workspace' || item.id === 'delete-workspace');
-      const items = [...button.items];
+      // Deleting it stands apart from what moves the work, until it is the face or the person has put it in an order of their own.
+      const deletes = actionsDoc()?.contexts?.[context] ? [] : button.items.filter((item) => item.id === 'delete-workspace' && !item.isFace);
+      const last = [
+        ...(this.canShare && (button.items.length || button.empty) ? [MEMBERS_ROW] : []),
+        ...deletes.map((item) => ({ ...item, testid: `action-${ item.id }` })),
+      ];
+      const items = button.items.filter((item) => !deletes.includes(item));
 
-      items.splice(at < 0 ? items.length : at, 0, {
-        id: MEMBERS, host: MEMBERS, label: 'Members', kind: 'builtin', ...(items[at]?.group ? { group: items[at].group } : {}),
-      });
-
-      return { ...button, items };
+      // With nothing else on it the button is still there, as Edit actions…, for the sake of its last rows.
+      return { ...button, items, last, empty: button.empty || (!!deletes.length && !items.length) };
     },
 
     /**
      * Whether what the button is judged by is still being read: the status itself, or the pull request it names. Its
-     * place is held until then, so it neither says one thing and then another nor moves the page as it arrives.
+     * place is held until then, so it neither says one thing and then another nor moves the page as it arrives. A
+     * review is judged by its findings too, which come beside the pull request.
      */
     railReading() {
-      const read = this.status?.pr ? !!this.prDetail : !!this.status && this.status !== this.provisional;
+      const pull = this.status?.kind === 'review' ? this.prWhole : this.prDetail;
+      const read = this.status?.pr ? !!pull : !!this.status && this.status !== this.provisional;
 
       return !this.isViewer && !this.columnRead && !read;
     },
@@ -1285,7 +1323,9 @@ export default {
         doneLabel: this.doneLabel(),
         // With only deleting left there is nothing to put forward, and the button says Edit actions….
         variant:   this.railButton.face ? 'primary' : 'secondary',
+        agent:     !!this.railButton.face && this.railButton.face.kind !== 'builtin',
         moreLabel: `More actions for ${ identityQuoted(this.title) }`,
+        extra:     this.railButton.last,
       };
     },
 
@@ -1595,6 +1635,16 @@ export default {
   },
 
   watch: {
+    /** What the agent said of a bump is My Work's to read, which may not be open. */
+    bump: {
+      immediate: true,
+      handler(now, was) {
+        if (now && !was) {
+          readBumpReviews();
+        }
+      },
+    },
+
     /** Hold a previously-live conversation mounted across a transient alive drop (e.g. state-api restart). */
     conversations(list) {
       const seen = this._seenAlive || (this._seenAlive = {});
@@ -1987,8 +2037,11 @@ export default {
       if (c.agent === 'working') {
         return { label: 'Working', tone: 'working' };
       }
+      if (needs) {
+        return { label: 'New reply', tone: 'accent' };
+      }
 
-      return needs ? { label: 'New reply', tone: 'accent' } : null;
+      return conversationLine(c.id) ? { label: ROOM_RUN, tone: 'waiting' } : null;
     },
 
     /** A phone row's menu: the desktop tab's set, Stop the agent only while it runs. */
@@ -3020,7 +3073,7 @@ export default {
      * the person's (or one this stage does not press itself) sent into the workspace's conversation.
      */
     async runRailAction(id) {
-      const item = (this.railButton?.items || []).find((i) => i.id === id);
+      const item = [...(this.railButton?.items || []), ...(this.railButton?.last || [])].find((i) => i.id === id);
 
       if (!item || this.busy) {
         return;
@@ -3028,7 +3081,7 @@ export default {
       if (item.host === OPEN_PR) {
         return this.showPullRequest();
       }
-      if (item.host === MEMBERS) {
+      if (item.id === MEMBERS_ROW.id) {
         return this.$emit('members');
       }
       if (String(item.host).startsWith(STEP)) {
@@ -3042,20 +3095,15 @@ export default {
     },
 
     /**
-     * A step of the person's own approved pull request (own-next.mjs): merged, run again or handed to the agent from
-     * here; read, sent or asked for in the pull request's window, at its place; or done on GitHub, in a new tab.
+     * A step of the workspace's pull request (own-next.mjs, review-next.mjs): merged, marked ready, posted, run again or
+     * handed to the agent from here; read, sent or asked for in its window, at its place; or done on GitHub, in a new tab.
      */
     runStep(id) {
       const url = this.railVars.prUrl;
       const page = {
         'merge-github': url, 'update-branch': url, 'conflicts-github': `${ url }/conflicts`, [OPEN_GITHUB]: url,
       }[id];
-      const run = {
-        merge: 'merge', 'merge-commit': 'merge', 'rerun-ci': 'rerunCi', 'address-feedback': 'answerFeedback',
-      }[id];
-      const at = {
-        'go-replies': 'first:draft', 'send-replies': 'send', 'send-rerequest': 'send', 'rerequest-only': 'reviewers', 'see-checks': 'tab:checks', 'read-feedback': 'first:needs-you', rerequest: 'reviewers',
-      }[id];
+      const run = id === 'post-findings' ? this.findingVerdict : STEP_RUNS[id];
 
       if (page) {
         window.open(page, '_blank', 'noopener');
@@ -3063,12 +3111,39 @@ export default {
         return undefined;
       }
 
-      return run ? this.run({ run, arg: id }) : this.showPullRequest(at || '');
+      return run ? this.run({ run, arg: id }) : this.showPullRequest(STEP_AT[id] || '');
+    },
+
+    /** A press on a bot's bump (bump-press.ts), as its window and My Work run it. */
+    async runBump(id) {
+      const done = await pressBump(this.$store, id, { number: this.status.pr, repo: this.repo, title: this.prDetail?.meta?.title || '' }, (question) => this.askQuestion(question), this.railVars);
+
+      if (!done) {
+        return false;
+      }
+      this.notice = done.said;
+      if (done.merged) {
+        this.taskFinished('merged');
+      }
+
+      return this.settle();
     },
 
     /** A prompt or a script of the person's pressed in the pull request view, or a static site sheet's example prompt: into this workspace's conversation. */
     onPrPrompt(sent) {
       return this.sendPrompt('prompt', sent);
+    },
+
+    /**
+     * The assistant a prompt goes to, for its own sign-in to be asked for: that of the conversation `say` picks, or with
+     * a `title` the one of that title, which dev-api continues. '' when a new conversation starts, on the default.
+     */
+    sendsTo(title = '') {
+      const to = title ? this.conversations.find((c) => c.title === title) : sendTarget(this.workspace.name, this.conversations, {
+        focused: this.liveShown, current: this.currentConversation, pr: this.status?.pr || 0,
+      });
+
+      return to?.cli || '';
     },
 
     /** A prompt or a script (actionPrompt's `{ title, text }`) into the workspace's conversation, as the button `key`. */
@@ -3078,7 +3153,7 @@ export default {
       }
       this.busy = key;
       try {
-        if (!await requireSetup(['agent'], `${ sent.title } goes to your coding agent.`)) {
+        if (!await requireSetup(['agent'], `${ sent.title } goes to your coding agent.`, { cli: this.sendsTo() })) {
           return;
         }
         this.error = '';
@@ -3399,6 +3474,7 @@ export default {
     holdPrFrames() {
       this.stopPr?.();
       this.stopPr = null;
+      this.prWhole = null;
       const pr = this.status?.pr || 0;
 
       if (pr) {
@@ -3407,6 +3483,7 @@ export default {
           if (why !== 'held') {
             this.prPushed(d);
           }
+          this.prWhole = d;
         });
       }
     },
@@ -3709,14 +3786,15 @@ export default {
         return;
       }
       this.starting = true;
+      const holder = typeof cli === 'string' ? cli : '';
+
       try {
         // ── onboarding: the coding agent, asked for here if it is not set up ──
-        if (!await requireSetup(['agent'], 'A new conversation starts with your coding agent.')) {
+        if (!await requireSetup(['agent'], 'A new conversation starts with your coding agent.', { cli: holder })) {
           return;
         }
         // ── end onboarding ──
         this.error = '';
-        const holder = typeof cli === 'string' ? cli : '';
         // One that meets the hold on restarts waits for it, saying when beside Start (UP-4).
         const started = await whileHeld(() => createConversation({
           ...launch, workspace: this.workspace.name, cli: holder, start: true, prepare: true,
@@ -4144,12 +4222,13 @@ export default {
       if (!this.issue) {
         throw new Error('This workspace is not named for an issue.');
       }
+      const edited = this.prompts.startFix;
+
       // ── onboarding: GitHub and the coding agent, asked for here if they are not set up ──
-      if (!await requireSetup(['github', 'agent', 'author'], `Fixing #${ this.issue } needs GitHub and your coding agent.`, { repo: this.repo })) {
+      if (!await requireSetup(['github', 'agent', 'author'], `Fixing #${ this.issue } needs GitHub and your coding agent.`, { repo: this.repo, cli: this.sendsTo(edited ? '' : `Fix #${ this.issue }`) })) {
         return;
       }
       // ── end onboarding ──
-      const edited = this.prompts.startFix;
 
       let board = null;
       let boardError = '';
@@ -4210,13 +4289,14 @@ export default {
       if (!await this.reviewWorthStarting(this.pr)) {
         return false;
       }
+      // A docs repository's review is the docs review skill's, which startPrReview sends (docs-work.mjs).
+      const editedReview = docsWorkPressPrompt('full-review', { repo: this.repo, pr: this.pr }) ? '' : this.prompts.startReview;
+
       // ── onboarding: the just-in-time setup gate ──
-      if (!await requireSetup(['github', 'agent'], `Reviewing #${ this.pr } needs GitHub and your coding agent.`)) {
+      if (!await requireSetup(['github', 'agent'], `Reviewing #${ this.pr } needs GitHub and your coding agent.`, { cli: this.sendsTo(editedReview ? '' : `Review #${ this.pr }`) })) {
         return false;
       }
       // ── end onboarding ──
-      // A docs repository's review is the docs review skill's, which startPrReview sends (docs-work.mjs).
-      const editedReview = docsWorkPressPrompt('full-review', { repo: this.repo, pr: this.pr }) ? '' : this.prompts.startReview;
 
       await agentReady();
 
@@ -4566,10 +4646,12 @@ export default {
     },
 
     async remove() {
-      if (!await this.askQuestion(deleteQuestion(this.title))) {
+      const { name } = this.workspace;
+
+      if (!await this.askQuestion(questionCheckingHolds(deleteQuestion(this.title), () => workspaceHolds(name, { repo: this.repo, pr: this.status?.pr })))) {
         return false;
       }
-      await deleteWorkspace(this.$store, this.workspace.name);
+      await deleteWorkspace(this.$store, name);
       // Over another page, the person goes back to that page: the host closes.
       if (this.embedded) {
         this.$emit('deleted');
@@ -4846,13 +4928,9 @@ export default {
             v-bind="railGiven"
             data-testid="dev-stage-primary"
             @run="runRailAction"
+            @extra="runRailAction"
           >
             <template #default="{ face }">
-              <UiIcon
-                v-if="face && face.kind !== 'builtin' && !busy"
-                name="icon-ai"
-                size="sm"
-              />
               {{ merging ? 'Merging…' : face ? face.label : 'Edit actions…' }}
             </template>
           </ActionButton>
@@ -5062,13 +5140,9 @@ export default {
           :sheet-title="title"
           data-testid="dev-stage-primary"
           @run="runRailAction"
+          @extra="runRailAction"
         >
           <template #default="{ face }">
-            <UiIcon
-              v-if="face && face.kind !== 'builtin' && !busy"
-              name="icon-ai"
-              size="sm"
-            />
             {{ merging ? 'Merging…' : face ? face.label : 'Edit actions…' }}
           </template>
         </ActionButton>
@@ -5828,13 +5902,9 @@ export default {
               :sheet-title="title"
               data-testid="dev-conversation-stage-primary-popped"
               @run="runRailAction"
+              @extra="runRailAction"
             >
               <template #default="{ face }">
-                <UiIcon
-                  v-if="face && face.kind !== 'builtin' && !busy"
-                  name="icon-ai"
-                  size="sm"
-                />
                 {{ merging ? 'Merging…' : face ? face.label : 'Edit actions…' }}
               </template>
             </ActionButton>
@@ -5936,13 +6006,9 @@ export default {
           :sheet-title="title"
           data-testid="dev-conversation-stage-primary-phone"
           @run="runRailAction"
+          @extra="runRailAction"
         >
           <template #default="{ face }">
-            <UiIcon
-              v-if="face && face.kind !== 'builtin' && !busy"
-              name="icon-ai"
-              size="sm"
-            />
             {{ merging ? 'Merging…' : face ? face.label : 'Edit actions…' }}
           </template>
         </ActionButton>

@@ -334,13 +334,13 @@ test('the face: the first matching row wins (§3.2), and the caret groups the re
 
   assert.deepEqual(prFace(a), { id: 'go-replies', label: 'Review 3 replies', variant: 'secondary', external: false });
   // The sends are offered while replies are to go, each waiting on the rest (tests/reply-comments.test.mjs).
-  assert.deepEqual(labels(prMenu(a)), ['Send 4 replies', 'Send and re-request review', 'Re-request review only…', 'See failing checks', 'Re-run failed checks', '┊', 'Address feedback with the agent', 'Fix checks with the agent', '┊', 'Open on GitHub']);
+  assert.deepEqual(labels(prMenu(a)), ['Send 4 replies', 'Send and re-request review', 'Re-request review only…', 'See the failing checks', 'Re-run failed checks', 'Read the feedback', '┊', 'Address the feedback', 'Fix checks with the agent', '┊', 'Open on GitHub']);
   const aGood = { ...a, replies: { all: 4, good: 4, ready: true } };
 
   assert.deepEqual(prFace(aGood), {
     id: 'send-replies', label: 'Send 4 replies', variant: 'primary', external: false, description: 'Comments on GitHub with 4 replies, without a verdict',
   });
-  assert.deepEqual(labels(prMenu(aGood)).slice(0, 4), ['Send and re-request review', 'Re-request review only…', 'See failing checks', 'Re-run failed checks']);
+  assert.deepEqual(labels(prMenu(aGood)).slice(0, 4), ['Send and re-request review', 'Re-request review only…', 'See the failing checks', 'Re-run failed checks']);
   assert.equal(prFace({ ...a, replies: { all: 1, good: 0 } }).label, 'Review 1 reply');
   // B: nothing unsent, a dismissed review, nobody asked.
   const bMeta = { ...meta, ci: { failing: 0 } };
@@ -350,7 +350,7 @@ test('the face: the first matching row wins (§3.2), and the caret groups the re
   };
 
   assert.deepEqual(prFace(b), { id: 'rerequest', label: 'Re-request review…', variant: 'primary', external: false });
-  assert.deepEqual(labels(prMenu(b)), ['Open on GitHub']);
+  assert.deepEqual(labels(prMenu(b)), ['Request reviewers…', '┊', 'Open on GitHub']);
   assert.equal(prMenu(b).pop().href, 'https://github.com/o/r/pull/1');
   // The person's own PR never offers approval or a review.
   for (const state of [a, aGood, b]) {
@@ -360,8 +360,9 @@ test('the face: the first matching row wins (§3.2), and the caret groups the re
   }
   assert.equal(prFace({ ...b, eligible: [], everReviewed: false }).label, 'Request reviewers…');
   assert.equal(prFace({ ...b, meta: { ...bMeta, draft: true } }).label, 'Mark ready for review');
-  assert.deepEqual(prFace({ ...b, meta: { ...bMeta, mergeableState: 'dirty' } }), {
-    id: 'conflicts', label: 'Resolve conflicts on GitHub', variant: 'secondary', external: true, href: 'https://github.com/o/r/pull/1/conflicts',
+  assert.equal(prFace({ ...b, meta: { ...bMeta, mergeableState: 'dirty' } }).id, 'resolve-conflicts', 'the agent\'s, in a workspace');
+  assert.deepEqual(prFace({ ...b, hosted: false, meta: { ...bMeta, mergeableState: 'dirty' } }), {
+    id: 'conflicts', label: 'Resolve conflicts on GitHub', icon: 'icon-external-link', variant: 'secondary', external: true, href: 'https://github.com/o/r/pull/1/conflicts',
   });
   const approved = { ...bMeta, approvedBy: ['x'], mergeableState: 'clean' };
 
@@ -381,7 +382,7 @@ test('the face: the first matching row wins (§3.2), and the caret groups the re
   assert.deepEqual(labels(prMenu(c)), ['Mark all 9 good', 'Ship it without comments', '┊', 'Show the agent', 'Stop the agent', '┊', 'Open on GitHub']);
   const cGood = { ...c, findings: { all: 9, good: 9, ready: true } };
 
-  assert.deepEqual(prFace(cGood), { id: 'post-findings', label: 'Post 9 findings and ask for changes', variant: 'primary', external: false });
+  assert.deepEqual(prFace(cGood), { id: 'post-findings', label: 'Post 9 findings and ask for changes', description: 'Requests changes on GitHub with 9 comments', variant: 'primary', external: false });
   // The face names its verdict, the caret holds the other two, so every verdict is in view (2026-12-05).
   assert.equal(prFace({ ...cGood, verdict: 'shipWithComments' }).label, 'Post 9 findings and approve');
   assert.equal(prFace({ ...cGood, verdict: 'postComments' }).label, 'Post 9 findings as comments only');
@@ -402,12 +403,12 @@ test('the face: the first matching row wins (§3.2), and the caret groups the re
 
   assert.equal(prFace(d).label, 'Review 1 finding');
   // The caret's row keeps its id (the rail's action of that name) and reads as Next up's card does.
-  assert.deepEqual(prMenu(d).filter((r) => r.id === 'review-new-commits'), [{ id: 'review-new-commits', label: 'See the new commits' }]);
+  assert.deepEqual(prMenu(d).filter((r) => r.id === 'review-new-commits'), [{ id: 'review-new-commits', label: 'See the new commits', agent: true }]);
   assert.deepEqual(labels(prMenu(d)), ['Ship it without comments', '┊', 'See the new commits', '┊', 'Open on GitHub']);
   // The finding is still to go, so its Mark good stays the one filled button and the face is drawn secondary.
-  assert.deepEqual(prFace({ ...d, findingAfterNewCommits: false }), { id: 'review-new-commits', label: 'See the new commits', variant: 'secondary', external: false });
-  assert.deepEqual(prFace({ ...d, findingAfterNewCommits: false, findings: { all: 1, good: 1 } }), { id: 'review-new-commits', label: 'See the new commits', variant: 'primary', external: false });
-  assert.deepEqual(prFace({ ...d, findingAfterNewCommits: false, hosted: false }), { id: 'see-new-commits', label: 'See the new commits', variant: 'secondary', external: false });
+  assert.deepEqual(prFace({ ...d, findingAfterNewCommits: false }), { id: 'review-new-commits', label: 'See the new commits', agent: true, variant: 'secondary', external: false });
+  assert.deepEqual(prFace({ ...d, findingAfterNewCommits: false, findings: { all: 1, good: 1 } }), { id: 'review-new-commits', label: 'See the new commits', agent: true, variant: 'primary', external: false });
+  assert.deepEqual(prFace({ ...d, findingAfterNewCommits: false, hosted: false }), { id: 'see-new-commits', label: 'See the new commits', agent: true, variant: 'secondary', external: false });
   // The agent at work is the press only when nothing waits on the person: the findings it has filed do.
   assert.equal(prFace({ ...c, runActive: true }).label, prFace(c).label);
   assert.equal(prFace({ ...cGood, runActive: true }).label, 'Show the agent', 'and nothing is posted while it is still adding to it');

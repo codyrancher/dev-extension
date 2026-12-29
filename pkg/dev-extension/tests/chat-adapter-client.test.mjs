@@ -126,7 +126,7 @@ async function makeAdapterRig() {
     'const document = { hidden: false };',
     'const PUSH_ASK_MS = 2000;',
     'const enabled = ref(true);',
-    'const inAgentPod = ref(true);',
+    'const inAgentPod = ref(true); const endedWhy = ref("");',
     'const paneId = ref("conv-adapter-1");',
     'const onMachine = ref(false);',
     'const cli = ref<"claude" | "agy">("agy");',
@@ -214,6 +214,7 @@ async function makeAdapterRig() {
     'const typing = new Set<string>();',
     // Not in line for room (chat-line.ts; tests/chat-line.test.mjs has that).
     'const chatLine = { waits: { value: false }, say: () => {}, settle: () => {} };',
+    'const chatKept = { holds: { value: false }, heard: () => {}, settle: () => {} };',
     'const workspaceWake = { sent: async() => {} };',
     'const pendingKey = () => `pending-${ Date.now().toString(36) }-${ Math.random() }`;',
     'const onItsWay = new Map<string, Promise<boolean>>();',

@@ -47,6 +47,11 @@ function nameOf(member) {
   return member.displayName || member.username || member.login || member.userId;
 }
 
+/** A shell they had open in a workspace outlives the role, and whether they have one can't be known from here. */
+function openShell(member) {
+  return member.role === 'collaborator' ? ` If ${ firstName(nameOf(member)) } may still have a shell open from Rancher, pause the workspace and start it again.` : '';
+}
+
 function formatRancherError(err) {
   const msg = String(err?.message || err || '').trim();
 
@@ -103,7 +108,8 @@ export default {
       addError:         '',
       rowBusy:          '',
       rowDone:          {},
-      removedNotice:    null,
+      /** What a change to somebody's access came to, said over the list: `{ member, message }`, with `action` and `roleTemplateName` where it can be taken back. */
+      accessNotice:     null,
       confirmDialog:    null,
       confirmBusy:      false,
     };
@@ -112,8 +118,8 @@ export default {
   computed: {
     introLineTwo() {
       return this.hasHooks
-        ? 'Members see every workspace you have, now and later, but not your hooks. Viewers follow each one: its stage, issue and pull request. Collaborators also work in it, with their own agent, and push as themselves.'
-        : 'Members see every workspace you have, now and later. Viewers follow each one: its stage, issue and pull request. Collaborators also work in it, with their own agent, and push as themselves.';
+        ? 'Viewers follow every workspace you have, now and later: its stage, issue and pull request, but not your hooks. Collaborators also work in them, with their own agent, and push as themselves.'
+        : 'Viewers follow every workspace you have, now and later: its stage, issue and pull request. Collaborators also work in them, with their own agent, and push as themselves.';
     },
 
     emptySearchText() {
@@ -346,7 +352,7 @@ export default {
         this.picked = null;
         this.query = '';
         this.options = [];
-        this.removedNotice = null;
+        this.accessNotice = null;
         await this.load();
         this.$emit('changed');
         setTimeout(() => {
@@ -612,6 +618,11 @@ export default {
         }
         // Rancher's own role showed them no workspace, so these are new to them.
         await notifyMembers({ action: isMember(member) ? 'change' : 'add', userId: member.userId, roleTemplateName }).catch(() => {});
+        if (roleTemplateName === 'workbench-viewer' && openShell(member)) {
+          this.accessNotice = { member, message: `${ nameOf(member) } is a viewer now.${ openShell(member) }` };
+        } else if (this.accessNotice?.member.userId === member.userId) {
+          this.accessNotice = null;
+        }
       });
     },
 
@@ -635,10 +646,10 @@ export default {
 
         const ended = count === 1 ? 'Their conversation in your workspaces ended.' : `Their ${ count } conversations in your workspaces ended.`;
 
-        this.removedNotice = {
+        this.accessNotice = {
           member,
           roleTemplateName,
-          message: count > 0 ? `${ name } was removed. ${ ended }` : `${ name } was removed.`,
+          message: `${ name } was removed.${ count > 0 ? ` ${ ended }` : '' }${ openShell(member) }`,
           // One of Rancher's own roles gave no access to Workbench, so this gives more than they had.
           action:  isMember(member) ? 'Add back' : 'Add back as viewer',
         };
@@ -652,10 +663,10 @@ export default {
     },
 
     async addBackRemoved() {
-      if (!this.removedNotice || this.saving) {
+      if (!this.accessNotice || this.saving) {
         return;
       }
-      const { member, roleTemplateName } = this.removedNotice;
+      const { member, roleTemplateName } = this.accessNotice;
 
       await this.addMember(member, roleTemplateName);
       this.focusFirst(this.buttonOf(member), ['removed', 'button'], ['unread', 'button']);
@@ -727,14 +738,14 @@ export default {
       </UiResultLine>
 
       <UiNoticeRow
-        v-if="removedNotice"
+        v-if="accessNotice"
         ref="removed"
         as="div"
         icon="icon-info"
         tone="muted"
         wrap
-        :message="removedNotice.message"
-        :action="removedNotice.action"
+        :message="accessNotice.message"
+        :action="accessNotice.action"
         :busy="saving"
         data-testid="members-removed-notice"
         @action="addBackRemoved"

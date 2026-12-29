@@ -12,6 +12,7 @@ import { DEFAULT_REPO } from './reviews';
 import { devApi } from './http';
 import { jiraBase } from './jira';
 import { onConversations, heardConversations, conversationsHeard } from './conversations';
+import { conversationsOfAll } from './conversation-person.mjs';
 import { installationRepos, readWorkspaceStatusDoc, workspaceIdentity } from './api';
 import { DEFAULT_APP } from './config/constants';
 import { identityTitle } from './workspace-identity.mjs';
@@ -501,8 +502,10 @@ let agentsFollowed = false;
 
 /** The document, as each workspace's busiest state, into the store the rows draw from. */
 function takeAgents(answer: Json): void {
-  workspaceStatusStore.agents = workspaceAgents(answer?.conversations || []) as Record<string, AgentState>;
-  workspaceStatusStore.background = workspaceBackground(answer?.conversations || []) as Record<string, true>;
+  const all = conversationsOfAll(answer);
+
+  workspaceStatusStore.agents = workspaceAgents(all) as Record<string, AgentState>;
+  workspaceStatusStore.background = workspaceBackground(all) as Record<string, true>;
   agentsTaken = true;
   Object.assign(agentsDoc, {
     at:     String(answer?.watchedAt || ''),

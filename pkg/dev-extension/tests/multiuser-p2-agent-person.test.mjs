@@ -213,7 +213,7 @@ function creating({ agent, userList = users }) {
     }),
     wsDeletingNames:     () => new Set(),
     personOf:            async(req) => req.person,
-    installationNamed:   async() => ({ metadata: { labels: { 'dev.rancher.io/owner': C } } }),
+    workspaceRoleOf:     async() => ({ role: 'owner', inst: { metadata: { labels: { 'dev.rancher.io/owner': C } } } }),
     locationSlug:        (from) => from,
     assistantCapToday:   async() => ({ ok: true }),
     launchOfAsk:         async() => {

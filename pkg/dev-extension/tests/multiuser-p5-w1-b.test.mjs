@@ -26,7 +26,6 @@ import {
   WORKBENCH_ROLES_POLICY,
   WORKBENCH_ROLES_REFUSAL,
   WORKBENCH_NAMESPACES_POLICY,
-  WORKBENCH_ADMISSION_CM,
 } from '../ui-aggregator-install.mjs';
 import { installAccessObjects } from '../install-objects.mjs';
 import {
@@ -91,7 +90,7 @@ function memoryStore() {
 // ── P5.1: RoleTemplates, workbench-user ClusterRole, S28/S29 admission policies ─────────────────
 
 test('P5.1: workbench-user ClusterRole and three RoleTemplates match Designer §2.3 copy and N2.9', () => {
-  const access = workbenchAccessObjects({ namespace: 'dev-system' });
+  const access = workbenchAccessObjects();
 
   // S13: no aggregate-to-* labels on any access object.
   for (const obj of Object.values(access)) {
@@ -151,7 +150,7 @@ test('P5.1: workbench-user ClusterRole and three RoleTemplates match Designer §
 });
 
 test('P5.1: S28 and S29 ValidatingAdmissionPolicy + Binding definitions and installer hooks', () => {
-  const access = workbenchAccessObjects({ namespace: 'dev-system' });
+  const access = workbenchAccessObjects();
   const policies = uiAggregatorAdmissionPolicies(access);
 
   assert.equal(policies.length, 4);
@@ -162,28 +161,8 @@ test('P5.1: S28 and S29 ValidatingAdmissionPolicy + Binding definitions and inst
     access.workbenchRolesPolicy.spec.validations[0].message,
     'This is a Workbench project, so it shares only through Workbench roles. Choose Workbench viewer or Workbench collaborator.',
   );
-  const s28Vars = Object.fromEntries(access.workbenchRolesPolicy.spec.variables.map((v) => [v.name, v.expression]));
-  const s28Expr = access.workbenchRolesPolicy.spec.validations[0].expression;
-
-  assert.match(s28Vars.pid, /split\(':'\)\[1\]/);
-  assert.match(s28Vars.projectKey, /'project\.' \+ variables\.pid/);
-  assert.match(s28Vars.isWorkbench, /variables\.projectKey in params\.data/);
-  assert.match(s28Vars.isOwner, /params\.data\[variables\.projectKey\] == variables\.user/);
-  assert.match(s28Expr, /workbench-viewer/);
-  assert.match(s28Expr, /workbench-collaborator/);
-  assert.match(s28Expr, /variables\.isOwner/);
   assert.equal(access.workbenchRolesBinding.spec.policyName, WORKBENCH_ROLES_POLICY);
-  assert.equal(access.workbenchRolesBinding.spec.paramRef.name, WORKBENCH_ADMISSION_CM);
-
   assert.equal(access.workbenchNamespacesPolicy.metadata.name, WORKBENCH_NAMESPACES_POLICY);
-  const s29Vars = Object.fromEntries(access.workbenchNamespacesPolicy.spec.variables.map((v) => [v.name, v.expression]));
-  const s29Expr = access.workbenchNamespacesPolicy.spec.validations[0].expression;
-
-  assert.match(s29Vars.isDevName, /startsWith\('dev-'\)/);
-  assert.match(s29Vars.hasDevLabel, /startsWith\('dev\.rancher\.io\/'\)/);
-  assert.match(s29Vars.isAllowedActor, /system:serviceaccount:dev-system:dev-api/);
-  assert.match(s29Vars.admins, /params\.data\['admins'\]/);
-  assert.equal(s29Expr, '!variables.isWorkbenchNs || variables.isAllowedActor');
   assert.equal(access.workbenchNamespacesBinding.spec.policyName, WORKBENCH_NAMESPACES_POLICY);
 
   // Owned projections & merge helpers
@@ -191,6 +170,13 @@ test('P5.1: S28 and S29 ValidatingAdmissionPolicy + Binding definitions and inst
 
   assert.equal(merged.metadata.resourceVersion, '9');
   assert.deepEqual(UI_AGG_OWNED.roleTemplate(merged), UI_AGG_OWNED.roleTemplate(access.workbenchViewerRoleTemplate));
+  // One from before V70 loses its parameters, and is what this release wants then.
+  for (const { owned, body } of policies) {
+    const before = { metadata: { resourceVersion: '9' }, spec: { ...body.spec, paramKind: { apiVersion: 'v1', kind: 'ConfigMap' }, paramRef: { name: 'workbench-admission', namespace: 'dev-system' } } };
+
+    assert.notDeepEqual(UI_AGG_OWNED[owned](before), UI_AGG_OWNED[owned](body));
+    assert.deepEqual(uiAggMerge(owned, before, body), { metadata: { resourceVersion: '9' }, spec: body.spec });
+  }
 
   // installAccessObjects lists all cluster-scoped objects with namespace ''
   const items = installAccessObjects();
@@ -254,6 +240,7 @@ test('P5.2: treeVolumes(pvc: true) and lteWorkspaceApp(pvc: true) emit zero host
   const depYaml = app.spec.templates.find((t) => t.name === 'deployment.yaml').content;
 
   assert.doesNotMatch(depYaml, /hostPath:/, 'projected PVC workspace deployment must contain zero hostPath volumes');
+  assert.doesNotMatch(depYaml, /^  replicas:/m, 'a pause and a start alone say whether it runs (V101)');
   assert.match(depYaml, /persistentVolumeClaim:/);
   assert.match(depYaml, /claimName: ws-tree-\$\{install\}/);
   assert.match(nsYaml, /pod-security\.kubernetes\.io\/enforce: baseline/);

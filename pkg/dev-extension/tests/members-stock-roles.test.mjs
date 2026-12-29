@@ -44,7 +44,8 @@ async function sheet(t, prtbs) {
     NarrowMixin:   { data: () => ({ narrow: false }) },
     currentUserId: async() => 'u-dana',
     listMembers:   async() => (at.reads = (at.reads || 0) + 1, at.unread ? at.unread() : list()),
-    setTimeout:    (fn, ms) => (ms === 4000 ? (at.late = fn, 0) : setTimeout(fn, ms)),
+    // The two waits, for the test to end: a read that takes too long, and how long a button says what it did.
+    setTimeout:    (fn, ms) => (ms === 4000 ? (at.late = fn, 0) : ms === 1800 ? (at.said = fn, 0) : setTimeout(fn, ms)),
     searchMembers: async() => [],
     notifyMembers: async(payload = {}) => {
       at.told.push(payload);
@@ -181,6 +182,34 @@ test('"Remove" says it of a collaborator, after what it said before, and not of 
   await page.confirm();
   await page.press('u-kai', 'Remove from your workspaces');
   assert.equal(page.asks(), 'Kai stops seeing your workspaces within a minute.');
+});
+
+const notice = (page) => page.host.querySelector('[data-testid="members-removed-notice"]')?.getAttribute('message') || '';
+
+test('once a collaborator is a viewer or gone, a shell they may still have open is said, and until they are let in again (Q58)', async(t) => {
+  const SHELL = ' If Bo may still have a shell open from Rancher, pause the workspace and start it again.';
+
+  for (const [label, said] of [['Make viewer', `Bo Park is a viewer now.${ SHELL }`], ['Remove from your workspaces', `Bo Park was removed.${ SHELL }`]]) {
+    const page = await sheet(t, [binding('u-bo', 'workbench-collaborator')]);
+
+    await page.press('u-bo', label);
+    assert.equal(notice(page), '', 'not in the question\'s time');
+    await page.confirm();
+    assert.equal(notice(page), said);
+  }
+  const page = await sheet(t, [binding('u-bo', 'workbench-collaborator'), binding('u-kai', 'workbench-viewer')]);
+
+  await page.press('u-bo', 'Make viewer');
+  await page.confirm();
+  page.at.said();
+  await flush(2);
+  await page.press('u-bo', 'Make collaborator');
+  await page.confirm();
+  assert.equal(page.at.told.at(-1).roleTemplateName, 'workbench-collaborator');
+  assert.equal(notice(page), '');
+  await page.press('u-kai', 'Remove from your workspaces');
+  await page.confirm();
+  assert.equal(notice(page), 'Kai Ito was removed.', 'a viewer had none');
 });
 
 test('members that can\'t be read again, or not in a few seconds, are asked about as they were read last', async(t) => {

@@ -263,6 +263,13 @@ for (const [road, take] of Object.entries(ROADS)) {
   });
 }
 
+test('somebody whose browser cannot be told is given nobody\'s, not the first administrator\'s', async() => {
+  const d = doors(BOB, { admin: true });
+
+  await assert.rejects(d.cdpBase({ ...BOB, userId: '' }), (e) => e.status === 503);
+  assert.equal(await d.cdpBase(), 'http://127.0.0.1:1', 'Workbench\'s own look at it');
+});
+
 test('evidence is found in the original agent\'s files, and in a workspace nobody owns, for an administrator alone', async() => {
   for (const [person, admin, found] of [[ANN, true, 'kept /agent-workspace'], [ANN, false, ''], [ANN, null, ''], [BOB, false, '/dev-users/u-bob']]) {
     const d = doors(person, { admin });

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agentsListingKey } from '../dev-api/agents-listing.mjs';
+import { openCapacity } from './capacity-open.mjs';
 
 const server = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../dev-api/server.mjs'), 'utf8');
 const slice = (name) => {
@@ -33,6 +34,7 @@ async function say(person, doc) {
 
       return 'SENT';
     },
+    capacity:             openCapacity,
     ADAPTERS_STRUCTURED:  new Set(),
     PANE_SEND_FAILURE:    {},
   };

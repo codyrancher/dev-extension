@@ -973,6 +973,7 @@ test('a message for an open conversation that cannot be typed into yet is queued
     conversationsIn:   async() => [{ id: 'p-ws-1', title: 'Review #9' }],
     paneAlive:         async() => true,
     conversationRowFor: async() => ({ state: 'idle' }),
+    capacity:          openCapacity,
     partsPerson:       () => null,
     stageContext:      async(id) => done.push(`context ${ id }`),
     queueFirstMessage: async(id, text) => {
@@ -998,7 +999,7 @@ test('a message for an open conversation that cannot be typed into yet is queued
   };
 
   assert.deepEqual(await wsConversation('ws', message), {
-    id: 'p-ws-1', title: 'Review #9', reused: true, delivery: 'queued', queued: 'New commits.',
+    id: 'p-ws-1', title: 'Review #9', reused: true, delivery: 'queued', queued: 'New commits.', runs: true,
   }, 'queued, which the setup types in once agents-api serves typing (WS_STEPS.delivered, patient)');
   assert.deepEqual(done, ['type p-ws-1 New commits.', 'queue p-ws-1 New commits.']);
   // Anything else is the error it was: a refused connection, a timeout, a refusal.
@@ -1012,7 +1013,7 @@ test('dev-api execs none of it: its pane calls, the page\'s routes and the autom
   for (const name of ['typeIntoPane', 'wsStartPane', 'conversationPaneStart', 'conversationType', 'conversationKeys', 'conversationRead', 'conversationThinking', 'conversationImage']) {
     assert.doesNotMatch(slice(name), /podExec|inAgent\(|runningAgentPod|\/seed\/shell\.sh|paneSendScript/, name);
   }
-  assert.match(slice('typeIntoPane'), /await paneWrite\('\/conversations\/type', \{ id, text \}, \{\}, patient\);/);
+  assert.match(slice('typeIntoPane'), /await paneWrite\('\/conversations\/type', \{ id, text, \.\.\.\(rests \? \{ rests \} : \{\}\) \}, \{\}, patient\);/);
   assert.match(slice('conversationKeys'), /await agentsApiWrite\('\/conversations\/keys', body\.literal === true \? \{ id, keys: body\.keys, literal: true \} : \{ id, keys: body\.keys \}\);/);
   assert.match(slice('conversationThinking'), /await agentsApiWrite\('\/conversations\/thinking', \{ id, on: body\.on \}\);/);
   assert.match(slice('conversationRead'), /await agentsApi\(`\/conversations\/read\?\$\{ query \}`, \{ timeoutMs: CONVERSATION_READ_MS \}\);/);

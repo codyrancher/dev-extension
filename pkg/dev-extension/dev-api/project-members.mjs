@@ -47,7 +47,7 @@ export function projectMembersClassifyRole(roleTemplateName) {
 }
 
 /**
- * Resolve all non-owner PRTBs in one person's project `backingNamespace`.
+ * Resolve all non-owner PRTBs of one person's project.
  * - `workbench-collaborator` -> `'collaborator'`
  * - `workbench-viewer` -> `'viewer'`
  * - legacy stock roles (`project-member`, `project-owner`, `read-only`) -> recorded in `stockRoles`
@@ -93,6 +93,7 @@ export function projectMembersResolveBindings({
 
     entry.bindings.push({
       name:             String(prtb.metadata?.name || ''),
+      namespace:        String(prtb.metadata?.namespace || ''),
       roleTemplateName,
       kind,
     });
@@ -105,6 +106,7 @@ export function projectMembersResolveBindings({
         kind,
         roleTemplateName,
         bindingName: String(prtb.metadata?.name || ''),
+        namespace:   String(prtb.metadata?.namespace || ''),
       });
     }
   }
@@ -171,7 +173,7 @@ export async function projectMembersRoleTake(k8s, { at, name, instead }) {
 export async function projectMembersRolesTake({
   k8s, memberships, kept, log,
 }) {
-  const plan = [...memberships.byOwner.values()].filter((entry) => projectMembersKnown(memberships, entry.owner)).flatMap((entry) => entry.over);
+  const plan = projectMembersKnown(memberships) ? [...memberships.byOwner.values()].flatMap((entry) => entry.over) : [];
 
   if (!plan.length) {
     return;
@@ -200,14 +202,38 @@ export async function projectMembersRolesTake({
 }
 
 /**
- * Load all active person-project PRTBs from each project's `backingNamespace`.
+ * Every binding to a project of `clusterName`, by the project it names: Rancher takes one made by hand in another
+ * project's namespace too, where the S28 policy cannot tell whose project it is for (V70).
+ */
+async function projectMembersBindings(k8s, clusterName) {
+  const byProject = new Map();
+  let next = '';
+
+  do {
+    const page = await k8s(`/apis/management.cattle.io/v3/projectroletemplatebindings?limit=500${ next && `&continue=${ encodeURIComponent(next) }` }`);
+
+    for (const prtb of page?.items || []) {
+      const [cluster, projectId] = String(prtb?.projectName || '').split(':');
+
+      if (cluster === clusterName) {
+        byProject.set(projectId, byProject.get(projectId) || []).get(projectId).push(prtb);
+      }
+    }
+    next = String(page?.metadata?.continue || '');
+  } while (next);
+
+  return byProject;
+}
+
+/**
+ * Load the bindings of every person's project.
  * Returns `{ byOwner, byOwnerUserId, loadedAt, complete, failed }`. `records` has those whose access to Workbench was
  * removed too: an owner's `ownerState` comes from theirs, a member who has none is no member by Workbench's roles, and
  * `over` is what is left of those to take away (projectMembersRolesOver).
  *
  * A read that fails is not a membership: taken as no bindings, one timeout ended every collaborator's conversations in
- * that owner's workspaces and told them they had been removed. So `previous` (the last load) stands for what could not
- * be read (`failed`, and `complete` false): all of it without the records (null) or the projects, else that owner's entry.
+ * that owner's workspaces and told them they had been removed. So `previous` (the last load) stands when one fails, with
+ * `complete` false and what could not be read in `failed`.
  */
 export async function projectMembersLoadAll({
   k8s, records = [], clusterName = PERSON_PROJECT_CLUSTER, previous = null,
@@ -224,20 +250,17 @@ export async function projectMembersLoadAll({
     return kept(['records']);
   }
   const projectsPath = `/apis/management.cattle.io/v3/namespaces/${ clusterName }/projects?labelSelector=${ encodeURIComponent(`dev.rancher.io/kind=${ PERSON_PROJECT_KIND }`) }`;
-  let list;
+  const [list, bindings] = await Promise.all([k8s(projectsPath), projectMembersBindings(k8s, clusterName)].map((read) => read.catch(() => null)));
 
-  try {
-    list = await k8s(projectsPath);
-  } catch {
-    return kept(['projects']);
+  if (!list || !bindings) {
+    return kept([...(list ? [] : ['projects']), ...(bindings ? [] : ['bindings'])]);
   }
   const recordByUser = new Map(records.map((r) => [String(r?.userId || ''), r]));
   const removed = new Set(records.filter((r) => r.state === 'removed').map((r) => r.userId));
   const byOwner = new Map();
   const byOwnerUserId = new Map();
-  const failed = [];
 
-  for (const project of list?.items || []) {
+  for (const project of list.items || []) {
     if (project?.metadata?.deletionTimestamp) {
       continue;
     }
@@ -252,24 +275,10 @@ export async function projectMembersLoadAll({
     if (!backingNamespace) {
       continue;
     }
-    let prtbList;
-
-    try {
-      prtbList = await k8s(`/apis/management.cattle.io/v3/namespaces/${ backingNamespace }/projectroletemplatebindings`);
-    } catch {
-      const had = previous?.byOwnerUserId?.get(ownerUserId);
-
-      failed.push(ownerUserId);
-      if (had) {
-        if (had.owner) {
-          byOwner.set(had.owner, had);
-        }
-        byOwnerUserId.set(ownerUserId, had);
-      }
-      continue;
-    }
     const rec = recordByUser.get(ownerUserId);
-    const prtbs = prtbList?.items || [];
+    // From another project's namespace only Rancher's own roles, to be shown: a Workbench role there gives no access,
+    // since whoever may write in that project could give themselves one.
+    const prtbs = (bindings.get(projectId) || []).filter((b) => b.metadata?.namespace === backingNamespace || PROJECT_MEMBERS_STOCK_ROLES.has(projectMembersClassifyRole(b.roleTemplateName)));
     const over = projectMembersRolesOver({ ownerUserId, projectId, backingNamespace, prtbs, removed });
     const resolved = projectMembersResolveBindings({
       ownerUserId,
@@ -288,8 +297,13 @@ export async function projectMembersLoadAll({
   }
 
   return {
-    byOwner, byOwnerUserId, loadedAt: new Date().toISOString(), complete: !failed.length, failed,
+    byOwner, byOwnerUserId, loadedAt: new Date().toISOString(), complete: true, failed: [],
   };
+}
+
+/** A caller's Rancher user id: of the original agent's pod, whose place names nobody, its person's (caller-class.mjs). */
+export function projectMembersCallerId(caller) {
+  return String(caller?.userId || caller?.username || personIdOf(caller?.person) || '').trim();
 }
 
 /**
@@ -317,7 +331,7 @@ export function projectMembersCallerRole({
     caller?.owner,
     caller?.username && personIdValid(caller.username) ? personIdCanonical(caller.username) : '',
   ].map((s) => String(s || '').trim()).filter(Boolean));
-  const callerUid = String(caller?.userId || caller?.username || '').trim();
+  const callerUid = projectMembersCallerId(caller);
 
   if (wsOwner && (callerNames.has(wsOwner) || (callerUid && callerUid === wsOwner))) {
     return 'owner';
@@ -348,9 +362,9 @@ export function projectMembersCallerRole({
   return 'none';
 }
 
-/** Whether who `owner` shares with was read this time: what stands from an earlier read takes nothing from anybody. */
-function projectMembersKnown(memberships, owner) {
-  return !(memberships.failed || []).some((f) => f === 'records' || f === 'projects' || personIdCanonical(f) === owner);
+/** Whether who shares with whom was read this time: what stands from an earlier read takes nothing from anybody. */
+function projectMembersKnown(memberships) {
+  return !memberships.failed?.length;
 }
 
 function projectMembersOwnerOf(inst) {
@@ -359,7 +373,7 @@ function projectMembersOwnerOf(inst) {
 
 /**
  * Which of the workspaces called `names` `person` may not work in though they are there: another's, who does not have
- * them as a collaborator. Never one that is going, one of an owner who is no Rancher user by name, or one whose owner's
+ * them as a collaborator. Never one that is going, one of an owner who is no Rancher user by name, or any while the
  * members could not be read, since none of those says that anything was taken away.
  */
 export function projectMembersLost({
@@ -370,7 +384,7 @@ export function projectMembersLost({
   return instances.filter((inst) => {
     const owner = projectMembersOwnerOf(inst);
 
-    return asked.has(inst.metadata.name) && inst.metadata.labels?.['dev.rancher.io/workspace'] && !inst.metadata.deletionTimestamp && personIdOf(owner) && projectMembersKnown(memberships, owner) &&
+    return asked.has(inst.metadata.name) && inst.metadata.labels?.['dev.rancher.io/workspace'] && !inst.metadata.deletionTimestamp && personIdOf(owner) && projectMembersKnown(memberships) &&
       !['owner', 'collaborator'].includes(projectMembersCallerRole({ caller: { ...person, username: person.userId }, workspace: inst, memberships }));
   }).map((inst) => inst.metadata.name);
 }
@@ -444,7 +458,8 @@ export async function projectMembersPlace({
       return null;
     }
 
-    return entry ? `${ PERSON_PROJECT_CLUSTER }:${ entry.projectId }` : '';
+    // One that could not be finished as it was made is there too, so that is gone on with.
+    return entry && !kept.refused.has(owner) ? `${ PERSON_PROJECT_CLUSTER }:${ entry.projectId }` : '';
   };
 
   for (const namespace of namespaces) {
@@ -566,7 +581,7 @@ export async function projectMembersExecPlace({
 
       if (want && roleRef?.kind === 'Role' && roleRef.name === PERSON_POD_EXEC && subjects?.length === 1 && ['kind', 'name', 'namespace'].every((k) => subjects[0][k] === want.subjects[0][k])) {
         right.add(name);
-      } else if (want || projectMembersKnown(memberships, owner)) {
+      } else if (want || projectMembersKnown(memberships)) {
         plan.push({ out: true, ns, name, url: `${ at }/rolebindings/${ name }`, method: 'DELETE' });
       }
     }
@@ -690,6 +705,9 @@ export function projectMembersMarkEndedTranscripts({
       owner:     String(owner || ''),
       ownerName: String(ownerName || owner || ''),
       workspace: typeof conv === 'string' ? '' : String(conv?.workspace || ''),
+      // The pod's list has them no longer once it has ended, and the CLI is what its transcript is found by.
+      ...(conv?.title ? { title: conv.title } : {}),
+      ...(conv?.cli ? { cli: conv.cli } : {}),
       at:        String(at || new Date().toISOString()),
     };
   }
@@ -860,7 +878,7 @@ export async function projectMembersSync({
       ending.delete(key);
       continue;
     }
-    if (!projectMembersKnown(memberships, owner)) {
+    if (!projectMembersKnown(memberships)) {
       continue;
     }
     const person = records.find((r) => r.userId === uid);

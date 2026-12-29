@@ -100,10 +100,10 @@ test('one the list was read without: starting while its setup runs, looked for a
 
 test('a command that Rancher refuses reads as not yet for a person, and as the connection that failed for an administrator', () => {
   const tools = read('workspace-tools.ts');
-  const at = tools.indexOf('\nfunction podError(') + 1;
+  const at = tools.indexOf('\nfunction notYet(') + 1;
   const adminHold = { admin: false };
   // eslint-disable-next-line no-new-func
-  const podError = new Function('adminHold', `${ stripTypeScriptTypes(tools.slice(at, tools.indexOf('\n}\n', at) + 2)) }\nreturn podError;`)(adminHold);
+  const podError = new Function('adminHold', `${ stripTypeScriptTypes(tools.slice(at, tools.indexOf('\n}\n', tools.indexOf('\nfunction podError(')) + 2)) }\nreturn podError;`)(adminHold);
   const failed = new Error('the connection to the pod failed');
 
   assert.equal(podError(failed).notYet, true);

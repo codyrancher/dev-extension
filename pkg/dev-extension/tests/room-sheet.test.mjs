@@ -3,9 +3,10 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { Vue, mount, flush, click } from './sfc-mount-rig.mjs';
+import { Vue, compile, mount, flush, click, stub } from './sfc-mount-rig.mjs';
 import { roomModule, roomPieces } from './room-rig.mjs';
 import { roomPreviewCapacity } from '../room-previews.mjs';
+import { roomChatTitle } from '../room-words.mjs';
 
 const AT = Date.now();
 const many = roomPreviewCapacity('line-13', AT);
@@ -36,7 +37,7 @@ test('thirteen presses open it once, about all of them; the next press of the sa
   assert.equal(it.title(), '', 'not while they are still being pressed');
   mock.timers.tick(1000);
   await flush();
-  assert.equal(it.title(), 'This Rancher is busy');
+  assert.equal(it.title(), 'This Rancher is full');
   assert.match(it.text(), /13 of yours are in line\./);
   assert.match(it.at('footer').textContent, /Take all 13 out of line/);
   assert.ok(it.at('footer').querySelector('[data-stub="Stack"]').hasAttribute('fill'), 'on a phone the one action has the footer\'s width');
@@ -62,7 +63,7 @@ test('thirteen presses open it once, about all of them; the next press of the sa
   assert.equal(it.title(), '');
   it.module.push({ level: 'ok', note: '' });
   await again();
-  assert.equal(it.title(), 'This Rancher is busy');
+  assert.equal(it.title(), 'This Rancher is full');
   it.page.unmount();
   mock.timers.reset();
 });
@@ -375,7 +376,7 @@ test('beside its words, one that uses next to nothing has no button: no row move
   it.page.unmount();
 });
 
-test('it is no reason to stay quiet about a busy Rancher later', async() => {
+test('it is no reason to stay quiet about a full Rancher later', async() => {
   mock.timers.enable({ apis: ['setTimeout'] });
   const it = sheet();
 
@@ -386,7 +387,7 @@ test('it is no reason to stay quiet about a busy Rancher later', async() => {
   it.module.startAnswered({ line: many.line[0] });
   mock.timers.tick(1000);
   await flush();
-  assert.equal(it.title(), 'This Rancher is busy');
+  assert.equal(it.title(), 'This Rancher is full');
   it.page.unmount();
   mock.timers.reset();
 });
@@ -536,4 +537,46 @@ test('a press on the line that is refused says what it was about, its title in q
   said.push(list.value.error);
   assert.deepEqual(said, ['“Fix #103”: It did not answer.', '“Fix #103”: It did not answer.']);
   page.unmount();
+});
+
+test('a message to a chat at rest: the sheet\'s row says what waits, and opens the workspace at that chat', () => {
+  const module = roomModule();
+  const [given] = roomPreviewCapacity('full', AT).line;
+  const line = {
+    ...given, id: 'q-w', kind: 'agent', wake: true, what: 'Second look', about: '', workspace: 'lte-a', conversation: 'p-lte-a-2', mine: true,
+  };
+
+  for (const narrow of [false, true]) {
+    const { RoomLine } = roomPieces(module, { narrow });
+    const list = Vue.ref(null);
+    const page = mount(() => Vue.h(RoomLine, { lines: [line, { ...given, id: 'q-x', workspace: 'lte-b' }], about: { 'lte-a': 'Menu stays open after Escape' }, ref: list }));
+    const [row, other] = page.host.querySelectorAll('[data-testid="dev-room-line-row"]');
+
+    assert.match(row.textContent.replace(/\s+/g, ' '), /Second look ?A message to this chat/, 'not what the workspace is about');
+    assert.deepEqual(list.value.rows.map(({ to }) => [to.params.workspace, to.query]), [['lte-a', { open: 'conversation', focus: 'p-lte-a-2' }], ['lte-b', undefined]]);
+    assert.doesNotMatch(other.textContent, /A message/);
+    page.unmount();
+  }
+});
+
+test('a chat\'s tab is marked while its agent waits for room, and not once that works', () => {
+  const module = roomModule();
+  const marks = Object.fromEntries(['CliMark', 'Row', 'SMenu', 'UiDot', 'UiIconButton', 'UiInput', 'UiText'].map((name) => [name, stub(name)]));
+  const Tab = compile('components/tabbed/ConversationTab.vue', { ...marks, ...module, roomChatTitle, agentLabel: (state) => state, cliMark: () => ({ label: 'Claude' }) });
+  const tab = (agent) => {
+    const page = mount(() => Vue.h(Tab, { conversation: { id: 'p-lte-a-2', title: 'Second look' }, agent }));
+    const dot = page.host.querySelector('[data-stub="UiDot"]');
+    const mark = page.host.querySelector('[data-stub="CliMark"]');
+
+    page.unmount();
+
+    return dot ? [dot.getAttribute('tone'), dot.getAttribute('title')] : [mark.getAttribute('status')];
+  };
+  const stop = module.watchRoom();
+
+  module.push({ level: 'full', line: [{ id: 'q-w', kind: 'agent', wake: true, conversation: 'p-lte-a-2', place: 2 }], ended: [] });
+  assert.deepEqual([tab('idle'), tab('working')], [['waiting', 'Claude · Waiting for room, 2nd in line'], ['working']]);
+  module.push({ level: 'full', line: [], ended: [] });
+  assert.deepEqual(tab('idle'), ['idle']);
+  stop();
 });

@@ -6,15 +6,18 @@
 // whether it can be merged, what the checks say, and in what order everything was said - and the
 // conversation's feed, with what each entry counts under and whether it is drawn whole or folded.
 import { isBot, askableAgain } from '../../stage-derive.mjs';
-import { actionApplies, ciStateOf } from '../../action-applies.mjs';
+import { ciStateOf } from '../../action-applies.mjs';
 import { docsWorkCodeRepoOf } from '../../docs-work.mjs';
-import { replyEffect, bothEffect, postEffect } from '../../review-post.mjs';
+import { replyEffect, postEffect, bothEffect } from '../../review-post.mjs';
 import { ownNext } from '../../own-next.mjs';
+import {
+  reviewNext, bumpNext, findingsAlone, bothAsComments, REVIEW_LOOKS, SHIP_WITHOUT, POST_ROWS,
+} from '../../review-next.mjs';
 import { MERGE_ON_GITHUB } from '../../merge-ways.mjs';
 import { plural } from '../../format.mjs';
 import { ageShort } from '../../time-format.mjs';
 
-export { ageShort };
+export { ageShort, SHIP_WITHOUT };
 
 /** The pull request's state as GitHub labels it: a draft is open, but it is the draft that matters. */
 export function prState(meta = {}) {
@@ -715,8 +718,12 @@ export function prStatusLine(state = {}) {
         clauses.push({ text: `Checklist ${ list.ticked }/${ list.total }`, tone: 'attention', to: 'description' });
       }
     } else {
+      const why = reviewSteps(state)?.why;
       const yours = yoursClause(state.yours);
 
+      if (why) {
+        clauses.push({ text: `${ why[0].toUpperCase() }${ why.slice(1) }.`, tone: 'muted', to: '' });
+      }
       if (yours) {
         clauses.push(yours);
       }
@@ -734,7 +741,8 @@ export function prStatusLine(state = {}) {
     }
   }
 
-  return { ...head, clauses: clauses.slice(0, 2) };
+  // The view puts a period after every clause but the last, so one that is a sentence of its own brings none there.
+  return { ...head, clauses: clauses.slice(0, 2).map((c, i, all) => (i < all.length - 1 ? { ...c, text: c.text.replace(/\.$/, '') } : c)) };
 }
 
 const GITHUB = 'icon-external-link';
@@ -770,6 +778,7 @@ export function viewFacts(state) {
     again:      (state.eligible || []).length,
     // As its workspace counts it, once the pull request is read; else what this view's own walk found.
     feedback:   Number(state.feedback ?? ((Number(state.needsYou) || 0) + standingChanges(reviewers).length)) || 0,
+    answered:   !!state.answered,
     praise:     Number(state.praise) || 0,
     findings:   state.findings?.all || 0,
     replies:    state.replies?.all || 0,
@@ -779,6 +788,15 @@ export function viewFacts(state) {
     running:    !!state.runActive,
     own:        !!state.own,
     docsPr:     !!docsWorkCodeRepoOf(state.repo),
+    bump:       !!state.bump,
+    ...(state.own ? {} : state.review || reviewed(state)),
+  };
+}
+
+/** A reviewer's facts (stage-facts.mjs reviewFacts) by what this view drew, where it was handed no reading of them. */
+function reviewed(state) {
+  return {
+    findingsToGo: toGo(state.findings), findingsSkipped: state.findings?.skipped || 0, summary: !!state.prLevelFinding, iApproved: state.myReview?.state === 'APPROVED', askedAgain: false, lookedAt: !!(state.findingAfterNewCommits || state.runOnNewCommits), toRead: Number(state.needsYou) || 0, started: !!(state.filed || state.runExists), finished: !!state.runComplete,
   };
 }
 
@@ -786,10 +804,11 @@ export function viewFacts(state) {
  * The header's split button's face: the one most likely press (pr-modal design §3.2), the first matching row wins.
  * `{ id, label, variant, external, href? }`; `variant` is primary when the press writes or decides, secondary when it
  * goes somewhere. `state` is prStatusLine's, plus
- * `{ hosted, merges (what the repository allows, merge-ways.ts), feedback and praise (stage-facts.mjs, as its workspace
- * reads them), replies (repliesTally, gone drafts counted to go), findings (findingsTally), needsYou, eligible,
+ * `{ hosted, merges (what the repository allows, merge-ways.ts), feedback, answered and praise (stage-facts.mjs, as its
+ * workspace reads them), replies (repliesTally, gone drafts counted to go), findings (findingsTally), needsYou, eligible,
  * everReviewed, myReview, runActive, runShown, runExists, runOnNewCommits (it has reported since the newest of them),
- * findingAfterNewCommits, githubPending, filed, onChecks (the Checks tab is on show) }`.
+ * findingAfterNewCommits, githubPending, filed }`, `review` (stage-facts.mjs reviewFacts, which stands for what this view
+ * counted of them itself) and `bump` (`{ verdict, reviewed }`, the agent's review of a bot's bump; null for any other).
  */
 export function prFace(state = {}) {
   const face = faceOf(state);
@@ -800,25 +819,12 @@ export function prFace(state = {}) {
   return face.variant === 'primary' && (toGo(state.findings) || toGo(state.replies)) ? { ...face, variant: 'secondary' } : face;
 }
 
-/**
- * "Review 3 findings and 2 replies": what the Conversation tab's boxes still have to go, findings and drafted
- * replies together, since they are gone through in one walk (2026-12-05).
- */
-function goThroughWords(findings, replies) {
-  const parts = [
-    toGo(findings) ? plural(toGo(findings), 'finding') : '',
-    toGo(replies) ? plural(toGo(replies), 'reply', 'replies') : '',
-  ].filter(Boolean);
-
-  return `Review ${ parts.join(' and ') }`;
-}
-
 /** What this view calls some of the own pull request's steps (own-next.mjs), whose ids are the action registry's. */
-const OWN_HOSTS = { 'conflicts-github': 'conflicts', 'rerun-ci': 'rerun-failed' };
+const OWN_HOSTS = { 'mark-ready': 'ready', 'conflicts-github': 'conflicts', 'rerun-ci': 'rerun-failed' };
 /** The steps that write or decide: filled on the face, where the ones that only go somewhere are not. */
-const OWN_WRITES = ['merge', 'merge-commit', 'send-replies', 'rerequest', 'address-feedback', 'fix-ci', 'resolve-conflicts'];
+const OWN_WRITES = ['merge', 'merge-commit', 'send-replies', 'ready', 'rerequest', 'request-reviewers', 'address-feedback', 'fix-ci', 'resolve-conflicts'];
 
-/** What an own, approved pull request asks next (own-next.mjs), as this view's rows; null for any other. */
+/** What an own, open pull request asks next (own-next.mjs), as this view's rows; null for any other. */
 function ownSteps(state) {
   const url = state.meta?.url || '';
   const next = state.own ? ownNext(viewFacts(state), { merges: state.merges, agent: !!state.hosted }) : null;
@@ -833,143 +839,53 @@ function ownSteps(state) {
   };
 }
 
+/** What this view calls a step of somebody else's pull request: the new commits are the agent's to look at in a workspace. */
+function reviewHost(id, state) {
+  return id === 'new-commits' ? (state.hosted ? 'review-new-commits' : 'see-new-commits') : id;
+}
+
+/** What somebody else's open pull request asks next, or a bot's bump (review-next.mjs), as this view's rows. */
+function reviewSteps(state) {
+  const facts = viewFacts(state);
+  const next = state.bump ? bumpNext({ ...facts, ...state.bump }, { merges: state.merges }) : reviewNext(facts, { verdict: state.verdict });
+
+  return next && {
+    face: reviewHost(next.face, state),
+    why:  next.why || '',
+    rows: next.rows.map((r) => ({ ...r, id: reviewHost(r.id, state), ...(r.id === MERGE_ON_GITHUB.id ? { icon: GITHUB, href: state.meta?.url || '' } : {}) })),
+  };
+}
+
+/** The next steps of the pull request on show, whoever's it is; null once it is merged or closed. */
+function stepsOf(state) {
+  return ownSteps(state) || (state.own ? null : reviewSteps(state));
+}
+
 function faceOf(state) {
   const m = state.meta || {};
   const url = m.url || '';
-  const ci = m.ci || {};
-  const facts = viewFacts(state);
-  const can = (id) => actionApplies(id, facts);
   const github = away('open-github', 'Open on GitHub', url);
-  const otherwise = state.githubPending ? away('finish-github', 'Finish on GitHub', `${ url }/files`) : github;
-  const replies = state.replies;
-  const findings = state.findings;
-  const repliesFace = () => {
-    if (replies && toGo(replies)) {
-      return { id: 'go-replies', label: goThroughWords(findings, replies), variant: 'secondary', external: false };
-    }
-    if (replies?.all) {
-      return {
-        id: 'send-replies', label: `Send ${ plural(replies.all, 'reply', 'replies') }`, variant: 'primary', external: false, description: replyEffect(replies.all),
-      };
-    }
-
-    return null;
-  };
 
   if (closedOrMerged(m)) {
     return github;
   }
-  const steps = ownSteps(state);
+  const steps = stepsOf(state);
   const step = steps?.rows.find((r) => r.id === steps.face);
 
-  // Approved: what its workspace and My Work's card have on their face too, or the way to GitHub when nothing is to do.
-  if (steps) {
-    return step ? {
-      ...step, variant: OWN_WRITES.includes(step.id) ? 'primary' : 'secondary', external: !!step.href,
-    } : otherwise;
-  }
-  if (state.own) {
-    const reply = repliesFace();
+  if (step) {
+    const looks = state.own ? !OWN_WRITES.includes(step.id) : [...REVIEW_LOOKS, 'see-new-commits'].includes(step.id);
 
-    if (reply) {
-      return reply;
-    }
-    // A draft whose checks have not passed is not ready: what to do about its CI comes first (action-applies.mjs).
-    if (m.draft && can('mark-ready')) {
-      return { id: 'ready', label: 'Mark ready for review', variant: 'primary', external: false };
-    }
-    if (conflicted(m)) {
-      return away('conflicts', 'Resolve conflicts on GitHub', `${ url }/conflicts`);
-    }
-    // On the Checks tab they are already on show, so the press is what to do about them.
-    if (ci.failing && state.onChecks && state.hosted && can('fix-ci')) {
-      return { id: 'fix-ci', label: 'Fix checks with the agent', variant: 'primary', external: false };
-    }
-    if (ci.failing) {
-      return { id: 'see-checks', label: ci.failing === 1 ? 'See the failing check' : 'See failing checks', variant: 'secondary', external: false };
-    }
-    if (state.needsYou) {
-      return { id: 'read-feedback', label: 'Read the feedback', variant: 'secondary', external: false };
-    }
-    const asked = requestedNow(state.reviewers || []).length;
-
-    if (can('rerequest') && !asked) {
-      return { id: 'rerequest', label: 'Re-request review…', variant: 'primary', external: false };
-    }
-    if (!asked && !state.everReviewed) {
-      return { id: 'request-reviewers', label: 'Request reviewers…', variant: 'primary', external: false };
-    }
-    return otherwise;
+    return { ...step, variant: looks ? 'secondary' : 'primary', external: !!step.href };
   }
-  // What waits on the person comes before the agent at work, unless what it is at is those very commits.
-  if (state.myReview && state.since?.shas?.length && !state.findingAfterNewCommits && !state.runOnNewCommits) {
-    // Both read as Next up's card does; in a workspace the press still runs the rail's review of the new commits.
-    return state.hosted ? { id: 'review-new-commits', label: 'See the new commits', variant: 'primary', external: false } : { id: 'see-new-commits', label: 'See the new commits', variant: 'secondary', external: false };
-  }
-  // Until every finding and every drafted reply is marked good, going through them (the person, 2026-12-05: "mark
-  // everything good before submitting"); then posting.
-  if (toGo(findings) || (findings?.all && toGo(replies))) {
+  // Nothing waits on the person: the agent at work, else the way to GitHub.
+  if (!state.own && state.runActive) {
     return {
-      id: toGo(findings) ? 'go-findings' : 'go-replies', label: goThroughWords(findings, replies), variant: 'secondary', external: false,
+      id: state.runShown ? 'hide-agent' : 'show-agent', label: state.runShown ? 'Hide the agent' : 'Show the agent', variant: 'secondary', external: false,
     };
   }
-  const read = { id: 'read-replies', label: 'Read the replies', variant: 'secondary', external: false };
 
-  // Nothing is posted while the agent is still adding to it.
-  if (state.runActive) {
-    return state.needsYou ? read : { id: state.runShown ? 'hide-agent' : 'show-agent', label: state.runShown ? 'Hide the agent' : 'Show the agent', variant: 'secondary', external: false };
-  }
-  if (findings?.all) {
-    // It names the verdict it posts with, which the caret then leaves out (the person, 2026-12-05: "There's no ask for
-    // changes open in the tab even when I marked comments as good").
-    return { id: 'post-findings', label: findingsAlone(faceVerdict(state), findings.all), variant: 'primary', external: false };
-  }
-  const reply = repliesFace();
-
-  if (reply) {
-    return reply;
-  }
-  if (state.needsYou) {
-    return read;
-  }
-  if (!state.myReview && !state.filed && !state.runExists) {
-    return { id: 'start-review', label: 'Start the review', variant: 'primary', external: false };
-  }
-
-  return otherwise;
+  return state.githubPending ? away('finish-github', 'Finish on GitHub', `${ url }/files`) : github;
 }
-
-/** The verdicts findings post as, in the caret's words (the face uses the stage's own, findingVerdict). */
-export const POST_ROWS = [
-  { verdict: 'requestChanges', label: 'Post and ask for changes' },
-  { verdict: 'shipWithComments', label: 'Post and approve' },
-  { verdict: 'postComments', label: 'Post as comments only' },
-];
-
-/**
- * The verdict the face's post-findings uses: the stage's own (`state.verdict`), asking for changes when it names none,
- * and comments only on the person's own pull request, where GitHub refuses the others.
- */
-function faceVerdict(state) {
-  if (state.own) {
-    return 'postComments';
-  }
-
-  return POST_ROWS.some((r) => r.verdict === state.verdict) ? state.verdict : 'requestChanges';
-}
-
-/** A POST_ROWS verdict's words for the findings alone, counted: "Post 1 finding as comments only". */
-function findingsAlone(verdict, n) {
-  const what = plural(n, 'finding');
-
-  return { requestChanges: `Post ${ what } and ask for changes`, shipWithComments: `Post ${ what } and approve`, postComments: `Post ${ what } as comments only` }[verdict];
-}
-
-/**
- * Approving with nothing posted, the findings kept and marked skipped: one row with these words in the pull request
- * view's caret and in the findings section's (FindingsSection.vue), both run by the section's `shipWithout()`.
- */
-export const SHIP_WITHOUT = { id: 'ship-without', label: 'Ship it without comments' };
 
 /**
  * The split button's caret (pr-modal design §3.3), as UiSplitButton's `menu`: `{ id, label, icon?, description?,
@@ -979,96 +895,37 @@ export const SHIP_WITHOUT = { id: 'ship-without', label: 'Ship it without commen
  */
 export function prMenu(state = {}) {
   const m = state.meta || {};
-  const ci = m.ci || {};
   const face = prFace(state);
   const open = !closedOrMerged(m);
   const url = m.url || '';
   const not = (id) => face.id !== id;
   const findings = state.findings;
-  const replies = state.replies;
-  const facts = viewFacts(state);
-  const can = (id) => actionApplies(id, facts);
-  const first = [];
-  const agent = [];
-  const steps = open ? ownSteps(state) : null;
+  const steps = open ? stepsOf(state) : null;
+  const rows = (steps?.rows || []).filter((r) => not(r.id));
+  const agents = (r) => r.agent || r.group === 'agent';
+  const first = rows.filter((r) => !agents(r));
+  const agent = rows.filter(agents);
 
-  if (steps) {
-    first.push(...steps.rows.filter((r) => !r.agent && not(r.id)));
-    agent.push(...steps.rows.filter((r) => r.agent && not(r.id)));
-  }
   if (open) {
-    // Drafted replies, whatever the face (the person, 2026-12-04: "Replies needs the ability to just post as comment
-    // as well, not just findings"): each send waits on the rest while one is still to go. A reply send is always a
-    // review that comments, so none of them carries a verdict.
-    if (replies?.all && !steps) {
-      const left = toGo(replies);
-      const wait = left ? { disabled: true, description: left === 1 ? 'Mark the last one good first' : `Mark the other ${ left } good first` } : null;
-
-      if (not('send-replies')) {
-        first.push({ id: 'send-replies', label: `Send ${ plural(replies.all, 'reply', 'replies') }`, ...(wait || { description: replyEffect(replies.all) }) });
-      }
-      if (can('rerequest')) {
-        first.push({ id: 'send-rerequest', label: 'Send and re-request review', ...(wait || { description: replyEffect(replies.all, true) }) }, { id: 'rerequest-only', label: 'Re-request review only…' });
-      }
-    }
-    if (findings && toGo(findings) >= 2) {
+    // Findings on the person's own pull request: posted as comments only, since GitHub refuses the other verdicts.
+    if (state.own && toGo(findings) >= 2) {
       first.push({ id: 'mark-all', label: `Mark all ${ toGo(findings) } good` });
     }
-    if (findings?.all && !toGo(findings)) {
-      // The person's own pull request posts as comments only (GitHub refuses the rest), and its face never posts.
-      const used = state.own ? '' : faceVerdict(state);
-      const rows = state.own ? POST_ROWS.filter((r) => r.verdict === 'postComments') : POST_ROWS;
+    if (state.own && findings?.all && !toGo(findings)) {
+      const { verdict, label } = POST_ROWS.find((r) => r.verdict === 'postComments');
+      const replies = state.replies?.all || 0;
 
-      // Beside drafted replies each row counts what it posts, so posting the findings alone reads as that; its second
-      // line says what GitHub records (R27), as the findings sheet's caret did until it went (2026-12-06).
-      first.push(...rows.filter((r) => r.verdict !== used).map((r) => ({
-        id: `post:${ r.verdict }`, label: replies?.all ? findingsAlone(r.verdict, findings.all) : r.label, description: postEffect(r.verdict, findings.all),
-      })));
-      if (replies?.all && !toGo(replies)) {
-        first.push({
-          id: 'post-all-comments', label: `Post ${ plural(findings.all, 'finding') } and ${ plural(replies.all, 'reply', 'replies') } as comments only`, description: bothEffect(findings.all, replies.all),
-        });
+      first.push({ id: `post:${ verdict }`, label: replies ? findingsAlone(verdict, findings.all) : label, description: postEffect(verdict, findings.all) });
+      if (replies && !toGo(state.replies)) {
+        first.push({ id: 'post-all-comments', label: bothAsComments(findings.all, replies), description: bothEffect(findings.all, replies) });
       }
-    }
-    if (!state.own && findings?.all && !state.prLevelFinding) {
-      first.push({ id: 'add-summary', label: 'Add a summary…' });
-    }
-    // Never on the person's own pull request (GitHub refuses it), and not once every finding is skipped: that is
-    // this row already pressed.
-    if (!state.own && !(findings && !findings.all && findings.skipped)) {
-      first.push({ ...SHIP_WITHOUT, description: postEffect('ship', findings?.all || 0) });
-    }
-    if (state.own && !steps && can('rerequest') && !replies && not('rerequest')) {
-      first.push({ id: 'rerequest', label: 'Re-request review…' });
-    }
-    if (state.own && !steps && ci.failing && not('see-checks') && !state.onChecks) {
-      first.push({ id: 'see-checks', label: 'See failing checks' });
-    }
-    if (state.own && !steps && can('restart-ci')) {
-      first.push({ id: 'rerun-failed', label: 'Re-run failed checks' });
-    }
-    if (state.own && can('mark-ready') && not('ready')) {
-      first.push({ id: 'ready', label: 'Mark ready for review' });
     }
     if (state.githubPending && not('finish-github')) {
       first.push({
         id: 'finish-github', label: 'Finish on GitHub', icon: GITHUB, href: `${ url }/files`,
       });
     }
-    if (state.own && !steps) {
-      if (state.hosted && can('address-feedback')) {
-        agent.push({ id: 'address-feedback', label: 'Address feedback with the agent' });
-      }
-      if (state.hosted && can('fix-ci') && not('fix-ci')) {
-        agent.push({ id: 'fix-ci', label: 'Fix checks with the agent' });
-      }
-    } else if (!state.own) {
-      if (state.hosted && !state.myReview && !state.filed && !state.runExists && not('start-review')) {
-        agent.push({ id: 'start-review', label: 'Start the review' });
-      }
-      if (state.hosted && can('review-again') && not('review-new-commits')) {
-        agent.push({ id: 'review-new-commits', label: 'See the new commits' });
-      }
+    if (!state.own) {
       if (state.runExists && not('show-agent') && not('hide-agent')) {
         agent.push(state.runShown ? { id: 'hide-agent', label: 'Hide the agent' } : { id: 'show-agent', label: 'Show the agent' });
       }
@@ -1080,16 +937,16 @@ export function prMenu(state = {}) {
   const last = not('open-github') ? [{
     id: 'open-github', label: 'Open on GitHub', icon: GITHUB, href: url,
   }] : [];
-  const rows = [];
+  const out = [];
 
   [first, agent, last].filter((group) => group.length).forEach((group, n) => {
     if (n) {
-      rows.push({ id: `divider-${ n }`, divider: true });
+      out.push({ id: `divider-${ n }`, divider: true });
     }
-    rows.push(...group);
+    out.push(...group);
   });
 
-  return rows;
+  return out;
 }
 
 /** Event kinds that change who the pull request waits on: each stays a line of its own in the feed. */

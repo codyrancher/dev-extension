@@ -2861,14 +2861,23 @@ async function paneWorkdir(id) {
  * ran and that is its answer. The text goes in on stdin, so a long one is never an argument, and
  * the tmux buffer is the conversation's own, so two conversations typed into at once cannot paste
  * each other's message.
+ *
+ * A structured one whose agent does not run is started for the message, unless the caller sent `rests: 'say'`: that one
+ * is answered RESTS and nothing was started or kept, since dev-api weighs the start first (designs/capacity, G2). With
+ * `rests: 'go'` it has: what was kept for the conversation meanwhile goes first, and this message not without it.
  */
 async function paneType(input) {
-  return aboutOne({ text: { max: TEXT_MAX } }, async({ id, text }) => {
+  return aboutOne({ text: { max: TEXT_MAX }, rests: { pattern: /^(say|go)$/, max: 3, required: false } }, async({ id, text, rests }) => {
     if (!text.trim()) {
       return { status: 400, error: 'There is nothing to type.' };
     }
     let active = adapterManager?.get(id);
 
+    const rested = keptOn.delete(id) || rests === 'go' || atRestNow(id);
+
+    if (rests === 'say' && active && isStructuredMode(active.adapter) && !agentUp(adapterManager, id)) {
+      return { status: 200, said: 'RESTS' };
+    }
     if (!active) {
       const flag = readAdapterFlag(id, SESSIONS_DIR);
 
@@ -2876,6 +2885,9 @@ async function paneType(input) {
         const mgr = await getAdapterManager();
 
         if (mgr && mgr.hasFactory(flag)) {
+          if (rests === 'say' && !agentUp(mgr, id)) {
+            return { status: 200, said: 'RESTS' };
+          }
           try {
             active = await mgr.attach(id, { adapter: flag, prepare: () => buildStructuredAttachOpts(id, { adapter: flag }) });
           } catch (e) {
@@ -2888,6 +2900,11 @@ async function paneType(input) {
     if (active && isStructuredMode(active.adapter)) {
       // SENT once the CLI has the turn or queued it, not on a timer (L3).
       try {
+        const kept = rested ? await firstKept(adapterManager, id) : null;
+
+        if (rests === 'go' && kept?.first === 'failed') {
+          throw new Error(`What was kept for it before did not go: ${ kept.firstError }`);
+        }
         const handed = await adapterManager.submitTurn(id, text);
 
         return { status: 200, said: 'SENT', ...(handed?.queued ? { queued: true } : {}) };
@@ -2969,12 +2986,63 @@ async function queueRead(id) {
   return done.out.endsWith('@@END\n') ? { text: done.out.slice(0, -'@@END\n'.length) } : { error: 'The queue read did not run to its end.' };
 }
 
+/** Chats woken from their rest by less than a message, which still have to be given what was kept for them. */
+const keptOn = new Set();
+
+/** Each hand-over of a queue under way, by conversation: a start and a message that wakes the agent may both see to it. */
+const firsts = new Map();
+
+/**
+ * What the CLI has been given of a queue and is not out of it yet, noted beside it at once. Taking it out is a script's
+ * run, seconds on a full machine, and an agents-api that ended meanwhile would give the same message again.
+ */
+const handedFile = (id) => `${ QUEUE_DIR }/.${ id }.handed`;
+const handedMark = (text) => `${ text.length } ${ crypto.createHash('sha256').update(text).digest('hex') }`;
+
+/** The queue without what the CLI already had when the last agents-api ended, which is taken out now. */
+async function queueUnhanded(id) {
+  const queued = await queueRead(id);
+  let mark = '';
+
+  try {
+    mark = fs.readFileSync(handedFile(id), 'utf8').trim();
+  } catch { /* Nothing is noted, as nearly always. */ }
+  if (queued.error || !mark) {
+    return queued;
+  }
+  const had = queued.text.slice(0, Number(mark.split(' ')[0]) || 0);
+
+  if (had && handedMark(had) === mark) {
+    const taken = await runWrite(['unqueue', id], had);
+
+    if (taken.status !== 200) {
+      return { error: `what it was given before could not be taken out: ${ taken.error }` };
+    }
+  }
+  fs.rmSync(handedFile(id), { force: true });
+
+  return queueRead(id);
+}
+
+function startFirstMessage(mgr, id) {
+  if (!firsts.has(id)) {
+    firsts.set(id, handFirstMessage(mgr, id).finally(() => firsts.delete(id)));
+  }
+
+  return firsts.get(id);
+}
+
+/** What was kept for a conversation at rest, given to the agent that was woken before anything else, as it came first. */
+async function firstKept(mgr, id) {
+  return queueHolds(id) ? startFirstMessage(mgr, id) : { first: 'none' };
+}
+
 /**
  * A structured start's queued first message, unqueued (only the bytes read) once the CLI has it; a failed hand-over
  * leaves it queued (L4). `first`: `sent`, `none` or `failed` with `firstError`.
  */
-async function startFirstMessage(mgr, id) {
-  const queued = await queueRead(id);
+async function handFirstMessage(mgr, id) {
+  const queued = await queueUnhanded(id);
 
   if (queued.error) {
     say(`start ${ id }: the queued first message was not read: ${ queued.error }`);
@@ -2993,9 +3061,16 @@ async function startFirstMessage(mgr, id) {
 
     return { first: 'failed', firstError: why };
   }
+  try {
+    writeOwned(handedFile(id), handedMark(queued.text));
+  } catch (e) {
+    say(`start ${ id }: that its message was given could not be noted: ${ e?.message || e }`);
+  }
   const taken = await runWrite(['unqueue', id], queued.text);
 
-  if (taken.status !== 200) {
+  if (taken.status === 200) {
+    fs.rmSync(handedFile(id), { force: true });
+  } else {
     say(`start ${ id }: the first message was handed to the CLI and is still queued: ${ taken.error }`);
   }
 
@@ -4230,6 +4305,15 @@ function ensureAgyTrust(cwd, home) {
     return;
   }
   const agyDir = `${ home }/.gemini/antigravity-cli`;
+
+  // Made before what is written in them, and the panes' user's: agy keeps its own files there, and in a folder of root's
+  // it cannot (V106). One an earlier release made as root is handed back.
+  for (const dir of [`${ home }/.gemini`, agyDir]) {
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      process.getuid?.() === 0 && fs.lchownSync(dir, PANE_UID, PANE_UID);
+    } catch { /* best-effort */ }
+  }
   const settingsFile = `${ agyDir }/settings.json`;
   const onboardingFile = `${ agyDir }/onboarding.json`;
   const writeJson = (file, body) => {
@@ -4297,6 +4381,36 @@ function syncMcpTools(quick) {
   return mcpPass;
 }
 
+/** How long this process's first chats wait for kubectl: less than a start may take (PANE_START_MS). */
+const TOOL_WAIT_MS = Number(process.env.STATE_API_TOOL_WAIT_MS) || 30_000;
+let toolWait = null;
+
+/**
+ * Settles when kubectl can be run, or once TOOL_WAIT_MS has gone. terminal-tools.sh lays it out seconds after this
+ * process answers; a pane waits for that in shell.sh, and without it a chat's start can read neither the person's
+ * credential nor how claude connects (V102). One wait for them all, so a pod that never gets it holds up no later start.
+ */
+function kubectlThere() {
+  const there = () => (process.env.PATH || '').split(':').some((dir) => {
+    try {
+      // Not merely there: it cannot be run until its download is whole.
+      fs.accessSync(`${ dir }/kubectl`, fs.constants.X_OK);
+
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
+  toolWait ||= (async() => {
+    for (const until = Date.now() + TOOL_WAIT_MS; !there() && Date.now() < until;) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  })();
+
+  return toolWait;
+}
+
 async function prepareStructuredEnv({
   cli, cwd, home, prefix,
 }) {
@@ -4310,6 +4424,7 @@ async function prepareStructuredEnv({
     process.getuid?.() === 0 && fs.chownSync(cwd, PANE_UID, PANE_UID);
   }
 
+  await kubectlThere();
   // What shell.sh does before every pane (A5): the person's credential, then the guide rendered with it.
   for (const [script, ...args] of [['rancher-credential.sh', home], ['session-guide.sh', cwd, home, prefix]]) {
     if (home && fs.existsSync(`${ SEED }/${ script }`)) {
@@ -4711,6 +4826,10 @@ const commandAt = new Map();
 const wakes = new Map();
 const running = (a) => (a && !a.closed && !a.paused && !a._exited ? a : null);
 
+/** Whether a structured conversation's agent runs, or is being started or brought back: a message to it starts nothing. */
+const agentUp = (mgr, id) => !!running(mgr.get(id)) || !!mgr.starting(id) || mgr.isRestoring(id) || wakes.has(id);
+const atRestNow = (id, sessions = SESSIONS_DIR) => fs.existsSync(`${ sessions }/${ id }.resting`);
+
 /** Panes stopped for a chat, by the pid that leads each one's session, until the agent in them has ended too. */
 const panesLeft = new Map();
 
@@ -5034,7 +5153,7 @@ function openAdapterChat(socket, head, {
     };
   };
   const restState = (turns, rest) => shared.chatSocketAdapterState(id, {
-    id, adapter: activeMode, phase: 'gone', resting: true, ...rest, closedReason: 'rest', turns,
+    id, adapter: activeMode, phase: 'gone', resting: true, ...rest, ...(queueHolds(id) ? { kept: true } : {}), closedReason: 'rest', turns,
   });
   // After a start that was refused or failed, before its ack, so the chat's last state is not the waking one: at rest
   // still, or gone.
@@ -5116,10 +5235,14 @@ function openAdapterChat(socket, head, {
       if (!mgr) {
         return ack(false, { error: 'ProviderAdapterManager is not available in this pod.' });
       }
-      // CC-4: the agent started with no turn, and the queue left to the start that owns it.
+      // CC-4: the agent started with no turn, and the queue left to the start that owns it. One at rest that has something
+      // kept is not warmed: whoever has only begun to write would have it delivered, maybe while writing against it.
       if (got.cmd === 'warm') {
         if (running(mgr.get(id)) || mgr.starting(id) || wakes.has(id)) {
           return ack(true, { already: true });
+        }
+        if (atRestNow(id, sessions) && queueHolds(id)) {
+          return ack(true, { kept: true });
         }
         waking();
         send(shared.chatSocketAdapterState(id, (await live().catch(notStarted)).snapshot()));
@@ -5132,6 +5255,13 @@ function openAdapterChat(socket, head, {
       // A rest or idle close leaves the socket open: a command that needs the agent brings it back first (CC-3).
       if (!['interrupt', 'handoff_to_tmux', 'handoff_to_adapter', 'set_adapter'].includes(got.cmd)) {
         await pending;
+        // A message goes after what was kept for the chat before it. Another command that wakes it, a model picked, leaves
+        // that where it is, for the next message.
+        if (atRestNow(id, sessions) && queueHolds(id)) {
+          keptOn.add(id);
+        }
+        const slept = got.cmd === 'send_turn' && keptOn.delete(id);
+
         woken();
         // A tab opened before the terminal was learns of it here, and has the way back to offer.
         await live().catch((e) => {
@@ -5140,6 +5270,7 @@ function openAdapterChat(socket, head, {
           }
           throw e;
         });
+        slept && await firstKept(mgr, id);
         // Its page took this socket for lost meanwhile (no ack in its SEND_TURN_ACK_MS) and sends it again on the next.
         if (!chat.alive) {
           return;

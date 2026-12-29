@@ -62,21 +62,22 @@ const chat = useConversation(() => ({
 // unwrapped in a template, only a top-level one is.
 const {
   turns, working, pane, state, draft, draftImages, canSend, sending, canForceSend, forcing, slashMatches, slashSpot, caret,
-  grew, restarted, attached, error, pending, paneTail, modelInfo, heldNote, chatLine, chatOut, wakeWords,
+  grew, restarted, attached, error, pending, paneTail, modelInfo, heldNote, chatLine, chatOut, keptLine, keptWords, wakeWords,
 } = chat;
-/** A new conversation in line for room, as the drawer says it (chat-line.ts), and the one thing to do about it. */
-const lineWords = computed(() => (chatLine.value ? roomChatWords(chatLine.value) : chatOut.value && (chatOut.value.why || ROOM_RUN_TAKEN_OUT)));
-const lineAction = computed(() => (chatLine.value && !chat.typedBy.value ? roomChatAction(chatLine.value, room.capacity) : null));
+/** A conversation in line for room, as the drawer says it (chat-line.ts), and the one thing to do about it. */
+const lineWords = computed(() => (chatLine.value ? roomChatWords(chatLine.value) : chatOut.value ? (chatOut.value.why || ROOM_RUN_TAKEN_OUT) : keptWords.value));
+const placeInLine = computed(() => chatLine.value || keptLine.value);
+const lineAction = computed(() => (placeInLine.value && !chat.typedBy.value ? roomChatAction(placeInLine.value, room.capacity) : null));
 const lineBusy = ref(false);
 
 async function actOnLine(): Promise<void> {
-  if (!chatLine.value || !lineAction.value) {
+  if (!placeInLine.value || !lineAction.value) {
     return;
   }
   lineBusy.value = true;
   try {
     // Neither of its two is asked about first.
-    await roomAct(lineAction.value.id, chatLine.value, async() => null);
+    await roomAct(lineAction.value.id, placeInLine.value, async() => null);
   } catch (e) {
     error.value = (e as Error)?.message || String(e);
   } finally {
@@ -269,7 +270,7 @@ function onCode(text: string): void {
       </Row>
       <UiText v-else-if="error" as="p" size="xs" tone="error" data-testid="chat-error">{{ error }}</UiText>
       <Row v-else-if="lineWords || wakeWords" gap="2" align="center" wrap role="status" data-testid="chat-in-line">
-        <UiText size="xs" :tone="chatOut ? 'muted' : 'waiting'">{{ lineWords || wakeWords }}</UiText>
+        <UiText size="xs" :tone="placeInLine || !lineWords ? 'waiting' : 'muted'">{{ lineWords || wakeWords }}</UiText>
         <UiButton v-if="lineAction" variant="link" size="xs" :busy="lineBusy" data-testid="chat-line-action" @click="actOnLine">{{ lineAction.label }}</UiButton>
       </Row>
       <!-- Held for a socket that is not there: the drawer's own words for it (NT-1). -->

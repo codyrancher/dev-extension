@@ -17,6 +17,8 @@ import * as workspaceFilter from '../workspace-filter.mjs';
 import * as inventory from '../workspace-inventory.mjs';
 import { meRecordKeeps } from '../me-record.mjs';
 import { workspaceCostIn } from '../conversation-cost.mjs';
+import { conversationsOfAll } from '../conversation-person.mjs';
+import { questionCheckingHolds } from '../workspace-holds.mjs';
 import { stopQuestion } from '../conversation-close.mjs';
 import { ROLES, roleOf } from '../workspace-roles.mjs';
 import { ago } from '../chat-state.mjs';
@@ -1618,6 +1620,8 @@ function workspacesPage({ start = null, answer = true, removedAnswer = { removed
     agentOf:              () => null,
     statusDoc:            { at: 1 },
     workspaceCostIn,
+    conversationsOfAll,
+    questionCheckingHolds,
     stopQuestion,
     ROLES,
     roleOf,

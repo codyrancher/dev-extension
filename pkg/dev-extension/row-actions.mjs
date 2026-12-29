@@ -8,7 +8,8 @@
  * words, rather than a second button beside the one that starts an agent.
  */
 import { actionApplies } from './action-applies.mjs';
-import { queueFacts } from './stage-facts.mjs';
+import { queueFacts, bumpFacts } from './stage-facts.mjs';
+import { bumpNext } from './review-next.mjs';
 import { mergeRows, mergeWay, MERGE_ON_GITHUB } from './merge-ways.mjs';
 
 /**
@@ -23,13 +24,13 @@ export const ACTIONS = {
   'open-checks':     { label: 'See the failing checks', icon: 'icon-error' },
   'start-workspace': { label: 'Start a workspace without an agent', icon: 'icon-folder', starts: true, needs: ['github'] },
   rerun:             { label: 'Re-run failed checks', icon: 'icon-refresh', needs: ['github'] },
-  'fix-ci':          { label: 'Fix checks', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
+  'fix-ci':          { label: 'Fix checks with the agent', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
   merge:             { label: mergeWay('merge').label, icon: 'icon-checkmark', needs: ['github'] },
   'merge-commit':    { label: mergeWay('merge-commit').label, icon: 'icon-checkmark', needs: ['github'] },
   'merge-github':    { label: MERGE_ON_GITHUB.label, icon: 'icon-external-link' },
   'mark-ready':      { label: 'Mark ready for review', icon: 'icon-checkmark', needs: ['github'] },
   // ── Next up's starts (2026-11-27); its decisions on a pull request are the workspace's own controls ──
-  'address-feedback':  { label: 'Address feedback', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
+  'address-feedback':  { label: 'Address the feedback', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
   'review-again':      { label: 'See the new commits', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
   'create-pr':         { label: 'Create the PR', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
   'resolve-conflicts': { label: 'Resolve conflicts', icon: 'icon-ai', starts: true, needs: ['github', 'agent'] },
@@ -90,7 +91,7 @@ export function rowActions(kind, row, ctx = {}, shown = null) {
   // (action-applies.mjs): no Mark ready on a red or running draft, no rerun on a green one.
   const can = (id) => actionApplies(id, queueFacts(row));
   const ws = ctx.workspace || '';
-  const merges = (bot = false) => mergeRows(typeof ctx.merges === 'function' ? ctx.merges() : ctx.merges, { bot }).map((way) => act(way.id, { description: way.description }));
+  const merges = () => mergeRows(typeof ctx.merges === 'function' ? ctx.merges() : ctx.merges).map((way) => act(way.id, { description: way.description }));
   let chain = [];
   let rest = [];
 
@@ -142,19 +143,12 @@ export function rowActions(kind, row, ctx = {}, shown = null) {
     chain = [ws && act('alert-workspace'), act('alert-fix')];
     rest = [ws && act('alert-fix'), row.url && act('open-advisory')];
   } else if (kind === 'bot') {
-    const review = ctx.review || null;
-    const ways = review?.verdict === 'merge' && ciGreen(row.ci) ? merges(true) : [];
+    // The same steps as its card and its window have (review-next.mjs).
+    const next = bumpNext(bumpFacts(row, ctx.review), { merges: ctx.merges }) || { face: '', rows: [] };
+    const steps = next.rows.map((r) => act(r.id, { label: r.label, ...(r.description ? { description: r.description } : {}) }));
 
-    chain = [
-      ways[0],
-      act('bot-review', { label: review ? 'Review again' : 'Review' }),
-    ];
-    rest = [
-      ...ways,
-      act('bot-review', { label: review ? 'Review again' : 'Review' }),
-      review && act('bot-forget', { label: `Forget review for #${ row.number }` }),
-      act('open-github'),
-    ];
+    chain = [steps.find((one) => one.id === next.face)];
+    rest = [...steps, act('open-github')];
   } else if (kind === 'jira') {
     chain = [ctx.triage && act('jira-triage', { label: ctx.triage }), act('open-jira')];
     rest = [act('open-jira')];
@@ -245,7 +239,8 @@ export function waitingOnMe(work) {
  */
 export function prRows(work, config = {}) {
   const mine = config.source === 'mine';
-  let rows = mine ? [...(work?.mine || [])] : waitingOnMe(work);
+  // One merged a moment ago is still in the queue until it is read again (merged-prs.mjs).
+  let rows = (mine ? work?.mine || [] : waitingOnMe(work)).filter((pr) => !pr.merged);
 
   if (!mine && Array.isArray(config.include)) {
     const include = new Set(config.include);

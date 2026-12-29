@@ -59,9 +59,9 @@ test('what each role gives is what they get: nobody is promised the owner\'s con
   const at = await sheet();
 
   t.after(() => at.unmount());
-  assert.equal(at.sheet.introLineTwo, 'Members see every workspace you have, now and later. Viewers follow each one: its stage, issue and pull request. Collaborators also work in it, with their own agent, and push as themselves.');
+  assert.equal(at.sheet.introLineTwo, 'Viewers follow every workspace you have, now and later: its stage, issue and pull request. Collaborators also work in them, with their own agent, and push as themselves.');
   assert.equal(at.sheet.addMenu[0].description, 'Follows each workspace: its stage, issue and pull request');
   at.sheet.hasHooks = true;
   await flush();
-  assert.match(at.sheet.introLineTwo, /now and later, but not your hooks\. Viewers follow each one/);
+  assert.match(at.sheet.introLineTwo, /its stage, issue and pull request, but not your hooks\. Collaborators also/);
 });

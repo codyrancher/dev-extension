@@ -8,7 +8,7 @@
 // for it to finish.
 
 import {
-  podExecDetail, workspacePod, workspaceNamespace, WORKSPACE_CONTAINER, devFetch, clusterBase
+  podExecDetail, workspaceCommandPod, workspaceNamespace, WORKSPACE_CONTAINER, devFetch, clusterBase
 } from './api';
 import { adminHold } from './admin-hold.mjs';
 import { nodeScript, nodeCommand } from './workspace-provision.mjs';
@@ -23,11 +23,17 @@ type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 // The scripts, the versions and the paths are workspace-provision.mjs's, shared with dev-api,
 // which prepares a workspace itself when a review starts with no dashboard open.
 
-/** Where the pod is: everything below execs into it. */
+/** Where the pod is: everything below execs into it. `own` is false in a collaborator's, which has the tree and none of the workspace's processes. */
 export interface WorkspaceTarget {
   workspace: string;
   namespace: string;
   pod: string;
+  own: boolean;
+}
+
+/** What asking again in a minute is all it takes for. */
+function notYet(): Error {
+  return Object.assign(new Error('This workspace can\'t be opened from here yet. Try again in a minute.'), { notYet: true });
 }
 
 /**
@@ -39,19 +45,25 @@ export interface WorkspaceTarget {
 function podError(e: Json): Error {
   const refused = e?.status === 403 || (adminHold.admin === false && /connection to the pod failed/.test(String(e?.message || '')));
 
-  return refused ? Object.assign(new Error('This workspace can\'t be opened from here yet. Try again in a minute.'), { notYet: true }) : e;
+  return refused ? notYet() : e;
 }
 
 async function workspaceTarget(workspace: string): Promise<WorkspaceTarget> {
-  const pod = await workspacePod(workspace).catch((e) => {
+  const { pod, own } = await workspaceCommandPod(workspace).catch((e) => {
     throw podError(e);
   });
 
+  // dev-api makes a collaborator's within a minute of their being added.
+  if (!pod && !own) {
+    throw notYet();
+  }
   if (!pod) {
     throw new Error(`Workspace ${ workspace } has no running pod yet; its conversations run there, so wait for it to start.`);
   }
 
-  return { workspace, namespace: workspaceNamespace(workspace), pod };
+  return {
+    workspace, namespace: workspaceNamespace(workspace), pod, own,
+  };
 }
 
 function b64(text: string): string {
@@ -88,11 +100,14 @@ async function ran(target: WorkspaceTarget, command: string[]): Promise<string> 
   return out;
 }
 
-/** The same, as the pane's user, with its home: the user the checkout and the tmux server belong to. */
+/**
+ * The same, as the pane's user, with its home: the user the checkout and the tmux server belong to, or a collaborator's
+ * own, who is in its group. What either writes into the tree stays writable for the other.
+ */
 async function asNode(target: WorkspaceTarget, script: string): Promise<string> {
   const file = `/tmp/.dev-${ Date.now().toString(36) }${ Math.random().toString(36).slice(2, 8) }.sh`;
 
-  return ran(target, nodeCommand(b64(nodeScript(workspaceRoot(target.workspace), script)), file));
+  return ran(target, nodeCommand(b64(nodeScript(workspaceRoot(target.workspace), `umask 002\n${ script }`)), file));
 }
 
 /**
@@ -115,7 +130,8 @@ const devServerAsked = new Map<string, { at: number; answer: Promise<{ running: 
  * One exec, from the page: `pgrep` for the server, webpack or Vite, and a look for the pause file
  * the supervisor reads. Cheap enough to ask on every stage, which is the point - a webpack holding two
  * gigabytes for a workspace nobody is looking at is the most expensive idle thing on the node,
- * and it cannot be turned off from a page that does not know it is there.
+ * and it cannot be turned off from a page that does not know it is there. In a collaborator's pod nothing is running,
+ * so their page never stops the owner's on its own; that it was paused is a file, and is read there too.
  */
 export function devServerState(workspace: string): Promise<{ running: boolean; paused: boolean }> {
   const held = devServerAsked.get(workspace);
@@ -154,6 +170,20 @@ export async function startDevServer(workspace: string): Promise<string> {
   devServerAsked.delete(workspace);
 
   return readInWorkspace(workspace, 'cd $WS/dashboard 2>/dev/null || cd $WS; $WS/bin/dev-server start 2>&1 | tail -2');
+}
+
+/** How often the server's supervisor looks for the file that stops it (apps.ts, WORKSPACE_SERVE), and some more. */
+const DEV_SERVER_LOOK_MS = 12_000;
+
+/** Stop it and start it again. A collaborator's command can't stop the process itself, so the file waits for the supervisor. */
+export async function restartDevServer(workspace: string): Promise<void> {
+  const { own } = await workspaceTarget(workspace);
+
+  await stopDevServer(workspace);
+  if (!own) {
+    await new Promise((resolve) => setTimeout(resolve, DEV_SERVER_LOOK_MS));
+  }
+  await startDevServer(workspace);
 }
 
 /** Read something out of the checkout, as its owner. What the Review tab is drawn from. */

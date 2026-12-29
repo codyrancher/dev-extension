@@ -5,9 +5,12 @@ import assert from 'node:assert/strict';
 
 import { ACTION_CONTEXTS, actionButton } from '../action-registry.mjs';
 
-/** The rail's contexts, by whether the work in them is over: a merged fix or review, or the reviewer's approval. */
+/**
+ * The rail's contexts, by whether the work in them is over: a merged fix or review. One the person approved is still
+ * open: its button opens the pull request, as in every stage that asks for nothing.
+ */
 const RAIL = Object.values(ACTION_CONTEXTS).filter((c) => c.host === 'rail');
-const OVER = ['fix-merged', 'review-approved', 'review-merged'];
+const OVER = ['fix-merged', 'review-merged'];
 
 test('with only Delete to offer, an open stage has no face, and one whose work is over has Delete', () => {
   assert.ok(RAIL.length > OVER.length);
@@ -22,7 +25,7 @@ test('with only Delete to offer, an open stage has no face, and one whose work i
 });
 
 test('a stage with a pull request offers opening it, which is the face when nothing else is there to press', () => {
-  for (const id of ['fix-draft', 'fix-review', 'fix-feedback', 'fix-approved', 'review-findings', 'review-submitted', 'review-response']) {
+  for (const id of ['fix-draft', 'fix-review', 'fix-feedback', 'fix-approved', 'review-findings', 'review-submitted', 'review-response', 'review-approved']) {
     const button = actionButton(id, { offered: ['delete-workspace', 'open-pr-view'], face: 'delete-workspace' });
 
     assert.deepEqual([button.face.id, button.items.map((i) => i.id)], ['open-pr-view', ['open-pr-view', 'delete-workspace']], id);

@@ -1,8 +1,8 @@
 <script>
 // The inbox's list (the notifications spec, 3.2; the designer's notifications-v2.md): what is wrong or new, Blocking
 // first, then Needs you, then For your information, with no group headers. Each item is one UiNoticeRow: a severity
-// icon, one sentence, and under it at most one action and the word "Dismiss" (Blocking items have none: they leave
-// when fixed). Severity and when it began are said, not drawn. A desktop popover has no visible header or close; a
+// icon, one sentence, and under it one split button at the right: what it offers, with Dismiss in the caret (Blocking
+// items have none: they leave when fixed). It is outlined, and filled only for a Blocking one. Severity and when it began are said, not drawn. A desktop popover has no visible header or close; a
 // phone's sheet has its title and one close (`sheet`). Empty, it says "Nothing new." A fix that works says "Done" on
 // its action before the item goes.
 // "Show dismissed" lists the last 30 days of dismissals, each with Restore. Drawn in the bell's popover on a desktop,
@@ -11,7 +11,6 @@
 import {
   Box, Row, Spacer, Stack, UiHeading, UiIconButton, UiList, UiNoticeRow, UiText,
 } from '../ui';
-import SetupAction from './setup/SetupAction.vue';
 import { runVersionAction, updatesView, updates } from '../release-updates';
 import {
   inboxState, closeInbox, dismissInboxItem, restoreInboxItem, runInboxAction,
@@ -34,7 +33,7 @@ export default {
   name: 'InboxPanel',
 
   components: {
-    Box, Row, Spacer, Stack, UiHeading, UiIconButton, UiList, UiNoticeRow, UiText, SetupAction,
+    Box, Row, Spacer, Stack, UiHeading, UiIconButton, UiList, UiNoticeRow, UiText,
   },
 
   props: {
@@ -141,7 +140,8 @@ export default {
         return this.goTo(TOOLS_ROUTE);
       }
       if (item.action?.id === 'read-transcripts') {
-        this.$emit('close');
+        // The list is an entry of its own on a phone: opened before the sheet's is gone, the sheet's Back would take it.
+        await closeInbox();
         window.dispatchEvent(new CustomEvent('dev:open-conversations'));
 
         return;
@@ -165,16 +165,39 @@ export default {
     },
 
     dismiss(item) {
+      // The version item's own road, which a preview of it stops.
+      if (item.id === 'dev-version') {
+        return this.pickVersion(item, 'dismiss');
+      }
       dismissInboxItem(item);
     },
 
-    /** The version item's icon: a spinner while something runs, a check once it is in, else its group's. */
-    versionIcon(item) {
-      if (item.spinner) {
-        return 'icon-spinner icon-spin';
+    /** The version item's look: a spinner while something runs, a check once it is in, else its group's, as every other's. */
+    look(item) {
+      const { icon, tone } = this.severity[item.group];
+
+      if (item.id !== 'dev-version') {
+        return { icon, tone };
       }
 
-      return item.icon || this.severity[item.group].icon;
+      return {
+        icon: item.spinner ? 'icon-spinner icon-spin' : item.icon || icon,
+        tone: item.tone || (item.icon === 'icon-checkmark' ? 'done' : tone),
+      };
+    },
+
+    /** "Dismiss", where the item has no word of its own for it ("Not now" under an update). */
+    dismissWord(item) {
+      return item.dismissible && !(item.menu || []).some((row) => row.id === 'dismiss') ? 'Dismiss' : '';
+    },
+
+    /** The face, or a row of the caret, on the road of the item's own kind. */
+    pick(item, id) {
+      if (item.id === 'dev-version') {
+        return this.pickVersion(item, id);
+      }
+
+      return item.hookUpgrade ? this.pickHookUpgrade(item, id) : this.act(item);
     },
 
     /**
@@ -293,114 +316,60 @@ export default {
       v-else
       label="Notifications"
     >
-      <template
+      <UiNoticeRow
         v-for="item in view.shown"
         :key="item.id"
+        split
+        :filled="item.group === 'blocking'"
+        :icon="look(item).icon"
+        :tone="look(item).tone"
+        :label="severity[item.group].label"
+        :message="item.title"
+        :description="since(item)"
+        :unread="item.group === 'fyi' && item.unread"
+        :wrap="!!(item.wrap || item.hookUpgrade || item.id === 'dev-version')"
+        :action="item.action ? item.action.label : ''"
+        :action-expanded="item.action && item.action.id === 'notes' ? !!expanded[item.id] : null"
+        :menu="item.menu || []"
+        :dismiss="dismissWord(item)"
+        :busy="busy === item.id || (!!item.action && item.action.id === 'update' && updates.busy === 'update')"
+        :done="!!done[item.id]"
+        :done-label="typeof done[item.id] === 'string' ? done[item.id] : 'Done'"
+        :action-testid="`dev-inbox-action-${ item.id }`"
+        :dismiss-testid="`dev-inbox-dismiss-${ item.id }`"
+        :data-inbox-item="item.id"
+        :data-state="item.id === 'dev-version' ? item.fp : undefined"
+        :data-testid="`dev-inbox-item-${ item.id }`"
+        @action="pick(item, item.action.id)"
+        @pick="(id) => pick(item, id)"
+        @dismiss="dismiss(item)"
       >
-        <UiNoticeRow
-          v-if="item.id === 'dev-version'"
-          :icon="versionIcon(item)"
-          :tone="item.tone || (item.icon === 'icon-checkmark' ? 'done' : severity[item.group].tone)"
-          :label="severity[item.group].label"
-          :message="item.title"
-          :description="since(item)"
-          :unread="item.group === 'fyi' && item.unread"
-          wrap
-          :data-inbox-item="item.id"
-          :data-state="item.fp"
-          :data-testid="`dev-inbox-item-${ item.id }`"
+        <UiText
+          v-if="item.sub"
+          size="sm"
+          :tone="item.subTone === 'attention' ? 'default' : 'muted'"
+          data-testid="dev-inbox-version-sub"
         >
-          <UiText
-            v-if="item.sub"
-            size="sm"
-            :tone="item.subTone === 'attention' ? 'default' : 'muted'"
-            data-testid="dev-inbox-version-sub"
-          >
-            {{ item.sub }}
-          </UiText>
-          <SetupAction
-            v-if="item.action"
-            bare
-            :face="item.action"
-            :menu="item.menu || []"
-            :variant="item.action.variant || (item.group === 'needs' || item.action.id === 'update' || item.action.id === 'reload' ? 'primary' : 'secondary')"
-            :busy="busy === item.id || (item.action.id === 'update' && updates.busy === 'update')"
-            :done="!!done[item.id]"
-            :done-label="typeof done[item.id] === 'string' ? done[item.id] : ''"
-            about="Workbench's version"
-            :testid="`dev-inbox-action-${ item.id }`"
-            @pick="(id) => pickVersion(item, id)"
-          />
-          <UiText
-            v-if="errors[item.id]"
-            size="sm"
-            tone="error"
-            role="alert"
-          >
-            {{ errors[item.id] }}
-          </UiText>
-        </UiNoticeRow>
-        <UiNoticeRow
-          v-else-if="item.hookUpgrade"
-          :icon="severity[item.group].icon"
-          :tone="severity[item.group].tone"
-          :label="severity[item.group].label"
-          :message="item.title"
-          wrap
-          :data-inbox-item="item.id"
-          :data-testid="`dev-inbox-item-${ item.id }`"
+          {{ item.sub }}
+        </UiText>
+        <UiText
+          v-if="item.action && item.action.id === 'notes' && expanded[item.id]"
+          as="p"
+          size="sm"
+          tone="secondary"
+          data-testid="dev-inbox-notes"
         >
-          <SetupAction
-            v-if="item.action"
-            bare
-            :face="item.action"
-            :menu="item.menu || []"
-            variant="primary"
-            about="Broken hook"
-            :testid="`dev-inbox-action-${ item.id }`"
-            @pick="(id) => pickHookUpgrade(item, id)"
-          />
-        </UiNoticeRow>
-        <UiNoticeRow
-          v-else
-          :icon="severity[item.group].icon"
-          :tone="severity[item.group].tone"
-          :label="severity[item.group].label"
-          :message="item.title"
-          :description="since(item)"
-          :unread="item.group === 'fyi' && item.unread"
-          :wrap="!!item.wrap"
-          :action="item.action ? item.action.label : ''"
-          :action-expanded="item.action && item.action.id === 'notes' ? !!expanded[item.id] : null"
-          :busy="busy === item.id"
-          :done="!!done[item.id]"
-          :dismiss="item.dismissible ? 'Dismiss' : ''"
-          :action-testid="`dev-inbox-action-${ item.id }`"
-          :dismiss-testid="`dev-inbox-dismiss-${ item.id }`"
-          :data-inbox-item="item.id"
-          :data-testid="`dev-inbox-item-${ item.id }`"
-          @action="act(item)"
-          @dismiss="dismiss(item)"
+          {{ item.notes }}
+        </UiText>
+        <UiText
+          v-if="errors[item.id]"
+          size="sm"
+          :tone="errors[item.id] === item.retried ? 'muted' : 'error'"
+          :role="errors[item.id] === item.retried ? 'status' : 'alert'"
         >
-          <UiText
-            v-if="item.action && item.action.id === 'notes' && expanded[item.id]"
-            as="p"
-            size="sm"
-            tone="secondary"
-            data-testid="dev-inbox-notes"
-          >
-            {{ item.notes }}
-          </UiText>
-          <UiText
-            v-if="errors[item.id]"
-            size="sm"
-            tone="error"
-            role="alert"
-          >
-            {{ errors[item.id] }}
-          </UiText>
-        </UiNoticeRow>
-      </template>
+          {{ errors[item.id] }}
+        </UiText>
+      </UiNoticeRow>
     </UiList>
 
     <UiNoticeRow
@@ -424,6 +393,7 @@ export default {
         :label="severity[item.group].label"
         :message="item.title"
         quiet-message
+        split
         action="Restore"
         :data-testid="`dev-inbox-dismissed-${ item.id }`"
         @action="restore(item)"

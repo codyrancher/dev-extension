@@ -73,10 +73,11 @@ import {
   renderValuesSecretName, renderSecretValues, renderValuesHold, RENDER_VALUES_NAMESPACE,
 } from '../render-core.mjs';
 import {
-  renderFingerprint, renderWanted, renderCandidates, renderSame, renderOwned, renderBundleBody, renderDue, renderRollGate,
+  renderFingerprint, renderWanted, renderCandidates, renderLeft, renderSame, renderOwned, renderBundleBody, renderDue, renderRollGate,
 } from './render-bundles.mjs';
 import { startReading, startVerdict, startDecide } from '../workspace-start.mjs';
 import { workspaceOwnDeployment, workspaceOwnPods, workspaceOwnRunning } from '../workspace-own.mjs';
+import { workspacePausedBy, workspacePausedMark } from '../workspace-paused.mjs';
 import { deepenScript, parseDeepen } from '../review-deepen.mjs';
 import { stampVersion } from '../versioned-store.mjs';
 import {
@@ -156,7 +157,8 @@ import { callerIdentityGate } from './caller-identity.mjs';
 import { callerWriteName } from './caller-writes.mjs';
 import { callerClassFor, callerClassDownstreamVerify, CALLER_CLASS_DOWNSTREAM_SECRET } from './caller-class.mjs';
 import { admissionConfigNamespaceProvenance, admissionConfigReconcile } from './admission-config.mjs';
-import { personProjectIsExcludedNamespace } from './person-project.mjs';
+import { personProjectIsExcludedNamespace, personProjectsMark } from './person-project.mjs';
+import { policyCheckFor } from './policy-check.mjs';
 import {
   ACCESS_PEOPLE_REVOKE_EVERY_MS, accessPeopleBindings, accessPeopleGroupsIn, accessPeopleList, accessPeopleGrantUser, accessPeopleRevokeUser,
   accessPeopleGrantGroup, accessPeopleRevokeGroup, accessPeopleSetGroup, accessPeopleClearGroup, accessPeopleProjectMade,
@@ -197,16 +199,17 @@ import {
 } from './browser-relay.mjs';
 import {
   PROJECT_MEMBERS_SYNC_EVERY_MS, projectMembersLoadAll, projectMembersCallerRole, projectMembersExecPlace, projectMembersPlace, projectMembersSharedTreesFor,
-  projectMembersLost, projectMembersRolesTake, projectMembersSync,
+  projectMembersCallerId, projectMembersLost, projectMembersRolesTake, projectMembersSync,
 } from './project-members.mjs';
 import {
-  membersListForOwner, membersSearchUsers, membersRecordNotify, membersReadSeen, membersMarkSeen, membersReadBell, membersMarkBellRead, membersReadEnded,
+  membersListForOwner, membersSearchUsers, membersRecordNotify, membersReadSeen, membersMarkSeen, membersReadBell, membersMarkBellRead, membersReadEnded, membersCloseEnded,
 } from './members.mjs';
 import {
   collabExecEnsure, collabExecPodFor, collabExecReconcileStaleEditBindings,
 } from './collab-exec.mjs';
 import { vpnAllowLoopFor, VPN_ALLOW_EVERY_MS } from './vpn-allow.mjs';
 import { CAPACITY_READ_MS, CAPACITY_TICK_MS } from './capacity.mjs';
+import { CAPACITY_RECORD_MS } from './capacity-recorder.mjs';
 import { CAPACITY_ALONE_MS, CAPACITY_SETUP_STEPS, capacityServiceFor } from './capacity-service.mjs';
 import { objectOwnerFor } from './object-owner.mjs';
 import {
@@ -913,6 +916,17 @@ async function peopleRecordsNow() {
   return records && namespaces ? personScopeRecords(records.items, namespaces.items) : null;
 }
 
+/** Everybody with access to Workbench, or a 503: records that could not be read are not nobody. */
+async function peopleRead() {
+  const list = await people.people().catch(() => null);
+
+  if (!list) {
+    throw failure(503, 'The people could not be read just now. Try again in a moment.');
+  }
+
+  return list;
+}
+
 /** The person a request acts for (2.2), by the guard's class of its caller; null for a service or an unproven caller. */
 async function personOf(req) {
   return req ? people.forCaller(await routeGuard.caller(req)) : null;
@@ -949,8 +963,12 @@ const meNothingHeld = heldFor(60_000, async() => {
     return true;
   }
 
-  return !Number((await strataDbAt(STRATA_DIR)).prepare('SELECT COUNT(*) AS n FROM notes').get().n);
+  return !await strataHasNotes(STRATA_DIR);
 });
+
+async function strataHasNotes(dir) {
+  return Number((await strataDbAt(dir)).prepare('SELECT COUNT(*) AS n FROM notes').get().n) > 0;
+}
 
 async function meAnswer(req) {
   const caller = req ? await routeGuard.caller(req).catch(() => null) : null;
@@ -959,7 +977,7 @@ async function meAnswer(req) {
   if (!person?.owner) {
     throw failure(403, 'GET /me answers a person, and this caller is nobody\'s.');
   }
-  await personFinished();
+  await personFinished(person.userId);
   if (person.record === false && caller?.admin === true && await adoptAsked(person.userId)) {
     throw await personUnsaved('whose');
   }
@@ -998,10 +1016,42 @@ function adoptText(file) {
 }
 
 /**
- * What a setup finds of an earlier Workbench (V64): `earlier`, the user id of whoever set that up, '' for nobody known;
- * and `ask`, whether there are notes, chats or tokens here and nothing says whose. `records` are the person records.
+ * Whether the home `userId` had here before a removal, which takes their record and leaves the folder, holds something of
+ * theirs: a chat, a note or a file (V71). Not what is made for everybody, as a store with no note in it, nor their hooks:
+ * whoever has the first places keeps those here too.
  */
-async function adoptFound(records) {
+async function adoptHome(userId) {
+  const home = `${ PERSON_RECORD_MOUNTS.users }/${ userId }`;
+  const held = (dir) => {
+    try {
+      return fs.readdirSync(`${ home }/${ dir }`);
+    } catch (e) {
+      if (e?.code === 'ENOENT') {
+        return [];
+      }
+      throw e;
+    }
+  };
+
+  if (!personIdValid(userId)) {
+    return false;
+  }
+  try {
+    const [chats, notes, ...files] = ['sessions', 'strata', 'artifacts', 'scratch'].map(held);
+
+    return chats.some((name) => name.endsWith('.id')) || files.some((names) => names.length > 0) ||
+      (notes.includes(STRATA_STORES['']) && await strataHasNotes(`${ home }/strata`));
+  } catch (e) {
+    throw failure(503, `dev-api could not read what ${ userId } has here; ask again. (${ e?.message || e })`);
+  }
+}
+
+/**
+ * What a setup finds of an earlier Workbench (V64): `earlier`, the user id of whoever set that up, '' for nobody known;
+ * `home`, whether `userId`, who is setting it up or coming to it, has a home of their own here from then; and `ask`,
+ * whether they are asked whose the notes, chats or tokens here are, which nothing says. `records` are the person records.
+ */
+async function adoptFound(records, userId) {
   const earlier = personRecordEarlier({
     records,
     owner:  adoptText(path.join(WORKSPACES_ROOT, PERSON_RECORD_OWNER_FILE)),
@@ -1009,7 +1059,9 @@ async function adoptFound(records) {
     users:  (await meUsers.get()).map((u) => String(u.metadata?.name || '')),
   });
 
-  return { earlier, ask: !earlier && !(await meNothingHeld.get()) };
+  const home = !earlier && await adoptHome(userId);
+
+  return { earlier, home, ask: !earlier && !home && !(await meNothingHeld.get()) };
 }
 
 /** User `userId`, whose the first places are, kept beside those for a setup after a removal, which takes the records. */
@@ -1023,24 +1075,24 @@ function adoptOwnerKeep(userId) {
 
 /**
  * What is unfinished: '' once Workbench is set up, or while the records cannot be read (which personFinished answers
- * 503); else 'setup', or 'whose' when an administrator has to say first whose the data here is (adoptFound).
+ * 503); else 'setup', or 'whose' when an administrator, `userId`, has to say first whose the data here is (adoptFound).
  */
-async function personFinish() {
+async function personFinish(userId = '') {
   const adopted = await people.adopted();
 
   if (adopted === null || adopted) {
     return '';
   }
 
-  return await adoptFound(await peopleRecordsNow() || []).then(({ ask }) => ask, () => false) ? 'whose' : 'setup';
+  return await adoptFound(await peopleRecordsNow() || [], userId).then(({ ask }) => ask, () => false) ? 'whose' : 'setup';
 }
 
 /**
  * The 409 a person's route answers before the setup is finished, as the guard words it: for a route reached in the
  * guard's report mode, a script, or a tab opened before; the page shows the gate's card instead.
  */
-async function personUnsaved(said = '') {
-  const finish = said || await personFinish() || 'setup';
+async function personUnsaved(said = '', userId = '') {
+  const finish = said || await personFinish(userId) || 'setup';
 
   // `finish` goes in the body as the guard's does (the route table's catch), so the page reads the form either way.
   return Object.assign(failure(409, ROUTE_GUARD_UNFINISHED[finish]), { finish });
@@ -1057,18 +1109,18 @@ async function adoptAsked(userId, records) {
     throw failure(503, 'dev-api could not read the person records; ask again.');
   }
 
-  return !all.some((r) => r.userId === userId || (r.agentPod === PERSON_RECORD_AGENT_POD && r.state !== 'restored')) && (await adoptFound(all)).ask;
+  return !all.some((r) => r.userId === userId || (r.agentPod === PERSON_RECORD_AGENT_POD && r.state !== 'restored')) && (await adoptFound(all, userId)).ask;
 }
 
 /** Refused with personUnsaved() until Workbench is set up; a 503 when the records cannot be read. */
-async function personFinished() {
+async function personFinished(userId = '') {
   const adopted = await people.adopted();
 
   if (adopted === null) {
     throw failure(503, 'dev-api could not read the person records; ask again.');
   }
   if (!adopted) {
-    throw await personUnsaved();
+    throw await personUnsaved('', userId);
   }
 }
 
@@ -1077,7 +1129,8 @@ async function personFinished() {
  * them before, though somebody else is setting it up now, else the caller. That administrator's own record is then made
  * on their first route, as anyone's is. A record gives nobody access: the guard asks Rancher of each caller. When
  * nothing says whose the notes and chats here are it is a 409 with `finish: 'whose'`, until the caller answers `mine`:
- * true for theirs, false for places of their own, with what is here left as it is and shown to nobody (V64).
+ * true for theirs, false for places of their own, with what is here left as it is and shown to nobody (V64). Somebody
+ * with a home of their own here is not asked and gets that (V71).
  */
 async function systemAdopt(req, body = {}) {
   const all = await peopleRecordsNow();
@@ -1097,14 +1150,14 @@ async function systemAdopt(req, body = {}) {
   if (!personIdValid(caller)) {
     throw failure(400, 'Workbench is set up by a Rancher user.');
   }
-  const { earlier, ask } = await adoptFound(all);
+  const { earlier, home, ask } = await adoptFound(all, caller);
 
   if (ask && typeof body?.mine !== 'boolean') {
     throw await personUnsaved('whose');
   }
   const userId = earlier || caller;
   // Somebody with a home of their own keeps it: the first places would hide what is in it.
-  const own = (ask && !body.mine) || all.some((r) => r.userId === userId && r.agentPod !== PERSON_RECORD_AGENT_POD);
+  const own = home || (ask && !body.mine) || all.some((r) => r.userId === userId && r.agentPod !== PERSON_RECORD_AGENT_POD);
   const mounts = personRecordMounts(await k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments/dev-api`), 'api');
   const { record, wrote } = await personEnsure({
     k8s,
@@ -1169,6 +1222,39 @@ async function systemAdopt(req, body = {}) {
   };
 }
 
+/** On dev-system: how far a setup got, as install-situation.mjs's SETUP_MARKER. */
+const SYSTEM_SETUP_MARKER = 'dev.rancher.io/setup';
+
+/**
+ * `answer`, a setup's, with `doneAt`, once that is on dev-system's marker: until it is, every page shows the setup's card
+ * again. `done` is the page's `{ pluginUid, version }`; without it nothing is written. The page wrote the marker itself, as
+ * its person, and a policy that did not know them yet refused it (V70).
+ */
+async function systemSetupDone(answer, done) {
+  const url = `/api/v1/namespaces/${ NAMESPACE }`;
+
+  for (let tries = 5; done; tries--) {
+    try {
+      const { metadata } = await k8s(url);
+      const doneAt = Date.now();
+      const marker = {
+        ...JSON.parse(metadata.annotations?.[SYSTEM_SETUP_MARKER] || '{}'), doneAt, pluginUid: String(done.pluginUid || ''), version: String(done.version || ''),
+      };
+
+      // For the namespace as it was read: a beat of the page's in between is read again, not written over.
+      await k8s(url, { method: 'PATCH', body: JSON.stringify({ metadata: { resourceVersion: metadata.resourceVersion, annotations: { [SYSTEM_SETUP_MARKER]: JSON.stringify(marker) } } }) });
+
+      return { ...answer, doneAt };
+    } catch (e) {
+      if (e?.status !== 409 || tries <= 1) {
+        throw failure(502, `Workbench is set up, but this cluster could not record that: ${ e?.message || e }`);
+      }
+    }
+  }
+
+  return answer;
+}
+
 /** Records being made, one call per user at a time (person-record.mjs's personEnsure asks for that). */
 const personMaking = new Map();
 
@@ -1218,7 +1304,7 @@ function personMade(person) {
 async function personHere(req) {
   const person = await personOf(req);
 
-  await personFinished();
+  await personFinished(person?.userId);
   if (person?.owner && person.record !== false) {
     return person;
   }
@@ -4181,7 +4267,12 @@ const UPLOAD_TYPES = {
  */
 async function cdpBase(person = null) {
   await agentGate.enter(person);
-  const raw = (person ? personBrowserPlace(person)?.cdpUrl : '') || GITHUB_BROWSER_CDP;
+  const place = person && personBrowserPlace(person);
+
+  if (person && !place) {
+    throw failure(503, 'dev-api cannot tell which browser is this person\'s.');
+  }
+  const raw = place ? place.cdpUrl : GITHUB_BROWSER_CDP;
   const parsed = new URL(raw);
 
   if (parsed.hostname !== 'localhost' && !/^[0-9.]+$/.test(parsed.hostname)) {
@@ -4201,6 +4292,14 @@ function browserNoneYet(error, person) {
   return error?.code === 'ENOTFOUND' && personBrowserPlace(person)?.adopted === false;
 }
 
+/** What is said of `person`'s browser when it gives no answer. Their own at rest is scaled to none, which is no fault. */
+async function browserSilent(person) {
+  const place = person && personBrowserPlace(person);
+  const look = place?.adopted === false ? await personBrowserLook(place.namespace, place.service).catch(() => null) : null;
+
+  return look?.state.state === 'stopped' ? { resting: true, detail: 'Your agents\' browser is resting.' } : { detail: 'Your agents\' browser is not answering.' };
+}
+
 /**
  * Whether `person`'s GitHub browser is signed in to GitHub, asked without loading a page. With no browser yet they are
  * signed out, which is not the same as one that could not be asked.
@@ -4216,7 +4315,7 @@ async function githubBrowserSession(person = null) {
     .catch(() => null);
 
   if (!info?.webSocketDebuggerUrl) {
-    return { signedIn: false, reachable: false, detail: 'Your agents\' browser is not answering.' };
+    return { signedIn: false, reachable: false, ...await browserSilent(person) };
   }
 
   const session = cdpSession(info.webSocketDebuggerUrl);
@@ -4472,7 +4571,7 @@ async function browserRelayPerson(req, caller) {
   return person;
 }
 
-/** A CDP session on `person`'s browser pod itself (not a tab), or a 503 saying it is not answering. */
+/** A CDP session on `person`'s browser pod itself (not a tab), or a 503 saying that it rests or is not answering. */
 async function browserSession(person = null) {
   const base = await cdpBase(person);
   const info = await fetch(`${ base }/json/version`, { signal: AbortSignal.timeout(5000) })
@@ -4480,7 +4579,9 @@ async function browserSession(person = null) {
     .catch(() => null);
 
   if (!info?.webSocketDebuggerUrl) {
-    throw Object.assign(new Error('Your agents\' browser is not answering.'), { status: 503 });
+    const { detail, ...more } = await browserSilent(person);
+
+    throw Object.assign(failure(503, detail), more);
   }
 
   return cdpSession(info.webSocketDebuggerUrl);
@@ -4606,7 +4707,7 @@ async function browserContextsList(person = null) {
     return { reachable: true, idleMs: BROWSER_CONTEXT_IDLE_MS, ...browserContextsView({ records, ...await browserTargets(session) }) };
   } catch (e) {
     return {
-      ...(browserNoneYet(e, person) ? BROWSER_NONE : { reachable: false, detail: e.message || String(e) }), idleMs: BROWSER_CONTEXT_IDLE_MS, ...browserContextsView({ records }),
+      ...(browserNoneYet(e, person) ? BROWSER_NONE : { reachable: false, resting: e.resting, detail: e.message || String(e) }), idleMs: BROWSER_CONTEXT_IDLE_MS, ...browserContextsView({ records }),
     };
   } finally {
     session?.close();
@@ -9465,6 +9566,8 @@ async function absorb(records, pod, podStartedMs, started, unheard = () => '') {
     changed = true;
   }
 
+  const { first } = watch;
+
   watch = {
     at: nowMs, ms: nowMs - started, ok: true, detail: '', first: false,
   };
@@ -9474,6 +9577,12 @@ async function absorb(records, pod, podStartedMs, started, unheard = () => '') {
 
   if (ended.length) {
     console.log(`[dev-api] ${ ended.length } conversation(s) gone: ${ ended.slice(0, 12).join(' ') }${ ended.length > 12 ? ' ...' : '' }`);
+  }
+  // Never on this process's first look, whose copy of before may be from a while ago.
+  const woken = first ? [] : rows.filter(({ key }) => items[key]?.alive && !(doc.items || {})[key]?.alive).map(({ row }) => row.id);
+
+  if (woken.length) {
+    capacity.woke(woken).catch((e) => console.error(`[dev-api] room: agents that started were not counted: ${ e?.message || e }`));
   }
   for (const { key } of rows) {
     const next = items[key];
@@ -9893,6 +10002,9 @@ async function conversationsAnswer(url, req) {
       if (!ownerOf) {
         return true;
       }
+      if (c.endedByShare?.closedAt) {
+        return false;
+      }
       const rowOwner = ownerOf(c);
 
       if (mine.has(rowOwner) || (!rowOwner && caller?.admin === true)) {
@@ -9908,7 +10020,6 @@ async function conversationsAnswer(url, req) {
       return role === 'owner' || role === 'collaborator' || role === 'viewer';
     })
     .map((c) => {
-      seenIds.add(c.id);
       const rowOwner = ownerOf ? ownerOf(c) : String(c.owner || '');
 
       if (ownerOf && rowOwner && !mine.has(rowOwner)) {
@@ -9919,6 +10030,8 @@ async function conversationsAnswer(url, req) {
           ownerDisplayName: accessPeopleResolveOwnerDisplayName(rowOwner, { users, map: ownerNames }),
         };
       }
+      // Two people's first conversations in one workspace have the same id, so another person's row stands for none of one's own.
+      seenIds.add(c.id);
 
       return c;
     });
@@ -9926,12 +10039,14 @@ async function conversationsAnswer(url, req) {
   // P6.3 (N2.8): include preserved ended-by-share transcripts from B's home even after their live pane is gone.
   if (person?.owner && endedMap && typeof endedMap === 'object') {
     for (const [id, meta] of Object.entries(endedMap)) {
-      if (!id || seenIds.has(id) || !meta || typeof meta !== 'object') {
+      if (!id || seenIds.has(id) || !meta || typeof meta !== 'object' || meta.closedAt) {
         continue;
       }
       conversations.push({
         id,
         workspace:    String(meta.workspace || ''),
+        title:        String(meta.title || ''),
+        cli:          String(meta.cli || ''),
         owner:        person.owner,
         state:        'ended',
         readOnly:     true,
@@ -9945,8 +10060,10 @@ async function conversationsAnswer(url, req) {
     .filter((c) => !states.length || states.includes(c.state))
     .sort((a, b) => String(b.changedAt).localeCompare(String(a.changedAt)));
   const lines = capacity.conversationLines(await capacity.who(req || undefined));
+  // For the same reason a place in line goes on the row of the person who waits, not on every row with that id.
+  const waits = (c) => lines.has(c.id) && !(lines.get(c.id).mine ? c.readOnly : mine.has(c.owner));
 
-  return { conversations: lines.size ? filtered.map((c) => (lines.has(c.id) ? { ...c, line: lines.get(c.id) } : c)) : filtered, ...freshness() };
+  return { conversations: filtered.map((c) => (waits(c) ? { ...c, line: lines.get(c.id) } : c)), ...freshness() };
 }
 
 /**
@@ -11453,7 +11570,7 @@ const routes = [
     return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport(), identity: identityBackfillReport(), guard: routeGuard.report(), borrowed: people.report() };
   }, 'a'],
   // Fresh-install adoption: creates the installing admin's adopted person record on an empty cluster.
-  ['POST', /^\/system\/adopt$/, async(m, url, body, req) => wsLocked('/system/adopt', () => systemAdopt(req, body)), 'a'],
+  ['POST', /^\/system\/adopt$/, async(m, url, body, req) => wsLocked('/system/adopt', async() => systemSetupDone(await systemAdopt(req, body), body?.done)), 'a'],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus(), 'a'],
   // People & access API (multi-user phase 5, P5.3).
@@ -11477,14 +11594,15 @@ const routes = [
   ['DELETE', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})$/, async(m, url, body, req) => accessPeopleRevokeUserNow(m[1], body, req), 'a'],
   ['POST', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})\/restore$/, async(m, url, body, req) => accessPeopleGrantUserNow(m[1], body?.displayName, req, accessPeopleRestoreUser), 'a'],
   ['POST', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})\/stop-agent$/, async(m, url, body, req) => {
-    const [caller, recs] = await Promise.all([routeGuard.caller(req).catch(() => null), people.people().catch(() => [])]);
+    const [caller, recs] = await Promise.all([routeGuard.caller(req).catch(() => null), peopleRead()]);
     const reason = routeGuardAdminReason(req, body);
     const answer = await accessPeopleStopAgent({
       k8s,
       userId:      m[1],
       actorUserId: String(caller?.username || ''),
       reason,
-      record:      (recs || []).find((r) => r.userId === m[1]) || null,
+      // Where their agent runs is on it: without it, the wrong pod would be stopped, or none.
+      record:      recs.find((r) => r.userId === m[1]) || null,
       audit:       (entry) => console.log(`[dev-api] admin-audit ${ JSON.stringify(routeGuardAdminAudit(entry)) }`),
     });
 
@@ -11729,7 +11847,7 @@ const routes = [
     const [memberships, users, records, convDoc] = await Promise.all([
       projectMembersNow(),
       meUsers.get().catch(() => []),
-      people.people().catch(() => []),
+      peopleRead(),
       conversationDoc().catch(() => ({ items: {} })),
     ]);
     const ownWs = new Set(
@@ -11743,7 +11861,7 @@ const routes = [
       if (!c?.workspace || !ownWs.has(c.workspace) || c.state === 'gone') {
         continue;
       }
-      const ownerRec = (records || []).find((r) => r.owner === c.owner);
+      const ownerRec = records.find((r) => r.owner === c.owner);
 
       if (ownerRec?.userId) {
         activeConvsByUser.set(ownerRec.userId, (activeConvsByUser.get(ownerRec.userId) || 0) + 1);
@@ -11751,18 +11869,18 @@ const routes = [
     }
 
     return membersListForOwner({
-      ownerUserId: person.userId, memberships, users, records: records || [], activeConvsByUser,
+      ownerUserId: person.userId, memberships, users, records, activeConvsByUser,
     });
   }, 'p:me'],
   ['GET', /^\/members\/search$/, async(m, url, body, req) => {
     const person = await personHere(req);
     const [users, records] = await Promise.all([
       meUsers.get().catch(() => []),
-      people.people().catch(() => []),
+      peopleRead(),
     ]);
 
     return membersSearchUsers({
-      users, records: records || [], callerUserId: person.userId, query: url.searchParams.get('q') || '', limit: Number(url.searchParams.get('limit')) || 25,
+      users, records, callerUserId: person.userId, query: url.searchParams.get('q') || '', limit: Number(url.searchParams.get('limit')) || 25,
     });
   }, 'p:me'],
   // Before somebody's first share: an administrator, or whoever came by a group's access, may have no project yet.
@@ -11819,6 +11937,19 @@ const routes = [
     return membersMarkBellRead({
       fs, path, homeDir, ids: Array.isArray(body?.ids) ? body.ids : [],
     });
+  }, 'p:me'],
+  // One of the caller's conversations that ended with their share of a workspace, put away.
+  ['DELETE', /^\/me\/ended-conversations\/([a-z0-9][a-z0-9_-]{0,80})$/, async(m, url, body, req) => {
+    const { userId } = await personHere(req);
+
+    if (!membersCloseEnded({
+      fs, path, homeDir: `${ PERSON_RECORD_MOUNTS.users }/${ userId }`, id: m[1],
+    })) {
+      throw failure(404, 'That is not one of your conversations that ended with a share.');
+    }
+    hubPublish((p) => p === '/conversations');
+
+    return { ok: true };
   }, 'p:me'],
   // Multi-user P6.3 (F20.2): create a share stamped with the acting caller as owner; refuse absent AppInstances and Viewers.
   ['POST', /^\/share$/, async(m, url, body, req) => {
@@ -12426,7 +12557,8 @@ const routes = [
             ...(scopeShared ? {
               shareRole,
               ownerRemoved: entry?.ownerState === 'removed',
-              unseen:       !seenMap[wsName],
+              // The pages mark one as new while this is false, and say so at POST /workspaces/<name>/seen.
+              seen:         !!seenMap[wsName],
             } : {}),
           };
         }),
@@ -12639,7 +12771,7 @@ const routes = [
     });
 
     if (role === 'collaborator') {
-      const actorUid = String(caller.userId || caller.username || '');
+      const actorUid = projectMembersCallerId(caller);
       const ns = `dev-${ m[1] }`;
 
       if (actorUid) {
@@ -12698,10 +12830,10 @@ const routes = [
   // to rest its agents and stop its tools as well, and `room` for how a start is asked (capacity.start).
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/running$/, async(m, url, body, req) => {
     const tellOwner = await wsRequireAdminReasonIfOther(m[1], req, body, `POST /workspaces/${ m[1] }/running`);
-    const answer = await wsRunningAsked(m[1], body);
+    const answer = await wsRunningAsked(m[1], body, body?.running === false ? await tellOwner.pausedBy() : null);
 
     // `held`: there was no room, and whether it starts anyway is asked first. One put in line starts by itself.
-    if (!answer.held) {
+    if (!answer.held && !answer.pausedBy) {
       await tellOwner(body?.running === false ? 'workspace-pause' : 'workspace-start');
     }
 
@@ -14095,6 +14227,7 @@ function stateOf(namespace, deployment, pod) {
 function workspaceFromLocal(ns, deployment, pod) {
   const a = ns.metadata?.annotations || {};
   const labels = ns.metadata?.labels || {};
+  const pausedBy = workspacePausedBy(deployment);
 
   return {
     name:      labels[LABEL_WORKSPACE],
@@ -14111,6 +14244,7 @@ function workspaceFromLocal(ns, deployment, pod) {
     replicas:  deployment?.spec?.replicas ?? 0,
     ready:     deployment?.status?.readyReplicas ?? 0,
     detail:    podDetail(pod) || (pod ? '' : replicaFailure(deployment)),
+    ...(pausedBy ? { pausedBy } : {}),
   };
 }
 
@@ -14763,6 +14897,8 @@ const WATCHABLE = [
   [/^\/agent-seed\/rollout$/, 30_000],
   // Who has a role in the person's project, for the bell: pushed by every look at the memberships, once a minute.
   [/^\/members$/, 300_000],
+  // What the owners of workspaces shared with the person did about them, for the bell: a small file of the person's own.
+  [/^\/members\/notifications$/, 60_000],
   [/^\/workspaces$/, 5_000],
   [/^\/conversations$/, 5_000],
   // The Assistant's feed: pushed by every message written (assistantChange); the floor is for the agents asking, read
@@ -19086,13 +19222,15 @@ const PANE_SEND_FAILURE = {
  * which runs pane-send.mjs's script and answers with its last word - SENT, or NOAGENT (the pane is at
  * the shell the agent drops to, which would run the message), NOPANE, NOBUFFER, STUCK or NOTTYPED.
  * One request: whether the agent is in the pane is asked inside that script, not by a read first.
- * `patient` is for a caller nobody is waiting on: see paneWrite.
+ * `patient` is for a caller nobody is waiting on: see paneWrite. With `rests: 'say'` a structured conversation whose agent
+ * does not run is answered RESTS and nothing is started, for the room to be weighed first; `'go'` says that it was. An
+ * agents-api from before either starts it.
  */
-async function typeIntoPane(id, text, { patient = false } = {}) {
+async function typeIntoPane(id, text, { patient = false, rests = '' } = {}) {
   if (!CONVERSATION_ID.test(id)) {
     throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation id.`);
   }
-  const typed = await paneWrite('/conversations/type', { id, text }, {}, patient);
+  const typed = await paneWrite('/conversations/type', { id, text, ...(rests ? { rests } : {}) }, {}, patient);
 
   return String(typed?.said || '');
 }
@@ -19213,6 +19351,7 @@ async function wsConversation(workspace, message, made = null) {
     ? listed.find((c) => c.title === message.newTitle && c.id !== exclude) || null
     : null);
   let stepped = false;
+  let runs = false;
 
   if (!chosen) {
     chosen = beside('');
@@ -19251,16 +19390,17 @@ async function wsConversation(workspace, message, made = null) {
        * is waiting on, would only have failed.
        */
       // agents-api's 500 for a structured conversation is its agent not getting it (A2), said in Workbench's words.
-      const said = await typeIntoPane(chosen.id, message.prompt).catch((e) => (e?.notYet === 'lacking' || e?.notYet === 'held' ? 'NOTYET'
+      const said = await typeIntoPane(chosen.id, message.prompt, await capacity.inside() ? { rests: 'say' } : {}).catch((e) => (e?.notYet === 'lacking' || e?.notYet === 'held' ? 'NOTYET'
         : e?.status === 500 && ADAPTERS_STRUCTURED.has(row.adapter) ? 'NOTGIVEN' : Promise.reject(e)));
 
       if (said === 'SENT') {
         return { ...chosen, reused: true, delivery: 'typed' };
       }
-      if (said !== 'NOPANE' && said !== 'NOTYET') {
+      if (!['NOPANE', 'NOTYET', 'RESTS'].includes(said)) {
         throw new Error(`The message could not be sent to ${ title }: ${ PANE_SEND_FAILURE[said] || said || 'the agent did not answer' }.`);
       }
       // It stopped as it was typed into, or cannot be typed into yet: queued below, and started or typed in by the setup.
+      runs = said === 'NOTYET';
     } else {
       chosen = null;
     }
@@ -19277,7 +19417,7 @@ async function wsConversation(workspace, message, made = null) {
     const queued = message.prompt ? await queueFirstMessage(chosen.id, message.prompt) : '';
 
     return {
-      ...chosen, reused: true, delivery: message.prompt ? 'queued' : 'none', ...(queued ? { queued } : {}),
+      ...chosen, reused: true, delivery: message.prompt ? 'queued' : 'none', ...(queued ? { queued, ...(runs ? { runs } : {}) } : {}),
     };
   }
 
@@ -19469,22 +19609,15 @@ async function conversationCreate(body, req) {
     }
   }
   if (ask.workspace && req) {
-    const instance = await installationNamed(ask.workspace);
+    const { caller, inst: instance, role } = await workspaceRoleOf(req, ask.workspace);
     const owner = String(instance?.metadata?.labels?.['dev.rancher.io/owner'] || '');
 
-    if (owner && !names.has(owner)) {
-      const caller = await routeGuard.caller(req).catch(() => null);
-      const role = projectMembersCallerRole({
-        caller, workspace: instance || { name: ask.workspace, owner }, memberships: projectMembersState.current,
-      });
-
-      if (role !== 'collaborator') {
-        throw failure(403, 'This workspace isn\'t yours.');
-      }
+    if (owner && !names.has(owner) && role !== 'collaborator') {
+      throw failure(403, 'This workspace isn\'t yours.');
     }
     // One nobody owns (lte-live, rancher-master) is an administrator's to start in: the guard lets a person who is not
     // one this far for their own drawer and private workspaces (N=42).
-    if (!owner && (await routeGuard.caller(req))?.admin !== true) {
+    if (!owner && caller?.admin !== true) {
       throw failure(403, 'This workspace is nobody\'s, so only an administrator starts a conversation in it.');
     }
     // Decision 13: a workspace on another cluster is the adopted pod's until phase 5, which mounts it; anyone else's pod
@@ -19656,7 +19789,8 @@ async function conversationEnd(id) {
 
 /**
  * `POST /conversations/{id}/queue`: `{ text }`, for its pane to open with, appended after whatever is
- * already waiting rather than written over it; the answer is all that is waiting now.
+ * already waiting rather than written over it; the answer is all that is waiting now. From inside the cluster, for a
+ * chat that waits for room, the answer says so, and words it was sent before are kept once.
  */
 async function conversationQueue(id, body) {
   const text = conversationText(body, 'text');
@@ -19665,7 +19799,9 @@ async function conversationQueue(id, body) {
     throw failure(400, 'There is nothing to queue: send {"text": "..."}.');
   }
 
-  return { id, queued: await queueFirstMessage(id, text) };
+  const line = await capacity.inside() ? capacity.waitsAs(id, await capacity.who()) : null;
+
+  return { id, queued: await queueFirstMessage(id, text, line ? capacity.keptAs(line, text) : ''), ...(line ? { line, note: line.text } : {}) };
 }
 
 /** `DELETE /conversations/{id}/queue`: `{ text }`, typed in instead, out of the queue, and only that; no text is all of it. */
@@ -19703,7 +19839,10 @@ function conversationStartedAdapter(started) {
   return { adapter, ...(started?.fallback ? { fallback: String(started.fallback) } : {}) };
 }
 
-/** `POST /conversations/{id}/start`: its pane, started detached; `{ cli }` for one that has never run. */
+/**
+ * `POST /conversations/{id}/start`: its pane, started detached; `{ cli }` for one that has never run. One that has is
+ * started at once for its person, and asks for room when something inside the cluster starts it.
+ */
 async function conversationStart(id, body) {
   const cli = conversationCli(body);
   const text = body?.text === undefined ? '' : conversationText(body, 'text');
@@ -19731,17 +19870,31 @@ async function conversationStart(id, body) {
       if (line) {
         return { id, started: false, line };
       }
+    } else if (await capacity.inside() && !await paneAlive(id).catch(() => true)) {
+      const line = await capacity.wake(id, { cli });
+
+      if (line) {
+        return { id, started: false, line, note: line.text };
+      }
     }
 
     return { ...(await conversationStartNow(id, cli)), ...(messageId ? { taken: true } : {}) };
   }, CAPACITY_ALONE_MS);
 }
 
-/** A conversation's pane started now, past the guard: by `/start`, or by the line when its turn comes. */
-async function conversationStartNow(id, cli) {
-  const started = await conversationPaneStart(id, cli).catch((e) => {
+/**
+ * A conversation's pane started now, past the guard: by `/start`, or by the line when its turn comes. `kept` for a chat
+ * that was sent messages while it waited: nobody waits for this start, so it waits out a restart of agents-api, and it
+ * has not started until the agent has them.
+ */
+async function conversationStartNow(id, cli, { kept = false } = {}) {
+  const started = await conversationPaneStart(id, cli, kept ? { patient: { boundMs: AGENTS_API_HOLD_PATIENCE_MS } } : {}).catch((e) => {
     throw failure(paneStartStatus(e), `${ id }'s pane did not start: ${ e.message || e }`);
   });
+
+  if (kept && started?.first === 'failed') {
+    throw failure(502, `${ id }'s agent did not get what was kept for it: ${ started.firstError || 'agents-api did not say why' }`);
+  }
 
   conversationsRing(id);
   await conversationsListFresh(id);
@@ -19837,7 +19990,13 @@ async function conversationScreen(id, lines) {
 // person waits on, so its route reads nothing first - not the document, not the pane - and hands
 // the text straight on.
 
-/** `POST /conversations/{id}/type`: `{ text }` typed in and entered. `said` is SENT, or why not: see PANE_SEND_FAILURE. */
+/**
+ * `POST /conversations/{id}/type`: `{ text }` typed in and entered. `said` is SENT, or why not: see PANE_SEND_FAILURE.
+ *
+ * A person's message starts a resting agent at once. One from inside the cluster asks for room first (capacity spec, G2),
+ * and when there is none it is kept, in the queue the start hands over: `said` is WAITS, with its place and a `note` for
+ * its sender, which has nothing more to do.
+ */
 async function conversationType(id, body) {
   const text = conversationText(body, 'text');
 
@@ -19845,7 +20004,20 @@ async function conversationType(id, body) {
     throw failure(400, 'There is nothing to type: send {"text": "..."}.');
   }
 
-  return { id, said: await typeIntoPane(id, text) };
+  if (!await capacity.inside()) {
+    return { id, said: await typeIntoPane(id, text) };
+  }
+
+  return capacity.alone(id, async() => {
+    const said = await typeIntoPane(id, text, { rests: 'say' });
+
+    if (said !== 'RESTS') {
+      return { id, said };
+    }
+    const line = await capacity.wake(id, { keep: (at) => queueFirstMessage(id, text, capacity.keptAs(at, text)) });
+
+    return line ? { id, said: 'WAITS', line, note: line.text } : { id, said: await typeIntoPane(id, text, { rests: 'go' }) };
+  }, CAPACITY_ALONE_MS);
 }
 
 /** `POST /conversations/{id}/keys`: `{ keys }` pressed in its pane, each a name tmux knows (Escape, Enter) or a literal string. */
@@ -20295,6 +20467,9 @@ function wsRenderBundle(name, { why = 'setup', force = false, fleetOf } = {}) {
       const want = wanted.find((w) => w.namespace === namespace);
 
       helds.set(namespace, held);
+      if (want && renderLeft(held, want.spec)) {
+        want.spec = held.spec;
+      }
       if (!gated && want && held && !renderSame(held, want.spec)) {
         const gate = await renderRollGate(treeLinksGate, app, instance, held, want.spec);
 
@@ -21670,7 +21845,10 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
       return null;
     }) : null;
 
-    if (conversation && !conversation.reused && !unmade && !stopped && !live && !record.inLine && capacity.local(instance)) {
+    // One that rests and is sent a message from inside the cluster starts its agent as a new one does (capacity spec, G2).
+    const wakes = conversation?.delivery === 'queued' && !conversation.runs && await capacity.inside(req);
+
+    if (conversation && (!conversation.reused || wakes) && !unmade && !stopped && !live && !record.inLine && capacity.local(instance)) {
       await capacity.setup(record, 'agent', { owner: roomOwner, room: body?.room, conversation });
     }
     if (conversation) {
@@ -21915,8 +22093,8 @@ async function workspaceRole(name, role) {
   return { name, role };
 }
 
-/** Start or stop a workspace: its pod. Starting writes the product's objects again, as setup does. */
-async function workspaceRunning(name, running) {
+/** Start or stop a workspace: its pod. Starting writes the product's objects again, as setup does. `pausedBy`: workspace-paused.mjs. */
+async function workspaceRunning(name, running, pausedBy = null) {
   const namespace = `dev-${ name }`;
   const url = `/apis/apps/v1/namespaces/${ namespace }/deployments/${ namespace }`;
 
@@ -21926,7 +22104,7 @@ async function workspaceRunning(name, running) {
   if (running) {
     await wsFinishNamespace(name, '', () => {}).catch((e) => console.error(`[dev-api] workspace ${ name }: its objects could not be written on start:`, e.message || e));
   }
-  await k8s(url, { method: 'PATCH', body: JSON.stringify({ spec: { replicas: running ? 1 : 0 } }) });
+  await k8s(url, { method: 'PATCH', body: JSON.stringify({ metadata: workspacePausedMark(running ? null : pausedBy), spec: { replicas: running ? 1 : 0 } }) });
   workspaceMoved(name);
   kickStatusTick();
 
@@ -22183,22 +22361,14 @@ async function adminActTold(caller, userId, reason, about) {
 /**
  * F18.6: when an administrator acts on another person's workspace, require a non-empty reason and emit a structured audit
  * line. Answers a function that tells the owner once the act is done, with the title it has now; for one's own it does nothing.
+ * Its `pausedBy` is what the workspace itself keeps of a pause (workspace-paused.mjs).
  */
 async function wsRequireAdminReasonIfOther(name, req, body, action) {
-  const caller = req ? await routeGuard.caller(req).catch(() => null) : null;
-  const nobody = async() => {};
-
-  if (!caller || caller.admin !== true) {
-    return nobody;
-  }
-  const inst = await k8s(`${ INSTANCES }/${ name }`).catch(() => null);
+  const { caller, inst, role } = await workspaceRoleOf(req, name);
   const targetOwner = String(inst?.metadata?.labels?.['dev.rancher.io/owner'] || '');
 
-  if (!targetOwner || (caller.names || []).includes(targetOwner)) {
-    return nobody;
-  }
-  if (projectMembersCallerRole({ caller, workspace: inst || { name, owner: targetOwner }, memberships: projectMembersState.current }) === 'collaborator') {
-    return nobody;
+  if (caller?.admin !== true || !targetOwner || role === 'owner' || role === 'collaborator') {
+    return Object.assign(async() => {}, { pausedBy: async() => null });
   }
   const reason = routeGuardAdminReason(req, body);
 
@@ -22210,7 +22380,11 @@ async function wsRequireAdminReasonIfOther(name, req, body, action) {
   })) }`);
   const about = { workspace: name, workspaceTitle: capacity.titleOf(name) };
 
-  return async(act) => adminActTold(caller, await ownerUserId(targetOwner), reason, { action: act, ...about });
+  const tell = async(act) => adminActTold(caller, await ownerUserId(targetOwner), reason, { action: act, ...about });
+
+  tell.pausedBy = async() => ({ by: await adminNameOf(String(caller.username || personIdOf(caller.person) || '')), reason });
+
+  return tell;
 }
 
 /** Every workspace's Installation, whose owner label says whose it is. A list that failed throws. */
@@ -22332,7 +22506,7 @@ async function accessPeopleSweepRun() {
     return { checked: 0, revoked: [] };
   }
   const [records, instances, bindings] = await Promise.all([
-    people.people().catch(() => []),
+    peopleRead(),
     accessPeopleInstances(),
     accessPeopleBindings(k8s),
   ]);
@@ -22340,7 +22514,7 @@ async function accessPeopleSweepRun() {
 
   return accessPeopleRevocationSweep({
     k8s,
-    records:   records || [],
+    records,
     instances,
     hasAccess: async(uid) => {
       if (direct.has(uid)) {
@@ -22349,7 +22523,7 @@ async function accessPeopleSweepRun() {
       const { admin, user } = await callerClass.rightsOf(uid);
 
       // Shut out only by two answers of no: what could not be told is not one.
-      return admin !== false || user !== false;
+      return admin || user || (admin === false && user === false ? false : null);
     },
     log: (line) => console.log(`[dev-api] access-revoke: ${ line }`),
   });
@@ -22359,7 +22533,7 @@ async function accessPeopleSweepRun() {
 function accessPeopleSweepNow() {
   callerClass.forgetRights();
 
-  return accessPeopleSweepRun();
+  return accessPeopleSweepRun().catch((e) => console.error('[dev-api] access revoke, tried again within a minute:', e?.message || e));
 }
 
 /**
@@ -22380,18 +22554,9 @@ async function projectMembersNow() {
   return projectMembersState.current || projectMembersLoadAll({ k8s, records: await people.people({ removed: true }).catch(() => null) });
 }
 
-/** Projects being made, one call per person at a time: two at once would make two. */
-const projectMembersMaking = new Map();
-
 /** The id of a person's Rancher project, made when they have none. */
-function projectMembersProjectMade(userId) {
-  if (!projectMembersMaking.has(userId)) {
-    projectMembersMaking.set(userId, meNameOf(userId)
-      .then((displayName) => accessPeopleProjectMade({ k8s, userId, displayName }))
-      .finally(() => projectMembersMaking.delete(userId)));
-  }
-
-  return projectMembersMaking.get(userId);
+async function projectMembersProjectMade(userId) {
+  return accessPeopleProjectMade({ k8s, userId, displayName: await meNameOf(userId) });
 }
 
 /** One look at `namespaces`: each where it belongs, with the agents that run commands there let in. */
@@ -22473,6 +22638,29 @@ async function projectMembersConversationsEnd(person, ids) {
   return { ended, why };
 }
 
+/**
+ * End what everybody runs in workspace `name`: the ids. What could not be is said. `ended` were ended before this, in the
+ * pod of whoever asks alone: in another's the same id is another conversation.
+ */
+async function workspaceConversationsEnd(name, ended) {
+  const here = listingPodOf(partsPerson());
+  const all = [];
+
+  for (const person of await people.people().catch(() => null) || []) {
+    const theirs = await projectMembersConversationsOf(person).catch(() => null);
+    const before = listingPodOf(person) === here ? ended : [];
+    const ids = (theirs || []).filter((c) => c.workspace === name && !before.includes(c.id)).map((c) => c.id);
+    const done = ids.length ? await projectMembersConversationsEnd(person, ids) : { ended: [], why: theirs ? '' : 'their conversations are not listed yet' };
+
+    all.push(...done.ended);
+    if (done.why) {
+      console.error(`[dev-api] workspace ${ name } is deleted, and what ${ person.userId } runs in it could not be ended: ${ done.why }`);
+    }
+  }
+
+  return all;
+}
+
 const projectMembersSyncRun = singleFlight(async() => {
   const [records, instances, users] = await Promise.all([
     people.people({ removed: true }).catch(() => null),
@@ -22524,9 +22712,11 @@ const projectMembersSyncRun = singleFlight(async() => {
 });
 
 async function admissionConfigReconcileRun() {
+  personProjectsMark({ k8s }).catch((e) => console.error('[dev-api] projects:', e?.message || e))
+    .then(policyCheck.look).catch((e) => console.error('[dev-api] policies:', e?.message || e));
+
   return admissionConfigReconcile({
     k8s,
-    namespace:     NAMESPACE,
     liveWorkspace: LIVE_SLOT_WORKSPACE,
     instancesPath: INSTANCES,
   });
@@ -22543,9 +22733,15 @@ async function collabExecReconcileEditRun() {
 }
 
 /** A workspace asked to start, stop or pause, as `POST /workspaces/:name/running` has it. */
-async function wsRunningAsked(name, body) {
+async function wsRunningAsked(name, body, pausedBy = null) {
   if (body?.running === false && body.pause === true) {
-    return capacity.pause(name);
+    return capacity.pause(name, pausedBy);
+  }
+  // Only opened, one that an administrator paused with a reason stays paused: its page says why, and starts it at a press.
+  const kept = body?.running !== false && body?.room === 'open' ? workspacePausedBy(await k8s(`/apis/apps/v1/namespaces/dev-${ name }/deployments/dev-${ name }`).catch(() => null)) : null;
+
+  if (kept) {
+    return { name, running: false, pausedBy: kept };
   }
   if (body?.running === false) {
     await capacity.leave((entry) => entry.workspace === name);
@@ -22557,10 +22753,10 @@ async function wsRunningAsked(name, body) {
     }
   }
 
-  return wsStartAsked(name, body?.running !== false, body?.manual === true);
+  return wsStartAsked(name, body?.running !== false, body?.manual === true, pausedBy);
 }
 
-async function wsStartAsked(name, running, manual = false) {
+async function wsStartAsked(name, running, manual = false, pausedBy = null) {
   if (running) {
     const nsObj = await k8s(`/api/v1/namespaces/dev-${ name }`).catch(() => null);
 
@@ -22570,7 +22766,7 @@ async function wsStartAsked(name, running, manual = false) {
   }
   // Theirs stands over a restart still to finish, whichever they asked for.
   wsStartUnfinished.delete(wsStarts.get(name));
-  const answer = await workspaceRunning(name, running);
+  const answer = await workspaceRunning(name, running, pausedBy);
 
   if (running) {
     wsStarts.set(name, {
@@ -22945,6 +23141,7 @@ async function workspaceDelete(name, { tree = false } = {}) {
       }
     }
   }).catch(() => null);
+  gone.push(...await workspaceConversationsEnd(name, gone));
   await Promise.all(TOOL_KINDS.map((kind) => stopTool(name, kind).catch(() => null)));
   if (instance) {
     await wsInstallationDelete(instance);
@@ -23832,6 +24029,9 @@ const PLAN_USAGE_NONE = {
  */
 const aggHere = aggHereFor({ k8s, hint: process.env.DEV_UI_AGG_GROUP_VERSION || '' });
 
+/** The access policies, tried after the projects are marked (admissionConfigReconcileRun): by its mark a policy knows a project. */
+const policyCheck = policyCheckFor({ k8s, namespace: NAMESPACE, log: (line) => console.error('[dev-api] policies:', line) });
+
 /**
  * GET /system/health, read for everybody at most every SYSTEM_HEALTH_HOLD_MS. Each read that fails is
  * passed as undefined, which the document says is unknown rather than down. The usage is the last one
@@ -23863,6 +24063,7 @@ async function readSystemHealth() {
     apiServiceStatus,
     agentDeployment,
     agentPods,
+    policies: policyCheck.report(),
     stores,
     // Nobody's: GET /system/health puts the caller's own `cli` in (systemHealthForCaller).
     usage:   null,
@@ -24457,6 +24658,10 @@ const capacity = capacityServiceFor({
   registrar:     () => registrarDoc?.workspaces || [],
   conversations: () => Object.values(memo.doc?.items || {}),
   newId:         () => `${ Date.now().toString(36) }${ crypto.randomBytes(3).toString('hex') }`,
+  hash:          (text) => crypto.createHash('sha256').update(text).digest('hex'),
+  listRead:      () => watch,
+  files:         fs.promises,
+  recordDir:     path.join(WORKSPACES_ROOT, '.node-log'),
 });
 
 /** A chain of timeouts rather than an interval, so the gap is new each time and starts at the end. */
@@ -24578,6 +24783,7 @@ server.listen(PORT, () => {
   // The room there is: read in every process, since each answers for it, and the governor and the line by the holder.
   setTimeout(() => capacity.look(), 3_000);
   setInterval(() => capacity.look(), CAPACITY_READ_MS);
+  setInterval(() => capacity.record(), CAPACITY_RECORD_MS);
   setInterval(() => capacity.tick().catch((e) => console.error('[dev-api] the line failed:', e.message || e)), CAPACITY_TICK_MS);
 
   // Workspace starts, by the lease holder: a start that stalls is restarted once (wsStartTick).

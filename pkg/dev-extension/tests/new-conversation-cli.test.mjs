@@ -28,7 +28,8 @@ test('shell.sh: only an explicit agy overrides the launch; claude lets the launc
 
 test('each new-conversation menu hands its pick to dev-api, which records it as the launch', () => {
   for (const file of ['components/AgentPanel.vue', 'components/GlobalConversations.vue']) {
-    assert.match(read(file), /startAgentSession\('panel', '', \{ \.\.\.launch, cli: typeof cli === 'string' \? cli : '' \}\)/, file);
+    // A press hands its event over in the pick's place, which is no pick.
+    assert.match(read(file), /const picked = typeof cli === 'string' \? cli : '';[\s\S]{0,1500}startAgentSession\('panel', '', \{ \.\.\.launch, cli: picked \}\)/, file);
   }
   assert.match(read('dev-api/server.mjs'), /const cli = LAUNCH_CLIS\.includes\(ask\.cli\) \? ask\.cli : \(d\.cli \|\| 'claude'\);|launchFor\(await defaultsOf\('agent-defaults', person\), \{ \.\.\.asked, \.\.\.\(cli \? \{ cli \} : \{\}\) \}\)/);
 });

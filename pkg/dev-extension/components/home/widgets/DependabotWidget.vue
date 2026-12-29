@@ -57,7 +57,7 @@ export default {
     },
 
     prs() {
-      return [...this.held.prs].sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+      return this.held.prs.filter((pr) => !pr.merged).sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
     },
 
     show() {

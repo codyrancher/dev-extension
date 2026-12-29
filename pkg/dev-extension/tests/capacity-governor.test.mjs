@@ -95,7 +95,7 @@ test('a write refused in one namespace does not stop the others, and is not aske
   await world.run(dev, 120_000);
   assert.deepEqual([...new Set(world.patches.map((p) => p.namespace))].sort(), ['dev-lte-w2', 'dev-lte-w3', 'dev-lte-w4', 'dev-lte-w5', 'dev-lte-w6']);
   assert.equal(asked, 1);
-  assert.match(dev.capacity.health().detail, /^5 slowed for now, because this Rancher is full\. 1 could not be slowed: Kubernetes refused the change\.$/);
+  assert.match(dev.capacity.health().detail, /^5 slowed for now, to make room for other work\. 1 could not be slowed: Kubernetes refused the change\.$/);
 });
 
 test('only the holder writes, and a machine with room is not even listed', async() => {
@@ -141,6 +141,68 @@ test('Kubernetes before 1.33: no pressure in the reading, no resize, and health 
   assert.equal(world.patches.length, 0);
   assert.equal(dev.capacity.health().state, 'unsupported');
   assert.equal(dev.capacity.judge().effective, 'full', 'the guard still works');
+});
+
+test('Kubernetes slow twice in a row: all that is hungry goes to its floor in one look, and back in steps once it is quick', async() => {
+  const world = rig();
+  const dev = world.process();
+
+  for (let i = 1; i <= 5; i++) {
+    world.pod(`lte-w${ i }`, 1.6);
+  }
+  const calm = world.pod('lte-calm', 0.3);
+  const big = world.pod('lte-big', 1.6, { request: '1' });
+  const hungry = world.pods.filter((p) => p !== calm);
+
+  await world.run(dev, 120_000);
+  assert.equal(world.patches.length, 0, 'at 89% with little pressure nobody is slowed');
+  world.apiMs = 1400;
+  await world.run(dev, 15_000);
+  assert.equal(world.patches.length, 0, 'slow once is chance');
+  await world.run(dev, 15_000);
+  assert.deepEqual(hungry.map((p) => p.limitNow()), [0.5, 0.5, 0.5, 0.5, 0.5, 1], 'a pod is never held under what it was promised');
+  assert.deepEqual([world.patches.length, calm.limitNow()], [6, 4]);
+  assert.match(world.logs.join('\n'), /Kubernetes took 1400 ms to answer, the second time in a row: what is busy goes to its floor/);
+  await world.run(dev, 120_000);
+  assert.deepEqual([world.patches.length, big.limitNow()], [6, 1], 'nothing is given back while it is slow, though the machine is quiet');
+  world.apiMs = 20;
+  await world.run(dev, 45_000);
+  assert.equal(world.patches.length, 6, 'nor in its first quick minute');
+  const steps = [];
+
+  for (let i = 0; i < 8; i++) {
+    await world.run(dev, 15_000);
+    steps.push(hungry[0].limitNow());
+  }
+  // 2 is more than it wants, and at 80% nothing more is given back.
+  assert.deepEqual([...new Set(steps)].filter((l) => l !== 0.5), [1, 2], `doubled at each step: ${ steps }`);
+  assert.equal(hungry[0].useNow(), 1.6);
+  hungry.forEach((p) => {
+    p.wants = 0.8;
+  });
+  await world.run(dev, 90_000);
+  assert.ok(world.pods.every((p) => p.limitNow() === 4), JSON.stringify(limits(world)));
+  assert.match(world.logs.join('\n'), /Kubernetes answers quickly again/);
+});
+
+test('a slow Kubernetes does not wait for the 30 s between two writes, and one that is slow on a quiet machine slows nobody', async() => {
+  const { world, dev } = await eight();
+  const wrote = new Map(world.patches.map((p) => [p.namespace, p.at]));
+
+  assert.equal(wrote.size, 8);
+  world.apiMs = 1400;
+  await world.run(dev, 15_000);
+  // Written a moment ago, one after another as a full machine has it, and 16 s before the look that finds it slow.
+  world.pods.forEach((p) => world.setLimit(p, '3', 'dev-api-capacity'));
+  await world.run(dev, 15_000);
+  assert.ok(world.pods.every((p) => p.limitNow() === 0.5), JSON.stringify(limits(world)));
+  const quiet = rig();
+  const other = quiet.process();
+
+  quiet.pod('lte-a', 2);
+  quiet.apiMs = 1400;
+  await quiet.run(other, 90_000);
+  assert.deepEqual([quiet.patches.length, quiet.calls.filter((c) => c.includes('labelSelector')).length <= 2], [0, true]);
 });
 
 test('turned off, it gives back what it took', async() => {

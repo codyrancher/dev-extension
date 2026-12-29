@@ -11,7 +11,7 @@ import {
 } from '../dev-api/route-guard.mjs';
 import { objectOwnerFor, objectOwnerWorkspace } from '../dev-api/object-owner.mjs';
 import { systemHealthCallers, systemHealthOf } from '../dev-api/system-health.mjs';
-import { devApiSource } from './dev-api-shipped.mjs';
+import { devApiLaidOut } from './dev-api-shipped.mjs';
 
 const tables = [[
   ['GET', /^\/$/, null, 'h'],
@@ -374,7 +374,7 @@ test('whose an object is: through its workspace, by its name for preferences, an
  * first route, run in front of a real handler in each mode. The handler answers what it always answered.
  */
 function shippedGuardStep() {
-  const src = devApiSource();
+  const src = devApiLaidOut();
   const at = src.indexOf('  const guarded = routeGuard.check(req, req.method, url.pathname);');
   const end = src.indexOf('  }\n', src.indexOf('  if (refused) {', at)) + 4;
 

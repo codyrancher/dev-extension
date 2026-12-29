@@ -12,7 +12,8 @@
  *     `cancelled`: cancelled checks, where a reading counts them apart from the failing ones;
  *   - `draft`, `approved`, and `merge`: GitHub's mergeable state, lower case ('clean', 'has_hooks', 'behind', 'dirty', ...);
  *   - `asked`: reviewers asked now; `again`: reviewers who reviewed and are not asked now, who can be asked again;
- *   - `feedback`: what waits on the author (threads, standing change requests, remarks); `findings`: findings still to
+ *   - `feedback`: what waits on the author (threads, standing change requests, remarks), `answered` when they did all of it
+ *     but asking for another look; `findings`: findings still to
  *     post; `replies`: drafted replies to send,
  *     `repliesToGo`: those not marked good; `praise`: approving reviews that say something, which wait on nobody;
  *   - `reviewed`, `newCommits`, `responded`: whether the person's review went, the commits since, and whether the
@@ -121,7 +122,8 @@ export function actionApplies(id, facts = {}) {
     return !count(f.pr);
   case 'start-review':
     // Never a fresh review of a pull request the person has reviewed: the new commits are what is left to look at.
-    return open && !f.running && !f.reviewed;
+    // Nor a second one beside a review that has begun (`started`, stage-facts.mjs reviewFacts).
+    return open && !f.running && !f.reviewed && !f.started;
   case 'review-again':
     return open && !f.running && !!f.reviewed && (count(f.newCommits) > 0 || !!f.responded);
   case 'approve':

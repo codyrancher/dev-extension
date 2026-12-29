@@ -106,6 +106,7 @@ async function makeSendRig(opts = {}) {
     'const typing = new Set<string>();',
     // Not in line for room (chat-line.ts; tests/chat-line.test.mjs has that).
     'const chatLine = { waits: { value: false }, say: () => {}, settle: () => {} };',
+    'const chatKept = { holds: { value: false }, heard: () => {}, settle: () => {} };',
     'const workspaceWake = { sent: async() => {} };',
     'const pendingKey = () => `pending-${ Date.now().toString(36) }-${ Math.random() }`;',
     'const poll = async() => { rig.calls.push(["poll"]); if (!canForceSend.value && !forcing.value) { error.value = ""; } };',

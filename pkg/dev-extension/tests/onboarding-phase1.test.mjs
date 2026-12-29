@@ -354,7 +354,13 @@ test('requireSetup: never throws, never navigates, lets the action run where nob
 
   assert.match(fn, /if \(!setupPromptHosted\(\)\) \{\n\s+return true;/);
   assert.match(fn, /openSetupPrompt\('github', why\)/);
-  assert.match(fn, /if \(need === 'agent'\) \{[\s\S]{0,700}if \(!await requireAgentSignin\(sources\.health, cli \|\| 'claude'\)\) \{\n\s+return false;\n\s+\}\n\s+continue;/, 'the agent\'s choice is never asked; Claude Code\'s sign-in is, when it is read signed out (fresh install B4)');
+  assert.match(fn, /if \(need === 'agent'\) \{\n\s+if \(!await requireAgentSignin\(sources\.health, ctx\.cli \|\| await newCliNow\(\)\)\) \{\n\s+return false;\n\s+\}\n\s+continue;/, 'the agent\'s choice is never asked; the sign-in of the one that starts is, when it is read signed out (fresh install B4, V105)');
+  // Which one starts is read at the press and nowhere else, a read that fails stops nothing, and Claude Code is the last word.
+  const cliNow = gate.slice(gate.indexOf('async function newCliNow('), gate.indexOf('\n}\n', gate.indexOf('async function newCliNow(')));
+
+  assert.equal(gate.split('newCliNow()').length - 1, 2, 'its own head, and the gate');
+  assert.match(cliNow, /devFetch\(`\$\{ DEV_API \}\/me\/agent-defaults`, \{ timeoutMs: 5_000 \}\)\.catch\(\(\) => null\);[\s\S]*return String\(defaults\.cli \|\| 'claude'\);/);
+  assert.match(cliNow, /readPrefs\(\)\.catch\(\(\) => null\);[\s\S]*return sources\.prefs\?\.cli \|\| 'claude';/);
   assert.match(fn, /if \(!step \|\| step\.state === 'done'\) \{\n\s+continue;/);
   assert.match(fn, /promptForSecret\(need, why\)/);
   assert.match(fn, /\} catch \{[\s\S]*return true;/);

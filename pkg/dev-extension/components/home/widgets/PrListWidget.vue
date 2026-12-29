@@ -64,7 +64,7 @@ export default {
 
     /** Everything the source holds before this widget's filters, to say how many they hide. */
     total() {
-      return (this.mine ? home.queue.work?.mine : waitingOnMe(home.queue.work))?.length || 0;
+      return ((this.mine ? home.queue.work?.mine : waitingOnMe(home.queue.work)) || []).filter((pr) => !pr.merged).length;
     },
 
     github() {

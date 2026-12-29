@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  SHIP_WITHOUT, prMenu,
+  SHIP_WITHOUT, prFace, prMenu,
 } from '../components/pr/pr-view.mjs';
 import { sectionFocus, sectionFallback } from '../workspace-link.mjs';
 
@@ -31,17 +31,23 @@ test('the caret offers "Ship it without comments" at any time on someone else\'s
     assert.ok(labels(prMenu(state)).includes('Ship it without comments'), JSON.stringify(state.findings));
     assert.ok(!labels(prMenu({ ...state, own: true, meta: { ...state.meta, author: 'me' } })).includes('Ship it without comments'), 'own');
   }
-  assert.ok(!labels(prMenu({ ...theirs, findings: { all: 0, good: 0, ready: false, skipped: 9 } })).includes('Ship it without comments'), 'every finding skipped: already shipped');
+  const aside = { ...theirs, findings: { all: 0, good: 0, ready: false, skipped: 9 } };
+
+  assert.equal(prFace(aside).id, SHIP_WITHOUT.id, 'every finding set aside: nothing left but to approve');
+  assert.ok(![prFace, prMenu].some((of) => JSON.stringify(of({ ...aside, myReview: { state: 'APPROVED' } })).includes(SHIP_WITHOUT.id)), 'and once approved it is shipped already');
   assert.ok(!prMenu(toGo).some((r) => r.id === 'approve-without'), 'one row, not two ways to approve');
 });
 
 test('the view\'s caret: the same row with what it records, unless the pull request is the person\'s', () => {
   assert.match(section, /import \{ SHIP_WITHOUT, ageShort \} from '\.\.\/pr\/pr-view\.mjs';/);
-  assert.match(read('components/pr/pr-view.mjs'), /if \(!state\.own && !\(findings && !findings\.all && findings\.skipped\)\) \{\n\s+first\.push\(\{ \.\.\.SHIP_WITHOUT, description: postEffect\('ship', findings\?\.all \|\| 0\) \}\);/);
+  const approved = { ...theirs, myReview: { state: 'APPROVED' } };
+
+  assert.ok(!labels(prMenu(approved)).includes('Ship it without comments'), 'approved already');
+  assert.ok(labels(prMenu({ ...approved, since: { shas: ['a'] } })).includes('Ship it without comments'), 'until there are new commits');
   assert.equal(prMenu({ ...theirs, findings: { all: 3, good: 1, ready: false, skipped: 0 } }).find((r) => r.id === SHIP_WITHOUT.id).description, 'Approves on GitHub. Your 3 findings are not posted');
   assert.match(section, /if \(id === SHIP_WITHOUT\.id\) \{\n\s+this\.shipWithout\(\);/, 'its press, through the walk\'s ref');
   // The view says whose pull request it is; the rail hosts no findings section to say it to any more.
-  assert.match(read('components/WorkspacePr.vue'), /:collapsed="trackerCollapsed"\n\s+:own="ownPr"\n\s+@walk="onWalk"/);
+  assert.match(read('components/WorkspacePr.vue'), /:collapsed="trackerCollapsed"\n\s+:own="ownPr"\n\s+:approved="[^"]+"\n\s+@walk="onWalk"/);
   assert.doesNotMatch(read('components/WorkspaceRail.vue'), /ownPr|discussSessionsShown/);
 });
 
@@ -83,7 +89,14 @@ test('the skipped findings: a folded "Skipped (N)" row, each restorable, with Un
   assert.match(section, /return `Restored \$\{ u\.restored\.length \}`;/);
   // Once every finding is skipped: what was done, and the view's face has nothing to post.
   assert.match(section, /data-testid="findings-shipped"/);
-  assert.match(section, /return t && !t\.all && t\.skipped \? shippedLine\(t\.skipped\) : '';/);
+  // Set aside is not approved: "Approved on GitHub" stood here before the person had approved anything.
+  const body = section.match(/\n    shippedSaid\(\) \{\n([\s\S]*?)\n    \},/)[1];
+  const said = (approved, findings) => new Function('shippedLine', body).call({ approved, findings }, (n) => `Approved, ${ n } skipped`);
+
+  assert.equal(said(false, { all: 0, skipped: 3 }), '');
+  assert.equal(said(true, { all: 0, skipped: 3 }), 'Approved, 3 skipped');
+  assert.equal(said(true, { all: 1, skipped: 2 }), '', 'one is still in play');
+  assert.match(read('components/WorkspacePr.vue'), /:approved="myReview\?\.state === 'APPROVED'"/);
 });
 
 test('Delete in sight as a danger button beside Edit and Discuss at every size (44 on a phone), no ⋯; it still asks', () => {

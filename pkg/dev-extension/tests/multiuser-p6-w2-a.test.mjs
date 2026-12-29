@@ -4,13 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  projectMembersResolveBindings, projectMembersMarkEndedTranscripts, projectMembersCallerRole,
+  projectMembersResolveBindings, projectMembersMarkEndedTranscripts, projectMembersCallerRole, projectMembersCallerId,
 } from '../dev-api/project-members.mjs';
 import { accessPeopleFilterRegistrar } from '../dev-api/access-people.mjs';
 import { collabExecPodFor, collabExecDeploymentName, collabExecUid } from '../dev-api/collab-exec.mjs';
 import {
   membersIsSystemUser, membersSearchUsers, membersListForOwner, membersRecordNotify,
-  membersMarkSeen, membersReadSeen, membersReadBell, membersMarkBellRead, membersReadEnded,
+  membersMarkSeen, membersReadSeen, membersReadBell, membersMarkBellRead, membersReadEnded, membersCloseEnded,
 } from '../dev-api/members.mjs';
 import {
   routeGuardParse, routeGuardRule, routeGuardFor,
@@ -18,11 +18,10 @@ import {
 import { reviewDocsFor } from '../dev-api/review-docs.mjs';
 import { browserRelayActorOf, browserRelayTarget } from '../dev-api/browser-relay.mjs';
 import {
-  ADMISSION_CONFIG_MAP, ADMISSION_CONFIG_MANAGED_BY_LABEL, ADMISSION_CONFIG_MANAGED_BY_VALUE, ADMISSION_CONFIG_WORKSPACE_LABEL,
-  admissionConfigClusterAdmins, admissionConfigSync, admissionConfigReconcile,
+  ADMISSION_CONFIG_MANAGED_BY_LABEL, ADMISSION_CONFIG_MANAGED_BY_VALUE, ADMISSION_CONFIG_WORKSPACE_LABEL,
+  admissionConfigReconcile,
 } from '../dev-api/admission-config.mjs';
 import { callerClassPlace } from '../dev-api/caller-class.mjs';
-import { askNamespaces } from './admission-cel.mjs';
 
 const SERVER_SRC = fs.readFileSync(new URL('../dev-api/server.mjs', import.meta.url), 'utf8');
 
@@ -361,7 +360,7 @@ test('P6.3 N2.8 & server.mjs wiring: endedByShare, scope=shared, POST /share, F1
     "scope === 'shared'",
     'shareRole,',
     'ownerRemoved:',
-    'unseen:',
+    'seenMap[wsName]',
     "['GET', /^\\/members$/,",
     "['GET', /^\\/members\\/search$/,",
     "['POST', /^\\/members\\/notify$/,",
@@ -377,11 +376,86 @@ test('P6.3 N2.8 & server.mjs wiring: endedByShare, scope=shared, POST /share, F1
   }
 });
 
-test('N=59 Blocker 4: POST /workspaces/:w/proofs resolves caller.userId when caller.username is absent and returns execPod/execDeploy/actorUid/umask/actor/gitName/gitEmail', async() => {
-  // Agent pod caller sets caller.userId (not caller.username).
-  const agentCaller = {
-    class: 'agent', userId: 'u-collab1', names: ['rancher-u-collab1'], admin: false, user: true,
+/** dev-api's own listing as `u-b` gets it, over the document's `items`. */
+function listingFor(items, more = {}) {
+  const deps = {
+    conversationDoc:               async() => ({ items }),
+    routeGuard:                    { caller: async() => ({ admin: false }) },
+    personOf:                      async() => ({ userId: 'u-b', owner: 'local---u-b' }),
+    conversationOwnersOf:          async() => (c) => c.owner,
+    listingPodOf:                  () => '',
+    projectMembersState:           { current: null },
+    PERSON_RECORD_MOUNTS:          { users: '/none' },
+    membersReadEnded,
+    fs,
+    path,
+    meUsers:                       { get: async() => [] },
+    people:                        { people: async() => [] },
+    accessPeopleOwnerDisplayNames: () => new Map(),
+    capacity:                      { who: async() => null, conversationLines: () => new Map() },
+    freshness:                     () => ({}),
+    ...more,
   };
+  const start = SERVER_SRC.indexOf('async function conversationsAnswer(');
+  // eslint-disable-next-line no-new-func
+  const answer = new Function(...Object.keys(deps), `${ SERVER_SRC.slice(start, SERVER_SRC.indexOf('\n}\n', start) + 2) }\nreturn conversationsAnswer;`)(...Object.values(deps));
+
+  return async() => (await answer(new URL('http://dev-api/conversations'), {})).conversations;
+}
+
+test('a conversation that ended with a share is listed by its name and its CLI until its person puts it away', async(t) => {
+  const home = tmpDir();
+  const homeDir = path.join(home, 'u-b');
+
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  projectMembersMarkEndedTranscripts({
+    fs, path, homeDir, kind: 'removed', owner: 'local---u-a', ownerName: 'A', conversations: [{ id: 'p-lte-ws1-7', workspace: 'lte-ws1', title: 'Fix the list', cli: 'agy' }, { id: 'p-lte-ws1-8', workspace: 'lte-ws1' }],
+  });
+  // dev-api's own document lists the second one for some hours yet.
+  const items = {
+    'p-lte-ws1-8': { id: 'p-lte-ws1-8', owner: 'local---u-b', workspace: 'lte-ws1', title: 'Tidy up', state: 'ended' },
+    'p-lte-b-1':   { id: 'p-lte-b-1', owner: 'local---u-b', workspace: 'lte-b', title: 'Mine', state: 'idle' },
+  };
+  const rows = listingFor(items, { PERSON_RECORD_MOUNTS: { users: home } });
+  const listed = async() => (await rows()).map((c) => [c.id, c.title, c.cli || '', !!c.endedByShare]).sort();
+  const away = (id) => membersCloseEnded({ fs, path, homeDir, id });
+  const mine = ['p-lte-b-1', 'Mine', '', false];
+
+  assert.deepEqual(await listed(), [mine, ['p-lte-ws1-7', 'Fix the list', 'agy', true], ['p-lte-ws1-8', 'Tidy up', '', true]]);
+  assert.equal(away('p-lte-ws1-8'), true);
+  assert.deepEqual(await listed(), [mine, ['p-lte-ws1-7', 'Fix the list', 'agy', true]], 'not one of theirs like any other either');
+  assert.equal(away('p-lte-ws1-7'), true);
+  assert.deepEqual(await listed(), [mine]);
+  assert.deepEqual([away('p-lte-b-1'), away('constructor')], [false, false], 'only one that ended so');
+});
+
+test('two people\'s conversations with one id are two rows: neither hides the other, and a place in line is on the row of who waits', async() => {
+  const id = 'p-lte-ws1-1';
+  const theirs = { id, owner: 'local---u-a', workspace: 'lte-ws1', title: 'Theirs', state: 'idle' };
+  const line = (mine) => ({ who: async() => null, conversationLines: () => new Map([[id, { place: 2, mine }]]) });
+  const shared = {
+    projectMembersState:                 { current: {} },
+    kube:                                { list: () => [{ metadata: { name: 'lte-ws1' } }] },
+    LABEL_WORKSPACE:                     'workspace',
+    isDrawerConversationId:              () => false,
+    conversationBefore:                  () => false,
+    projectMembersCallerRole:            () => 'viewer',
+    accessPeopleResolveOwnerDisplayName: () => 'A',
+    membersReadEnded:                    () => ({}),
+  };
+  const look = (rows) => rows.map((c) => [c.title, !!c.readOnly, !!c.endedByShare, c.line?.place || 0]);
+
+  // A viewer now, whose own conversation from before no agent lists any more.
+  assert.deepEqual(look(await listingFor({ theirs }, { ...shared, membersReadEnded: () => ({ [id]: { workspace: 'lte-ws1', title: 'Mine, ended' } }) })()), [
+    ['Theirs', true, false, 0], ['Mine, ended', true, true, 0],
+  ]);
+  const both = { theirs, own: { ...theirs, owner: 'local---u-b', title: 'Mine' } };
+
+  assert.deepEqual(look(await listingFor(both, { ...shared, capacity: line(true) })()), [['Theirs', true, false, 0], ['Mine', false, false, 2]]);
+  assert.deepEqual(look(await listingFor(both, { ...shared, capacity: line(false) })()), [['Theirs', true, false, 2], ['Mine', false, false, 0]], 'as an administrator sees everybody\'s line');
+});
+
+test('POST /workspaces/:w/proofs sends a collaborator\'s command into their own pod, from their own agent and from the original one (N=59, V103)', async() => {
   const resolved = projectMembersResolveBindings({
     ownerUserId:      'u-owner1',
     projectId:        'p-proj1',
@@ -391,60 +465,43 @@ test('N=59 Blocker 4: POST /workspaces/:w/proofs resolves caller.userId when cal
       { metadata: { name: 'prtb-col' }, userName: 'u-collab1', roleTemplateName: 'workbench-collaborator' },
     ],
   });
-  const memberships = {
-    byOwnerUserId: new Map([['u-owner1', resolved]]),
-    byOwner:       new Map([[resolved.owner, resolved]]),
+  const memberships = { byOwnerUserId: new Map([['u-owner1', resolved]]), byOwner: new Map([[resolved.owner, resolved]]) };
+  const deployName = collabExecDeploymentName('lte-shared-ws', 'u-collab1');
+  const start = SERVER_SRC.indexOf("['POST', /^\\/workspaces\\/([a-z0-9][a-z0-9-]{0,40})\\/proofs$/,");
+  const asked = async(caller) => {
+    const made = [];
+    const deps = {
+      INSTANCES:           '/apis/appsplus.io/v1alpha1/appinstances',
+      routeGuard:          { caller: async() => caller },
+      k8s:                 async(url) => (url.includes('/pods?') ? { items: [{ metadata: { name: `${ deployName }-pod1` }, status: { phase: 'Running' } }] } : { metadata: { name: 'lte-shared-ws', labels: { 'dev.rancher.io/owner': resolved.owner } } }),
+      projectMembersNow:   async() => memberships,
+      projectMembersState: { current: memberships },
+      projectMembersCallerRole,
+      projectMembersCallerId,
+      failure:             (status, message) => Object.assign(new Error(message), { status }),
+      wsProofKeys:         {},
+      crypto:              {},
+      proofMint:           ({ person }) => ({ ticket: `for ${ person }` }),
+      collabExecEnsure:    async({ userId }) => void made.push(userId),
+      collabExecPodFor,
+      secretFromStores:    async(key, owner) => `${ key } of ${ owner }`,
+    };
+    // eslint-disable-next-line no-new-func
+    const route = new Function(...Object.keys(deps), `return ${ SERVER_SRC.slice(start, SERVER_SRC.indexOf("}, 'p:ws1'],", start)) }}];`)(...Object.values(deps));
+
+    return { made, answer: await route[2](['', 'lte-shared-ws'], null, { origin: 'dev-shell' }, {}).catch((e) => e.status) };
   };
-  const role = projectMembersCallerRole({
-    caller:    agentCaller,
-    workspace: { name: 'lte-shared-ws', owner: resolved.owner },
-    memberships,
-  });
+  const names = ['local---u-collab1'];
 
-  assert.equal(role, 'collaborator');
+  // The original agent's pod names no user id (caller-class.mjs), only whose it is.
+  for (const caller of [{ userId: 'u-collab1' }, { person: 'local---u-collab1', admin: true }]) {
+    const { made, answer } = await asked({ class: 'agent', names, ...caller });
 
-  // Verify collaborator exec target resolution with agentCaller.userId (username absent).
-  const actorUid = String(agentCaller.userId || agentCaller.username || '');
-
-  assert.equal(actorUid, 'u-collab1');
-  const deployName = collabExecDeploymentName('lte-shared-ws', actorUid);
-  const k8s = async(url) => {
-    if (url.includes('/pods?')) {
-      return { items: [{ metadata: { name: `${ deployName }-pod1` }, status: { phase: 'Running' } }] };
-    }
-
-    return { items: [] };
-  };
-  const execTarget = await collabExecPodFor({ k8s, workspace: 'lte-shared-ws', userId: actorUid });
-
-  assert.equal(execTarget.execDeploy, deployName);
-  assert.equal(execTarget.execPod, `${ deployName }-pod1`);
-  assert.equal(execTarget.uid, collabExecUid('u-collab1'));
-
-  // Verify server.mjs POST /workspaces/:w/proofs reads caller.userId || caller.username and returns full collaborator proof fields.
-  const proofsStart = SERVER_SRC.indexOf("['POST', /^\\/workspaces\\/([a-z0-9][a-z0-9-]{0,40})\\/proofs$/,");
-
-  assert.ok(proofsStart > 0, 'POST /workspaces/:w/proofs route must exist');
-  const proofsEnd = SERVER_SRC.indexOf("}, 'p:ws1'],", proofsStart);
-
-  assert.ok(proofsEnd > proofsStart, 'POST /workspaces/:w/proofs route block must terminate');
-  const proofsBlock = SERVER_SRC.slice(proofsStart, proofsEnd);
-
-  for (const needle of [
-    "const actorUid = String(caller.userId || caller.username || '');",
-    'execDeploy:  execTarget.execDeploy,',
-    'execPod:     execTarget.execDeploy,',
-    'execPodName: execTarget.execPod,',
-    'actorUid:    execTarget.uid,',
-    "umask:       '002',",
-    'actor:       { userId: actorUid, owner: actorOwner },',
-    "secretFromStores('GIT_NAME', actorOwner)",
-    "secretFromStores('GIT_EMAIL', actorOwner)",
-    'gitName:',
-    'gitEmail:',
-  ]) {
-    assert.ok(proofsBlock.includes(needle), `POST /workspaces/:w/proofs must include ${ needle }`);
+    assert.deepEqual([made, answer], [['u-collab1'], {
+      ticket: 'for local---u-collab1', execDeploy: deployName, execPod: deployName, execPodName: `${ deployName }-pod1`, actorUid: collabExecUid('u-collab1'), umask: '002', actor: { userId: 'u-collab1', owner: names[0] }, gitName: `GIT_NAME of ${ names[0] }`, gitEmail: `GIT_EMAIL of ${ names[0] }`,
+    }]);
   }
+  assert.equal((await asked({ class: 'agent', names: ['local---u-else'], person: 'local---u-else', admin: true })).answer, 403, 'an administrator nobody shared with');
 });
 
 test('N=59 Blocker 3: accessPeopleFilterRegistrar includes shared collaborator/viewer workspaces with metadata and excludes unowned, private, and unshared', () => {
@@ -533,25 +590,10 @@ test('N=59 Blocker 3: accessPeopleFilterRegistrar includes shared collaborator/v
   assert.ok(regBlock.includes('ownerNames'));
 });
 
-test('S29 real-world fix: admissionConfigSync & admissionConfigReconcile populate cluster admins from globalrolebindings and stamp dev-lte-live provenance', async() => {
-  const bindings = [
-    { globalRoleName: 'admin', userName: 'user-z9999' },
-    { globalRoleName: 'admin', userName: 'user-z9999' },
-    { globalRoleName: 'admin', userName: 'user-admin2' },
-    { globalRoleName: 'user', userName: 'user-regular' },
-    { globalRoleName: 'admin', userName: 'user-deleting', metadata: { deletionTimestamp: '2026-12-13T00:00:00Z' } },
-    { globalRoleName: 'admin', userName: '' },
-  ];
-
-  assert.deepEqual(admissionConfigClusterAdmins(bindings), ['user-admin2', 'user-z9999']);
-
-  const cmUrl = `/api/v1/namespaces/dev-system/configmaps/${ ADMISSION_CONFIG_MAP }`;
+test('S29 real-world fix: admissionConfigReconcile stamps dev-lte-live provenance', async() => {
   const liveNsUrl = '/api/v1/namespaces/dev-lte-live';
   const liveInstUrl = '/apis/appsplus.io/v1alpha1/appinstances/lte-live';
-  const grbUrl = '/apis/management.cattle.io/v3/globalrolebindings';
   const store = new Map([
-    [cmUrl, { metadata: { name: ADMISSION_CONFIG_MAP, namespace: 'dev-system' }, data: { projects: '{"p-1":"u-a"}', 'project.p-1': 'u-a', admins: '["u-existing"]' } }],
-    [grbUrl, { items: bindings }],
     [liveInstUrl, { metadata: { name: 'lte-live', labels: { 'dev.rancher.io/owner': 'rancher-user-z9999' } }, spec: { namespace: 'dev-lte-live' } }],
     [liveNsUrl, { metadata: { name: 'dev-lte-live', labels: { 'dev.rancher.io/workspace': 'lte-live', 'dev.rancher.io/app': 'lte-workspace' } } }],
   ]);
@@ -569,22 +611,6 @@ test('S29 real-world fix: admissionConfigSync & admissionConfigReconcile populat
       const held = store.get(url);
       const patch = JSON.parse(init.body);
 
-      if (patch.data) {
-        const nextData = { ...(held.data || {}) };
-
-        for (const [k, v] of Object.entries(patch.data)) {
-          if (v === null) {
-            delete nextData[k];
-          } else {
-            nextData[k] = v;
-          }
-        }
-        const next = { ...held, data: nextData };
-
-        store.set(url, next);
-
-        return next;
-      }
       if (patch.metadata?.labels) {
         const next = {
           ...held,
@@ -599,51 +625,21 @@ test('S29 real-world fix: admissionConfigSync & admissionConfigReconcile populat
     throw new Error(`unexpected ${ method } ${ url }`);
   };
 
-  // Before reconcile, dev-lte-live lacks S29 provenance and user-z9999 is denied by S29.
+  // Before reconcile, dev-lte-live lacks S29 provenance.
   const livePod = { metadata: { name: 'lte-live-0', namespace: 'dev-lte-live', uid: 'uid-live' }, status: { phase: 'Running' }, spec: {} };
 
   assert.equal(callerClassPlace([livePod], { instance: store.get(liveInstUrl), namespaceObj: store.get(liveNsUrl) }).class, 'unproven');
-  assert.equal(askNamespaces({
-    object:  { metadata: { name: 'dev-ws1' } },
-    request: { userInfo: { username: 'user-z9999', groups: ['system:authenticated'] } },
-    params:  store.get(cmUrl),
-  }).allowed, false);
 
-  // Reconcile populates cluster admins (preserving existing admins & projects) and stamps dev-lte-live.
-  const first = await admissionConfigReconcile({ k8s });
-
-  assert.equal(first.wrote, true);
-  assert.equal(first.stampedLive, true);
-  assert.deepEqual(JSON.parse(store.get(cmUrl).data.admins), ['u-existing', 'user-admin2', 'user-z9999']);
-  assert.equal(store.get(cmUrl).data['project.p-1'], 'u-a');
+  assert.deepEqual(await admissionConfigReconcile({ k8s }), { stampedLive: true });
   assert.equal(store.get(liveNsUrl).metadata.labels[ADMISSION_CONFIG_MANAGED_BY_LABEL], ADMISSION_CONFIG_MANAGED_BY_VALUE);
   assert.equal(store.get(liveNsUrl).metadata.labels[ADMISSION_CONFIG_WORKSPACE_LABEL], 'lte-live');
-
-  // After reconcile, S29 allows user-z9999 (still denying regular users) and callerClassPlace recognizes dev-lte-live.
-  assert.equal(askNamespaces({
-    object:  { metadata: { name: 'dev-ws1' } },
-    request: { userInfo: { username: 'user-z9999', groups: ['system:authenticated'] } },
-    params:  store.get(cmUrl),
-  }).allowed, true);
-  assert.equal(askNamespaces({
-    object:  { metadata: { name: 'dev-ws1' } },
-    request: { userInfo: { username: 'user-regular', groups: ['system:authenticated'] } },
-    params:  store.get(cmUrl),
-  }).allowed, false);
   const placed = callerClassPlace([livePod], { instance: store.get(liveInstUrl), namespaceObj: store.get(liveNsUrl) });
 
   assert.equal(placed.class, 'workspace');
   assert.equal(placed.workspace, 'lte-live');
 
   // Second reconcile is a no-op.
-  const second = await admissionConfigReconcile({ k8s });
-
-  assert.equal(second.wrote, false);
-  assert.equal(second.stampedLive, false);
-
-  // Direct admissionConfigSync also merges cluster admins from globalrolebindings.
-  await admissionConfigSync({ k8s, projects: { 'p-1': 'u-a' }, admins: ['u-manual'] });
-  assert.deepEqual(JSON.parse(store.get(cmUrl).data.admins), ['u-existing', 'u-manual', 'user-admin2', 'user-z9999']);
+  assert.deepEqual(await admissionConfigReconcile({ k8s }), { stampedLive: false });
 
   // Without Installation lte-live, dev-lte-live is NOT stamped (S29 stays strict).
   store.delete(liveInstUrl);
@@ -653,7 +649,7 @@ test('S29 real-world fix: admissionConfigSync & admissionConfigReconcile populat
   assert.equal(rogue.stampedLive, false);
   assert.equal(store.get(liveNsUrl).metadata.labels[ADMISSION_CONFIG_MANAGED_BY_LABEL], undefined);
 
-  // server.mjs wires admissionConfigReconcileRun on startup and 60s interval.
-  assert.ok(SERVER_SRC.includes('async function admissionConfigReconcileRun()'));
-  assert.ok(SERVER_SRC.includes('admissionConfigReconcileRun().catch('));
+  // server.mjs wires it, and the marks S28 goes by, on startup and 60s interval.
+  assert.match(SERVER_SRC, /async function admissionConfigReconcileRun\(\) \{\n {2}personProjectsMark\(\{ k8s \}\)\.catch\(/);
+  assert.equal(SERVER_SRC.split('admissionConfigReconcileRun().catch(').length - 1, 2);
 });

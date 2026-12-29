@@ -3,13 +3,14 @@
 // the CI verdict), at most 8 subjects and each at most once a minute. It only reads.
 import { reactive, watch } from 'vue';
 import { onConversations } from '../conversations';
+import { conversationsOfAll } from '../conversation-person.mjs';
 import { workspaceStatuses, statusDoc } from '../workspace-status';
 import { ciVerdict, approvalsOf } from '../reviews';
 import { devApi } from '../http';
 import { sinceYourReview } from './next-up-since.mjs';
 import { findingsCounts } from '../next-up.mjs';
-import { askableAgain, praiseOf } from '../stage-derive.mjs';
-import { feedbackCount } from '../stage-facts.mjs';
+import { askableAgain } from '../stage-derive.mjs';
+import { feedbackFacts, reviewFacts } from '../stage-facts.mjs';
 import { everyWhileShown } from '../read-pacing.mjs';
 import { storeScopeRun } from '../store-scope.mjs';
 import { home, readJira, liveJira, REFRESH_MS } from './home-data';
@@ -21,7 +22,7 @@ import { TASK_DONE_EVENT } from '../task-done';
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 export const nextUpData = reactive({
-  /** Every conversation in the agent pod, the drawer's too, as dev-api pushes them. */
+  /** Every conversation dev-api lists for the person: their own, the drawer's too, and those in workspaces shared with them. */
   conversations: [] as Json[],
   heard:         false,
   statuses:      {} as Record<string, Json>,
@@ -78,9 +79,7 @@ let watchers = 0;
 let stops: (() => void)[] = [];
 
 function takeConversations(answer: Json) {
-  const list = Array.isArray(answer?.conversations) ? answer.conversations : Object.values(answer?.conversations || {});
-
-  nextUpData.conversations = list as Json[];
+  nextUpData.conversations = conversationsOfAll(answer) as Json[];
   nextUpData.heard = true;
 }
 
@@ -160,8 +159,10 @@ const CONTEXT_FIELDS: Record<string, string[]> = {
   threads:  ['threads'],
   since:    ['commits', 'reviewComments', 'discussion', 'reviews', 'viewer'],
   reviews:  ['reviews', 'viewer'],
-  // What waits on the person on an approved pull request of theirs, as its workspace counts it (stage-facts.mjs).
-  own:      ['threads', 'reviews', 'discussion', 'reviewComments', 'viewer'],
+  // What waits on the person on a pull request of theirs, as its workspace counts it (stage-facts.mjs).
+  own:      ['threads', 'reviews', 'discussion', 'reviewComments', 'commits', 'viewer'],
+  // The same on somebody else's, which the person reviews.
+  review:   ['reviews', 'discussion', 'reviewComments', 'commits', 'viewer', 'localComments', 'replyDrafts', 'run'],
 };
 
 /** Who a re-request would ask, and when that was read: the queue's row says so first, and a newer review on it wins (next-up.mjs). */
@@ -182,13 +183,15 @@ function myReviewIn(reviews: Json[] = [], viewer = ''): Json | null {
  * marked good (a review's), the threads, what changed since the person's review (a re-review), who a
  * re-request would ask, approvals, and the CI verdict (a red PR: flakes only or not). One read of the PR's
  * context answers every part it holds, with only the fields its card needs.
- * `rows` is `{ subject, repo, number, author?, asked?, need: ('drafts'|'findings'|'threads'|'since'|'reviews'|'own'|'ci'|'approvals')[] }`.
+ * `rows` is `{ subject, repo, number, author?, asked?, need: ('drafts'|'findings'|'threads'|'since'|'reviews'|'own'|'review'|'ci'|'approvals')[], agent? }`,
+ * `agent` being what its workspace's conversation is doing.
  */
 export async function readContext(rows: Json[], now = Date.now(), { force = false }: { force?: boolean } = {}) {
   if (!force) {
     lastRows = rows;
   }
-  // A findings card's face waits on its count, so those are read first.
+  // A findings card's face waits on its count, so those are read first; then the longest unread, or a list longer than a
+  // minute's reads would read its first cards again and never the rest.
   // Read again by what is needed, not only by the PR: a card that changes task (a re-review that became a findings
   // pass once its workspace's status landed) needs its new part now, not a minute later.
   const readKey = (r: Json) => `${ r.subject }|${ [...(r.need as string[])].sort().join(',') }`;
@@ -197,7 +200,7 @@ export async function readContext(rows: Json[], now = Date.now(), { force = fals
     contextSent.shift();
   }
   const wanted = rows.filter((r) => r.number && r.repo && (force || now - (contextAt.get(readKey(r)) || 0) > CONTEXT_EVERY_MS))
-    .sort((a, b) => Number((b.need as string[]).includes('findings')) - Number((a.need as string[]).includes('findings')));
+    .sort((a, b) => Number((b.need as string[]).includes('findings')) - Number((a.need as string[]).includes('findings')) || (contextAt.get(readKey(a)) || 0) - (contextAt.get(readKey(b)) || 0));
   // A press's own read again (`force`) is the person's, and goes whatever the minute has sent; it still counts.
   const due = wanted.slice(0, force ? CONTEXT_MAX : Math.max(0, CONTEXT_MAX - contextSent.length));
 
@@ -278,8 +281,10 @@ export async function readContext(rows: Json[], now = Date.now(), { force = fals
         Object.assign(out, againIn(d, r.author));
       }
       if (d && r.need.includes('own')) {
-        out.feedback = feedbackCount({ ...d, meta: { author: r.author || '', reviewers: r.asked || [] } });
-        out.praise = praiseOf(d.reviews || [], r.author || '');
+        Object.assign(out, feedbackFacts({ ...d, meta: { author: r.author || '', reviewers: r.asked || [] } }));
+      }
+      if (d && r.need.includes('review')) {
+        out.review = reviewFacts({ ...d, meta: { author: r.author || '', reviewers: r.asked || [] } }, { agent: r.agent || '' });
       }
       // Whether the person reviewed it, and when: what decides a review card's task (next-up.mjs reviewingItems).
       if (d && Array.isArray(d.reviews) && d.viewer) {

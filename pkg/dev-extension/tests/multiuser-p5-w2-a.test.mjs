@@ -470,7 +470,7 @@ test('P5.3 (N=54): granting user/group creates missing workbench-user CRB on 404
   };
 
   const granted = await accessPeopleGrantUser({
-    k8s: wrappedK8s, userId: 'u-new', displayName: 'Test New', syncAdmission: false,
+    k8s: wrappedK8s, userId: 'u-new', displayName: 'Test New',
   });
 
   assert.equal(granted.ok, true);
@@ -492,7 +492,7 @@ test('P5.3 (N=54): granting user/group creates missing workbench-user CRB on 404
     return k8s(url, init);
   };
   const regranted = await accessPeopleGrantUser({
-    k8s: raceK8s, userId: 'u-new', displayName: 'Test New Updated', syncAdmission: false,
+    k8s: raceK8s, userId: 'u-new', displayName: 'Test New Updated',
   });
 
   assert.equal(regranted.ok, true);
@@ -603,12 +603,11 @@ test('P5.3 (N=55): accessPeopleGrantUser resolves Rancher displayName for Workbe
   assert.equal(store.has(`${ prtbPrefix }/wb-workbench-owner-u-g2f2f`), true);
   assert.equal(store.get(`${ prtbPrefix }/wb-workbench-owner-u-g2f2f`).metadata.namespace, granted.project.backingNamespace);
   assert.equal(store.get(`${ prtbPrefix }/wb-workbench-owner-u-g2f2f`).projectName, `local:${ granted.project.projectId }`);
-  // Admission ConfigMap updated with project owner mapping (both JSON and flat project.<id> key).
-  const admCm = store.get('/api/v1/namespaces/dev-system/configmaps/workbench-admission');
-  const adm = JSON.parse(admCm.data.projects);
-
-  assert.equal(adm[granted.project.projectId], 'u-g2f2f');
-  assert.equal(admCm.data[`project.${ granted.project.projectId }`], 'u-g2f2f');
+  // Its namespace is marked as theirs at once, which is what refuses Rancher's own sharing of it (S28).
+  assert.deepEqual(
+    calls.filter((c) => c.method === 'PATCH' && c.url === `/api/v1/namespaces/${ granted.project.backingNamespace }`).map((c) => c.body),
+    [{ metadata: { labels: { 'dev.rancher.io/project-owner': 'u-g2f2f' } } }],
+  );
 
   // Revoke removes PRTBs from status.backingNamespace (local-p-001), not p-001.
   const revoked = await accessPeopleRevokeUser({
@@ -626,7 +625,6 @@ test('P5.3 (N=55): accessPeopleGrantUser resolves Rancher displayName for Workbe
     k8s:   k8s2,
     userId: 'u-testc',
     users:  [{ metadata: { name: 'u-testc' }, username: 'testc', displayName: 'Test C' }],
-    syncAdmission: false,
   });
 
   assert.equal(grantedFromList.project.displayName, 'Workbench: Test C');

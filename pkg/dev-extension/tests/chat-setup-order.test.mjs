@@ -74,6 +74,10 @@ export function useChatLine({ id, row, own, pending }) {
   void [id.value, row.value, own.value, pending.value.length];
   return { line: computed(() => null), out: computed(() => null), waits: computed(() => false), say: none, settle: none };
 }
+export function useChatKept({ id, row, own, atRest, said }) {
+  void [id.value, row.value, own.value, atRest.value, said.value];
+  return { kept: ref([]), line: computed(() => null), words: computed(() => ''), holds: computed(() => false), settle: none, heard: none };
+}
 export const useWorkspaceWake = () => ({ words: computed(() => ''), sent: async () => {} });
 export const parseMcpList = () => [];
 export const isSafeOptionValue = () => true;

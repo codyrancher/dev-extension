@@ -114,7 +114,7 @@ export async function makeRig({
     'const PUSH_ASK_MS = 10_000;',
     'const POLL_MS = 1500;',
     'const enabled = ref(true);',
-    'const inAgentPod = ref(true);',
+    'const inAgentPod = ref(true); const endedWhy = ref("");',
     `const paneId = ref(${ JSON.stringify(session) });`,
     lineOf(chatSource, '  const onMachine = computed('),
     `const cli = ref<any>(${ JSON.stringify(cliName) });`,
@@ -210,6 +210,7 @@ export async function makeRig({
     'const conversationReady = async(id: string) => req("ready", id);',
     // Not in line for room, and its workspace not paused (chat-line.ts; tests/chat-line.test.mjs has those).
     'const chatLine = { waits: { value: false }, say: () => {}, settle: () => {} };',
+    'const chatKept = { holds: { value: false }, heard: () => {}, settle: () => {} };',
     'const workspaceWake = { sent: async() => {} };',
     'const restConversation = async(id: string) => { req("rest", id); if (rig.fails?.rest) { throw rig.fails.rest; } };',
     'const readConversationPlace = async(id: string, what: string) => { req("read", id, what); return { text: "", ready: true }; };',

@@ -53,7 +53,7 @@ function answers(given = {}) {
     wsSetup:             { records: new Map() },
     wsStarts:            new Map(),
     wsStartRead:         async() => ({ deployment: null, reading: {} }),
-    membersReadSeen:     () => ({}),
+    membersReadSeen:     () => at.opened || {},
     PERSON_RECORD_MOUNTS: { users: '/dev-users' },
     LABEL_WORKSPACE:     'workspace',
     LABEL_CLUSTER:       'cluster',
@@ -68,6 +68,7 @@ function answers(given = {}) {
   return {
     registrar: () => fns.registrarAnswerFor({}).then((d) => d.workspaces.map((w) => w.name)),
     mine:      (scope = 'mine') => fns.list([], new URL(`http://dev-api/workspaces?scope=${ scope }`), null, {}).then((d) => d.workspaces.map((w) => w.name)),
+    shared:    () => fns.list([], new URL('http://dev-api/workspaces?scope=shared'), null, {}).then((d) => d.workspaces),
     start:     (name) => fns.wsStartAnswer(name),
   };
 }
@@ -112,4 +113,13 @@ test('until it has read who shares with whom, somebody shared with is not told t
   await assert.rejects(answers({ memberships }).mine('shared'), unread);
   assert.deepEqual(await answers({ memberships }).mine(), ['lte-mine'], 'their own need no such reading');
   assert.deepEqual(await answers().mine('shared'), []);
+});
+
+test('what is shared with somebody says whether they have opened it, under the name the pages read', async() => {
+  const entry = { ownerState: 'active', members: [{ userId: 'u-a', owner: MINE, role: 'viewer' }] };
+  const memberships = async() => ({ ...READ, byOwner: new Map([['local---u-b', entry]]) });
+  const row = async(opened) => (await answers({ memberships, opened }).shared()).map(({ name, shareRole, seen }) => ({ name, shareRole, seen }));
+
+  assert.deepEqual(await row({}), [{ name: 'lte-other', shareRole: 'viewer', seen: false }]);
+  assert.deepEqual(await row({ 'lte-other': '2026-12-01T00:00:00.000Z' }), [{ name: 'lte-other', shareRole: 'viewer', seen: true }]);
 });

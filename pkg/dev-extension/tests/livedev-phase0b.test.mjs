@@ -495,21 +495,22 @@ test('the workspace App is unchanged: its render fingerprint for the cluster\'s 
   // multi-user Phase 6 (S20 group-writable tree/fsGroup 1000 + S31 drop ClusterRole/edit & automountServiceAccountToken: false),
   // to bb7a736c when the projected external-services-api ServiceAccount token volume was added, and to 0dc8c907 when
   // the boot's last process became the reaper (workspace-reaper.mjs, 2026-12-21): each workspace pod restarts once,
-  // when the roll gate lets it, so that its PID 1 reaps the orphans of the commands run in it.
+  // when the roll gate lets it, so that its PID 1 reaps the orphans of the commands run in it. And to dd17168b when
+  // `replicas` left the Deployment (V101): the Bundles that differ by that line alone are only stamped.
   const stamped = [
     {
       name: 'lte-pr-1253',
       spec: {
         app: 'lte-workspace', namespace: 'dev-lte-pr-1253', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.example.com', repo: 'harvester/harvester-ui-extension' },
       },
-      stamp: '1.0dc8c907.b33667bb',
+      stamp: '1.dd17168b.b33667bb',
     },
     {
       name: 'lte-e2e-experiment',
       spec: {
         app: 'lte-workspace', namespace: 'dev-lte-e2e-experiment', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.example.com' },
       },
-      stamp: '1.0dc8c907.d097087b',
+      stamp: '1.dd17168b.d097087b',
     },
   ];
 

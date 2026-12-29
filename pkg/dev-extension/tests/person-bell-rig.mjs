@@ -6,8 +6,8 @@
 //
 // Scenario, beside the page rig's own: `is` (person; admin; none: nobody gave them access; first: they set Workbench up,
 // have its first agent and are no administrator any more), `asks` (what waits, of `author`, `browser`, `vpn` and `figma`,
-// the newest last), `token` (a GitHub token of theirs is saved), `saved` (what else is, by its key), `lab` (Settings shows
-// the SUSE lab's connections, the VPN's among them), `hub` (false: no socket opens, so the page reads on its own beat) and
+// the newest last, and `share`: somebody shared their workspaces with them), `token` (a GitHub token of theirs is saved),
+// `saved` (what else is, by its key), `lab` (Settings shows the SUSE lab's connections, the VPN's among them), `hub` (false: no socket opens, so the page reads on its own beat) and
 // `steps`, what is waited for (page-rig-wait.mjs), one after another. A step is `'ask'` (now it is asked, and not from the
 // start) or an object: `text` and `bell` (a pattern each, for one look at the page), `saved` (a key) and `asked` (the
 // paths the page follows). The page is quiet at the end. A step that never came is one of the page's errors, and
@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { pageRoutesTables } from './mu-p3-page-routes.mjs';
 import { credentialAskList } from '../dev-api/credential-asks.mjs';
 import { AGENT_GATE_SAID } from '../dev-api/agent-gate.mjs';
+import { membersRecordNotify } from '../dev-api/members.mjs';
 import { routeGuardParse, routeGuardRule } from '../dev-api/route-guard.mjs';
 import { pageRigWaits } from './page-rig-wait.mjs';
 
@@ -43,11 +44,16 @@ const waiting = (what) => !!askedAt && scenario.asks.includes(what);
 const store = { ...(scenario.token ? { GH_TOKEN: 'example' } : {}), ...(scenario.saved || {}) };
 
 /** Kept in dev-api for everybody; each person is told their own. */
-const kept = () => scenario.asks.filter((what) => what !== 'browser' && waiting(what)).map((service) => ({
+const kept = () => scenario.asks.filter((what) => !['browser', 'share'].includes(what) && waiting(what)).map((service) => ({
   service, owner: ME, reason: `lte-issue-101 needs ${ service }.`, from: 'lte-issue-101', at: askedAt,
 })).concat({
   service: 'jira', owner: 'local---u-alex', reason: 'Somebody else\'s.', from: 'lte-issue-7', at: started,
 });
+
+/** What Alex did about them, as dev-api tells it. */
+const shares = () => (waiting('share') ? [membersRecordNotify({
+  owner: 'local---u-alex', ownerName: 'Alex Chen', memberUserId: 'u-rigb', action: 'added', toRole: 'viewer', at: askedAt,
+}).item] : []);
 
 /** dev-api's own decision on `method route` for this person; null when it answers. */
 function refused(method, route) {
@@ -85,6 +91,7 @@ function devApi(method, route, body) {
     '/secrets/asks':    () => credentialAskList(kept(), Date.now(), [ME]),
     '/github/signin':   () => ({ signedIn: false, login: '', reachable: true, detail: '', asks: waiting('browser') ? [{ who: 'lte-issue-101', reason: 'a recording', at: askedAt }] : [] }),
     '/vpn':             () => (admin ? { phase: 'need-login', asks: waiting('vpn') ? [{ who: 'lte-issue-101', reason: 'the lab', at: askedAt }] : [] } : { phase: 'unavailable', adminOnly: true, asks: [] }),
+    '/members/notifications': () => ({ items: shares(), unreadCount: shares().length }),
     '/assistant':       () => ({ messages: [] }),
     '/tours':           () => [tour],
     '/settings':        () => (scenario.lab ? { suseLab: 'on' } : {}),

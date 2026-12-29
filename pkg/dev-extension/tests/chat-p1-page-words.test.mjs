@@ -132,7 +132,7 @@ test('the composer: Send stays for a structured chat while it connects; "Reconne
 test('the empty transcript: a structured chat never says a pane is not running or that it waits for one', () => {
   const empty = cut(pane, '<template v-if="!attached && !polledAt && !(structured && madeHere) && !lineWords">', 'Nothing has been said yet.');
 
-  assert.match(empty, /Reading this conversation…\n\s+<\/template>\n\s+<template v-else-if="!attached && !structured">\n\s+Nothing is running in this conversation yet\. Say something to start it\.\n\s+<\/template>\n\s+<template v-else-if="!file && !structured">\n\s+Waiting for the conversation to begin\.\n\s+<\/template>\n\s+<template v-else>\n\s+Nothing has been said yet\./);
+  assert.match(empty, /Reading this conversation…\n\s+<\/template>\n\s+<template v-else-if="endedWhy">\n\s+Its transcript wasn't found\.\n\s+<\/template>\n\s+<template v-else-if="!attached && !structured">\n\s+Nothing is running in this conversation yet\. Say something to start it\.\n\s+<\/template>\n\s+<template v-else-if="!file && !structured">\n\s+Waiting for the conversation to begin\.\n\s+<\/template>\n\s+<template v-else>\n\s+Nothing has been said yet\./);
   assert.match(cut(pane, '    madeHere() {', '\n    },\n'), /return !!conversationLaunch\(this\.session\);/);
   assert.match(inline, /if \(!attached\.value && !chat\.structured\.value && !lineWords\.value\) \{\n\s+return 'Nothing is running here yet\. Say something to start it\.';/);
 });

@@ -592,27 +592,30 @@ export default {
             {{ row.label }}
           </template>
           <template #meta>
-            <UiText
-              v-if="heldBy(row.tool)"
-              size="sm"
-              :tone="heldBy(row.tool).tone"
-              :title="heldBy(row.tool).title"
-              :data-testid="`workspace-tools-line-${ row.kind }`"
-            >
-              {{ heldBy(row.tool).text }}
-            </UiText>
-            <template v-else>
-              {{ row.state }}
-            </template>
-            <UiText
-              v-if="toolShut(row.tool)"
-              as="p"
-              size="sm"
-              tone="muted"
-              :data-testid="`workspace-tools-shut-${ row.kind }`"
-            >
-              {{ toolShut(row.tool) }}
-            </UiText>
+            <!-- A stack: each sentence has a line of its own at every width. -->
+            <Stack gap="1">
+              <UiText
+                v-if="heldBy(row.tool)"
+                size="sm"
+                :tone="heldBy(row.tool).tone"
+                :title="heldBy(row.tool).title"
+                :data-testid="`workspace-tools-line-${ row.kind }`"
+              >
+                {{ heldBy(row.tool).text }}
+              </UiText>
+              <template v-else>
+                {{ row.state }}
+              </template>
+              <UiText
+                v-if="toolShut(row.tool)"
+                as="p"
+                size="sm"
+                tone="muted"
+                :data-testid="`workspace-tools-shut-${ row.kind }`"
+              >
+                {{ toolShut(row.tool) }}
+              </UiText>
+            </Stack>
           </template>
           <template #actions>
             <RoomAction

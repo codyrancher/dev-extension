@@ -12,7 +12,9 @@
 import { identityOf, identityQuoted } from './workspace-identity.mjs';
 import { attentionRank, ATTENTION_RANK, workspaceAgents } from './stage-derive.mjs';
 import { machineFolderShown, machineStatus, machineWorkspaceState } from './machine-words.mjs';
+import { conversationTheirs } from './conversation-person.mjs';
 import { ROOM_PAUSE, ROOM_UNPAUSE } from './room-words.mjs';
+import { workspacePausedWords } from './workspace-paused.mjs';
 
 /** What a row says after its stage, the status line's own copy of the stage taken off the front so it is said once. */
 export function wordsAfterStage(words, stage) {
@@ -119,7 +121,8 @@ function liveConversation(conversation) {
  *   3, design review 3.3); `waiting` is that conversation's id, for Open to land on its tab.
  * - the pod's own word while it is not settled: `starting`, `creating`, `removing`, `error`.
  *
- * `conversations` is dev-api's `/conversations` list; '' while it has not been heard, which is not a guess.
+ * `live` has the person's own alone, which are what they can stop. `conversations` is everybody's in it
+ * (conversationsOfAll); '' while it has not been heard, which is not a guess.
  */
 export function runStateOf(workspace, conversations) {
   const state = workspace?.state || '';
@@ -134,17 +137,17 @@ export function runStateOf(workspace, conversations) {
     return { state: state === 'starting' ? 'starting' : '', live: [] };
   }
   const live = conversations.filter((c) => c?.workspace === workspace.name && liveConversation(c));
-  const ids = live.map((c) => c.id);
+  const ids = live.filter((c) => !conversationTheirs(c)).map((c) => c.id);
 
   if (state === 'starting') {
     return { state, live: ids };
   }
   const waits = conversations.find((c) => c?.workspace === workspace.name && c.state === 'waiting');
 
-  if (waits && !ids.length) {
+  if (waits && !live.length) {
     return { state: 'waiting', live: ids, waiting: String(waits.id || '') };
   }
-  if (ids.length || !identityOf(workspace).leased) {
+  if (live.length || !identityOf(workspace).leased) {
     return { state: 'running', live: ids };
   }
 
@@ -164,8 +167,17 @@ export const RUN_STATES = {
   error:     { label: 'Error', tone: 'error', what: 'Its pod is failing; open it to see why' },
 };
 
-/** "Running" for a workspace from before leasing says what is running when no agent is. */
-export function runStateWhat(run, workspace) {
+/**
+ * What a run state means, for the tooltip. "Running" for a workspace from before leasing says what is running when no
+ * agent is; `starts: false` is somebody whose opening it starts nothing, a viewer's or an administrator's look at another's.
+ */
+export function runStateWhat(run, workspace, { starts = true } = {}) {
+  if (run.state === 'stopped' && workspace?.pausedBy) {
+    return workspacePausedWords(workspace.pausedBy);
+  }
+  if (run.state === 'stopped' && !starts) {
+    return 'It is paused';
+  }
   if (run.state === 'running' && !run.live.length && !identityOf(workspace).leased) {
     return 'Its own dev server is running, holding memory on the node';
   }

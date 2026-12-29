@@ -156,6 +156,18 @@ export function renderSame(held, spec) {
   return pairs(was.resources) === pairs(spec.resources) && clusters(was.targets) === clusters(spec.targets) && (was.defaultNamespace || '') === (spec.defaultNamespace || '');
 }
 
+/**
+ * Whether a held Bundle is `spec` but for the `replicas: 1` workspaces were rendered with before V101, and is left as it
+ * is: Fleet applies a release first made by Helm 3 from the client, where a line that goes sets 1 and starts a paused
+ * workspace. Not one Fleet has yet to apply: that line is what it refuses while the workspace is paused.
+ */
+export function renderLeft(held, spec) {
+  const { resources = [] } = held?.spec || {};
+  const { waitApplied, errApplied } = held?.status?.summary || {};
+
+  return !waitApplied && !errApplied && renderSame({ spec: { ...held?.spec, resources: resources.map((r) => ({ ...r, content: (r.content || '').replace(/^  replicas: 1\n/m, '') })) } }, spec);
+}
+
 /** Whether a Bundle is this Installation's to remove: its label, or an owner reference to it. */
 export function renderOwned(bundle, instance) {
   const name = instance?.metadata?.name;

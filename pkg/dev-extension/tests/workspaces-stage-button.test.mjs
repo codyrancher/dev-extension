@@ -6,8 +6,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { actionButton, railActionId, railContextId } from '../action-registry.mjs';
+import { goesTo } from '../own-next.mjs';
 import { stageFacts } from '../stage-facts.mjs';
 import { identityQuoted } from '../workspace-identity.mjs';
+import { MEMBERS_ROW } from '../workspace-start-view.mjs';
+import { compile, flush, mount, read, stub, Vue } from './sfc-mount-rig.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rail = fs.readFileSync(path.join(here, '..', 'components/WorkspaceRail.vue'), 'utf8');
@@ -22,25 +25,87 @@ function member(head, deps = {}) {
   return new Function(...Object.keys(deps), `return ({ ${ body } })["${ /(\w+)\(/.exec(head)[1] }"];`)(...Object.values(deps));
 }
 
-const deps = { actionButton, railActionId, railContextId, OPEN_PR: 'open-pr-view', actionsDoc: () => null };
+const deps = {
+  actionButton, railActionId, railContextId, goesTo, OPEN_PR: 'open-pr-view', OPEN_GITHUB: 'open-github', STEP: 'step:', STEP_RUNS: {}, MEMBERS_ROW, actionsDoc: () => null,
+};
 const DELETE = { key: 'you:Delete the workspace', run: 'remove', label: 'Delete the workspace' };
 
 /** The button at a stage that offers `actions` of its own, with the pull request's checks as `ci`. */
-function button({ stage = 'review', pr = 7, actions = [DELETE], ci = { total: 3, failing: 0, pending: 0 } } = {}) {
+function button({
+  stage = 'review', pr = 7, actions = [DELETE], ci = { total: 3, failing: 0, pending: 0 }, canShare = false, doc = null, prSteps = null,
+} = {}) {
   const status = { kind: 'fix', stage, pr };
   const actionFacts = stageFacts({ status, detail: { meta: { state: 'OPEN', author: 'dev', ci }, reviews: [] }, viewer: 'dev', repo: 'o/r' });
 
-  return member('railButton()', deps).call({
-    status, shown: stage, railVars: { prNumber: String(pr), workspace: 'w' }, actionFacts, actionLayout: { lead: { chosen: actions[0], actions } },
+  return member('railButton()', { ...deps, actionsDoc: () => doc }).call({
+    canShare, prSteps, status, shown: stage, railVars: { prNumber: String(pr), workspace: 'w' }, actionFacts, actionLayout: { lead: { chosen: actions[0], actions } },
   });
 }
 
-test('in review with passing checks the button opens the pull request, and Delete is last in its caret', () => {
+/** The caret of a drawn button, as the menu and as a phone's sheet: its rows by what they say, a line as `-`, one in red as `!`. */
+async function caret(b) {
+  const given = member('railGiven()', { identityQuoted }).call({ railButton: b, railVars: {}, busy: '', railDone: false, doneLabel: () => '', title: 'Menu stays open' });
+  const said = [];
+
+  for (const narrow of [false, true]) {
+    const Button = compile('components/actions/ActionButton.vue', {
+      defineAsyncComponent: () => stub('EditActionsModal'), loadActions: () => {}, NarrowMixin: { data: () => ({ narrow }) }, UiSplitButton: stub('UiSplitButton'), UiActionSheet: stub('UiActionSheet'),
+    }, read('components/actions/ActionButton.vue').replace('export const', 'const'));
+    const ref = Vue.ref(null);
+    const at = mount(() => Vue.h(Button, { ref, button: b, ...given }));
+
+    await flush();
+    said.push((narrow ? ref.value.sheetItems : ref.value.menu).map((row) => (row.divider ? '-' : `${ row.danger ? '!' : '' }${ row.label }`)));
+    at.unmount();
+  }
+  assert.deepEqual(said[0], said[1], 'the menu and the phone\'s sheet hold the same');
+
+  return said[0];
+}
+
+test('in review with passing checks the button opens the pull request, and Delete is under the actions in red', async() => {
   const b = button();
 
   assert.equal(b.face?.label, 'Open the pull request');
-  assert.deepEqual(b.items.map((i) => i.id), ['open-pr-view', 'delete-workspace']);
+  assert.deepEqual(b.items.map((i) => i.id), ['open-pr-view']);
+  assert.deepEqual(await caret(b), ['!Delete the workspace', '-', 'Edit actions…'], 'the face is not among them');
+  assert.deepEqual(await caret(button({ canShare: true, prSteps: { face: '', rows: [] } })), ['Open on GitHub', '-', 'Members', '!Delete the workspace', '-', 'Edit actions…'], 'the owner\'s has Members with it');
   assert.equal(button({ pr: 0 }).face, null, 'no pull request to open: nothing is put forward');
+});
+
+test('with no action left the last rows are all there is, with no line over them', async() => {
+  const b = button({ pr: 0, canShare: true });
+
+  assert.deepEqual([b.items, b.empty], [[], true]);
+  assert.deepEqual(await caret(b), ['Members', '!Delete the workspace', '-', 'Edit actions…']);
+});
+
+test('merged, deleting it is what the button puts forward, and is not in the caret too', async() => {
+  const b = button({ stage: 'merged', pr: 0, canShare: true });
+
+  assert.equal(b.face?.id, 'delete-workspace');
+  assert.deepEqual(await caret(b), ['Members', '-', 'Edit actions…']);
+});
+
+test('an order of the person\'s own is kept: Delete is where they put it, and Members has its place under it all', async() => {
+  const { id } = button().context;
+  const doc = { v: 1, contexts: { [id]: ['delete-workspace', 'open-pr-view'] } };
+
+  assert.deepEqual(await caret(button({ canShare: true, doc })), ['!Delete the workspace', '-', 'Members', '-', 'Edit actions…']);
+  assert.deepEqual(await caret(button({ doc: { v: 1, contexts: { other: ['delete-workspace'] } } })), ['!Delete the workspace', '-', 'Edit actions…'], 'an order of another place says nothing of this one');
+});
+
+test('Members and Delete are pressed from there as from anywhere: the sheet, and the row\'s own delete', async() => {
+  const did = [];
+  const run = member('async runRailAction(id)', { ...deps, actionPrompt: () => null });
+  const lead = { actions: [] };
+  const rail = { railButton: button({ canShare: true }), busy: '', actionLayout: { lead }, $emit: (what) => did.push(what), pickSplit: (...a) => did.push(a) };
+
+  await run.call(rail, 'members');
+  await run.call(rail, 'delete-workspace');
+  assert.deepEqual(did, ['members', [lead, DELETE.key]]);
+  await run.call({ ...rail, busy: 'merge' }, 'delete-workspace');
+  assert.equal(did.length, 2, 'not while something else runs');
 });
 
 test('its press opens the pull request view here, and starts nothing', async() => {

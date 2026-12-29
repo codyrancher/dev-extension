@@ -32,6 +32,7 @@ import {
   agentsApiSupervisor, agentsApiDecision, agentsApiUnsent, agentsApiRefusal, AGENTS_API_VERSION,
 } from '../dev-api/agents-api.mjs';
 import { POD_SETTLE_MS, hookAsks } from '../agent-activity.mjs';
+import { openCapacity } from './capacity-open.mjs';
 import { serverPods, serverPodsListing } from './server-pods-rig.mjs';
 import { isDiscussion, pickConversation } from '../conversation-pick.mjs';
 import { locationSlug } from '../conversation-id.mjs';
@@ -987,6 +988,7 @@ function lifecycleRig() {
       return 'SENT';
     },
     conversationRowFor: async() => null,
+    capacity:         openCapacity,
     failure:          (status, message) => Object.assign(new Error(message), { status }),
     isDiscussion,
     pickConversation,
@@ -1128,7 +1130,7 @@ test('dev-api execs none of a conversation\'s lifecycle, and since A5a neither i
     // Multi-user P3.2: the adopted pod's claude and agy copied for every person's own pod, before one starts.
     personPodTools:          ['share-tools.sh'],
   });
-  assert.match(slice('typeIntoPane'), /await paneWrite\('\/conversations\/type', \{ id, text \}, \{\}, patient\)/);
+  assert.match(slice('typeIntoPane'), /await paneWrite\('\/conversations\/type', \{ id, text, \.\.\.\(rests \? \{ rests \} : \{\}\) \}, \{\}, patient\)/);
   assert.match(slice('wsStartPane'), /return paneWrite\('\/conversations\/start', \{ id, cli, \.\.\.\(runs \? \{ adapter: runs \} : \{\}\) \}, \{ timeoutMs: PANE_START_WAIT_MS \}, patient\)/);
   assert.match(slice('paneWrite'), /const write = \(\) => agentsApiWrite\(route, payload, opts\);/);
   // The setup's typed-in first message comes out of the queue through agents-api too.
@@ -1193,6 +1195,7 @@ function listingRig({ api, items = {}, gap = () => null }) {
     ...pods.stubs,
     ...perPerson.stubs,
     agentPod:           async() => ({ metadata: { name: 'agent-abc' } }),
+    capacity:           openCapacity,
     conversationDoc:    async() => doc,
     // Since step 10 only the process holding the automations lease lists: this one does.
     auto:               { holder: true },

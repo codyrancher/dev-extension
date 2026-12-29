@@ -413,6 +413,8 @@ export interface DevWorkspace {
   /** What the Deployment is scaled to, and what it actually has. */
   replicas: number;
   ready: number;
+  /** The administrator who paused it, and why, while it stays paused (workspace-paused.mjs). */
+  pausedBy?: { by: string; reason: string } | null;
   /** The owner key (e.g. `local---u-4xw7c`), when known. */
   owner?: string;
   /** Human-readable display name of the workspace owner, when known. */

@@ -255,8 +255,9 @@ test('every existing App is unchanged: its fingerprint from the source is the on
     // + projected external-services-api token volume): lte-workspace App moved on purpose from d832f5b4 to 9bef83d5 to c3154ee9.
     // And on purpose to 551e98b2 when the boot's last process became the reaper (workspace-reaper.mjs, 2026-12-21), so
     // that each workspace pod restarts once, when the roll gate lets it. Only the fingerprint is compared; the version
-    // is the release expected to ship it.
-    'lte-workspace':  '0.3.1042|551e98b2',
+    // is the release expected to ship it. To aff5b584 when `replicas` left it (V101), which restarts nothing: a Bundle
+    // that differs by that line alone is not written (render-bundles.mjs, renderLeft).
+    'lte-workspace':  '0.3.1075|aff5b584',
     // Multi-user P1.9b and P1.10 (2026-12-09): the dev server, Storybook, Rancher and Firefox tools mount their
     // workspace's tree rather than the whole trees root, and their Services are ClusterIP; Firefox's port env values
     // reach the apiserver as strings. Each moved on purpose; a tool is rendered when it starts, so nothing running
@@ -287,7 +288,7 @@ test('every existing App is unchanged: its fingerprint from the source is the on
     spec:     {
       app: 'lte-workspace', namespace: 'dev-lte-e2e-experiment', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.example.com' },
     },
-  }), '1.0dc8c907.d097087b');
+  }), '1.dd17168b.d097087b');
   // The new App's own, so a later change to it is a change someone meant.
   assert.match(definitionVersion(APPS.extensionLiveToolApp().spec), /^[0-9a-f]{1,8}$/);
 });

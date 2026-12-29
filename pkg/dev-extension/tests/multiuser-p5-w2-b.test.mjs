@@ -17,7 +17,7 @@ import { personCanLoseAccess } from '../components/settings/person-access.mjs';
 import { installCreates } from '../install-objects.mjs';
 import {
   WORKBENCH_USER, WORKBENCH_OWNER_ROLE, WORKBENCH_COLLABORATOR_ROLE, WORKBENCH_VIEWER_ROLE,
-  WORKBENCH_ROLES_POLICY, WORKBENCH_NAMESPACES_POLICY, WORKBENCH_ADMISSION_CM, UI_AGG_AGGREGATE_LABEL,
+  WORKBENCH_ROLES_POLICY, WORKBENCH_NAMESPACES_POLICY, UI_AGG_AGGREGATE_LABEL,
   workbenchAccessObjects,
 } from '../ui-aggregator-install.mjs';
 import { variantFile, load, K } from './livedev-installers.mjs';
@@ -171,17 +171,16 @@ test('Workspaces Mine/All, admin-with-reason, S32, Setup consent & Remove table 
   assert.match(removeSrc, /Removes Workbench for/);
 });
 
-test('N=54 Blocker 1: ensureUiAggregatorApi wires P5.1 access objects (workbench-user, RoleTemplates, S28/S29 policies, workbench-admission)', async() => {
+test('N=54 Blocker 1: ensureUiAggregatorApi wires P5.1 access objects (workbench-user, RoleTemplates, S28/S29 policies)', async() => {
   const api = `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`;
   const fn = api.slice(api.indexOf('export async function ensureUiAggregatorApi('), api.indexOf('\n}\n', api.indexOf('export async function ensureUiAggregatorApi(')));
 
   assert.match(fn, /objects\.installAccess\(\)/, 'ensureUiAggregatorApi invokes installAccess()');
   assert.match(fn, /access\.workbenchUserRole/);
-  assert.match(fn, /access\.admissionConfigMap/);
   assert.match(fn, /access\.roleTemplates/);
   assert.match(fn, /access\.admissionPolicies/);
 
-  // Run ensureUiAggregatorApi for real over the fake Steve cluster and verify all 4 kinds + admission ConfigMap are created.
+  // Run ensureUiAggregatorApi for real over the fake Steve cluster and verify all 4 kinds are created.
   const file = variantFile('p5-w2-b-access', { api, ensure: read('ensure.ts'), apps: read('apps.ts') });
   const { state } = await load(file, {}, { run: 'p5-w2-b-fresh' });
 
@@ -193,12 +192,6 @@ test('N=54 Blocker 1: ensureUiAggregatorApi wires P5.1 access objects (workbench
     [],
     'workbench-user carries zero aggregate-to-* labels',
   );
-
-  const admissionCm = state.get(`${ K }/v1/configmaps/dev-system/${ WORKBENCH_ADMISSION_CM }`);
-
-  assert.ok(admissionCm, 'ConfigMap/dev-system/workbench-admission created');
-  assert.equal(admissionCm.data.projects, '{}');
-  assert.equal(admissionCm.data.admins, '[]');
 
   for (const name of [WORKBENCH_VIEWER_ROLE, WORKBENCH_COLLABORATOR_ROLE, WORKBENCH_OWNER_ROLE]) {
     const tpl = state.get(`${ K }/apis/management.cattle.io/v3/roletemplates/${ name }`);
@@ -235,7 +228,6 @@ test('N=54 Blocker 1: ensureUiAggregatorApi wires P5.1 access objects (workbench
 
     assert.ok(policy, `ValidatingAdmissionPolicy/${ name } created`);
     assert.ok(binding, `ValidatingAdmissionPolicyBinding/${ name } created`);
-    assert.equal(binding.spec.paramRef.name, WORKBENCH_ADMISSION_CM);
   }
 });
 
@@ -290,12 +282,13 @@ test('N=54 Polish 1: DevWorkspace type and WorkspacesPage prefer ownerDisplayNam
 });
 
 test('N=56 Blocker 1: ensureUiAggregatorApi updates stale policies on same-version load', async() => {
-  const { workbenchRolesPolicy } = workbenchAccessObjects({ namespace: 'dev-system' });
+  const { workbenchRolesPolicy, workbenchRolesBinding } = workbenchAccessObjects();
 
   // Even when APIService is already stamped with OUR_VERSION, stale S28 policy is updated via PUT.
   const api = `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`;
   const file = variantFile('p5-w2-b-s28-update', { api, ensure: read('ensure.ts'), apps: read('apps.ts') });
   const s28Path = `${ K }/v1/admissionregistration.k8s.io.validatingadmissionpolicies/${ WORKBENCH_ROLES_POLICY }`;
+  const s28Binding = s28Path.replace('validatingadmissionpolicies', 'validatingadmissionpolicybindings');
   const apiSvcPath = `${ K }/v1/apiregistration.k8s.io.apiservices/${ UI_AGG_APISERVICE }`;
   const pkgJson = JSON.parse(read('package.json'));
   const world = {
@@ -316,12 +309,18 @@ test('N=56 Blocker 1: ensureUiAggregatorApi updates stale policies on same-versi
         validations:      [{ expression: "!(has(params.data) && ('project.' + object.projectName) in params.data)", message: 'old' }],
       },
     },
+    [s28Binding]: {
+      ...workbenchRolesBinding,
+      metadata: { name: WORKBENCH_ROLES_POLICY, resourceVersion: '78', labels: { 'dev.rancher.io/version': pkgJson.version } },
+      spec:     { ...workbenchRolesBinding.spec, paramRef: { name: 'workbench-admission', namespace: 'dev-system', parameterNotFoundAction: 'Allow' } },
+    },
   };
   const res = await load(file, world, { run: 'p5-w2-b-s28-same-ver' });
   const put = res.T.writes.find((w) => w.startsWith(`PUT ${ s28Path } `));
 
   assert.ok(put, 'stale S28 policy updated via PUT even when APIService is already at OUR_VERSION');
-  assert.deepEqual(res.state.get(s28Path).spec.variables, workbenchRolesPolicy.spec.variables);
+  assert.deepEqual(res.state.get(s28Path).spec, workbenchRolesPolicy.spec, 'without its parameters');
+  assert.deepEqual(res.state.get(s28Binding).spec, workbenchRolesBinding.spec);
 });
 
 test('N=56 Blocker 3b: ui-aggregator-api forwards caller identity to dev-api GET /registrar so dev-api enforces non-admin isolation', async() => {

@@ -102,13 +102,13 @@ test('a row\'s actions are one split button, Open on its face, the old table\'s 
   assert.match(page, /\{\{ metaOf\(row\) \}\}\n\s+<\/UiText>\n\s+<RoomAction\n[^>]+\/>\n\s+<UiSplitButton\n\s+v-else-if="row\.button"\n\s+:variant="row\.button\.variant"\n\s+block\n\s+:options="row\.button\.options"/);
   assert.match(page, /key: {10}name,\n\s+name,/, 'a pod row\'s key is its name');
   assert.match(page, /if \(id === ROOM_PAUSE\.id\) \{\n\s+return this\.pauseRow\(row\);/, 'nothing at work is paused without being asked about (room.ts pause)');
-  assert.match(page, /await this\.askQuestion\(\{ \.\.\.deleteQuestion\(row\.title\), work: \(\) => deleteWorkspace\(this\.\$store, row\.name\) \}\)/);
+  assert.match(page, /await this\.askQuestion\(\{ \.\.\.this\.checked\(row, deleteQuestion\(row\.title\)\), work: \(\) => deleteWorkspace\(this\.\$store, row\.name\) \}\)/);
   assert.match(page, /const question = working \? stopQuestion\(working, \{ agent: 'working' \}\) : null;/, 'stopping an agent mid-turn asks first, as its tab does');
   assert.match(page, /await restConversation\(id\);/);
   // The rail asks the delete the same question.
   const rail = source('components/WorkspaceRail.vue');
 
-  assert.match(rail, /await this\.askQuestion\(deleteQuestion\(this\.title\)\)/);
+  assert.match(rail, /await this\.askQuestion\(questionCheckingHolds\(deleteQuestion\(this\.title\), /);
 });
 
 test('every row starts at the same edge: a one-column table\'s cell is first before it is last, so nothing is pushed in', () => {

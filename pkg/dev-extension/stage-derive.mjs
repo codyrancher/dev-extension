@@ -241,7 +241,8 @@ const OPINIONS = ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'];
  * What on a pull request is waiting on its author: the feedback a developer has to address or
  * answer. `{ threads, changes, remarks }`: review threads whose last word is a reviewer's, the
  * reviewers whose change request still stands, and remarks on the conversation tab said since the
- * author last said anything.
+ * author last said anything. `answered`: only change requests are left of it, and the author has pushed or
+ * answered on a line since the newest of them, so what they still owe is asking for another look.
  *
  * A push answers none of them. It used to answer all of them - "somebody spoke after my last
  * comment or commit" - so a rebase, or a fix for one comment of five, put the pull request back to
@@ -289,7 +290,12 @@ export function feedbackOf(d) {
     ...(held ? [] : inline.filter((c) => waiting(c.author)).map((c) => c.createdAt)),
   ].filter((at) => (Date.parse(at || '') || 0) > spoke).length;
 
-  return { threads, changes, remarks };
+  const requested = latest(reviews.filter((r) => r.state === 'CHANGES_REQUESTED' && changes.includes(r.author)).map((r) => r.submittedAt));
+  const acted = latest([...(d?.commits || []).map((c) => c.date), ...inline.filter((c) => c.author === author).map((c) => c.createdAt)]);
+
+  return {
+    threads, changes, remarks, answered: !!changes.length && !threads && !remarks && acted > requested,
+  };
 }
 
 /**

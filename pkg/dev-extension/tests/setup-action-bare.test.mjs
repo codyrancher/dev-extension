@@ -182,12 +182,12 @@ test('a SetupAction keeps its bar only as the last thing in a Card; in a row, no
     'components/AccessGate.vue', 'components/WorkspaceStart.vue', ...Array(6).fill('components/setup/ClusterSetup.vue'),
   ]);
   assert.deepEqual([...new Set(all.filter((u) => u.bare).map((u) => u.file))].sort(), [
-    'components/AgentPanel.vue', 'components/GlobalConversations.vue', 'components/InboxPanel.vue', 'components/WorkspaceStart.vue',
+    'components/AgentPanel.vue', 'components/GlobalConversations.vue', 'components/WorkspaceStart.vue',
     'components/room/RoomAction.vue', 'components/room/RoomSheet.vue',
     'components/setup/InstallNotice.vue', 'components/setup/RemoveDevSection.vue', 'components/version/DevVersionSection.vue',
     'components/version/StopConversationsSheet.vue', 'components/version/WhatChangedSheet.vue',
   ]);
-  assert.equal(all.filter((u) => u.bare).length, 14);
+  assert.equal(all.filter((u) => u.bare).length, 12);
 });
 
 test('the rule\'s reader finds a SetupAction\'s parent and whether it is last', () => {

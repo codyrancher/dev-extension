@@ -4,6 +4,7 @@
 // with dev-api's own guard behind it, and something is asked while they look at it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -91,16 +92,30 @@ opened('somebody who has the first agent and is no administrator any more asks n
   assert.equal(paths(page).includes('/github/signin'), false, 'dev-api refuses them that, and the rest is theirs');
 });
 
+opened('somebody shared their workspaces with them: the bell of any page says it', { asks: ['share'], steps: [{ bell: /1 for your information/ }] }, (page) => {
+  assert.equal(last(page).bell, 'Notifications, 1 new, 1 for your information');
+});
+
 opened('somebody with no access has none of it read', { is: 'none', asks: ['browser', 'author'], steps: [{ text: /You don't have access to Workbench yet/ }] }, (page) => {
-  assert.deepEqual(paths(page).filter((at) => [...BELL, '/vpn', '/me/hooks', '/me/token-ends', '/me/session-asks', '/members', '/me/usage'].includes(at)), []);
+  assert.deepEqual(paths(page).filter((at) => [...BELL, '/vpn', '/me/hooks', '/me/token-ends', '/me/session-asks', '/members', '/members/notifications', '/me/usage'].includes(at)), []);
   assert.equal(page.calls.some((c) => c.route === '/v1/subscribe'), false);
 });
 
 const ADMIN_FOLLOWS = [
   '/assistant', '/capacity', '/conversations', '/github/signin', '/live', '/me/hooks', '/me/machines', '/me/session-asks', '/me/token-ends',
-  '/me/usage', '/members', '/my-work/queue', '/prefs/local---u-rigb', '/registrar', '/secrets/asks', '/settings', '/system/health',
+  '/me/usage', '/members', '/members/notifications', '/my-work/queue', '/prefs/local---u-rigb', '/registrar', '/secrets/asks', '/settings', '/system/health',
   '/system/stats', '/tours', '/vpn', '/workspaces/setup', '/workspaces/status',
 ];
+
+// A path dev-api's hub does not read is asked for by each open tab on its own, once a beat (events.ts onFrame).
+test('the hub reads every path an open page follows, once for all the person\'s tabs', () => {
+  const server = fs.readFileSync(path.join(path.dirname(RIG), '../dev-api/server.mjs'), 'utf8');
+  const at = server.indexOf('const WATCHABLE = [');
+  const hubReads = [...server.slice(at, server.indexOf('\n];\n', at)).matchAll(/^ {2}\[\/(\^.*?\$)\/, /gm)].map((m) => new RegExp(m[1]));
+
+  assert.ok(hubReads.length > 30, 'the list is found');
+  assert.deepEqual(ADMIN_FOLLOWS.filter((followed) => !hubReads.some((re) => re.test(followed))), []);
+});
 
 opened('an administrator\'s page follows what it did, each path once', { is: 'admin', asks: ['browser', 'author'], steps: [{ asked: ADMIN_FOLLOWS }, 'ask', { text: SHEET }] }, (page) => {
   assert.deepEqual(page.calls.filter((c) => c.kind === 'hub').map((c) => c.route).sort(), ADMIN_FOLLOWS);

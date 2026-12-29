@@ -18,7 +18,7 @@ import {
   projectMembersBellText, projectMembersSync, PROJECT_MEMBERS_BELL_FILE, PROJECT_MEMBERS_ENDED_FILE,
 } from '../dev-api/project-members.mjs';
 import {
-  agentPods, INSTANCES, membersParts, owned, person,
+  agentPods, apiserver, INSTANCES, membersParts, owned, person,
 } from './members-rig.mjs';
 
 const RANCHER = '/apis/management.cattle.io/v3';
@@ -27,55 +27,7 @@ const APPS = '/apis/apps/v1';
 const A = 'local---u-a';
 const B = 'local---u-b';
 const C = 'local---u-c';
-const fail = (status, message = 'refused') => Object.assign(new Error(message), { status });
 const recordOf = (r) => personRecordBody({ v: 1, ...personRecordNewPlaces({ userId: r.userId, usersRoot: '/fake/users' }), ...r });
-
-/** An apiserver that keeps what it is given, by path. `refuse(method, at)` answers a status to refuse with. */
-function apiserver() {
-  const kept = new Map();
-  const it = { kept, writes: [], refuse: () => 0 };
-
-  it.k8s = async(at, { method = 'GET', body = '' } = {}) => {
-    const [url, query = ''] = at.split('?');
-    const refused = it.refuse(method, at);
-    const asked = body ? JSON.parse(body) : null;
-
-    if (refused) {
-      throw fail(refused);
-    }
-    if (method === 'POST') {
-      const to = `${ url }/${ asked.metadata.name }`;
-
-      if (kept.has(to)) {
-        throw fail(409);
-      }
-      it.writes.push(`${ method } ${ to }`);
-      kept.set(to, { ...asked, metadata: { ...asked.metadata, namespace: /\/namespaces\/([^/]+)\//.exec(url)?.[1] } });
-
-      return asked;
-    }
-    if (kept.has(url)) {
-      if (method !== 'GET') {
-        it.writes.push(`${ method } ${ url }`);
-        kept[method === 'DELETE' ? 'delete' : 'set'](url, method === 'PATCH' ? { ...kept.get(url), spec: { ...kept.get(url).spec, ...asked.spec } } : asked);
-      }
-
-      return asked || kept.get(url);
-    }
-    // A collection, of one namespace or of all.
-    const [, api, ns, kind] = /^(\/fake|\/api\/v1|\/apis\/[^/]+\/[^/]+)(?:\/namespaces\/([^/]+))?\/([^/]+)$/.exec(url) || [];
-    const all = [...kept].filter(([p]) => p.startsWith(`${ api }/`) && (ns ? p.startsWith(`${ url }/`) : p.split('/').at(-2) === kind)).map(([, o]) => o);
-
-    if (method !== 'GET' || !kind || !['projects', 'projectroletemplatebindings', 'deployments', 'rolebindings', 'namespaces', 'instances'].includes(kind)) {
-      throw fail(404);
-    }
-    const wanted = decodeURIComponent(query.split('labelSelector=')[1] || '').split(',').filter(Boolean).map((s) => s.split('='));
-
-    return { items: all.filter((o) => wanted.every(([k, v]) => (v === undefined ? k in (o.metadata.labels || {}) : o.metadata.labels?.[k] === v))) };
-  };
-
-  return it;
-}
 
 /** Workbench on it: `people` with a project each, `workspaces` as [name, owner], and what runs in their pods. */
 function workbench(t, { people = [person('u-a'), person('u-b'), person('u-c')], workspaces = [['lte-a', A], ['lte-b', B], ['lte-c', C]], owners = {} } = {}) {
@@ -83,7 +35,7 @@ function workbench(t, { people = [person('u-a'), person('u-b'), person('u-c')], 
   const pods = agentPods({ owners });
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'role-taken-'));
   const c = {
-    ...api, api, pods, said: [], took: [], isAdmin: async() => true, records: people, instances: workspaces.map(([name, owner]) => owned(name, owner)),
+    ...api, api, pods, said: [], failed: [], took: [], isAdmin: async() => true, records: people, instances: workspaces.map(([name, owner]) => owned(name, owner)),
   };
   const put = (at, body) => api.kept.set(at, body);
 
@@ -106,7 +58,7 @@ function workbench(t, { people = [person('u-a'), person('u-b'), person('u-c')], 
   c.share = (owner, who, role) => {
     [...api.kept.keys()].filter((at) => at.startsWith(`${ rolesAt(owner) }/${ who }-workbench`)).forEach((at) => api.kept.delete(at));
     if (role) {
-      put(`${ rolesAt(owner) }/${ who }-${ role }`, { metadata: { name: `${ who }-${ role }` }, userName: who, roleTemplateName: role });
+      put(`${ rolesAt(owner) }/${ who }-${ role }`, { metadata: { name: `${ who }-${ role }`, namespace: `local-p-${ owner }` }, projectName: `local:p-${ owner }`, userName: who, roleTemplateName: role });
     }
   };
   /** Who has which role in `owner`'s project, as Rancher sees it. */
@@ -128,6 +80,7 @@ function workbench(t, { people = [person('u-a'), person('u-b'), person('u-c')], 
     ...c, said: (line) => log.push(line), run: pods.run, k8s: async(at, init) => (at.startsWith(INSTANCES) ? { items: c.instances } : api.k8s(at, init)),
   };
 
+  c.acting = (who) => Object.assign(scope, { acting: who });
   // The instances, records and lists are read as they are now, not as they were.
   Object.defineProperties(scope, { records: { get: () => c.records }, instances: { get: () => c.instances }, spaces: { get: () => new Map(c.instances.map(({ metadata: { name } }) => [`dev-${ name }`, { metadata: { name: `dev-${ name }`, labels: { 'dev.rancher.io/workspace': name } } }])) } });
   const { agentsListHeard, listingPodOf, personPodDown, conversationEnd, conversationDoc, listingTick, personPodNamespace, agentsListingInWorkspaces } = pods;
@@ -137,6 +90,7 @@ function workbench(t, { people = [person('u-a'), person('u-b'), person('u-c')], 
     projectMembersSync,
     PERSON_RECORD_MOUNTS: { users: home },
     PERSON_POD_ANNOTATIONS,
+    console:              { log: (line) => log.push(line.replace('[dev-api] project-members: ', '')), error: (line) => c.failed.push(line) },
     // Their pod restarts without A's trees once; one that is stopped only gets the other template.
     personPodApply:       async(who, how) => {
       const first = c.took.push([who.owner, how]) === 1;
@@ -222,7 +176,7 @@ test('a role taken while dev-api was down is seen through by what still runs, an
 
   c.share('u-a', 'u-b', '');
   c.start();
-  c.api.refuse = (method, at) => (at.includes('local-p-u-a/projectroletemplatebindings') ? 504 : 0);
+  c.api.refuse = (method, at) => (at.includes('/v3/projectroletemplatebindings') ? 504 : 0);
   await c.projectMembersSyncRun();
   assert.deepEqual([c.pods.ended, c.in('lte-a').length], [[], 3]);
   c.api.refuse = () => 0;
@@ -341,17 +295,17 @@ test('who was removed before this version loses the same at the next look: said 
   assert.equal(c.lines(/^3 role\(s\) to take away in people's projects: 2 of somebody without access to Workbench, 1 of who works for an owner without it, a viewer from now on$/).length, 1);
   assert.deepEqual([c.roles('u-a'), c.roles('u-c'), c.roles('u-b')], [['u-b workbench-collaborator'], ['u-a project-member', 'u-b workbench-collaborator'], ['u-b workbench-owner', 'u-c workbench-collaborator']], 'nothing after the first refusal');
   assert.deepEqual(c.in('lte-a').concat(c.in('lte-c')), ['dev-agent-exec-u-a', 'dev-agent-exec-u-c'], 'but Workbench gives them nothing by those roles');
-  // One that somebody else took meanwhile is no refusal; and one whose project is not read now stays.
+  // One that somebody else took meanwhile is no refusal; and while the roles can't be read, nothing more goes.
   c.api.refuse = (method, at) => (at.includes('local-p-u-a') ? (method === 'DELETE' ? 403 : 0) : method === 'DELETE' && at.includes('local-p-u-c') ? 404 : 0);
   await c.projectMembersSyncRun();
   assert.deepEqual([c.roles('u-a'), c.roles('u-b')], [['u-b workbench-collaborator'], ['u-b workbench-owner', 'u-c workbench-viewer']], 'the refused one last');
   assert.equal(c.lines(/in project p-u-c could not be taken/).length, 0);
-  c.api.refuse = (method, at) => (method === 'GET' && at.includes('local-p-u-a') ? 504 : 0);
+  c.api.refuse = (method, at) => (at.includes('/v3/projectroletemplatebindings') ? 504 : 0);
   await c.projectMembersSyncRun();
-  assert.deepEqual([c.roles('u-a'), c.roles('u-c'), c.roles('u-b')], [['u-b workbench-collaborator'], ['u-a project-member'], ['u-b workbench-owner', 'u-c workbench-viewer']]);
+  assert.deepEqual([c.roles('u-a'), c.roles('u-c')], [['u-b workbench-collaborator'], ['u-a project-member', 'u-b workbench-collaborator']]);
   c.api.refuse = () => 0;
   await c.projectMembersSyncRun();
-  assert.deepEqual(c.roles('u-a'), []);
+  assert.deepEqual([c.roles('u-a'), c.roles('u-c'), c.roles('u-b')], [[], ['u-a project-member'], ['u-b workbench-owner', 'u-c workbench-viewer']]);
   c.api.writes.length = 0;
   c.said.length = 0;
   await c.projectMembersSyncRun();
@@ -390,4 +344,16 @@ test('on the original agent, which may refuse them by now, it is Workbench that 
   await c.projectMembersSyncRun();
   assert.deepEqual(c.pods.ended, [['nobody', 'p-lte-a-1']], 'their own workspace\'s, and somebody else\'s, go on');
   assert.deepEqual(c.bell('u-b'), []);
+});
+
+test('a workspace that is deleted ends what everybody ran in it, each in their own pod, and says what could not be', async(t) => {
+  const c = await shared(t);
+
+  c.pods.hear(A, ['p-lte-a-1', 'p-lte-a-9']);
+  c.pods.agentsHeldPods.delete(C);
+  // A deletes it, and their own first one is ended already: B's of the same id is another.
+  c.acting(person('u-a'));
+  assert.deepEqual(await c.workspaceConversationsEnd('lte-a', ['p-lte-a-1']), ['p-lte-a-9', 'p-lte-a-1', 'p-lte-a-2']);
+  assert.deepEqual(c.pods.ended, [[A, 'p-lte-a-9'], [B, 'p-lte-a-1'], [B, 'p-lte-a-2']]);
+  assert.deepEqual(c.failed, ['[dev-api] workspace lte-a is deleted, and what u-c runs in it could not be ended: their conversations are not listed yet']);
 });

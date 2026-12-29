@@ -198,7 +198,9 @@ test('a review workspace not started is no start on a PR the person already revi
 // ── The person's own PRs (the PR view PM at 2776: "I can't even quickly see my pending/draft comments") ──
 
 test('unsent drafted replies on an own PR at "In review": "Review 3 replies", the PR view\'s count, landing on the first to go; Send once all are good', async () => {
-  const { mineItems, nextUp, draftsToGo, TASKS } = await import('../next-up.mjs');
+  const {
+    mineItems, nextUp, draftsToGo, placedAs, TASKS,
+  } = await import('../next-up.mjs');
   // rancher/dashboard#19955 at 2776: four drafts, one marked good, reviewer-one asked for changes and is asked again.
   const pr = {
     repo: 'rancher/dashboard', number: 19955, title: 'Disable locked roles', url: 'u', author: ME, draft: false, reviewDecision: 'CHANGES_REQUESTED', reviewers: ['reviewer-one'],
@@ -211,10 +213,10 @@ test('unsent drafted replies on an own PR at "In review": "Review 3 replies", th
 
   assert.equal(draftsToGo(drafts), 3, 'as the tracker says "3 to go"');
   assert.equal(card.task, 'reply-drafts', 'its one card, ahead of the changes asked for');
-  // Red checks are the next step before it (the person, 2026-12-28); the replies are said on that card.
+  // With red checks too the replies are still the step, as in its windows (own-next.mjs); the card has the red ones' place.
   const [red] = nextUp(mineItems([{ ...pr, checks: { failing: 2 } }], { workspaceOf: () => 'lte-issue-11631', context: { [subject]: { drafts } } })).items;
 
-  assert.deepEqual([red.task, red.chips.includes(TASKS['reply-drafts'].label), red.data.drafts.length], ['pr-red', true, 4]);
+  assert.deepEqual([red.task, red.chips.includes(TASKS['pr-red'].label), placedAs(red), red.data.drafts.length], ['reply-drafts', true, 'pr-red', 4]);
   const actions = nextUpRowActions(card);
 
   assert.deepEqual([actions.primary.label, actions.primary.rule, actions.primary.link], ['Review 3 replies', 'workspace', { open: 'pr', focus: 'first:draft' }]);

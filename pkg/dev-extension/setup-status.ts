@@ -332,9 +332,10 @@ export async function setupLater(id: SetupStepId): Promise<void> {
  * The gate. Every listed step that is not done gets its own prompt, in order: GitHub and the coding
  * agent their focused prompts, an integration its keys. True once all are done; false the moment the
  * person cancels one. With no page mounted that can draw a prompt (the drawer opened on a Rancher page),
- * the action goes ahead as it did before the gate.
+ * the action goes ahead as it did before the gate. `ctx.cli` is the assistant the press starts, when it is known: each
+ * is asked for its own sign-in only (V105), and without one it is what a new conversation starts with (`newCliNow`).
  */
-export async function requireSetup(needs: SetupNeed[], why: string, ctx: { repo?: string } = {}): Promise<boolean> {
+export async function requireSetup(needs: SetupNeed[], why: string, ctx: { repo?: string; cli?: string } = {}): Promise<boolean> {
   try {
     start();
     // Without an agent of their own, a press that needs the agent opens the panel to design B3's line and starts
@@ -389,20 +390,7 @@ export async function requireSetup(needs: SetupNeed[], why: string, ctx: { repo?
       // The coding agent: Claude Code's sign-in, asked before the agent starts when dev-api reads it signed out (the
       // fresh-install test, B4: a fix started signed out stopped at once on "Not logged in"). Its choice is never asked.
       if (need === 'agent') {
-        if (sources.prefs === null) {
-          sources.prefs = await readPrefs().catch(() => null);
-        }
-        let cli = sources.prefs?.cli || '';
-
-        if (!cli) {
-          const defaults = await devFetch(`${ DEV_API }/me/agent-defaults`, { timeoutMs: 5_000 }).catch(() => null);
-
-          cli = String(defaults?.cli || '');
-        }
-        if (!cli && sources.health?.cli?.agy?.state === 'signed-in') {
-          cli = 'agy';
-        }
-        if (!await requireAgentSignin(sources.health, cli || 'claude')) {
+        if (!await requireAgentSignin(sources.health, ctx.cli || await newCliNow())) {
           return false;
         }
         continue;
@@ -445,6 +433,23 @@ export async function agentOwnNow(): Promise<boolean | null> {
   }
 
   return meRecordAgentOwn(meNow.record, meNow.known);
+}
+
+/**
+ * The assistant a conversation starts with when nobody picked one: dev-api's answer, as it decides the same way when it
+ * makes the conversation (launch-options.mjs launchFor). The person's preference stands in for a read that failed.
+ */
+async function newCliNow(): Promise<string> {
+  const defaults = await devFetch(`${ DEV_API }/me/agent-defaults`, { timeoutMs: 5_000 }).catch(() => null);
+
+  if (defaults) {
+    return String(defaults.cli || 'claude');
+  }
+  if (sources.prefs === null) {
+    sources.prefs = await readPrefs().catch(() => null);
+  }
+
+  return sources.prefs?.cli || 'claude';
 }
 
 /** A check answered this recently is answered again as it was, so a conversation's many matches ask once. */

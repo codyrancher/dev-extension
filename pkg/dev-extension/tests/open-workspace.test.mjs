@@ -1,5 +1,5 @@
 // Open workspace on every card (open-workspace-brief spec v1 and its review round 1, 2026-12-07): every Next up card
-// about an issue or a pull request, Dependabot's bumps aside, has "Open workspace" first in its caret, opening its
+// about an issue or a pull request, Dependabot's bumps with no workspace aside, has "Open workspace" first in its caret, opening its
 // workspace, or making it first with no agent. Pure where next-up.mjs decides; the runner run as Chrome runs it, with
 // its imports stubbed; the widget's own methods run over a `this` of the test's; the rest read from the source.
 import { test } from 'node:test';
@@ -56,11 +56,10 @@ test('every card about a pull request or an issue has Open workspace, whatever i
   }
 });
 
-test('not on a Dependabot bump, nor where nothing could be made: a drawer conversation, the pool, a Jira bug, an advisory, docs with no docs repository', () => {
+test('not on a Dependabot bump with no workspace, nor where nothing could be made: a drawer conversation, the pool, a Jira bug, an advisory, docs with no docs repository', () => {
   const none = {
     // Its `pr-<n>` would be read as a review, whose card would take the bump's place (review round 1, its blocker).
     'a Dependabot bump':                   card('dependabot', { key: 'bot:8', origin: 'bot', data: { kind: 'red' } }),
-    'a Dependabot bump with a workspace':  card('dependabot', { key: 'bot:8', origin: 'bot', workspace: 'lte-pr-8', data: { kind: 'red' } }),
     'a drawer conversation':               { key: 'conv:c', subject: 'conv:c', task: 'agent-question', cls: 'other', conversation: 'c', data: {} },
     'the pick-up pool':                    { key: 'pool:x', subject: 'pool:x', task: 'pick-up', url: 'https://github.com/x', data: {} },
     'a Jira bug':                          { key: 'bug:SURE-1', subject: 'bug:SURE-1', task: 'jira-bug', origin: 'bug', url: 'https://jira/SURE-1', data: { step: 'Review' } },
@@ -96,7 +95,7 @@ test('every task: Open workspace at most once, never leaving My Work, never in a
 
       assert.ok(rows.length <= 1, `${ task } ${ JSON.stringify(extra) }`);
       assert.ok(rows.every((m) => !m.leaves && !m.external), task);
-      assert.ok(task !== 'dependabot' || !rows.length, 'never on a bump');
+      assert.ok(task !== 'dependabot' || rows.every((m) => m.workspace && !m.makes), 'none is made for a bump: one there is only opened');
     }
   }
 });
@@ -527,7 +526,7 @@ test('the badge\'s press, and Open workspace\'s, give focus back to the badge wh
   assert.doesNotMatch(widget, /openCardWorkspace\(item, /, 'never another focus target');
 });
 
-test('once made this visit, the row opens that workspace with no second line, also where all threads are answered', () => {
+test('once made this visit, the row opens that workspace with no second line', () => {
   const item = card('merge', { key: 'k' });
 
   assert.deepEqual(actionsOf.call(board(), item).menu[0], {
@@ -536,10 +535,6 @@ test('once made this visit, the row opens that workspace with no second line, al
   assert.deepEqual(actionsOf.call(board({ k: 'lte-stock-pages-own' }), item).menu[0], {
     id: 'open-workspace', label: 'Open workspace', group: 'workspace', workspace: 'lte-stock-pages-own',
   });
-  // Every thread answered: the face asks for a re-review, the address moves into the menu, after Open workspace.
-  const { menu } = actionsOf.call(board({}, { [`${ REPO }#8`]: { threads: [{ resolved: false, lastAuthor: 'me' }] } }), card('changes-requested', { key: 'k' }));
-
-  assert.deepEqual(menu.slice(0, 2).map((m) => m.id), ['open-workspace', 'run-primary']);
 });
 
 test('the row that would make a workspace is first but not where the menu\'s focus starts; one that only opens may be', () => {
@@ -571,7 +566,7 @@ test('the row that would make a workspace is first but not where the menu\'s foc
 test('the card routes Open workspace to its press, and draws its rows above the actions', () => {
   const widget = read('components/home/widgets/NextUpWidget.vue');
 
-  assert.match(widget, /\} else if \(m\.id === 'open-workspace'\) \{\n\s+await this\.openWorkspaceRow\(item, m\);/);
+  assert.match(widget, /if \(m\.id === 'open-workspace'\) \{\n\s+await this\.openWorkspaceRow\(item, m\);/);
   assert.match(widget, /const opens = steps \? menu\.filter\(\(m\) => \['workspace', 'leave'\]\.includes\(m\.group\)\)\.map\(\(m\) => \(\{ m, group: 'leave' \}\)\) : \[\];/);
   assert.match(widget, /menu\.filter\(\(m\) => !\['look', 'workspace', \.\.\.\(steps \? \['leave'\] : \[\]\)\]\.includes\(m\.group\) && !snoozing\(m\)\)/);
   assert.match(widget, /:lead="leadOf\(item\)"/);

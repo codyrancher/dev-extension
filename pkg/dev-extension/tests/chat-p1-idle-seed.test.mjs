@@ -804,15 +804,23 @@ test('a resting chat with a long transcript shows its end, then all of it; woken
   chat.ws.close();
 });
 
-test('warm starts a resting chat with no turn: resting, waking, then its own state, and the queue untouched', async() => {
+test('warm starts a resting chat with no turn: resting, waking, then its own state; with something kept for it, nothing', async() => {
   const api = calm;
 
   const id = await api.restingClaude();
 
-  write(path.join(api.w, '.queue', id), 'FAKE queued first message', 0o644);
+  write(path.join(api.w, '.queue', id), 'FAKE kept message', 0o644);
   const chat = api.chat(id);
 
   await chat.find((f) => f.kind === 'adapter_state', 'its resting state');
+  // Whoever has only begun to write would have it delivered, maybe while writing against it (capacity spec, G2).
+  chat.send({ cmd: 'warm', cmdId: 'w-0' });
+  const refused = await chat.ack('w-0');
+
+  assert.deepEqual([refused.ok, refused.kept, resting(id, api)], [true, true, true]);
+  assert.equal(chat.states().some((s) => s.waking === true), false, 'and it is not said to wake');
+  assert.equal(api.file(`.queue/${ id }`), 'FAKE kept message', 'the queue is the start\'s, not the warm\'s');
+  fs.rmSync(path.join(api.w, '.queue', id));
   chat.send({ cmd: 'warm', cmdId: 'w-1' });
   const acked = await chat.ack('w-1');
 
@@ -835,10 +843,9 @@ test('warm starts a resting chat with no turn: resting, waking, then its own sta
   await sleep(300);
   assert.equal(api.log(id, 'claude').filter((l) => l.spawn).length, 1, 'a second warm starts nothing');
   assert.equal(api.log(id, 'claude').some((l) => l.said), false, 'no turn');
-  assert.equal(api.file(`.queue/${ id }`), 'FAKE queued first message', 'the queue is the start\'s, not the warm\'s');
   chat.ws.close();
-  // Mutations: send a turn; skip the waking state; keep `.resting`; attach again on the second warm; hand over the
-  // queue as paneStart does.
+  // Mutations: send a turn; skip the waking state; keep `.resting`; attach again on the second warm; start it although
+  // something is kept.
 });
 
 test('a socket opened while a warm wakes a resting chat says waking at once, and waits on that start: one claude, one preparation (10046)', async(t) => {

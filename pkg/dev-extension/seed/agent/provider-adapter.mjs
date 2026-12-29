@@ -339,7 +339,8 @@ function formQuestions(schema, header = '') {
 
     return (choices.length || /^(?:string|number|integer)$/.test(field.type)) && {
       key, own, closed: !own, header, number: /^(?:number|integer)$/.test(field.type), multiSelect,
-      question: `${ field.title || key }${ field.description ? ` (${ field.description })` : '' }`,
+      question: String(field.title || key),
+      note:     String(field.description || ''),
       options:  [...choices, ...blank].map((o) => ({ label: String(o.title).trim(), value: o.const })),
     };
   });

@@ -46,6 +46,7 @@ test('a review: waiting once the person reviewed and nobody asked again, else th
 
 test('Dependabot by its review\'s verdict; issues and everything else on the person', () => {
   assert.equal(tone({ task: 'dependabot', data: { kind: 'cleared' } }), 'done');
+  assert.equal(tone({ task: 'dependabot', data: { kind: 'cleared', waits: 'checks are running' } }), 'waiting', 'not ready to wrap up yet');
   assert.equal(tone({ task: 'dependabot', data: { kind: 'red' } }), 'error');
   assert.equal(tone({ task: 'dependabot', data: { kind: 'green' } }), 'attention');
   assert.equal(tone({ origin: 'issue', task: 'issue-not-started' }), 'attention');

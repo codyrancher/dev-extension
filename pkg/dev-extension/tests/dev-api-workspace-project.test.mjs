@@ -37,6 +37,7 @@ function cluster({
     const project = { metadata: { name, labels }, spec: {}, status: { backingNamespace: `local-${ name }` } };
 
     it.projects.push(project);
+    it.spaces.set(`local-${ name }`, { metadata: { name: `local-${ name }`, labels: {}, annotations: {} } });
 
     return project;
   };

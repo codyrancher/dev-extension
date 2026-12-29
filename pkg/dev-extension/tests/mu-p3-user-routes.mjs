@@ -11,7 +11,7 @@
 export const MU_P3_USER_ROUTES = [
   {
     call: 'POST /system/adopt', now: 'a', where: 'Cluster setup', decision: 'admin',
-    from: ['install-setup.ts:adoptInstaller'],
+    from: ['install-setup.ts:adoptInstaller', 'install-setup.ts:markSetupDone'],
   },
   {
     call: 'GET /', now: 'h', where: 'Settings and setup', decision: 'own',
@@ -958,6 +958,10 @@ export const MU_P3_USER_ROUTES = [
     from: ['api-members.ts:listMembers', 'inbox.ts:follow (hub)'],
   },
   {
+    call: 'GET /members/notifications', now: 'p:me', where: 'the bell', decision: 'own',
+    from: ['inbox.ts:follow (hub)'],
+  },
+  {
     call: 'GET /members/search', now: 'p:me', where: 'Members sheet', decision: 'own',
     from: ['api-members.ts:searchMembers'],
   },
@@ -1204,7 +1208,7 @@ export const MU_P3_ADMIN_SURFACES = [
   'api-hooks.ts:setClusterHooksEnabled', 'api-hooks.ts:getHooksSummary', 'api-hooks.ts:getPersonHooks',
   'api-hooks.ts:adminSetPersonHookEnabled', 'api-hooks.ts:adminSetPersonAllHooksEnabled',
   // Fresh-install adoption: run by admin-only Cluster Setup once all rows are Ready, and by an administrator's probe.
-  'install-setup.ts:adoptInstaller',
+  'install-setup.ts:adoptInstaller', 'install-setup.ts:markSetupDone',
   // How new conversations connect: ClaudeConnection.vue, its only caller, is drawn in Settings → Agent CLI for an
   // administrator only (Settings' isAdmin), as the choice and its key are this Rancher's (2026-12-15).
   'claude-connect.ts:readClaudeConnection', 'claude-connect.ts:saveClaudeConnection',

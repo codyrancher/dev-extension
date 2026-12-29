@@ -15,7 +15,7 @@ const roomPreviewTitles = [
   'A long name pushes the actions out', 'The table jumps as it loads', 'Tooltip behind the dialog', 'Cannot clear the date', 'Sort order is lost on reload', 'Empty state has no action', 'Links open twice',
 ];
 
-function roomPreviewLine(i, { at, level = 'busy', reason = 'processor', wait = 'room', start = level !== 'full', out = true, mine = true }) {
+function roomPreviewLine(i, { at, level = 'full', reason = 'processor', wait = 'room', start = level !== 'full', out = true, mine = true }) {
   return {
     id: `q-${ i + 1 }`, kind: 'workspace', what: `Fix #${ 101 + i }`, about: roomPreviewTitles[i % roomPreviewTitles.length], workspace: `lte-issue-${ 101 + i }`, tool: '', conversation: '', automation: '', run: '',
     place: i + 1, of: 13, for: wait, level, reason, since: new Date(at - (12 * 60_000) + (i * 20_000)).toISOString(), late: false, from: 'page', mine, owner: mine ? '' : 'Alex', mayStartNow: start, mayTakeOut: out, text: '',
@@ -46,9 +46,10 @@ export function roomPreviewCapacity(state, at = Date.now()) {
     return null;
   }
   const u = roomPreviewUsers(at);
-  const full = ['full', 'full-started', 'full-memory', 'full-admin', 'others', 'slowed', 'held-full', 'viewer'].includes(state);
+  const full = ['full', 'full-started', 'full-memory', 'full-admin', 'others', 'line-13', 'slowed', 'held-full', 'viewer'].includes(state);
   const level = state === 'eased' || state === 'turn' || state === 'taken-out' ? 'ok' : full ? 'full' : 'busy';
-  const line = (count, over = {}) => Array.from({ length: count }, (_, i) => roomPreviewLine(i, { at, level, ...over }));
+  // Only a full one has something wait for room; on any other what waits is the third workspace to be set up.
+  const line = (count, over = {}) => Array.from({ length: count }, (_, i) => roomPreviewLine(i, { at, level, wait: full ? 'room' : 'turn', ...over }));
   const share = full ? 96 : 84;
   const reading = {
     level,
@@ -84,8 +85,7 @@ export function roomPreviewCapacity(state, at = Date.now()) {
   };
   case 'nothing-idle': return { ...reading, users: [u.command, u.working] };
   case 'unread': return null;
-  case 'eased': return { ...reading, line: line(1) };
-  case 'turn': return { ...reading, line: line(3, { wait: 'turn' }).slice(2) };
+  case 'eased': return { ...reading, line: line(1, { wait: 'room' }) };
   case 'slowed': return { ...reading, slowed: [{ workspace: '*', tool: '', since: new Date(at - (5 * 60_000)).toISOString() }] };
   case 'viewer': return { ...reading, people: 'many', users: [], others: { count: 2, share: 60 }, line: [] };
   case 'taken-out': return { ...reading, line: [] };
@@ -93,14 +93,17 @@ export function roomPreviewCapacity(state, at = Date.now()) {
   }
 }
 
-/** The states whose sheet opens by itself, with what was pressed; the others show their own place first. */
+/**
+ * The states whose sheet opens by itself, with what was pressed; the others show their own place first. On a busy Rancher
+ * a press waits for nothing, so its sheet is the one that the sidebar's sign opens.
+ */
 export function roomPreviewSheet(state, at = Date.now()) {
   if (!['busy', 'busy-many', 'full', 'full-started', 'full-memory', 'full-admin', 'others', 'nothing-idle', 'unread', 'eased'].includes(state)) {
     return null;
   }
-  const pressed = roomPreviewCapacity(state, at)?.line || [roomPreviewLine(2, { at })];
+  const { level, line } = roomPreviewCapacity(state, at) || { level: 'full', line: [roomPreviewLine(2, { at })] };
 
-  return { pressed, level: state === 'unread' ? 'busy' : pressed[0].level, reason: 'processor' };
+  return { pressed: level === 'busy' ? [] : line, level, reason: 'processor' };
 }
 
 /** What `?room-preview=` says of the workspace on its own page, for room-words.mjs roomWorkspaceView, or null. */

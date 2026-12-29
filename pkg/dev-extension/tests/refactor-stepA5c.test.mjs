@@ -1017,7 +1017,7 @@ async function pageRig({ devApi, id, hidden = false }) {
     // What this browser kept (chat-cache.mjs): no IndexedDB here, and nobody whose it would be, so nothing kept or found.
     ...['const KEPT = ', 'const KEPT_OWNER_WAIT_MS', 'const KEPT_LOOK_WAIT_MS', 'const KEPT_SAVE_MS', '  const stale = ', '  let trouble = ', '  const fromCache = '].map((l) => lineOf(chatSource, l)),
     'const currentOwner = async() => \'\';',
-    'const enabled = ref(true); const inAgentPod = ref(true); const paneId = ref(rig.id); const cli = ref(\'claude\');',
+    'const enabled = ref(true); const inAgentPod = ref(true); const endedWhy = ref(\'\'); const paneId = ref(rig.id); const cli = ref(\'claude\');',
     `const workdir = ref('/workspaces/ws/dashboard'); const paneHome = ref(${ JSON.stringify(home) });`,
     'const view = ref(\'main\'); const sub = ref({ offset: 0, lines: [], remainder: \'\', messages: [] });',
     'const offset = ref(0); const historyStart = ref(0); const file = ref(\'\'); const lines = ref([] as string[]); const remainder = ref(\'\');',

@@ -588,7 +588,12 @@ export default {
       const record = (heard?.conversations || []).find((c) => c?.id === this.session);
 
       this.listed ||= !!record;
-      if (record?.adapter === 'acp' || record?.adapter === 'stream-json') {
+      if (record?.endedByShare) {
+        // Nothing runs it any more, whatever it ran on and whichever face it was last seen in: attaching would start one.
+        this.reader = true;
+        this.prefAdapter = '';
+        this.view = 'chat';
+      } else if (record?.adapter === 'acp' || record?.adapter === 'stream-json') {
         this.prefAdapter = record.adapter;
       }
 

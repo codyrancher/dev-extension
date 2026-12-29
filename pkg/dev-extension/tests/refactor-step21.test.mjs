@@ -256,6 +256,7 @@ function serverRig(root, rancher, { installations = [], holders = [] } = {}) {
     wsSetup:            { tokens, prepared: new Map() },
     wsSetupForget:      () => {},
     heldConversations:  async() => [],
+    workspaceConversationsEnd: async() => [],
     endHeldConversation: async() => true,
     conversationProject: () => '',
     stopTool:           async() => null,

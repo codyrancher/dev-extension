@@ -63,9 +63,14 @@ export interface AskQuestion {
    * place is far from the dialog (a machine's Remove, said only in the footer's corner).
    */
   failed?: (error: unknown) => string;
+  /**
+   * What is still being found out for the question, which opens at once with its button spinning: every `say` puts more
+   * into it and lets the button go. Whoever asks sees to it that something is said, and soon.
+   */
+  check?: (say: (more: Partial<AskQuestion>) => void) => void;
   /** Set by this file from `failed`; DevDialog says it. */
   error?: string;
-  /** Set by this file while `work` runs; DevDialog draws it. */
+  /** Set by this file while `work` runs, or while `check` has said nothing yet; DevDialog draws it. */
   busy?: boolean;
 }
 
@@ -81,14 +86,19 @@ export interface Asking {
 }
 
 function put(q: AskQuestion, show: (asking: Asking | null) => void): Promise<string | null> {
-  // The work is this file's to run, not a prop for the dialog.
-  const { work, failed, ...question } = q;
+  // The work and the check are this file's to run, not props for the dialog.
+  const {
+    work, failed, check, ...asked
+  } = q;
+  let question: AskQuestion = check ? { ...asked, busy: true } : asked;
 
   return new Promise((resolve, reject) => {
     let answered = false;
     // Closed, or its page gone, while the work ran: a failure then has no dialog to be said in.
     let left = false;
+    let error = '';
 
+    const draw = () => show({ question: error ? { ...question, error } : question, answer });
     const answer = (ok: boolean, text = '') => {
       // Escape and the backdrop both reach here, and so does unmounting - and so does all of
       // that while the work runs: answering twice would resolve a promise that has already
@@ -100,6 +110,7 @@ function put(q: AskQuestion, show: (asking: Asking | null) => void): Promise<str
       }
       answered = true;
       if (ok && work) {
+        error = '';
         show({ question: { ...question, busy: true }, answer });
         work(text).then(() => {
           show(null);
@@ -107,7 +118,8 @@ function put(q: AskQuestion, show: (asking: Asking | null) => void): Promise<str
         }, (e) => {
           if (failed && !left) {
             answered = false;
-            show({ question: { ...question, error: failed(e) }, answer });
+            error = failed(e);
+            draw();
 
             return;
           }
@@ -124,7 +136,13 @@ function put(q: AskQuestion, show: (asking: Asking | null) => void): Promise<str
       resolve(ok ? text : null);
     };
 
-    show({ question, answer });
+    draw();
+    check?.((more) => {
+      question = { ...question, ...more, busy: false };
+      if (!answered) {
+        draw();
+      }
+    });
   });
 }
 

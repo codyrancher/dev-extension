@@ -160,11 +160,12 @@ test('when it shows: reviewed before in any way but an approval, nobody asked, a
   assert.equal(at(changes(13, { pushedAt: ago(10), checks: RUNNING })), 'theirs: pr-ongoing', 'pushed, and its checks run');
 });
 
-test('on one pull request the next step wins: red checks, what the reviewers said, conflicts, then asking again', () => {
+test('on one pull request the next step wins: conflicts, red checks, what the reviewers said, then asking again', () => {
   const red = board({ mine: [changes(14, { checks: RED, mergeState: 'DIRTY' })] });
 
-  assert.equal(red.at(14), 'mine: pr-red');
-  assert.deepEqual(red.items[0].chips, ['changes-requested', 'conflicts'].map((task) => TASKS[task].label), 'the rest are said on the card');
+  assert.equal(red.at(14), 'mine: conflicts', 'its checks can\'t pass before the conflicts are gone');
+  assert.equal(placedAs(red.items[0]), 'pr-red', 'and it keeps the place its failing checks have');
+  assert.deepEqual(red.items[0].chips, ['changes-requested', 'pr-red'].map((task) => TASKS[task].label), 'the rest are said on the card');
   // Asked for after the last push: the changes come first.
   assert.equal(board({ mine: [changes(14)] }).at(14), 'mine: changes-requested');
   // It does not merge: asking somebody to read it again is not the step yet, and the card says it is left.

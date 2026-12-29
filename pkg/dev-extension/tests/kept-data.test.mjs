@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   personEnsure, personRecordEarlier, personRecordLegacyPlaces, personRecordMounts, personRecordParse,
-  PERSON_RECORD_AGENT_POD, PERSON_RECORD_KINDS, PERSON_RECORD_OWNER_FILE,
+  PERSON_RECORD_AGENT_POD, PERSON_RECORD_KINDS, PERSON_RECORD_MOUNTS, PERSON_RECORD_OWNER_FILE,
 } from '../dev-api/person-record.mjs';
 import {
   personScopeAdopted, personScopeFor, personScopeRecords, PERSON_SCOPE_NOBODY,
@@ -22,6 +22,7 @@ import { agentPlaces, agentPlacesAdopted } from '../dev-api/agent-places.mjs';
 import { heldFor } from '../dev-api/hub-pace.mjs';
 import { personPodNamespace, PERSON_POD_NAME } from '../dev-api/person-pod.mjs';
 import { ROUTE_GUARD_UNFINISHED, routeGuardAdminAudit } from '../dev-api/route-guard.mjs';
+import { markerOf, SETUP_MARKER } from '../install-situation.mjs';
 import {
   personIdNamespace, personIdOf, personIdValid, PERSON_ID_STORE_SECRET,
 } from '../person-id.mjs';
@@ -41,14 +42,15 @@ function slice(name) {
   return server.slice(start, start + end.index + end[0].length);
 }
 
-/** `node:fs` as dev-api has it: its mounts are folders under `root`. */
+/** Where a path in dev-api is here: its mounts are folders under `root`. */
+function onNode(root, p) {
+  const mount = Object.keys(MOUNTED).find((m) => typeof p === 'string' && (p === m || p.startsWith(`${ m }/`)));
+
+  return mount ? path.join(root, MOUNTED[mount], p.slice(mount.length)) : p;
+}
+
+/** `node:fs` as dev-api has it. */
 function mounted(root, over = fs) {
-  const at = (p) => {
-    const mount = Object.keys(MOUNTED).find((m) => typeof p === 'string' && (p === m || p.startsWith(`${ m }/`)));
-
-    return mount ? path.join(root, MOUNTED[mount], p.slice(mount.length)) : p;
-  };
-
   return new Proxy(over, {
     get: (target, key) => {
       if (key === 'promises') {
@@ -56,7 +58,7 @@ function mounted(root, over = fs) {
       }
 
       // An owner is root's to give, and the tests run as nobody much.
-      return typeof target[key] !== 'function' ? target[key] : /chown/.test(String(key)) ? async() => {} : (...args) => target[key](...args.map(at));
+      return typeof target[key] !== 'function' ? target[key] : /chown/.test(String(key)) ? async() => {} : (...args) => target[key](...args.map((arg) => onNode(root, arg)));
     },
   });
 }
@@ -121,7 +123,16 @@ function k8sOf(cluster) {
       objects.set(p, JSON.parse(init.body));
     }
     if (method === 'PATCH') {
-      Object.assign(objects.get(p).data, JSON.parse(init.body).data);
+      const { data, metadata = {} } = JSON.parse(init.body);
+
+      cluster.patched?.();
+      const held = objects.get(p);
+
+      if (metadata.resourceVersion && metadata.resourceVersion !== held.metadata.resourceVersion) {
+        throw failure(409, 'the object has been modified');
+      }
+      Object.assign(held.data ||= {}, data);
+      Object.assign(held.metadata.annotations ||= {}, metadata.annotations);
     }
 
     return structuredClone(objects.get(p));
@@ -152,7 +163,7 @@ function devApi(cluster) {
     STRATA_STORES:           { '': 'strata.db' },
     secretStores:            { get: async() => ({ items: cluster.stores }) },
     conversationDoc:         async() => ({ items: cluster.rows }),
-    strataDbAt:              async(dir) => new DatabaseSync(path.join(cluster.root, 'workspaces', dir.slice('/dev-workspaces'.length), 'strata.db')),
+    strataDbAt:              async(dir) => new DatabaseSync(onNode(cluster.root, `${ dir }/strata.db`)),
     routeGuard:              { caller: async(req) => ({ class: 'person', username: req.who, admin: cluster.admins.has(req.who), user: true }) },
     userIsAdmin:             async(userId) => cluster.admins.has(userId),
     kubeList:                (kind) => (kind === 'instances' ? { items: cluster.installations } : kind === 'personRecords' ? cluster.held : null),
@@ -173,6 +184,7 @@ function devApi(cluster) {
     PERSON_ID_STORE_SECRET,
     PERSON_RECORD_AGENT_POD,
     PERSON_RECORD_KINDS,
+    PERSON_RECORD_MOUNTS,
     PERSON_RECORD_OWNER_FILE,
     agentPlacesAdopted,
     personPodNamespace,
@@ -181,8 +193,9 @@ function devApi(cluster) {
     callerRequest:           new AsyncLocalStorage(),
   };
   const names = [
-    'people', 'peopleRecordsNow', 'meUsers', 'meNameOf', 'meNothingHeld', 'adoptText', 'adoptFound', 'adoptAsked', 'adoptOwnerKeep', 'personFinish',
+    'people', 'peopleRecordsNow', 'meUsers', 'meNameOf', 'meNothingHeld', 'strataHasNotes', 'adoptText', 'adoptHome', 'adoptFound', 'adoptAsked', 'adoptOwnerKeep', 'personFinish',
     'personUnsaved', 'personFinished', 'systemAdopt', 'personMaking', 'personMade', 'personHere', 'meAnswer', 'autoAdopted', 'autoWriteJson', 'conversationOwnersOf', 'conversationBefore',
+    'SYSTEM_SETUP_MARKER', 'systemSetupDone',
   ];
   // eslint-disable-next-line no-new-func
   const api = new Function(...Object.keys(stubs), `const personOf = async(req) => people.forCaller({ class: 'person', names: ['local---' + req.who], username: req.who });
@@ -202,7 +215,7 @@ ${ names.map(slice).join('\n') }\nreturn { ${ names.join(', ') } };`)(...Object.
       const person = await api.personHere({ who });
       const file = path.join(api.people.scope(person).path('notes'), 'strata.db');
 
-      return files.existsSync(file) ? new DatabaseSync(path.join(cluster.root, ...file.split('/').slice(1).map((s) => ({ 'dev-workspaces': 'workspaces', 'dev-users': 'users' })[s] || s))).prepare('SELECT text FROM notes').all().map((r) => r.text) : [];
+      return files.existsSync(file) ? new DatabaseSync(onNode(cluster.root, file)).prepare('SELECT text FROM notes').all().map((r) => r.text) : [];
     },
   };
 }
@@ -498,4 +511,148 @@ test('a kept chat of a workspace is not its new namesake\'s, nor one\'s that is 
   assert.equal(whose({ workspace: 'fix-1', born: '2026-03-01T00:00:00Z', owner: 'local---u-cat' }), 'local---u-cat');
   // Nor is it shown to the namesake's people as one shared with them.
   assert.match(server, /const role = inst && !conversationBefore\(c, inst\) \? projectMembersCallerRole\(/);
+});
+
+/** Ann set Workbench up and Bob came to it, both wrote a note, and it was removed; `file` whether that kept whose the first places are. */
+async function bothHadNotes(t, file, make = (cluster) => writeNote(cluster, 'users/u-bob/strata', 'Bob\'s own')) {
+  const cluster = rancher(t, { users: ['u-ann', 'u-bob', 'u-dan'], admins: ['u-ann', 'u-bob', 'u-dan'] });
+  const before = devApi(cluster);
+
+  await before.adopt('u-ann');
+  await before.personHere({ who: 'u-bob' });
+  writeNote(cluster, 'workspaces/.strata', 'Ann\'s note');
+  make(cluster);
+  removed(cluster);
+  if (!file) {
+    fs.rmSync(path.join(cluster.root, 'workspaces', PERSON_RECORD_OWNER_FILE));
+  }
+
+  return cluster;
+}
+
+for (const file of [true, false]) {
+  const kept = file ? 'with whose the first places are kept' : 'with nothing that says whose the first places are';
+
+  test(`V71: ${ kept }, one with a home of their own sets it up first and is not asked`, async(t) => {
+    const api = devApi(await bothHadNotes(t, file));
+
+    // Their page is told to finish the setup, which it does by itself, never that question.
+    await assert.rejects(api.meAnswer({ who: 'u-bob' }), refusedAs('setup'));
+    await assert.rejects(api.personHere({ who: 'u-bob' }), refusedAs('setup'));
+    assert.equal((await api.adopt('u-bob')).userId, file ? 'u-ann' : 'u-bob');
+    assert.equal((await api.meAnswer({ who: 'u-bob' })).adopted, false);
+    assert.deepEqual(await api.notes('u-bob'), ['Bob\'s own']);
+    // The first places are as they were, for Ann: who has them by the file, or else says so.
+    if (!file) {
+      await assert.rejects(api.meAnswer({ who: 'u-ann' }), refusedAs('whose'));
+      assert.equal((await api.adopt('u-ann', { mine: true })).userId, 'u-ann');
+    }
+    assert.deepEqual(await api.notes('u-ann'), ['Ann\'s note']);
+    assert.deepEqual(await api.notes('u-bob'), ['Bob\'s own']);
+  });
+
+  test(`V71: ${ kept }, one with a home of their own comes later and is not asked`, async(t) => {
+    const api = devApi(await bothHadNotes(t, file));
+
+    // Ann does not know the notes, so nobody has the first places when Bob comes.
+    assert.equal((await api.adopt('u-ann', { mine: false })).userId, 'u-ann');
+    assert.equal((await api.meAnswer({ who: 'u-bob' })).adopted, false);
+    assert.deepEqual(await api.notes('u-bob'), ['Bob\'s own']);
+    if (file) {
+      assert.deepEqual(await api.notes('u-ann'), ['Ann\'s note'], 'the file says they are hers');
+    } else {
+      // Asked still, the next one who has none.
+      await assert.rejects(api.meAnswer({ who: 'u-dan' }), refusedAs('whose'));
+    }
+  });
+}
+
+test('V71: a home counts with something of theirs in it, and one that cannot be read is no answer', async(t) => {
+  const inHome = (name) => (cluster) => {
+    const at = path.join(cluster.root, 'users/u-bob', name);
+
+    fs.mkdirSync(path.dirname(at), { recursive: true });
+    fs.writeFileSync(at, 'x');
+  };
+  const emptyStore = (cluster) => {
+    writeNote(cluster, 'users/u-bob/strata', 'gone');
+    new DatabaseSync(path.join(cluster.root, 'users/u-bob/strata/strata.db')).exec('DELETE FROM notes');
+  };
+
+  for (const [what, make, finish] of [
+    ['a chat', inHome('sessions/agent-7.id'), 'setup'],
+    ['an artifact', inHome('artifacts/plan.md'), 'setup'],
+    ['a file of theirs', inHome('scratch/list.txt'), 'setup'],
+    ['folders alone, as every home has', () => {}, 'whose'],
+    ['a store with no note in it', emptyStore, 'whose'],
+    // Also the home of whoever has the first places has these.
+    ['what Workbench writes there itself', (cluster) => ['hooks/HOOKS.md', 'browser/Local State', 'sessions/agent-7.lock'].forEach((name) => inHome(name)(cluster)), 'whose'],
+  ]) {
+    const api = devApi(await bothHadNotes(t, false, make));
+
+    assert.equal(await api.personFinish('u-bob'), finish, what);
+  }
+  const cluster = await bothHadNotes(t, false, inHome('sessions'));
+  const api = devApi(cluster);
+
+  await assert.rejects(api.adopt('u-bob', { mine: true }), (e) => e.status === 503 && /could not read what u-bob has here/.test(e.message));
+  assert.equal(cluster.objects.size, 0, 'nothing is made');
+});
+
+test('V70: the page ends the setup in a request of its own, which asks and makes nothing more, whatever was said before', async(t) => {
+  const chat = (cluster) => {
+    const at = path.join(cluster.root, 'users/u-bob/sessions/agent-7.id');
+
+    fs.mkdirSync(path.dirname(at), { recursive: true });
+    fs.writeFileSync(at, 'x');
+  };
+
+  for (const [mine, make] of [[true, () => {}], [false, () => {}], [undefined, chat]]) {
+    const cluster = await bothHadNotes(t, false, make);
+    const api = devApi(cluster);
+
+    cluster.objects.set('/api/v1/namespaces/dev-system', { metadata: { name: 'dev-system', annotations: {} } });
+    assert.ok((await api.adopt('u-bob', { mine })).wrote.length);
+    const made = cluster.objects.size;
+    const answer = await api.systemSetupDone(await api.adopt('u-bob', { done: {} }), {});
+
+    assert.deepEqual([answer.userId, answer.wrote, answer.doneAt > 0, cluster.objects.size], ['u-bob', [], true, made], String(mine));
+  }
+});
+
+test('V70: dev-api says that the setup is done, over what the marker has, also for one who was refused it', async(t) => {
+  const cluster = rancher(t);
+  const api = devApi(cluster);
+  const at = '/api/v1/namespaces/dev-system';
+  const mark = (marker, version = '1') => cluster.objects.set(at, { metadata: { name: 'dev-system', resourceVersion: version, annotations: { [SETUP_MARKER]: JSON.stringify(marker) } } });
+  const marker = () => markerOf(cluster.objects.get(at));
+  const done = { pluginUid: 'uid-2', version: '1.2.3' };
+
+  assert.equal(api.SYSTEM_SETUP_MARKER, SETUP_MARKER);
+  mark({ startedAt: 1, beat: 2, tab: 'a' });
+  const first = await api.adopt('u-ann');
+
+  // An old page's call, and an answer to whose the notes are, end no setup.
+  assert.deepEqual([await api.systemSetupDone(first), marker()], [first, { startedAt: 1, beat: 2, tab: 'a' }]);
+  // Set up already, with the marker still open: how a second setup's administrator is left on every load.
+  const answer = await api.systemSetupDone(await api.adopt('u-bob'), done);
+
+  assert.deepEqual([answer.wrote, answer.userId], [[], 'u-ann']);
+  assert.ok(Date.now() - answer.doneAt < 60_000);
+  assert.deepEqual(marker(), { startedAt: 1, beat: 2, tab: 'a', doneAt: answer.doneAt, ...done });
+
+  // A page's beat between the read and the write is kept.
+  mark({ startedAt: 1, beat: 2 });
+  const beating = devApi(Object.assign(cluster, { patched: () => {
+    mark({ startedAt: 1, beat: 3 }, '2');
+    cluster.patched = null;
+  } }));
+
+  assert.ok((await beating.systemSetupDone({}, done)).doneAt);
+  assert.equal(marker().beat, 3);
+
+  // Refused or not there: said, and the setup stands.
+  cluster.objects.delete(at);
+  await assert.rejects(api.systemSetupDone(first, done), (e) => e.status === 502 && /^Workbench is set up, but this cluster could not record that: not found/.test(e.message));
+  assert.equal(await api.personFinish(), '');
 });

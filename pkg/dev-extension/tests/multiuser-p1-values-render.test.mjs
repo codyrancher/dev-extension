@@ -15,7 +15,7 @@ import {
   renderValuesSecretName, renderSecretValues, renderValuesHold, RENDER_VALUES_NAMESPACE,
 } from '../render-core.mjs';
 import {
-  renderFingerprint, renderWanted, renderCandidates, renderSame, renderOwned, renderBundleBody, renderDue, renderRollGate,
+  renderFingerprint, renderWanted, renderCandidates, renderLeft, renderSame, renderOwned, renderBundleBody, renderDue, renderRollGate,
 } from '../dev-api/render-bundles.mjs';
 import {
   newSetup, addConversation, setupRequest, setupToStart, setupToConfirm, setupAdvance, setupFailed, setupDue, setupNoted, SETUP_STEPS,
@@ -172,6 +172,7 @@ function renderer(c, { gate = null } = {}) {
     renderFingerprint,
     renderWanted,
     renderCandidates,
+    renderLeft,
     renderSame,
     renderOwned,
     renderBundleBody,

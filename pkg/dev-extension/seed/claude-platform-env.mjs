@@ -40,7 +40,7 @@ const CPE_SIGNIN_TITLE = 'Claude Code sign-in';
 
 /**
  * kubectl as this pod: the trimmed output, '' for a resource that is not there, or a throw for anything else; a throw
- * marked `refused` when the cluster said this pod may not read it.
+ * marked `refused` when the cluster said this pod may not read it, and `starting` when kubectl is not there to run yet.
  */
 function cpeKubectl(args) {
   try {
@@ -56,7 +56,9 @@ function cpeKubectl(args) {
     if (/NotFound|not found/.test(said)) {
       return '';
     }
-    throw Object.assign(new Error(String(e.stderr || e.message || e).split('\n')[0].slice(0, 160)), { refused: /\((Forbidden|Unauthorized)\)/.test(said) });
+    throw Object.assign(new Error(String(e.stderr || e.message || e).split('\n')[0].slice(0, 160)), {
+      refused: /\((Forbidden|Unauthorized)\)/.test(said), starting: ['ENOENT', 'EACCES'].includes(e.code),
+    });
   }
 }
 
@@ -125,6 +127,11 @@ function cpeSay(lines) {
   process.stdout.write(`${ lines.join('\n') }\n`);
 }
 
+/** The stop for what could not be read: in kubectl's words, or that the pod's tools are still being laid out (V102). */
+function cpeUnread(what, e) {
+  return cpeSay(['stop', e.starting ? 'your agent is still starting. Try again in a moment' : `${ what } (${ e.message })`]);
+}
+
 function cpeMain([record, fresh]) {
   if (!record) {
     return cpeSay(['login']);
@@ -136,7 +143,7 @@ function cpeMain([record, fresh]) {
     try {
       settings = cpeSettings();
     } catch (e) {
-      return cpeSay(['stop', `how new conversations connect could not be read (${ e.message })`]);
+      return cpeUnread('how new conversations connect could not be read', e);
     }
     if (settings.via === 'aws') {
       // Unrecorded, it would resume on the login next time: so a start that cannot keep it does not start.
@@ -154,7 +161,7 @@ function cpeMain([record, fresh]) {
   try {
     settings = settings || cpeSettings();
   } catch (e) {
-    return cpeSay(['stop', `it started on Claude Platform on AWS, and its workspace and region could not be read (${ e.message })`]);
+    return cpeUnread('it started on Claude Platform on AWS, and its workspace and region could not be read', e);
   }
   if (!settings.workspace || !settings.region) {
     return cpeSay(['stop', `it started on Claude Platform on AWS, and its workspace ID or region is no longer set (${ CPE_WHERE })`]);
@@ -164,7 +171,7 @@ function cpeMain([record, fresh]) {
   try {
     key = cpeKey();
   } catch (e) {
-    return cpeSay(['stop', `it started on Claude Platform on AWS, and its API key could not be read (${ e.message })`]);
+    return cpeUnread('it started on Claude Platform on AWS, and its API key could not be read', e);
   }
   if (!key) {
     return cpeSay(['stop', `it started on Claude Platform on AWS, and its API key is no longer saved (${ CPE_WHERE })`]);

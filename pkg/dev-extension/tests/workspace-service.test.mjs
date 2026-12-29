@@ -25,6 +25,7 @@ import { identityOf, identityAsked } from '../workspace-identity.mjs';
 const identityContext = (identity) => ({ issue: identity.issue || null, pr: identity.pr || null });
 import { locationSlug } from '../conversation-id.mjs';
 import { docsWorkPressPrompt } from '../docs-work.mjs';
+import { openCapacity } from './capacity-open.mjs';
 
 const source = fs.readFileSync(new URL('../dev-api/server.mjs', import.meta.url), 'utf8');
 const read = (file) => fs.readFileSync(new URL(`../${ file }`, import.meta.url), 'utf8');
@@ -282,6 +283,7 @@ function conversationIn(existing = []) {
     },
     paneAlive:         async(id) => !!list.find((c) => c.id === id)?.alive,
     conversationRowFor: async(person, id) => list.find((c) => c.id === id) || null,
+    capacity:          openCapacity,
     partsPerson:       () => null,
     stageContext:      async(id) => done.push(`context ${ id }`),
     queueFirstMessage: async(id, text) => {
@@ -872,9 +874,11 @@ test('a DELETE removes only a workspace: dev-system and dev-agents are named the
     failure:              (status, message) => Object.assign(new Error(message), { status }),
     wsSetupForget:        () => {},
     wsSetup:              { tokens: new Map(), prepared: new Map() },
-    heldConversations:    async() => [],
+    heldConversations:    async() => ['p-lte-pr-9-1', 'p-lte-pr-8-1'],
+    // What others run in it, in their own agents' pods.
+    workspaceConversationsEnd: async(name, ended) => [`others in ${ name } but ${ ended }`],
     endHeldConversation:  async() => true,
-    conversationProject:  () => '',
+    conversationProject:  (id) => id.replace(/^p-|-\d$/g, ''),
     TOOL_KINDS:           [],
     stopTool:             async() => null,
     CLEANUP_FINALIZER:    'appsplus.io/cleanup',
@@ -909,7 +913,7 @@ test('a DELETE removes only a workspace: dev-system and dev-agents are named the
   await assert.rejects(workspaceDelete('rancher-master'), (e) => e.status === 400, 'an Installation that is not a workspace');
   assert.ok(!calls.some((c) => c.startsWith('DELETE /api/v1/namespaces/dev-system')), calls.join(' | '));
 
-  await workspaceDelete('lte-pr-9', { tree: true });
+  assert.equal((await workspaceDelete('lte-pr-9', { tree: true })).conversations, 2, 'one\'s own there, and another\'s');
   assert.ok(calls.includes('DELETE /api/v1/namespaces/dev-lte-pr-9'), 'a workspace\'s own, left with no Installation to take it');
   assert.ok(calls.indexOf('MARK lte-pr-9 started') < calls.findIndex((c) => c.startsWith('DELETE')), 'off the list before anything of it goes');
   assert.equal(calls[calls.length - 1], 'TEARDOWN lte-pr-9', 'and the tree is the teardown\'s, after the pod - not taken here');

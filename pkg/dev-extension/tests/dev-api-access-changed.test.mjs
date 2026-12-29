@@ -74,7 +74,7 @@ function rig({ state = '', put = () => {}, scale = () => ({ spec: { replicas: 0 
 
       return {};
     }
-    if (at.endsWith('/clusterrolebindings') || at.endsWith('/projects') || at.endsWith('/namespaces')) {
+    if (at.endsWith('/clusterrolebindings') || at.endsWith('/projects') || at.endsWith('/projectroletemplatebindings') || at.endsWith('/namespaces')) {
       return { items: [...objects].filter(([key]) => key.startsWith(`${ at }/`)).map(([, o]) => o) };
     }
 
@@ -98,7 +98,7 @@ function rig({ state = '', put = () => {}, scale = () => ({ spec: { replicas: 0 
     k8s,
     callerClass,
     migrationHash: (text) => text,
-    accessPeopleGrantUser: async(o) => (await people.accessPeopleGrantUser({ ...o, syncAdmission: false })),
+    accessPeopleGrantUser: async(o) => people.accessPeopleGrantUser(o),
     accessPeopleInstances: async() => [],
     personMade:    async() => null,
     userIsAdmin:   async(uid) => uid === 'u-dana',

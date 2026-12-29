@@ -3,7 +3,7 @@
  * A decision card's action (nextup-cards-v3.md §2): the one control (the default slot: Next up's split button),
  * and an optional `link` under it; on Next up the action is the split button alone. Laid out by the card's own
  * width, from UiItemCard's `ui-item-card` container:
- * - desktop (the card 600 and over): the control `--dev-card-action` (256) by 32, the link 6 under it on its left
+ * - desktop (the card 600 and over): the control `--dev-card-action` (296) by 32, the link 6 under it on its left
  *   edge;
  * - phone (the card under 600, or a viewport of 760 or less): the card's whole width, the control 44 tall with a
  *   44 caret, and the link a 24 row 4 under it, its label centered, a link or button in it a 44 target that adds no
@@ -42,7 +42,7 @@ export default {
 .ui-decision-stack__main {
   display:        flex;
   flex-direction: column;
-  width:          var(--dev-card-action, 256px);
+  width:          var(--dev-card-action, 296px);
   max-width:      100%;
   min-width:      0;
 

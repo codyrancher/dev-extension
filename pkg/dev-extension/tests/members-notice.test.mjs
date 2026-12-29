@@ -9,7 +9,7 @@ import {
   click, compile, flush, mount, stub, Vue
 } from './sfc-mount-rig.mjs';
 
-const UiNoticeRow = compile('ui/base/UiNoticeRow.vue', {});
+const UiNoticeRow = compile('ui/base/UiNoticeRow.vue', { SplitButton: stub('SplitButton') });
 const BO = {
   userId: 'u-bo', principalId: 'local://u-bo', displayName: 'Bo Park', login: 'bpark', role: 'collaborator', activeConversations: 2, bindings: [{ name: 'b-bo' }],
 };
@@ -130,7 +130,7 @@ test('the notice says how many conversations ended, and which of the two notices
     const page = await sheet(t, { bo: { ...BO, activeConversations } });
 
     await page.remove();
-    assert.equal(page.at('members-removed-notice').querySelector('.ui-notice-row__message').textContent.trim(), said);
+    assert.equal(page.at('members-removed-notice').querySelector('.ui-notice-row__message').textContent.trim(), `${ said } If Bo may still have a shell open from Rancher, pause the workspace and start it again.`);
     assert.ok(page.at('members-removed-notice').querySelector('.icon-info'));
   }
   assert.ok((await sheet(t, { unread: 1 })).at('members-read-error').querySelector('.icon-warning'));

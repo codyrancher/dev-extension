@@ -263,7 +263,7 @@ test('an MCP server\'s form is asked of the person as claude\'s questions are, a
   await connected(mod);
   socketOf(mod).say({ kind: 'adapter_state', adapter: 'stream-json', state: { phase: 'question', turns: [], activeRequests: [request] } });
   await flush();
-  assert.deepEqual(seen(), ['Details of the table', 'Name (Whose table it is)', ['Other']]);
+  assert.deepEqual([...seen(), card().asker, card().note], ['Details of the table', 'Name', ['Other'], 'tables', 'Whose table it is']);
   await choose('other', 'Sam');
   await choose('other', '4');
   assert.deepEqual([...seen(), card().reply], ['Details of the table', 'Outside', ['Yes', 'No', 'Leave it blank'], undefined], 'no words of one\'s own where the form has no field for them');

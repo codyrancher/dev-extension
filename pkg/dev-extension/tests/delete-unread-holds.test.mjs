@@ -17,9 +17,9 @@ const names = {
 };
 
 /** workspace-tools.ts, its pod found by `workspacePod` and its commands run by `podExecDetail`. */
-function tools(over) {
+function tools({ workspacePod, ...over }) {
   const source = stripTypeScriptTypes(read('workspace-tools.ts')).replace(/^import[\s\S]*?from '[^']+';$/gm, '').replace(/^export /gm, '');
-  const given = { ...names, ...over };
+  const given = { ...names, ...over, workspaceCommandPod: async(name) => ({ pod: await workspacePod(name), own: true }) };
 
   // eslint-disable-next-line no-new-func
   return new Function(...Object.keys(given), `${ source }\nreturn { workspaceHolds };`)(...Object.values(given));

@@ -70,7 +70,7 @@ export async function turnsRig(messages, {
   return {
     chat,
     ...mod.useChatTurns(chat, {
-      line: ref(null), agentWord: () => agent, when: (iso) => iso, hiddenByTurn: () => false, waitsOnWake: () => false, ...ask,
+      line: ref(null), kept: ref([]), agentWord: () => agent, when: (iso) => iso, hiddenByTurn: () => false, waitsOnWake: () => false, ...ask,
     }),
   };
 }

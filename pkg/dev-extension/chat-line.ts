@@ -6,14 +6,17 @@
 // one whose answer was lost, or that a reload finds here, is asked for again. What waits there is read back, so that
 // another browser shows what was typed in the first. Who starts the conversation, and when, is dev-api's; with a dev-api
 // from before the line, or none of this read, a chat is as it always was.
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+//
+// useChatKept is the other half: a chat that has run and rests, which something in the cluster sent a message to while
+// there was no room to start its agent.
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import type { ComputedRef, Ref } from 'vue';
 
 import { conversationProject } from './conversation-id.mjs';
 import { readKept, writeKept } from './page-memory.mjs';
-import { lineLeft, room, startAnswered, watchRoom, workspaceLine } from './room';
+import { lineLeft, room, startAnswered, wakeLine, watchRoom, workspaceLine } from './room';
 import type { RoomLine } from './room';
-import { roomWakeWords } from './room-words.mjs';
+import { roomKeptWords, roomWakeWords } from './room-words.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -393,4 +396,138 @@ export function useWorkspaceWake(id: Ref<string>) {
   });
 
   return { words, sent };
+}
+
+/** What useChatKept is told of a chat. */
+export interface ChatKeptOf {
+  id: Ref<string>;
+  /** Its row in dev-api's list, which has its place in line. */
+  row: ComputedRef<Json>;
+  /** A conversation of the agent pod's, which this person may type in. */
+  own: ComputedRef<boolean>;
+  /** Its agent does not run, and is not on its way. */
+  atRest: ComputedRef<boolean>;
+  /** agents-api says that something is kept for it. */
+  said: ComputedRef<boolean>;
+  /** What is kept for it, QUEUED_BETWEEN one message and the next. */
+  queued: (id: string) => Promise<string>;
+  agentWord: () => string;
+}
+
+/** A message was kept before the agent got it, so its turn is later than the reading of it, but for two clocks. */
+const CLOCKS_MS = 60_000;
+
+/**
+ * What waits for a chat at rest: messages from another chat, an automation or a hook, which came while there was no room
+ * to start its agent (designs/capacity, G2). dev-api starts it once there is, and the person's own message at once, with
+ * these first. `holds` is for whoever would start the agent for less than that: it would have them delivered.
+ */
+export function useChatKept({
+  id, row, own, atRest, said, queued, agentWord,
+}: ChatKeptOf) {
+  /** What was read of it, and the conversation as it stands. */
+  const queue = ref<Json[]>([]);
+  const messages = shallowRef<Json[]>([]);
+  /**
+   * Drawn as turns after the last, and off the log once the conversation has them: they are handed over whole, as one
+   * turn. The queue lets go of them only seconds later on a full machine, and is read again before that.
+   */
+  const kept = computed(() => {
+    const turns = queue.value.length ? messages.value.filter((m) => m?.role === 'user').map((m) => ({ at: Date.parse(m.at), words: sameWords(m.text) })) : [];
+
+    return queue.value.filter((k) => !turns.some((turn) => turn.at > k.readAt - CLOCKS_MS && turn.words.includes(sameWords(k.text))));
+  });
+  /** Read since agents-api last spoke of it, which knows more. */
+  const read = ref(false);
+  /** It would not start the agent for less than a message, and said that this is why. */
+  const refused = ref(false);
+  const line = computed(() => (atRest.value ? wakeLine(id.value, row.value?.line) : null));
+  const some = computed(() => (read.value ? !!kept.value.length : said.value || refused.value));
+  const holds = computed(() => !!line.value || some.value);
+  const left = computed(() => (atRest.value && !line.value ? (room.capacity?.ended || []).filter((e: Json) => e.wake && e.conversation === id.value).pop() || null : null));
+  const words = computed(() => (atRest.value && holds.value ? roomKeptWords({
+    line: line.value, left: left.value, agent: agentWord(), mine: own.value,
+  }) : ''));
+
+  let gone = false;
+  let reading = false;
+  let again: ReturnType<typeof setTimeout> | null = null;
+
+  async function recall(): Promise<void> {
+    const at = id.value;
+
+    clearTimeout(again as ReturnType<typeof setTimeout>);
+    if (reading || !own.value || !(line.value || some.value || queue.value.length) || document.visibilityState === 'hidden') {
+      return;
+    }
+    reading = true;
+    // Refused by a dev-api or an agents-api from before this read: the row says that something waits all the same.
+    const text = await queued(at).catch(() => null);
+
+    reading = false;
+    if (gone) {
+      return;
+    }
+    if (id.value !== at) {
+      recall();
+
+      return;
+    }
+    if (text !== null) {
+      const had = [...queue.value];
+
+      queue.value = text.split(QUEUED_BETWEEN).filter((message) => message.trim()).map((message, i) => {
+        const same = had.findIndex((m) => m.text === message.trim());
+
+        return same >= 0 ? had.splice(same, 1)[0] : {
+          key: `kept-${ at }-${ i }-${ Date.now().toString(36) }`, role: 'user', text: message.trim(), tools: [], thinking: '', images: [], at: '', queued: true, structured: true, lined: 'kept', readAt: Date.now(),
+        };
+      });
+      read.value = true;
+    }
+    if (!atRest.value && queue.value.length) {
+      // Its agent is up and is being given them: read until the queue has let go of them.
+      again = setTimeout(recall, AGAIN_MS);
+    }
+  }
+
+  /** The conversation has moved on. */
+  function settle(list: Json[]): void {
+    messages.value = list;
+  }
+
+  /** agents-api would not start the agent for less than a message: something is kept, whatever was read before. */
+  function heard(): void {
+    refused.value = true;
+    read.value = false;
+    recall();
+  }
+
+  let stopRoom: (() => void) | null = null;
+
+  watch([id, said], ([now], [was]) => {
+    read.value = false;
+    refused.value = false;
+    if (now !== was) {
+      queue.value = [];
+      messages.value = [];
+    }
+  }, { flush: 'sync' });
+  watch([id, own, () => line.value?.id || '', said, atRest], recall, { immediate: true, flush: 'post' });
+  // Its place and how it left the line are the reading's, which a page without a workspace may not keep.
+  watch(holds, (waits) => {
+    stopRoom?.();
+    stopRoom = waits ? watchRoom() : null;
+  }, { immediate: true });
+  document.addEventListener('visibilitychange', recall);
+  onBeforeUnmount(() => {
+    gone = true;
+    document.removeEventListener('visibilitychange', recall);
+    clearTimeout(again as ReturnType<typeof setTimeout>);
+    stopRoom?.();
+  });
+
+  return {
+    kept, line, words, holds, settle, heard,
+  };
 }

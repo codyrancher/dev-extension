@@ -19,10 +19,11 @@
 // (multi-user phase 3, design review 4.2), and a conversation opened while it is not up shows that in its body.
 import { installState } from '../install-state';
 import {
-  Box, Divider, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
+  Box, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
 } from '../ui';
 import SetupAction from './setup/SetupAction.vue';
 import AgentStateBody from './agent/AgentStateBody.vue';
+import EndedConversations from './agent/EndedConversations.vue';
 import {
   agentNow, agentPress, agentWake, readAgent, whenAgentUp,
 } from '../agent-now';
@@ -38,7 +39,8 @@ import {
   agentSessions, panelSessions, startAgentSession, renameAgentSession, endAgentSession, forkAgentSession,
 } from '../agent';
 import { conversationLabel } from '../conversation-id.mjs';
-import { whileHeld } from '../conversations';
+import { onConversations, whileHeld } from '../conversations';
+import { endedConversations } from '../conversation-ended.mjs';
 import { updateWords } from '../chat-state.mjs';
 import { ensureAgentCredential } from '../credential';
 import { requireSetup } from '../setup-status';
@@ -61,7 +63,7 @@ export default {
   name: 'GlobalConversations',
 
   components: {
-    AgentStateBody, Box, ConversationModal, Divider, NewConversationModal, PodTerminal, Row, SetupAction, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
+    AgentStateBody, Box, ConversationModal, EndedConversations, NewConversationModal, PodTerminal, Row, SetupAction, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
   },
 
   props: {
@@ -82,6 +84,8 @@ export default {
     return {
       agentNow,
       sessions:   [],
+      /** Those that ended with their share of a workspace (conversation-ended.mjs): dev-api's, since the pod lists none. */
+      ended:      [],
       loading:    true,
       /** The list was not answered: read again on the states' beat, until it is. */
       unread:     false,
@@ -154,47 +158,12 @@ export default {
       return agentStartBody(this.agentNow.agent, { now: this.agentNow.now, pressed: this.agentNow.pressed });
     },
 
-    /** Own active conversations (excluding ended shared-workspace transcripts). */
-    activeSessions() {
-      return this.sessions.filter((s) => !s?.endedByShare);
-    },
-
-    /** Ended shared-workspace transcripts grouped under exact N2.8 Divider labels. */
-    endedShareGroups() {
-      const map = new Map();
-
-      for (const s of this.sessions) {
-        const info = s?.endedByShare;
-
-        if (!info) {
-          continue;
-        }
-        const kind = info.kind || 'removed';
-        const owner = String(info.ownerName || info.ownerDisplayName || '').trim() || 'the owner';
-        const key = `${ kind }::${ owner }`;
-        // By whoever took it away: the owner, or an administrator with the person's whole access to Workbench.
-        let label = `Ended with your access to ${ owner }'s workspaces`;
-
-        if (kind === 'downgraded') {
-          label = `Ended when ${ owner } made you a viewer`;
-        } else if (kind === 'owner-removed') {
-          label = `Ended when ${ owner } lost access`;
-        }
-        if (!map.has(key)) {
-          map.set(key, { key, kind, owner, label, sessions: [] });
-        }
-        map.get(key).sessions.push(s);
-      }
-
-      return [...map.values()];
-    },
-
     /** Looked up fresh, so a refresh that replaces the list cannot strand the open one. */
     chatSession() {
       if (!this.chat) {
         return null;
       }
-      const found = this.sessions.find((s) => s.id === this.chat);
+      const found = this.rowOf(this.chat);
 
       if (found) {
         return found;
@@ -228,6 +197,9 @@ export default {
     }).catch(() => {});
     window.addEventListener('popstate', this.onPop);
     agentWake().catch(() => undefined);
+    this.stopEnded = onConversations((answer) => {
+      this.ended = endedConversations(answer);
+    });
     this.refresh();
     this.timer = setInterval(() => this.pollStates(), STATES_POLL_MS);
   },
@@ -237,6 +209,7 @@ export default {
     held.delete(this.entryMark);
     window.removeEventListener('popstate', this.onPop);
     clearInterval(this.timer);
+    this.stopEnded?.();
     if (this.entries >= 1 && !this.leaving && historyEntryIs(history.state, HISTORY_KEY, this.entryMark)) {
       this.entries = 0;
       historyEntryBack();
@@ -244,6 +217,11 @@ export default {
   },
 
   methods: {
+    /** A conversation listed here, by id: one of the pod's, or one that ended. */
+    rowOf(id) {
+      return this.sessions.find((s) => s.id === id) || this.ended.find((s) => s.id === id);
+    },
+
     /** "Try again", from the start line or a conversation's body. */
     agentPick(row) {
       if (row?.id === 'start') {
@@ -353,8 +331,8 @@ export default {
 
         if (kept && !this.chat && this.sessions.some((s) => s.id === kept)) {
           this.open({ id: kept });
-        } else if (this.chat && !this.sessions.some((s) => s.id === this.chat)) {
-          const fallback = this.activeSessions[0];
+        } else if (this.chat && !this.rowOf(this.chat)) {
+          const fallback = this.sessions[0];
 
           if (fallback) {
             this.open(fallback);
@@ -365,7 +343,7 @@ export default {
         } else if (this.resumeLast && !this.resumedOnce && !this.chat) {
           this.resumedOnce = true;
           const last = readKept('conversations-last-chat');
-          const target = this.sessions.find((s) => s.id === last) || this.activeSessions[0];
+          const target = this.sessions.find((s) => s.id === last) || this.sessions[0];
 
           if (target) {
             this.open(target);
@@ -436,6 +414,12 @@ export default {
       focusConversation(session.id);
     },
 
+    /** One that ended, to read. Not kept as the last one used, which is the one the Assistant's button opens again. */
+    read(session) {
+      this.chat = session.id;
+      writeKept('conversations-chat', session.id, 'session');
+    },
+
     act(session, what) {
       if (what === 'rename') {
         this.renaming = session.id;
@@ -471,8 +455,10 @@ export default {
       if (this.starting) {
         return;
       }
+      const picked = typeof cli === 'string' ? cli : '';
+
       // ── onboarding: the coding agent, asked for here if it is not set up ──
-      if (!await requireSetup(['agent'], 'A new conversation starts with your coding agent.')) {
+      if (!await requireSetup(['agent'], 'A new conversation starts with your coding agent.', { cli: picked })) {
         return;
       }
       // ── end onboarding ──
@@ -481,7 +467,7 @@ export default {
       try {
         // Made once the agent's pod answers (agentUp): while it starts, its start state is drawn above the list and the press waits.
         // One that meets the hold on restarts waits for it, saying when beside Start (UP-4).
-        const id = await whileHeld(() => startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' }), (held) => {
+        const id = await whileHeld(() => startAgentSession('panel', '', { ...launch, cli: picked }), (held) => {
           this.startHeld = held ? updateWords('start', held) : '';
         });
         const session = {
@@ -641,7 +627,7 @@ export default {
           />
         </Stack>
         <UiText
-          v-else-if="!activeSessions.length && !endedShareGroups.length && !refused"
+          v-else-if="!sessions.length && !ended.length && !refused"
           as="p"
           size="sm"
           tone="muted"
@@ -649,7 +635,7 @@ export default {
           No conversations yet. Start one below.
         </UiText>
         <Row
-          v-for="s in activeSessions"
+          v-for="s in sessions"
           :key="s.id"
           gap="2"
           align="center"
@@ -729,48 +715,11 @@ export default {
             <UiText>New conversation</UiText>
           </Row>
       </UiSplitButton>
-      <Stack
-        v-for="group in endedShareGroups"
-        :key="group.key"
-        gap="2"
-        :data-testid="`ended-share-group-${ group.kind }`"
-      >
-        <Divider :label="group.label" />
-        <Row
-          v-for="s in group.sessions"
-          :key="s.id"
-          gap="2"
-          align="center"
-        >
-          <UiSplitButton
-            variant="secondary"
-            block
-            :label="`Read ${ s.title || 'conversation' }`"
-            :options="[{ id: 'read', label: 'Read' }]"
-            :menu="[]"
-            value="read"
-            :data-testid="`ended-share-conv-${ s.id }`"
-            @pick="open(s)"
-          >
-            <Row
-              gap="2"
-              align="center"
-              fill
-            >
-              <UiText truncate>
-                {{ s.title || 'Conversation' }}
-              </UiText>
-              <Spacer />
-              <UiText
-                size="sm"
-                tone="muted"
-              >
-                Read
-              </UiText>
-            </Row>
-          </UiSplitButton>
-        </Row>
-      </Stack>
+      <EndedConversations
+        v-if="ended.length && !refused"
+        :sessions="ended"
+        @open="read"
+      />
     </Stack>
   </UiModal>
   <NewConversationModal

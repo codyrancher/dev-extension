@@ -10,7 +10,7 @@ import { roomModule } from './room-rig.mjs';
 import { roomPreviewCapacity } from '../room-previews.mjs';
 import { roomSign } from '../room-words.mjs';
 
-const busy = () => roomPreviewCapacity('line-13');
+const busy = () => roomPreviewCapacity('busy-many');
 const alone = (level) => ({ ...busy(), level, line: [] });
 
 function sign(answer, props = { bar: true }) {

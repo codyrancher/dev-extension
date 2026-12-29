@@ -113,6 +113,11 @@ export default {
       type:    String,
       default: '',
     },
+    /** Whether the face starts the agent: its icon says so. The place knows, since the same action may only go there. */
+    agent: {
+      type:    Boolean,
+      default: false,
+    },
     /** Hover text for the whole control, as Workbench's own tooltip. */
     title: {
       type:    String,
@@ -170,7 +175,7 @@ export default {
       const actions = items.flatMap((item, i) => [
         ...(i && (item.group || '') !== (items[i - 1].group || '') ? [{ id: `a:divider-${ i }`, divider: true }] : []),
         {
-          id: `a:${ item.id }`, label: item.label, testid: `action-${ item.id }`, ...(item.description ? { description: item.description } : {}), ...(item.disabled ? { disabled: true } : {}), ...(item.danger ? { danger: true } : {}),
+          id: `a:${ item.id }`, label: item.label, testid: `action-${ item.id }`, ...(item.icon ? { icon: item.icon } : {}), ...(item.description ? { description: item.description } : {}), ...(item.disabled ? { disabled: true } : {}), ...(item.danger ? { danger: true } : {}),
         },
       ]);
       const own = (this.extra || []).map((row) => ({ ...row, id: `x:${ row.id }` }));
@@ -190,7 +195,7 @@ export default {
         ...row, id: `x:${ row.id }`, ...(row.children ? { children: row.children.map((child) => ({ ...child, id: `x:${ child.id }` })) } : {}),
       }));
       const actions = this.menu.filter((row) => String(row.id).startsWith('a:')).map((row) => (row.divider ? row : {
-        id: row.id, label: row.label, ...(row.description ? { description: row.description } : {}), ...(row.disabled ? { disabled: true } : {}), ...(row.danger ? { danger: true } : {}),
+        id: row.id, label: row.label, ...(row.icon ? { icon: row.icon } : {}), ...(row.description ? { description: row.description } : {}), ...(row.disabled ? { disabled: true } : {}), ...(row.danger ? { danger: true } : {}),
       }));
 
       return [
@@ -284,6 +289,7 @@ export default {
     :done-label="doneLabel"
     :disabled="disabled"
     :face-disabled="faceDisabled"
+    :left-icon="agent && face ? 'icon-ai' : ''"
     :right-icon="rightIcon"
     :title="title"
     :testid="testid"

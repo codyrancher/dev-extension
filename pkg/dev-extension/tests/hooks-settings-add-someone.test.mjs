@@ -18,7 +18,7 @@ function section(deps = {}, props = {}) {
     Section:             stub('Section'),
     UiListRow:           stub('UiListRow', { slots: ['title', 'meta', 'actions'] }),
     UiCombobox:          compile('ui/base/UiCombobox.vue', { openSuggestions: () => () => {} }),
-    UiNoticeRow:         compile('ui/base/UiNoticeRow.vue', {}),
+    UiNoticeRow:         compile('ui/base/UiNoticeRow.vue', { SplitButton: stub('SplitButton') }),
     DEFAULT_TOOL_IMAGES: [],
     DEFAULT_TOOL_LIMITS: {},
     settingsSource:      { settings: {} },

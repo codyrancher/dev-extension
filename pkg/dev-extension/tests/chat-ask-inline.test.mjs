@@ -343,7 +343,7 @@ function primitive(name) {
       const attrs = { 'data-ui': name };
 
       for (const [key, value] of Object.entries(this.$attrs)) {
-        if (/^(data-|aria-|on[A-Z]|(title|disabled|solid)$)/.test(key)) {
+        if (/^(data-|aria-|on[A-Z]|(title|disabled|solid|min-height|tone)$)/.test(key)) {
           attrs[key] = value;
         }
       }
@@ -515,6 +515,76 @@ async function mountObserved() {
 
   return { ...turned, heights, changed };
 }
+
+test('Q45: the log ends with room for the two chips over it, as tall as they are, and they have a ground of their own', async() => {
+  const mine = (n) => Array.from({ length: n }, (_, i) => [{ key: `u${ i }`, role: 'user' }, { key: `a${ i }`, role: 'assistant' }]).flat();
+  const proto = window.HTMLElement.prototype;
+  const height = Object.getOwnPropertyDescriptor(proto, 'offsetHeight');
+  const observers = [];
+  let tall = 22;
+  let read = 0;
+
+  Object.defineProperty(proto, 'offsetHeight', {
+    configurable: true,
+    get() {
+      if (this.getAttribute('tone') !== 'surface') {
+        return 0;
+      }
+      read += 1;
+
+      return tall;
+    },
+  });
+  globalThis.ResizeObserver = class {
+    constructor(fn) {
+      Object.assign(this, { fn, on: [] });
+      observers.push(this);
+    }
+
+    observe(el) {
+      this.on.push(el);
+    }
+
+    disconnect() {
+      this.on = [];
+    }
+  };
+  try {
+    const { props, host, log, app } = await mountTurns({ turns: mine(1) });
+    const room = () => host.querySelector('[data-testid="chat-turns-room"]');
+    const chips = () => [...host.querySelectorAll('button')].find((b) => b.textContent.includes('↑ mine'));
+
+    await settle();
+    assert.deepEqual([chips(), room()], [undefined, null], 'one message of theirs: no chips, and no room for them');
+    props.turns = mine(2);
+    await settle();
+    assert.equal(room().getAttribute('min-height'), '22px');
+    assert.equal(log.firstElementChild.lastElementChild, room(), 'under everything the log has');
+    assert.ok(!log.contains(chips()) && chips().closest('[tone="surface"]'), 'over the log, on a ground of its own');
+    // A question waiting is over the room too, so no chip lies on its answers.
+    props.asking = true;
+    await settle();
+    assert.equal(log.firstElementChild.lastElementChild, room());
+    // An answer being written draws the log again and again: that measures nothing.
+    read = 0;
+    for (let i = 0; i < 10; i++) {
+      props.grew += 1;
+      props.turns = [...props.turns];
+      await settle();
+    }
+    assert.equal(read, 0);
+    // They change size, with larger type for example.
+    tall = 44;
+    observers.filter((o) => o.on.some((el) => el.getAttribute('tone') === 'surface')).forEach((o) => o.fn());
+    await settle();
+    assert.equal(room().getAttribute('min-height'), '44px');
+    app.unmount();
+    assert.ok(observers.every((o) => !o.on.length), 'nothing is watched once it is gone');
+  } finally {
+    Object.defineProperty(proto, 'offsetHeight', height);
+    delete globalThis.ResizeObserver;
+  }
+});
 
 test('QH2: once an open card is in view, what changes inside it moves nothing; what the history draws is followed', async() => {
   const { props, log, size, heights, changed, app } = await mountObserved();

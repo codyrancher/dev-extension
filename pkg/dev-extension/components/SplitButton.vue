@@ -162,6 +162,16 @@ export default {
       type:    Boolean,
       default: false,
     },
+    /** A glyph before the face's label (`icon-ai` on what starts the agent), outside its ellipsis. */
+    leftIcon: {
+      type:    String,
+      default: '',
+    },
+    /** The face opens or closes something under it: its aria-expanded. Null when it does not. */
+    faceExpanded: {
+      type:    Boolean,
+      default: null,
+    },
     /** A glyph after the face's label (`icon-external-link` for a primary that opens GitHub), outside its ellipsis. */
     rightIcon: {
       type:    String,
@@ -308,6 +318,7 @@ export default {
       :aria-disabled="busy || faceDisabled ? 'true' : undefined"
       :aria-label="label || chosen.label"
       :aria-busy="spinning ? 'true' : undefined"
+      :aria-expanded="faceExpanded === null ? undefined : String(faceExpanded)"
       v-clean-tooltip="title ? undefined : chosen.what || undefined"
       :data-testid="testid || null"
       @click="pressFace"
@@ -317,6 +328,11 @@ export default {
       <i
         v-if="spinning || done"
         :class="spinning ? 'icon icon-spinner icon-spin' : 'icon icon-checkmark'"
+        aria-hidden="true"
+      />
+      <i
+        v-else-if="leftIcon"
+        :class="`icon ${ leftIcon } split-btn__left-icon`"
         aria-hidden="true"
       />
       <span class="split-btn__text">
@@ -465,6 +481,8 @@ export default {
 .split-btn__text { display: contents; }
 
 .split-btn__right-icon { flex: 0 0 auto; font-size: 12px; }
+
+.split-btn__left-icon { flex: 0 0 auto; font-size: 13px; }
 
 /* Small count pill after the face's label (G2), on an opaque tint of its status token for 4.5:1 in both themes. */
 .split-btn__badge {

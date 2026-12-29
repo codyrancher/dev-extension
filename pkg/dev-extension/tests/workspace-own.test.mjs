@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { workspaceOwnDeployment, workspaceOwnPods, workspaceOwnRunning } from '../workspace-own.mjs';
+import { workspacePausedBy } from '../workspace-paused.mjs';
 import { collabExecDeployment } from '../dev-api/collab-exec.mjs';
 import { moduleOf } from './module-of.mjs';
 
@@ -62,6 +63,7 @@ async function row(deployments, pods) {
   const scope = {
     workspaceOwnDeployment,
     workspaceOwnPods,
+    workspacePausedBy,
     kubeList:               (kind) => ({ items: { wsDeployments: deployments, wsPods: pods, wsNamespaces: [space] }[kind] }),
     repairTerminals:        async() => {},
     fitPodSecurity:         async() => {},
@@ -159,6 +161,7 @@ function page(deployments, pods, refused = 0) {
     workspaceOwnDeployment,
     workspaceOwnPods,
     workspaceOwnRunning,
+    workspacePausedBy,
     identityOf:      () => ({}),
     identityRow:     () => ({}),
     LABEL_WORKSPACE: WS,
@@ -233,6 +236,7 @@ function listings() {
 /** The ones that pick no workspace's own, and why. A place that does goes through workspace-own.mjs. */
 const ELSE = {
   'agent-now.ts resolveAgentPodName':    'an agent\'s namespace, by its own label',
+  'api-workspaces.ts podIn':             'the one its caller picks with workspace-own.mjs, for the owner or for a collaborator',
   'dev-api/capacity.mjs containersOn':   'every workspace\'s and tool\'s, by the name its Deployment gives a pod',
   'dev-api/server.mjs callerClass':      'the pod that has one address',
   'dev-api/server.mjs podTool':          'a tool\'s namespace',
@@ -247,7 +251,7 @@ test('no place picks a workspace\'s Deployment or pod by the label alone', () =>
   const left = [...new Set(found.filter(([, , text]) => !/\bworkspaceOwn(?:Deployment|Pods|Running)\(/.test(text)).map(([file, name]) => `${ file } ${ name }`))].sort();
 
   assert.deepEqual([...new Set(found.filter(([, , text]) => /\bworkspaceOwn/.test(text)).map(([file, name]) => `${ file } ${ name }`))].sort(), [
-    'api-workspaces.ts getWorkspace', 'api-workspaces.ts listWorkspaces', 'api-workspaces.ts workspacePod', 'api-workspaces.ts workspaceStartPieces',
+    'api-workspaces.ts getWorkspace', 'api-workspaces.ts listWorkspaces', 'api-workspaces.ts workspaceStartPieces',
     'dev-api/server.mjs reconcileRegistrar', 'dev-api/server.mjs treeLinksImageReady', 'dev-api/server.mjs wsPodReady', 'dev-api/server.mjs wsStartRead',
   ]);
   assert.deepEqual(left, Object.keys(ELSE).sort());

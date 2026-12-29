@@ -98,7 +98,7 @@
   /* Prose at most this wide - about 110 characters at 13 px - in the chat and a description alike; code, tables and diffs are not prose. */
   --dev-prose-max: 720px;
   /* A Next up card's split button, on a desktop card (nextup-cards-v3.md §2.5): every card's action at one width. */
-  --dev-card-action: 256px;
+  --dev-card-action: 296px;
   /*
    * The one inset around everything in a conversation: from the box's inner edge to the outer edge of every
    * turn, the status row and the composer, left, right and bottom, and below the tab strip. 10 on a phone

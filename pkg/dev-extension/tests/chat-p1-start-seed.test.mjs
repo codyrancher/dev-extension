@@ -544,6 +544,132 @@ test('a send_turn after the session was closed brings it back and is said once',
   chat.ws.close();
 });
 
+/* ── A chat at rest, and what is kept for it (designs/capacity, G2) ─────────────────────────────── */
+
+/** A chat that has run and rests, and what its claude has read since: `since()`. */
+async function rested(agents = api) {
+  const id = await agents.made({ adapter: 'stream-json' });
+
+  await agents.post('/conversations/type', { id, text: 'FAKE before' });
+  await until(() => agents.log(id, 'claude').some((l) => l.said === 'FAKE before'), 'claude to read the first message');
+  assert.equal((await agents.post('/conversations/rest', { id })).status, 200);
+  await until(async() => !(await agents.get(`/conversations/pane?id=${ id }`)).body.agent, 'it to rest');
+  const starts = agents.log(id, 'claude').filter((l) => l.spawn).length;
+
+  return {
+    id,
+    said:   () => agents.log(id, 'claude').filter((l) => 'said' in l).map((l) => l.said).slice(1),
+    starts: () => agents.log(id, 'claude').filter((l) => l.spawn).length - starts,
+  };
+}
+
+test('typed with `rests: say`, a chat at rest says RESTS and starts nothing, and one that runs takes it as ever', async() => {
+  for (const open of [false, true]) {
+    const chat = await rested();
+    const page = open ? api.chat(chat.id) : null;
+
+    page && await page.find((f) => f.kind === 'adapter_state', 'the chat to open');
+    const typed = await api.post('/conversations/type', { id: chat.id, text: 'FAKE word', rests: 'say' });
+
+    assert.deepEqual([typed.status, typed.body.said], [200, 'RESTS'], open ? 'open on a page' : 'open nowhere');
+    await sleep(300);
+    assert.deepEqual([chat.starts(), chat.said(), api.file(`.queue/${ chat.id }`)], [0, [], null], 'nothing started, and nothing kept: the caller does');
+    assert.equal((await api.post('/conversations/type', { id: chat.id, text: 'FAKE word' })).body.said, 'SENT', 'without it, it starts');
+    assert.equal((await api.post('/conversations/type', { id: chat.id, text: 'FAKE more', rests: 'say' })).body.said, 'SENT', 'it runs now');
+    await until(() => chat.said().length === 2, 'claude to read both');
+    assert.deepEqual([chat.starts(), chat.said()], [1, ['FAKE word', 'FAKE more']]);
+    page?.ws.close();
+  }
+});
+
+test('what was kept for a chat at rest goes before the message that wakes it, once, whichever way that comes', async() => {
+  for (const how of ['go', 'typed', 'socket', 'tap', 'model']) {
+    const chat = await rested();
+    const page = ['socket', 'tap', 'model'].includes(how) ? api.chat(chat.id) : null;
+
+    page && await page.find((f) => f.kind === 'adapter_state', 'the chat to open');
+    await api.post('/conversations/queue', { id: chat.id, text: 'FAKE kept', messageId: 'wake-1' });
+    await api.post('/conversations/queue', { id: chat.id, text: 'FAKE kept', messageId: 'wake-1' });
+    if (how === 'tap') {
+      // Whoever has begun to write has not said yet that it may go.
+      page.send({ cmd: 'warm', cmdId: 'warm' });
+      assert.equal((await page.find((f) => f.kind === 'adapter_ack' && f.cmdId === 'warm', 'the warm\'s ack')).kept, true);
+      await sleep(300);
+      assert.deepEqual([chat.starts(), chat.said()], [0, []], 'nothing is started for a tap');
+      const later = api.chat(chat.id);
+
+      assert.equal((await later.find((f) => f.kind === 'adapter_state', 'the chat opened again')).state.kept, true, 'and a chat opened now says why');
+      later.ws.close();
+    }
+    if (how === 'model') {
+      page.send({ cmd: 'set_model', cmdId: 'model', model: 'sonnet' });
+      await page.find((f) => f.kind === 'adapter_ack' && f.cmdId === 'model', 'the model\'s ack');
+      assert.deepEqual(chat.said(), [], 'a model picked starts it, and says nothing to it');
+    }
+    if (page) {
+      page.send({ cmd: 'send_turn', cmdId: 'new', text: 'FAKE new' });
+      assert.equal((await page.find((f) => f.kind === 'adapter_ack' && f.cmdId === 'new', 'the ack')).ok, true);
+    } else {
+      assert.equal((await api.post('/conversations/type', { id: chat.id, text: 'FAKE new', ...(how === 'go' ? { rests: 'go' } : {}) })).body.said, 'SENT');
+    }
+    await until(() => chat.said().length >= 2, `claude to read both (${ how })`);
+    await sleep(400);
+    assert.deepEqual([chat.said(), chat.starts(), api.file(`.queue/${ chat.id }`)], [['FAKE kept', 'FAKE new'], 1, null], how);
+    page?.ws.close();
+  }
+});
+
+test('a start and a message at the same moment hand what was kept over once', async() => {
+  for (const how of ['typed', 'socket']) {
+    const chat = await rested();
+    const page = how === 'socket' ? api.chat(chat.id) : null;
+
+    page && await page.find((f) => f.kind === 'adapter_state', 'the chat to open');
+    await api.post('/conversations/queue', { id: chat.id, text: 'FAKE kept' });
+    // The writes of one conversation take turns with each other, and the page's socket with none of them.
+    page?.send({ cmd: 'send_turn', cmdId: 'new', text: 'FAKE new' });
+    const [started, sent] = await Promise.all([
+      api.post('/conversations/start', { id: chat.id }),
+      page ? page.find((f) => f.kind === 'adapter_ack' && f.cmdId === 'new', 'the ack') : api.post('/conversations/type', { id: chat.id, text: 'FAKE new' }),
+    ]);
+
+    assert.deepEqual([started.body.first, page ? sent.ok : sent.body.said], ['sent', page ? true : 'SENT'], how);
+    await until(() => chat.said().length >= 2, 'claude to read both');
+    await sleep(400);
+    assert.deepEqual([[...chat.said()].sort(), chat.starts()], [['FAKE kept', 'FAKE new'], 1], how);
+    page?.ws.close();
+  }
+});
+
+test('an agents-api that ends while it takes a message off the queue does not give it again at its next start', async() => {
+  let own = await startAgents('ends');
+
+  try {
+    const chat = await rested(own);
+
+    await own.post('/conversations/queue', { id: chat.id, text: 'FAKE kept' });
+    own.post('/conversations/start', { id: chat.id }).catch(() => {});
+    // Read by claude, and for 300 ms more in the queue.
+    await until(() => own.log(chat.id, 'claude').some((l) => l.said === 'FAKE kept'), 'claude to read it');
+    await until(() => own.file(`.queue/.${ chat.id }.handed`), 'that it was given to be noted', 250);
+    const ended = new Promise((resolve) => own.child.on('exit', resolve));
+
+    own.child.kill('SIGKILL');
+    await ended;
+    await sleep(500);
+    // The script it had begun may have ended by itself: put back what a machine without room had left there.
+    write(path.join(own.w, '.queue', chat.id), 'FAKE kept', 0o644);
+    own = await startAgents('ends');
+    await own.post('/conversations/queue', { id: chat.id, text: 'FAKE next' });
+    assert.equal((await own.post('/conversations/start', { id: chat.id })).body.first, 'sent');
+    await until(() => own.log(chat.id, 'claude').some((l) => l.said === 'FAKE next'), 'claude to read the next');
+    assert.deepEqual(own.log(chat.id, 'claude').filter((l) => /kept|next/.test(l.said || '')).map((l) => l.said), ['FAKE kept', 'FAKE next']);
+    assert.deepEqual([own.file(`.queue/${ chat.id }`), own.file(`.queue/.${ chat.id }.handed`)], [null, null]);
+  } finally {
+    own.child.kill('SIGKILL');
+  }
+});
+
 /* ── agy: a session it cannot reopen ───────────────────────────────────────────────────────────── */
 
 test('an agy conversation whose session cannot be reopened stops, says resume-failed, and keeps its id and message', async() => {

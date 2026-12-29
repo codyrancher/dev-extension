@@ -406,7 +406,7 @@ test('every pod lookup goes through the one memo, and every exec or proxy failur
   assert.doesNotMatch(agent, /\/v1\/pods\/\$\{ AGENT_NS \}/);
   assert.match(fnOf(agent, 'export async function agentPod(): Promise<string | null> {'), /return readAgentPod\(\);/);
   assert.doesNotMatch(agent, /agentPodStartedAt/);
-  assert.match(fnOf(apiWorkspaces, 'export async function workspacePod(name: string): Promise<string | null> {'), /runningPods\.lookup\(`\$\{ activeBase\(\) \}\|\$\{ namespace \}`, namespace,/);
+  assert.match(fnOf(apiWorkspaces, 'async function podIn('), /runningPods\.lookup\(`\$\{ activeBase\(\) \}\|\$\{ namespace \}\|\$\{ whose \}`, namespace,/);
 
   // Forgotten: an exec that could not reach the pod (pod.ts and api.ts), and a workspace started or
   // stopped from this page. pod-state.ts reaches agents-api through dev-api since step A3 and names

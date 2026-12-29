@@ -130,11 +130,12 @@ export function capacityStillComing(start, now) {
 }
 
 /**
- * What was started lately and is still to come: each start's usual cost less what it is seen to use.
+ * What was started lately and is still to come: each start's usual cost less what it was seen to use.
  *
  * One start counts for half the room at most, or a small machine would be full after a single one.
  *
- * @param starts `[{ kind, tool, at, cores, memory }]`, `at` in ms, `cores` and `memory` what it uses now.
+ * @param starts `[{ kind, tool, at, cores, memory, limit }]`, `at` in ms, `cores` and `memory` the most it was seen to use,
+ *   `limit` the cores it is held under, if it is: it comes to no more than that.
  */
 export function capacityComing(starts, node, settings = CAPACITY_DEFAULTS, now = Date.now()) {
   const most = { cores: (node.cores - capacityReserve(node.cores, settings)) / 2, memory: node.memory / 4 };
@@ -146,7 +147,7 @@ export function capacityComing(starts, node, settings = CAPACITY_DEFAULTS, now =
     }
     const usual = capacityCost(start.kind, start.tool);
 
-    out.cores += Math.max(0, Math.min(usual.cores, most.cores) - (start.cores || 0));
+    out.cores += Math.max(0, Math.min(usual.cores, most.cores, start.limit ?? Infinity) - (start.cores || 0));
     out.memory += Math.max(0, Math.min(usual.memory, most.memory) - (start.memory || 0));
     out.count += 1;
   }
@@ -235,13 +236,14 @@ export function capacityEffective(level, { settings = CAPACITY_DEFAULTS, ours = 
 
 /**
  * Who is before whom: what was sent to the front first, then one of each person's in turn, the person served longest
- * ago first and each person's own in the order they asked.
+ * ago first and each person's own in the order they asked. A message that wakes a chat comes from something that runs by
+ * itself, seventeen in two minutes once, so it is behind all that the same person has started.
  *
- * @param entries `[{ id, owner, at, front }]`, `front` the ms it was sent to the front, or 0.
+ * @param entries `[{ id, owner, at, front, wake }]`, `front` the ms it was sent to the front, or 0.
  * @param served When each person's last one started, in ms.
  */
 export function capacityOrder(entries, served = {}, now = Date.now()) {
-  const byAge = (a, b) => a.at - b.at || String(a.id).localeCompare(String(b.id));
+  const byAge = (a, b) => !!a.wake - !!b.wake || a.at - b.at || String(a.id).localeCompare(String(b.id));
   const out = (entries || []).filter((e) => e.front).sort((a, b) => a.front - b.front || byAge(a, b));
   const waiting = new Map();
 
@@ -370,6 +372,11 @@ function capacityWhy(at, level, most) {
  */
 export function capacityText(at, { level = 'ok', most = CAPACITY_DEFAULTS.setupsAtOnce } = {}) {
   const { entry } = at;
+
+  if (entry.wake) {
+    // Read by another chat's agent as often as not, so "that chat" is the one that was written to.
+    return `${ level === 'ok' ? 'Others are ahead in line' : `This Rancher is ${ level }` }, so that chat's agent has not started. Your message is kept and is delivered by itself when there is room: that chat is ${ capacityPlace(at.place) } in line. Do not send it again.`;
+  }
   const place = `is ${ capacityPlace(at.place) } in line`;
   const said = {
     workspace: `${ entry.workspace } ${ place } and is made by itself. There is nothing more to do for it.`,
@@ -393,7 +400,7 @@ export function capacitySetupNote(at, { level = 'ok', most = CAPACITY_DEFAULTS.s
 }
 
 /** What `tools status` says in a workspace whose limit is lowered. */
-export const CAPACITY_SLOWED_NOTE = 'This workspace is slower for now, because this Rancher is full. Give builds and tests longer before you call them failed.';
+export const CAPACITY_SLOWED_NOTE = 'This workspace is slower for now, to make room for other work on this Rancher. Give builds and tests longer before you call them failed.';
 
 // -- What pausing would lose -----------------------------------------------------------------
 
@@ -458,7 +465,7 @@ const CAPACITY_TIGHT = 0.9;
 const CAPACITY_PRESSURE = 40;
 const CAPACITY_TIGHT_PRESSED = 0.8;
 const CAPACITY_LOOSE = 0.75;
-/** At this share the node is quiet, and every limit goes back at once. */
+/** At this share the node is quiet, and every limit goes back. */
 const CAPACITY_QUIET = 0.5;
 /** A container at this share of its limit is held by it, so what it would use is not known. */
 const CAPACITY_HELD = 0.9;
@@ -469,6 +476,28 @@ const CAPACITY_ROOM_UNDER = 5;
 const CAPACITY_ROOM_BAND = 3;
 /** How long after somebody last waited for the processor what was slowed stays slowed, or the two would take turns. */
 export const CAPACITY_ROOM_MS = 5 * 60_000;
+/**
+ * The most a limit goes up by in one write, while at least the same part of it is used: given back whole, twenty of them
+ * would fill the machine again before the next look. Not by CAPACITY_HELD, as use is a mean over a minute, and one whose
+ * limit went up half a minute ago looks held by nothing.
+ */
+const CAPACITY_BACK = 2;
+/** An answer of the apiserver that took this long was slow; this many in a row, and the machine is starving it. */
+const CAPACITY_SLOW_MS = 1000;
+const CAPACITY_SLOW_ROW = 2;
+
+/**
+ * Whether the apiserver is slow, from how long it took to answer (`ms`) and what this said before: from two slow answers
+ * in a row until it has been quick for a minute. It is what a full machine takes down first, and Workbench asks it
+ * every 15 s anyway, while the machine's own use is a mean over a minute.
+ */
+export function capacitySlow(ms, was = null, now = Date.now()) {
+  const row = ms > CAPACITY_SLOW_MS ? (was?.row || 0) + 1 : 0;
+  const slow = row >= CAPACITY_SLOW_ROW;
+  const at = slow || (was?.slow && row) ? now : was?.at || 0;
+
+  return { ms, row, at, slow: slow || (!!was?.slow && now - at < CAPACITY_SETTLE_MS) };
+}
 
 /** `250m`, `2`, `1500000000n`, or a number, in cores; null when there is none. */
 export function capacityCores(quantity) {
@@ -558,24 +587,38 @@ function capacityMakeRoom(node, containers, mine, settings, floor) {
  * The template's limit is the truth: `limit` below it is ours only when `ours` says so (the field's manager), and a
  * limit somebody else changed is left alone. Nothing here is remembered, so a restart changes nothing.
  *
+ * While the apiserver is slow (capacitySlow) there is no time for steps: everything that is hungry goes to its floor at
+ * once, and nothing is given back. On a machine less than half in use they are not what slows it, and are left alone.
+ *
  * @param node `{ cores, used, pressure }`, `used` over a minute.
  * @param containers `[{ key, tool, template, request, limit, ours, use }]` in cores; `template` null for no limit.
- * @param waits `wanted` while somebody waits for the processor there, or was just let past it on a full node; `lately`
- *   until nobody has for `CAPACITY_ROOM_MS`.
+ * @param when `slow` while the apiserver is; `wanted` while somebody waits for the processor there, or was just let past
+ *   it on a full node; `lately` until nobody has for `CAPACITY_ROOM_MS`.
  * @returns `[{ key, limit, back }]`, `back` when it is the template's limit again.
  */
-export function capacityGovern(node, containers, settings = CAPACITY_DEFAULTS, { wanted = false, lately = false } = {}) {
+export function capacityGovern(node, containers, settings = CAPACITY_DEFAULTS, { slow = false, wanted = false, lately = false } = {}) {
   const share = node.used / node.cores;
   const full = (c) => c.template ?? node.cores;
   const lowered = (c) => c.ours && c.limit !== null && c.limit < full(c);
-  const back = (c) => ({ key: c.key, limit: full(c), back: true });
+  const held = (c) => c.limit !== null && c.use >= CAPACITY_HELD * c.limit;
+  const upTo = (c, limit) => {
+    const next = c.use * CAPACITY_BACK >= c.limit ? Math.min(limit, CAPACITY_BACK * c.limit) : limit;
 
-  if (settings.governor === 'off' || (share <= CAPACITY_QUIET && !wanted && !lately)) {
-    return containers.filter(lowered).map(back);
+    return next >= full(c) ? { key: c.key, limit: full(c), back: true } : { key: c.key, limit: next, back: false };
+  };
+
+  if (settings.governor === 'off') {
+    return containers.filter(lowered).map((c) => ({ key: c.key, limit: full(c), back: true }));
+  }
+  if (share <= CAPACITY_QUIET && (slow || (!wanted && !lately))) {
+    return slow ? [] : containers.filter(lowered).map((c) => upTo(c, full(c)));
   }
   const floor = (c) => Math.max(CAPACITY_FLOOR, c.request || 0);
   const mine = containers.filter((c) => (lowered(c) || (c.limit ?? null) === c.template) && floor(c) < full(c) && (lowered(c) || c.use >= CAPACITY_FLOOR));
 
+  if (slow) {
+    return mine.filter((c) => (c.limit ?? node.cores) - floor(c) >= CAPACITY_STEP * (c.limit ?? node.cores)).map((c) => ({ key: c.key, limit: floor(c), back: false }));
+  }
   if (wanted) {
     return capacityMakeRoom(node, containers, mine, settings, floor);
   }
@@ -588,7 +631,7 @@ export function capacityGovern(node, containers, settings = CAPACITY_DEFAULTS, {
   const reserve = capacityReserve(node.cores, settings);
   const others = Math.max(0, node.used - mine.reduce((sum, c) => sum + c.use, 0));
   const total = Math.max(node.cores / 2, node.cores - Math.max(reserve, others + reserve / 2));
-  const asks = mine.map((c) => (c.limit !== null && c.use >= CAPACITY_HELD * c.limit ? full(c) : c.use));
+  const asks = mine.map((c) => (held(c) ? full(c) : c.use));
   const shares = capacityShares(asks, total);
   const out = [];
 
@@ -598,7 +641,7 @@ export function capacityGovern(node, containers, settings = CAPACITY_DEFAULTS, {
     const next = fits ? full(c) : Math.min(full(c), Math.max(floor(c), shares[i]));
 
     if (next < now ? tight && now - next >= CAPACITY_STEP * now : loose && next > now && (fits || next - now >= CAPACITY_STEP * now)) {
-      out.push(next >= full(c) ? back(c) : { key: c.key, limit: next, back: false });
+      out.push(next < now ? { key: c.key, limit: next, back: false } : upTo(c, next));
     }
   });
 
@@ -619,6 +662,6 @@ export function capacityHealth({ settings = CAPACITY_DEFAULTS, supported = true,
 
   return {
     state:  'ready',
-    detail: [slowed && `${ slowed } slowed for now, because this Rancher is full.`, refused && `${ refused } could not be slowed: Kubernetes refused the change.`].filter(Boolean).join(' '),
+    detail: [slowed && `${ slowed } slowed for now, to make room for other work.`, refused && `${ refused } could not be slowed: Kubernetes refused the change.`].filter(Boolean).join(' '),
   };
 }

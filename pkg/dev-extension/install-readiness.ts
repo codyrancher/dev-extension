@@ -248,8 +248,10 @@ export async function readInstallReadiness(): Promise<boolean> {
         await markSetupDone();
       } catch (e: Json) {
         // Read again like any other failed row: the next pass finds the service ready and asks once more. Where an
-        // earlier Workbench kept something, that row says it.
-        if (!keptRow()) {
+        // earlier Workbench kept something, that row says it, unless the record is made (`adopted`) and only the end isn't.
+        if (e?.adopted) {
+          setInstallStep('devApi', 'failed', 'Running, but setup is not recorded as done yet. Trying again.', e.message);
+        } else if (!keptRow()) {
           setInstallStep('devApi', 'failed', 'Running, but it could not make your record yet. Trying again.', e?.message || String(e));
         }
 

@@ -24,11 +24,13 @@ test('"On this button": in menu order, the face marked, each with its note', () 
   const draft = editDraft({ edited: { 'rerun-ci': { label: 'Run them again' } } }, 'fix-feedback');
   const rows = draftRows(draft, VARS, ['address-feedback']);
 
-  assert.equal(rows[0].id, 'address-feedback');
-  assert.equal(rows[0].isFace, true);
-  assert.equal(rows[0].note, 'prompt');
-  assert.equal(rows[1].note, 'edited');
-  assert.equal(rows[1].label, 'Run them again');
+  const row = (id) => rows.find((r) => r.id === id);
+
+  assert.equal(rows[0].id, 'merge');
+  assert.equal(row('address-feedback').isFace, true);
+  assert.equal(row('address-feedback').note, 'prompt');
+  assert.equal(row('rerun-ci').note, 'edited');
+  assert.equal(row('rerun-ci').label, 'Run them again');
   assert.equal(rows.find((r) => r.id === 'fix-issue').note, 'prompt');
   const jira = draftRows(editDraft(null, 'jira-workspace'), {}, []);
 
@@ -40,7 +42,7 @@ test('reorder, remove and add, and Add only for what can run here', () => {
   let draft = editDraft(null, 'fix-feedback');
 
   draft = moveIn(draft, 0, 1);
-  assert.deepEqual(draft.sel.slice(0, 2), ['rerun-ci', 'address-feedback']);
+  assert.deepEqual(draft.sel.slice(0, 2), ['merge-commit', 'merge']);
   assert.equal(moveIn(draft, 0, -1), draft, 'the top does not move up');
   draft = removeFrom(draft, 'rerun-ci');
   assert.ok(!draft.sel.includes('rerun-ci'));

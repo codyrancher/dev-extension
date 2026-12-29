@@ -29,7 +29,7 @@ import {
 import { stageFacts, queueFacts } from '../stage-facts.mjs';
 import { branchWorkspaceName } from '../own-pr-workspace.mjs';
 import { identityLeasedName } from '../workspace-identity.mjs';
-import { viewFacts, prMenu } from '../components/pr/pr-view.mjs';
+import { viewFacts, prFace, prMenu } from '../components/pr/pr-view.mjs';
 import { MESSAGE_TEMPLATES, setupRequest } from '../dev-api/workspace-setup.mjs';
 import { myWorkShow } from '../dev-api/my-work-queue.mjs';
 import { devSettingsUse, devSettingsFrom } from '../dev-settings.mjs';
@@ -626,7 +626,7 @@ test('the docs workspace\'s Feedback button, pressed the way the rail presses it
     return vue.slice(start, end + 6);
   };
   const methods = built({
-    docsWorkPressPrompt, railActionId, railContextId, actionButton, actionPrompt, OPEN_PR: 'open-pr-view', OPEN_GITHUB: 'open-github', STEP: 'step:', goesTo, MEMBERS: 'members', actionsDoc: () => null, skillPrompt: rail.skillPrompt, skillTemplate: rail.skillTemplate, ACTION_TEMPLATES: rail.ACTION_TEMPLATES,
+    docsWorkPressPrompt, railActionId, railContextId, actionButton, actionPrompt, OPEN_PR: 'open-pr-view', OPEN_GITHUB: 'open-github', STEP: 'step:', goesTo, MEMBERS_ROW: { id: 'members' }, actionsDoc: () => null, skillPrompt: rail.skillPrompt, skillTemplate: rail.skillTemplate, ACTION_TEMPLATES: rail.ACTION_TEMPLATES,
   }, `const methods = { ${ ['railButton', 'runRailAction', 'pickSplit', 'runSkill', 'keyOf', 'templateOf'].map(member).join(',\n') } };`, 'methods');
   const press = async(repo, name) => {
     const sent = [];
@@ -757,8 +757,10 @@ test('a docs pull request offers no Fix checks anywhere, and Re-run failed check
     repo, own: true, hosted: true, meta: { state: 'OPEN', ci: checks, url: `https://github.com/${ repo }/pull/1200` }, reviewers: [],
   });
 
-  assert.ok(prMenu(state('rancher/dashboard')).some((r) => r.id === 'fix-ci'));
-  assert.ok(!prMenu(state('harvester/docs')).some((r) => r.id === 'fix-ci'));
+  const offers = (repo) => [prFace(state(repo)), ...prMenu(state(repo))].some((r) => r.id === 'fix-ci');
+
+  assert.ok(offers('rancher/dashboard'));
+  assert.ok(!offers('harvester/docs'));
   assert.ok(!actionButton('pr-view', { vars: prVars('harvester/docs', 1200), facts: viewFacts(state('harvester/docs')) }).items.some((i) => i.id === 'fix-ci'));
   const pr = read('components/WorkspacePr.vue');
 

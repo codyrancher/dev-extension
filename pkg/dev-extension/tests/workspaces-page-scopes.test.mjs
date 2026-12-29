@@ -35,7 +35,7 @@ function page({ scope, isAdmin = true, lists }) {
   const methods = new Function(...Object.keys(deps), `return {\n${ heads.map(method).join('') }};`)(...Object.values(deps));
 
   return {
-    ...methods, calls, scope, isAdmin, workspaces: [], sharedWorkspaces: [], allWorkspaces: [], deleting: {}, busy: {}, mineRows: [], askText: async({ work }) => {
+    ...methods, checked: (row, question) => question, calls, scope, isAdmin, workspaces: [], sharedWorkspaces: [], allWorkspaces: [], deleting: {}, busy: {}, mineRows: [], askText: async({ work }) => {
       await work('why');
 
       return 'why';

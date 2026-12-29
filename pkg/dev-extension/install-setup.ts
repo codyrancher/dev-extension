@@ -256,8 +256,22 @@ export async function markSetupDone(): Promise<void> {
   markingDone = (async() => {
     await adoptInstaller();
     const plugin = await devFetch(PLUGIN_PATH, { timeoutMs: 8_000 }).catch(() => null);
+    const done = { pluginUid: plugin?.metadata?.uid || '', version: OUR_VERSION };
+    // dev-api writes the marker, since a cluster can refuse the person who set Workbench up (V70). Asked apart from the
+    // record, so that a failure says which of the two it was, and the last card still knows what became of the notes.
+    const answer = await devFetch(`${ DEV_API }/system/adopt`, {
+      method: 'POST', timeoutMs: 15_000, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ done }),
+    }).catch((e: Json) => {
+      if (ADOPT_ANSWERS.includes(Number(e?.status))) {
+        return null;
+      }
+      throw Object.assign(e, { adopted: true });
+    });
 
-    await patchMarker({ doneAt: Date.now(), pluginUid: plugin?.metadata?.uid || '', version: OUR_VERSION }).catch(() => undefined);
+    // An older dev-api records nothing, and says so by leaving `doneAt` out.
+    if (!answer?.doneAt) {
+      await patchMarker({ doneAt: Date.now(), ...done }).catch(() => undefined);
+    }
     // The version the first update came from, for one made on Rancher's Extensions page (release-updates.ts
     // adoptOutsideUpdate). Created only: a record that is here already says more.
     await writeReleaseRecord(null, { [RELEASE_TRACK_GOOD]: OUR_VERSION }).catch(() => undefined);

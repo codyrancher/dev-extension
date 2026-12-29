@@ -17,7 +17,7 @@ import { workClassOf, workspaceClass } from './work-class.mjs';
 import { IDENTITY_DEFAULT_REPO as DEFAULT_REPO } from './workspace-identity.mjs';
 import { unreadByWorkspace, conversationReadAt } from './conversation-unread.mjs';
 import { actionApplies } from './action-applies.mjs';
-import { queueFacts } from './stage-facts.mjs';
+import { queueFacts, bumpFacts } from './stage-facts.mjs';
 import { workspaceItemName } from './first-run-copy.mjs';
 import { wokeBy, reasonSnoozable } from './snooze-reasons.mjs';
 import { docsWorkRepoFor, docsWorkCodeRepoOf } from './docs-work.mjs';
@@ -27,8 +27,9 @@ import { conversationPrivate } from './conversation-id.mjs';
 import { conversationPermission, conversationQuestion } from './ask-chips.mjs';
 import { plural } from './format.mjs';
 import { changesStand } from './next-up-refs.mjs';
-import { mergeWay } from './merge-ways.mjs';
-import { goesTo } from './own-next.mjs';
+import { mergeWay, MERGE_ON_GITHUB } from './merge-ways.mjs';
+import { ownNext, goesTo } from './own-next.mjs';
+import { reviewGoesTo, bumpWaits } from './review-next.mjs';
 
 export { workClassOf, workspaceClass, devRepos, LIVE_WORKSPACE, isDevRepo } from './work-class.mjs';
 
@@ -247,8 +248,14 @@ export function orderFor({ interruptDuty = false, order = NEXT_UP_ORDER } = {}) 
 /**
  * The task a card is placed by, in this table and the Workbench's (workbench-order.mjs WORKBENCH_KIND): a draft's red checks
  * wait for nobody, so they keep their own place; a feedback card with everything answered stands with the re-requests (`step`).
+ * An own open pull request whose checks fail has its place right after the reviews (the person, 2026-12-28), also when its
+ * next step is another one, as sending the replies that are drafted.
  */
 export function placedAs(item) {
+  if (item?.data?.checksFail && OWN_CARDS.has(item.task)) {
+    return 'pr-red';
+  }
+
   return item?.task === 'pr-red' && item.data?.draft ? 'draft-red' : item?.step || item?.task || '';
 }
 
@@ -728,7 +735,7 @@ export function workspaceItems({
     const moved = Math.max(s.othersAt || 0, ended.get(w.name) || 0, time(w.createdAt));
     const base = {
       workspace: w.name, repo, number: s.pr || 0, subject, key: subject, title: s.title || w.title || w.name, where: `in ${ placeOf(w.name, w, s) }`, place: placeOf(w.name, w, s),
-      at, changedAt: moved ? new Date(moved).toISOString() : '', url: s.links?.find((l) => /^PR/.test(l.label))?.url || '', origin: 'workspace', cls: workspaceClass(w), data: { label: s.label || '', status: s },
+      at, changedAt: moved ? new Date(moved).toISOString() : '', url: s.links?.find((l) => /^PR/.test(l.label))?.url || (s.pr ? `https://github.com/${ repo }/pull/${ s.pr }` : ''), origin: 'workspace', cls: workspaceClass(w), data: { label: s.label || '', status: s },
     };
     const push = (task, extra = {}) => out.push({ ...base, task, needs: TASKS[task].label, why: s.label || '', ...extra, data: { ...base.data, ...(extra.data || {}) } });
     const ctx = context[subject] || {};
@@ -928,15 +935,49 @@ function reviewStep(pr, { ctx, facts, again, changes }) {
   return null;
 }
 
+/** The card each step of an own pull request (own-next.mjs) is, so its card's words are about what its face does. */
+const STEP_TASKS = {
+  merge: 'merge', 'merge-commit': 'merge', [MERGE_ON_GITHUB.id]: 'merge', 'go-replies': 'reply-drafts', 'send-replies': 'reply-drafts', 'resolve-conflicts': 'conflicts', 'fix-ci': 'pr-red', 'see-checks': 'pr-red', 'address-feedback': 'fix-feedback', 'mark-ready': 'draft-green', rerequest: 'rerequest', 'request-reviewers': 'needs-reviewers', 'update-branch': 'behind',
+};
+/** Every card that is about an own pull request itself, and not about an agent at work on it. */
+const OWN_CARDS = new Set([...Object.values(STEP_TASKS), 'changes-requested', 'draft-to-read', 'thin', 'pr-ongoing']);
+
+/**
+ * An own pull request's facts for own-next.mjs: its queue row's, and what the last read of it said (`ctx`,
+ * home/next-up-data.ts). Until it is read, its reviews leave what the row says of them (reviewStep).
+ */
+export function ownFactsOf(pr, ctx = {}) {
+  const facts = queueFacts(pr);
+  const again = againOn(pr, ctx);
+  const changes = changesStand(pr);
+  const said = reviewStep(pr, { ctx, facts, again, changes });
+  const drafts = ctx.drafts || [];
+  // Changes stand and there is no step for them: pushed since, and only the checks are waited for.
+  const asksAgain = said ? said.task === 'rerequest' || !!said.data?.answered : changes;
+  // A review newer than the read says more than the read does.
+  const read = ctx.feedback !== undefined && !(ctx.againAt && Math.max(0, ...(pr.reviews || []).map((r) => time(r.at))) > ctx.againAt);
+
+  return {
+    ...facts,
+    own:         true,
+    again:       again.length || Number(asksAgain),
+    replies:     drafts.length,
+    repliesToGo: draftsToGo(drafts),
+    feedback:    read ? ctx.feedback : Number(changes || said?.task === 'fix-feedback'),
+    answered:    read ? !!ctx.answered : asksAgain,
+    praise:      ctx.praise || 0,
+  };
+}
+
 /** The person's own PRs: drafted replies, changes requested, re-request, conflicts, red, reviewers, a green draft, behind, thin, merge. */
 export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = {}) {
   const out = [];
 
-  for (const pr of mine || []) {
+  for (const pr of (mine || []).filter((one) => !one.merged)) {
     const subject = prKey(pr.repo, pr.number);
     const base = {
       subject, key: subject, repo: pr.repo, number: pr.number, title: `#${ pr.number } ${ pr.title }`, url: pr.url, workspace: workspaceOf(pr), where: pr.repo,
-      at: pr.updatedAt || pr.createdAt || '', changedAt: pr.pushedAt || pr.updatedAt || '', origin: 'pr', cls: workClassOf({ repo: pr.repo }), data: { pr, draft: !!pr.draft },
+      at: pr.updatedAt || pr.createdAt || '', changedAt: pr.pushedAt || pr.updatedAt || '', origin: 'pr', cls: workClassOf({ repo: pr.repo }), data: { pr, draft: !!pr.draft, checksFail: !pr.draft && !!pr.checks?.failing, read: context[subject]?.feedback !== undefined },
     };
     const push = (task, extra = {}) => out.push({ ...base, task, needs: TASKS[task].label, why: '', ...extra, data: { ...base.data, ...(extra.data || {}) } });
     // Not once whoever asked for them is asked to look again: then it waits on them (rancher/dashboard#20199).
@@ -944,14 +985,17 @@ export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = 
     const asked = (pr.reviewers || []).length > 0;
     const ctx = context[subject] || {};
     const drafts = ctx.drafts || [];
-    // What the pull request view and the workspace's actions row would offer, by the same rule (action-applies.mjs).
-    const facts = queueFacts(pr);
+    // What the pull request view and the workspace's button put first, by the same rule (own-next.mjs).
+    const facts = ownFactsOf(pr, ctx);
+    const step = ownNext(facts)?.face || '';
 
     if (drafts.length) {
       push('reply-drafts', { data: { drafts, draftsIn: ctx.draftsIn || '' } });
     }
     const again = againOn(pr, ctx);
-    const next = reviewStep(pr, { ctx, facts, again, changes });
+    const said = reviewStep(pr, { ctx, facts, again, changes });
+    // With something still to answer nobody is asked again, whatever the row alone says.
+    const next = said?.task === 'rerequest' && step === 'address-feedback' ? null : said;
 
     if (next) {
       push(next.task, { ...next, changedAt: latest(base.changedAt, ...(pr.reviews || []).map((r) => r.at)) });
@@ -978,8 +1022,17 @@ export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = 
     if (!pr.draft && String(pr.body || '').trim().length < 40) {
       push('thin', { why: 'A reviewer has to read the diff to find out what it is for.' });
     }
-    // Nothing to do on it now: still drawn, so the person's ongoing work is on the list (the Workbench, 2026-12-01).
-    if (!out.some((item) => item.subject === subject)) {
+    const its = out.filter((item) => item.subject === subject);
+    const task = step === 'address-feedback' && changes ? 'changes-requested' : STEP_TASKS[step];
+    const first = its.find((item) => item.task === task) || (step === 'rerequest' && its.find((item) => FEEDBACK_TASKS.includes(item.task) && item.data.answered));
+
+    // Its card is its next step (oneRowPerSubject), whatever else it could be: the face and the words say one thing.
+    if (first) {
+      first.next = true;
+    } else if (task) {
+      push(task, { next: true, why: { 'fix-feedback': 'Somebody waits for your answer.', rerequest: 'Reviewed before, and nobody is asked to look again.' }[task] || '', data: task === 'rerequest' ? { reviewedBefore: true, again } : {} });
+    } else if (!its.length) {
+      // Nothing to do on it now: still drawn, so the person's ongoing work is on the list (the Workbench, 2026-12-01).
       push('pr-ongoing', ongoingOf(pr));
     }
   }
@@ -1023,7 +1076,7 @@ export function reviewingItems(reviewing = [], assignedPrs = [], {
   const assigned = new Set((assignedPrs || []).map((pr) => prKey(pr.repo, pr.number)));
   const rows = [...(reviewing || []), ...(assignedPrs || []).filter((pr) => !(reviewing || []).some((r) => prKey(r.repo, r.number) === prKey(pr.repo, pr.number)))];
 
-  for (const pr of rows) {
+  for (const pr of rows.filter((one) => !one.merged)) {
     const subject = prKey(pr.repo, pr.number);
 
     // Its review has begun in a workspace, whose card speaks for it (`started`: startedReviews).
@@ -1167,7 +1220,7 @@ export function dependabotItems({ groups = [], prs = [], reviews = {}, repo = ''
       needs: `A ${ sev } advisory`, why: (g.packages || []).join(', '), at: g.createdAt || '', changedAt: g.updatedAt || g.createdAt || '', origin: 'alert', cls, data: { kind: 'advisory', rank: sevRank[sev] ?? 7, group: g },
     });
   }
-  for (const pr of prs || []) {
+  for (const pr of (prs || []).filter((one) => !one.merged)) {
     const review = reviews?.[String(pr.number)] || null;
     const verdict = lower(review?.verdict);
     const green = ciGreen(pr.ci);
@@ -1177,7 +1230,7 @@ export function dependabotItems({ groups = [], prs = [], reviews = {}, repo = ''
       subject: prKey(repo, pr.number), key: `bot:${ pr.number }`, task: 'dependabot', repo, number: pr.number, title: `#${ pr.number } ${ pr.packageName || pr.title }`, url: pr.url, workspace: review?.workspace || '', where: repo,
       needs: { cleared: 'A bump your review cleared', stopped: 'A bump the review stopped', green: 'A green bump, not reviewed', red: 'A red bump, not reviewed' }[kind],
       why: review?.reason || (pr.fromVersion ? `${ pr.fromVersion } → ${ pr.toVersion }` : ''), at: pr.updatedAt || '', changedAt: pr.updatedAt || '', origin: 'bot', cls, data: {
-        kind, rank: { cleared: 1, stopped: 3, green: 4, red: 8 }[kind], pr, review, green,
+        kind, rank: { cleared: 1, stopped: 3, green: 4, red: 8 }[kind], pr, review, green, waits: bumpWaits(bumpFacts(pr, review)),
       },
     });
   }
@@ -1251,18 +1304,32 @@ function nextStepOrder(order) {
  */
 export function oneRowPerSubject(items, order = NEXT_UP_ORDER) {
   const best = new Map();
+  const ranked = rank(items, nextStepOrder(order));
+  const steps = new Map(ranked.filter((item) => item.next).map((item) => [item.subject, item]));
+  // A bump's card is the one on Dependabot's list: to the workspace it was reviewed in, a person's review has not started.
+  const bumps = new Map(ranked.filter((item) => item.task === 'dependabot' && item.data?.pr).map((item) => [item.subject, item]));
+  const asReview = (item) => bumps.has(item.subject) && REVIEWS_OF_OTHERS.has(item.task) && item.task !== 'review-running';
+  // An own pull request's card is its next step (mineItems `next`). One made from what its workspace had read
+  // gives way once the pull request itself is read.
+  const lead = (item) => {
+    if (asReview(item)) {
+      return bumps.get(item.subject);
+    }
+    const step = steps.get(item.subject);
 
-  for (const item of rank(items, nextStepOrder(order))) {
+    return step && OWN_CARDS.has(item.task) && (item.origin === 'pr' || step.data.read) ? step : item;
+  };
+
+  for (const item of ranked) {
+    if (!best.has(item.subject)) {
+      best.set(item.subject, { ...lead(item), chips: [] });
+    }
     const held = best.get(item.subject);
 
-    if (!held) {
-      best.set(item.subject, { ...item, chips: [] });
-    } else {
-      // The subject's workspace, wherever it was read: a review requested with its `pr-<n>` made and nothing started in it
-      // is the request's card, with that workspace on it (open-workspace-brief spec v1).
-      held.workspace = held.workspace || item.workspace || '';
-    }
-    if (held && held.task !== item.task && !held.chips.includes(TASKS[item.task].label)) {
+    // The subject's workspace, wherever it was read: a review requested with its `pr-<n>` made and nothing started in it
+    // is the request's card, with that workspace on it (open-workspace-brief spec v1).
+    held.workspace = held.workspace || item.workspace || '';
+    if (held.task !== item.task && !held.chips.includes(TASKS[item.task].label) && !(asReview(item) && ['review-asked', 'review-unstarted'].includes(item.task))) {
       held.chips.push(TASKS[item.task].label);
       // What the lower task knew is kept for the row's perform (drafts, a CI verdict).
       held.data = { ...item.data, ...held.data, drafts: held.data.drafts || item.data.drafts, verdict: held.data.verdict || item.data.verdict };
@@ -1442,7 +1509,7 @@ export const PREP_LINE = {
     const theirs = open.filter((x) => !me || lower(x.lastAuthor) !== me);
 
     if (readyToAskAgain(ctx, ctx?.me)) {
-      // Its button asks them again (NextUpWidget actionsOf): the line says why, and whom.
+      // Its button asks them again (own-next.mjs): the line says why, and whom.
       const again = ctx?.again?.length ? atNames(ctx.again) : 'the reviewer';
 
       return text(`You answered ${ open.length === 1 ? 'the open thread' : `all ${ open.length } open threads` } · ask ${ again } to look again`);
@@ -1458,6 +1525,10 @@ export const PREP_LINE = {
     if (open.length && !theirs.length) {
       // Answered, and whoever would be asked is asked already: what else waits, as its workspace says it.
       return text(plainLine(item.why || '') || 'Changes were requested');
+    }
+
+    if (!open.length && item.task === 'fix-feedback' && item.why) {
+      return text(plainLine(item.why));
     }
 
     return text(open.length ? `${ n(open.length, 'open thread', 'open threads') } · changes requested` : 'Changes were requested');
@@ -1497,7 +1568,7 @@ export const PREP_LINE = {
     const bump = pr.fromVersion ? `${ pr.packageName || '' } ${ pr.fromVersion } → ${ pr.toVersion }`.trim() : '';
     const verdict = item.data?.review?.verdict ? `review says ${ String(item.data.review.verdict).toLowerCase() }` : '';
 
-    return text([bump, verdict].filter(Boolean).join(' · ') || (item.data?.kind === 'advisory' ? item.why : ''));
+    return text([bump, verdict, item.data?.waits].filter(Boolean).join(' · ') || (item.data?.kind === 'advisory' ? item.why : ''));
   },
   // None: its Merged badge says it, and the section why.
   'workspace-merged':  () => null,
@@ -1535,6 +1606,10 @@ export function readyToAskAgain(ctx, me = '') {
  * always has one, for its mark to stand before: with no words, what the task is ("Question for you").
  */
 export function prepLineOf(item, context = {}) {
+  // Why the card's face is what it is (review-next.mjs), which its own line does not say.
+  if (context?.why && !item?.data?.discussion) {
+    return withAuthor(item, context.why);
+  }
   if (item?.data?.discussion) {
     const said = agentLine(item, item.data.discussion.said || '');
 
@@ -1545,7 +1620,8 @@ export function prepLineOf(item, context = {}) {
   const build = item && PREP_LINE[item.task];
   const line = build ? build(item, context || {}) : null;
 
-  if (item?.task === 'dependabot' && item.data?.kind === 'cleared') {
+  // What it waits for comes before who approved it.
+  if (item?.task === 'dependabot' && item.data?.kind === 'cleared' && !item.data.waits) {
     const approved = PREP_LINE.merge(item, context);
 
     if (approved) {
@@ -1763,7 +1839,8 @@ const ALWAYS_STARTS = new Set(['review-asked', 'review-unstarted', 'issue-not-st
  * - `start` (2): starts the work in one press, then opens the modal on the started conversation;
  * - `pr` (3): a decision on a PR with no workspace: the workspace page's PR view in the modal;
  * - `drawer` (4): a drawer agent: the agent drawer at its conversation;
- * - `place` (5): GitHub in a new tab (Pick one, and the issue of a docs card whose docs repository is not known);
+ * - `place` (5): GitHub in a new tab (Pick one, the issue of a docs card whose docs repository is not known, and a bump
+ *   the agent cleared that can't be merged yet);
  * - `delete`: its workspace deleted, after a check for work GitHub does not have and a question (DeleteWorkspace.vue);
  * - `merge`: merged from the card, after the question over My Work; nothing opens (the person, 2026-12-29);
  * - `machine-workspace`: a machine workspace's conversation, on its page.
@@ -1796,11 +1873,11 @@ export function faceRuleOf(item) {
     return 'drawer';
   }
   if (task === 'dependabot') {
-    if (item.data?.kind === 'cleared' && item.data.green) {
-      return 'merge';
+    if (item.data?.waits) {
+      return 'place';
     }
 
-    return 'start';
+    return item.data?.kind === 'cleared' && item.data.green ? 'merge' : 'start';
   }
   if (ALWAYS_STARTS.has(task)) {
     return 'start';
@@ -1850,9 +1927,9 @@ function faceLabel(item, rule) {
     return draftsToGo(drafts) ? `Review ${ plural(draftsToGo(drafts), 'reply', 'replies') }` : `Send ${ plural(drafts.length, 'reply', 'replies') }…`;
   case 'changes-requested':
   case 'fix-feedback':
-    return rule === 'start' ? 'Address feedback' : 'Read the feedback';
+    return rule === 'start' ? 'Address the feedback' : 'Read the feedback';
   case 'pr-red':
-    return rule === 'start' ? 'Fix checks' : 'See the failing checks';
+    return rule === 'start' ? 'Fix checks with the agent' : 'See the failing checks';
   case 'conflicts':
     return rule === 'start' ? 'Resolve conflicts' : 'See the conflicts';
   case 'behind':
@@ -1860,7 +1937,7 @@ function faceLabel(item, rule) {
   case 'merge':
     return mergeWay('merge').label;
   case 'draft-green':
-    return 'Mark ready…';
+    return 'Mark ready for review…';
   case 'rerequest':
     return 'Re-request review…';
   case 'needs-reviewers':
@@ -1895,6 +1972,9 @@ function faceLabel(item, rule) {
   case 'jira-urgent':
     return item.data?.step || 'Triage';
   case 'dependabot':
+    if (rule === 'place') {
+      return 'Open on GitHub';
+    }
     if (rule !== 'start') {
       return mergeWay('bot-merge').label;
     }
@@ -1902,7 +1982,7 @@ function faceLabel(item, rule) {
       return 'Start fix';
     }
 
-    return item.data?.review ? 'Review again' : 'Review';
+    return item.data?.review ? 'Review again' : 'Review the bump';
   case 'pick-up':
     return 'Pick one';
   case 'workspace-merged':
@@ -1928,15 +2008,14 @@ function startOf(item) {
  * (review round 1: always there), or one about something a workspace can be made for the way a start would make it
  * (home/next-up-run.ts workspacePlanOf): a pull request or an issue in a repository, or an issue's docs where its docs
  * repository is known. Not a drawer conversation, the pick-up pool, a Jira bug (which carries no repository) or an
- * advisory (which is about neither). Never a Dependabot bump: its `pr-<n>` would be read as a review, whose card would
- * take the bump's place.
+ * advisory (which is about neither). A Dependabot bump's is opened, never made: the agent's review makes it.
  */
 function openWorkspaceOffered(item, rule) {
-  if (item?.task === 'dependabot') {
-    return false;
-  }
   if (item?.workspace) {
     return true;
+  }
+  if (item?.task === 'dependabot') {
+    return false;
   }
   if (rule === 'drawer' || item?.task === 'pick-up' || !item?.repo || !(Number(item?.number) > 0)) {
     return false;
@@ -1950,7 +2029,7 @@ function openWorkspaceOffered(item, rule) {
  * face: `{ id, label, rule, link, starts?, pr?, external?, url? }`, `rule` as faceRuleOf says, `link` where it
  * lands (workspaceLinkOf). The menu is its caret, in groups, each row carrying its `group`:
  * - `workspace`: "Open workspace", first on every card about an issue or a pull request (open-workspace-brief spec
- *   v1), Dependabot's bumps aside: its workspace in the modal where the badge lands (`workspace`), also where the face
+ *   v1), a Dependabot bump's once it has one: its workspace in the modal where the badge lands (`workspace`), also where the face
  *   opens it too, or, with none, made first with no agent (`makes`, said in its second line);
  * - `look`: "Look first", only on a card whose face starts an agent, has no workspace and has a pull request to look
  *   at first; nothing starts. Its workspace, when it has one, is Open workspace's. Issues and Jira bugs have none:
@@ -1968,7 +2047,7 @@ export function nextUpRowActions(item, now = new Date()) {
   const pr = item?.number && item?.repo && !/^(issue|docs):/.test(String(item.subject || '')) ? { repo: item.repo, number: Number(item.number) } : null;
   const primary = {
     // A docs card that cannot start opens its issue (action-registry.mjs open-issue), not the pool's "Pick one".
-    id: item?.task === 'docs-not-started' && rule === 'place' ? 'open-issue' : {
+    id: item?.task === 'docs-not-started' && rule === 'place' ? 'open-issue' : item?.task === 'dependabot' && rule === 'place' ? 'open-github' : {
       workspace: 'open', 'machine-workspace': 'open-machine-workspace', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url', delete: 'delete-workspace', merge: item?.task === 'dependabot' ? 'bot-merge' : 'merge',
     }[rule],
     label: faceLabel(item, rule),
@@ -2009,17 +2088,26 @@ export function nextUpRowActions(item, now = new Date()) {
 
 /** Where a step of the person's own pull request is done in its view (`focus`, workspace-link.mjs). */
 const STEP_AT = {
-  'go-replies': 'first:draft', 'send-replies': 'send', 'send-rerequest': 'send', 'rerequest-only': 'reviewers', 'see-checks': 'tab:checks', 'read-feedback': 'first:needs-you', rerequest: 'reviewers',
+  'go-replies': 'first:draft', 'send-replies': 'send', 'send-rerequest': 'send', 'rerequest-only': 'reviewers', 'see-checks': 'tab:checks', 'read-feedback': 'first:needs-you', rerequest: 'reviewers', 'request-reviewers': 'reviewers',
+  // Somebody else's (review-next.mjs), where the findings and the drafts are gone through, posted and sent.
+  'go-findings': 'first:finding', 'read-replies': 'first:needs-you', 'look-again': 'filter:since-review', 'post-findings': 'post', 'post:requestChanges': 'post', 'post:shipWithComments': 'post', 'post:postComments': 'post', 'post-all-comments': 'post', 'add-summary': 'add-summary', 'ship-without': 'ship-without',
 };
+/** The cards whose face is a step of somebody else's pull request, which is pressed as theirs is. */
+const STEP_CARDS = { 'start-review': 'review-asked', 'new-commits': 'review-response' };
 
 /**
- * The press of one step of a card's pull request (own-next.mjs `rows`), in the shape of a face (nextUpRowActions
- * `primary`): merged or run again from the card, started with the agent, done on GitHub in a new tab, or gone to in the
+ * The press of one step of a card's pull request (own-next.mjs and review-next.mjs `rows`), in the shape of a face (nextUpRowActions
+ * `primary`): merged, marked ready or run again from the card, started with the agent, done on GitHub in a new tab, or gone to in the
  * pull request's view, in its workspace when it has one.
  */
 export function stepPress(item, row) {
-  const id = row.id;
-  const press = (rule, extra = {}) => ({ id, label: goesTo(row), rule, link: workspaceLinkOf(item), ...extra });
+  // `step` is review-next.mjs's own name, where the row carries the action's.
+  const id = row.step || row.id;
+
+  if (STEP_CARDS[id]) {
+    return { ...nextUpRowActions({ ...item, task: STEP_CARDS[id], data: { ...item.data, checking: false } }).primary, id: row.id, label: row.label };
+  }
+  const press = (rule, extra = {}) => ({ id: row.id, label: row.step ? reviewGoesTo({ ...row, id }) : goesTo(row), rule, link: workspaceLinkOf(item), ...extra });
   const pages = { 'merge-github': '', 'update-branch': '', 'conflicts-github': '/conflicts' };
 
   if (mergeWay(id)) {
@@ -2030,6 +2118,12 @@ export function stepPress(item, row) {
   }
   if (id === 'rerun-ci') {
     return press('rerun');
+  }
+  if (id === 'mark-ready') {
+    return press('ready');
+  }
+  if (id === 'bot-forget') {
+    return press('forget');
   }
   if (!STEP_AT[id]) {
     return press('start', { starts: true });
@@ -2103,6 +2197,10 @@ export function faceDoes(item, primary = nextUpRowActions(item).primary) {
     return mergeWay(primary.id)?.bot ? 'asks, then approves and merges it on GitHub' : 'asks, then merges it on GitHub';
   case 'rerun':
     return 'runs its failed checks again on GitHub';
+  case 'ready':
+    return 'takes it out of draft on GitHub, which tells its reviewers';
+  case 'forget':
+    return 'forgets the agent\'s review of it';
   case 'delete':
     return 'checks its workspace for work GitHub does not have, then asks before deleting it';
   default:

@@ -14,8 +14,8 @@ export const SKILLS_GATE_NEEDS = {
   doc:                { skill: 'my-harvester-docs', press: 'Start doc', work: 'write an issue\'s docs', optional: true },
   review:             { skill: 'my-pr-full-review', press: 'Start the review', work: 'review a pull request' },
   'review-again':     { skill: 'my-pr-review-new-commits', press: 'See the new commits', work: 'review new commits' },
-  'address-feedback': { skill: 'my-pr-address-feedback', press: 'Address feedback', work: 'address review feedback' },
-  'fix-ci':           { skill: 'my-ci-triage', press: 'Fix checks', work: 'fix the checks' },
+  'address-feedback': { skill: 'my-pr-address-feedback', press: 'Address the feedback', work: 'address review feedback' },
+  'fix-ci':           { skill: 'my-ci-triage', press: 'Fix checks with the agent', work: 'fix the checks' },
   'create-pr':        { skill: 'my-pr-create', press: 'Create the PR', work: 'open a pull request' },
 };
 

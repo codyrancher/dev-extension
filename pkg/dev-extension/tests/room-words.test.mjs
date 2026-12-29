@@ -2,8 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { CAPACITY_SLOWED_NOTE } from '../capacity.mjs';
 import * as words from '../room-words.mjs';
-import { ROOM_PREVIEWS, roomPreviewCapacity } from '../room-previews.mjs';
+import { ROOM_PREVIEWS, roomPreviewCapacity, roomPreviewSheet, roomPreviewWorkspace } from '../room-previews.mjs';
 
 const {
   roomBar, roomCanMake, roomChatAction, roomChatWords, roomDoingWords, roomEntryAction, roomInLine, roomLevel, roomOutcomeWords, roomPauseQuestion, roomPlace, roomPressedWords,
@@ -25,6 +26,10 @@ test('a place reads as it is said', () => {
   assert.equal(roomOutcomeWords(line()), '3rd in line. It starts by itself.');
   assert.equal(roomPressedWords([line({ place: 1 })]), '“Fix #101” is next in line.');
   assert.equal(roomPressedWords([line(), line()]), '2 of yours are in line.');
+  // A pause makes no room for what waits for its turn at being set up, so that is said for what it is.
+  const turn = line({ for: 'turn' });
+
+  assert.deepEqual([[turn], [turn, turn], [turn, line()], []].map(roomPressedWords), ['“Fix #101” is 3rd in line and waits for its turn.', '2 of yours wait for their turn.', '2 of yours are in line.', '']);
   // A tool's words have the workspace's title in quotes already, and one the bell cut short is closed again.
   const tool = (what) => words.roomNamed(line({ kind: 'tool', what }));
 
@@ -64,9 +69,11 @@ test('the sheet: one thing can start now while busy, several cannot all, and a f
     'It has no room to start anything else right now.',
     'It has no room to start anything else right now.',
   ]);
+  assert.equal(roomSheetWords({ level: 'busy', reason: 'processor' }).what, 'Most of its processor is in use.', 'that it is slower is said once, by what follows');
   assert.equal(roomSheetWords({ level: 'busy' }).next, 'You can still start work, but it may run slower. Pause something to make room.');
   assert.equal(roomSheetWords({ level: 'full' }).next, 'A workspace or a tool you start waits in line and starts by itself when there is room. Pause something to make room sooner.');
-  assert.equal(roomSheetWords({ level: 'full', capacity: roomPreviewCapacity('others', NOW) }).next, 'A workspace or a tool you start waits in line and starts by itself when there is room. Other people\'s work is using most of it.');
+  assert.equal(roomSheetWords({ level: 'full', capacity: roomPreviewCapacity('others', NOW) }).next, 'A workspace or a tool you start waits in line and starts by itself when there is room. Most of what is in use is other people\'s work.');
+  assert.equal(roomSheetWords({ level: 'busy', capacity: { ...roomPreviewCapacity('others', NOW), level: 'busy' } }).next, 'You can still start work, but it may run slower. Most of what is in use is other people\'s work.');
   assert.match(roomSheetWords({ level: 'full', reason: 'memory' }).next, /^What you start waits in line/, 'a chat too, when it is memory that is short');
   assert.deepEqual(roomSheetWords({ level: 'busy', eased: true }), { title: 'This Rancher has room again', what: '', next: 'What was in line is starting.' });
   // For one thing the cluster has no room for, which can be so on a Rancher that is hardly used.
@@ -253,6 +260,28 @@ test('a conversation and the sign', () => {
   assert.equal(roomWakeWords(null), 'Starting its workspace…');
   assert.equal(roomWakeWords(line({ place: 1 })), 'Its workspace is next in line.');
   assert.deepEqual(roomSign({ level: 'full', line: [line(), line({ mine: false })] }), { level: 'full', tone: 'error', text: 'This Rancher is full', count: '1 in line', word: 'Full' });
+});
+
+test('a made-up busy Rancher has nothing wait for room, as a real one has not', () => {
+  const busy = ROOM_PREVIEWS.filter((state) => roomPreviewCapacity(state, NOW)?.level === 'busy');
+
+  assert.deepEqual(busy, ['busy', 'busy-many', 'nothing-idle', 'held-busy']);
+  for (const state of busy) {
+    assert.ok(roomPreviewCapacity(state, NOW).line.every((it) => it.for === 'turn'), state);
+    assert.deepEqual(roomPreviewSheet(state, NOW)?.pressed || [], [], `${ state }: its sheet is the sign's, with no Wait in line`);
+  }
+  assert.equal(roomPressedWords(roomPreviewCapacity('busy-many', NOW).line), '13 of yours wait for their turn.');
+  assert.match(roomWorkspaceView({ title: 'Fix #103', ...roomPreviewWorkspace('busy', NOW) }).line, /^Two workspaces are being set up\./);
+  for (const state of ['full', 'line-13', 'eased']) {
+    assert.ok(roomPreviewCapacity(state, NOW).line.every((it) => it.for === 'room'), state);
+  }
+  // A reading that failed is only looked at once something was pressed and had no room.
+  assert.deepEqual([roomPreviewSheet('unread', NOW)].map(({ level, pressed }) => [level, pressed[0].for, pressed[0].level]), [['full', 'room', 'full']]);
+});
+
+test('a workspace that is held says so without saying that this Rancher is full, which has ended by then', () => {
+  assert.equal(words.ROOM_SLOWED, 'Slower for now, to make room for other work. It speeds up by itself.');
+  assert.match(CAPACITY_SLOWED_NOTE, /^This workspace is slower for now, to make room for other work on this Rancher\. /);
 });
 
 test('no sentence uses the words of the machinery', () => {

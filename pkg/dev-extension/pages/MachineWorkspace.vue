@@ -955,6 +955,7 @@ export default {
         :busy="checking && actions.face.id === 'check'"
         testid="machine-workspace-action"
         :more-label="`More for ${ workspace.name }`"
+        :menu-title="workspace.name"
         @pick="act"
       >
         {{ actions.face.label }}

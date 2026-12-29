@@ -25,6 +25,7 @@ import { serverPods, serverPodsBlock, serverPodsListing } from './server-pods-ri
 // What /seed holds for a source file: an .mjs without its comments (scripts/seed-strip.mjs).
 import { seedCopyOf } from '../../../scripts/seed-strip.mjs';
 import { DIE_WITH_PARENT } from './die-with-parent.mjs';
+import { openCapacity } from './capacity-open.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -163,6 +164,7 @@ function listing({
     ...pods.stubs,
     ...perPerson.stubs,
     agentPod:            async() => pod,
+    capacity:            openCapacity,
     conversationDoc:     async() => doc,
     // Since step 10 only the process holding the automations lease lists: this one does.
     auto:                { holder: true },

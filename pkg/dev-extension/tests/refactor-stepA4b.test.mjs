@@ -519,9 +519,8 @@ async function devApiRig(t, { agentsUrl = `http://127.0.0.1:${ port }`, deleting
     wsDeletingNames: () => new Set(deleting),
     // Multi-user phase 2 (P2.6): nobody's request and no Installation, so a workspace is nobody's and nothing is stamped.
     personOf:          async() => null,
-    installationNamed: async() => null,
     // Since phase 3's N=42 a workspace nobody owns is an administrator's to start in: these requests are one's.
-    routeGuard:        { caller: async() => ({ class: 'person', admin: true }) },
+    workspaceRoleOf:   async() => ({ caller: { class: 'person', admin: true }, inst: null, role: 'owner' }),
     capacity:           openCapacity,
     CAPACITY_ALONE_MS:  0,
     conversationRowFor: async() => null,
@@ -887,7 +886,8 @@ test('the routes are dev-api\'s own: dispatched with their bodies, documented, a
   assert.match(slice('conversationCreate'), /const launch = await launchOfAsk\(ask\.cli, ask\.launch\);\n(?:\s+\/\/.*\n)*\s+const machine = onMachine \? await machines\.chatPlace\(.*\) : null;\n(?:\s+\/\/.*\n)*\s+const waits = !!ask\.workspace && await conversationWaits\(person\);\n\s+const born = await newConversation\(\{\n\s+adapter: body\?\.adapter \|\| '', workspace: ask\.workspace, location: locationSlug\(ask\.from\), title: ask\.title, launch, own, machine,\n\s+\}\);\n\s+const \{ id, title \} = born;/);
   assert.match(slice('conversationCreate'), /await stageContext\(id, ask\.context\);[\s\S]*await queueFirstMessage\(id, ask\.prompt\)/);
   assert.match(slice('conversationEnd'), /await endHeldConversation\(id\)/);
-  assert.match(slice('conversationQueue'), /await queueFirstMessage\(id, text\)/);
+  // One that waits in line is kept under an id: the same words, sent again while it waits, are kept once.
+  assert.match(slice('conversationQueue'), /await queueFirstMessage\(id, text, line \? capacity\.keptAs\(line, text\) : ''\)/);
   assert.match(slice('conversationUnqueue'), /await unqueueMessage\(id, /);
   assert.match(slice('conversationRename'), /agentsApiWrite\('\/conversations\/rename', \{ id, title \}\)/);
   assert.match(slice('conversationFork'), /agentsApiWrite\('\/conversations\/fork', \{ id: made\.id, source: id, cli: [^}]+\}, \{ timeoutMs: CONVERSATION_FORK_MS \}\)/);
@@ -902,8 +902,9 @@ test('the routes are dev-api\'s own: dispatched with their bodies, documented, a
   // Chats P1 (B2, B4): with the runtime it asks for, and agents-api's answer returned to the caller.
   assert.match(slice('conversationPaneStart'), /return wsStartPane\(workspace, id, cli === 'agy' \? 'agy' : '', \{ patient, adapter \}\);/);
   assert.match(slice('conversationPaneStart'), /return paneWrite\('\/conversations\/start', \{ id, cli, \.\.\.\(runs \? \{ adapter: runs \} : \{\}\) \}, \{ timeoutMs: PANE_START_WAIT_MS \}, patient\);/);
-  // The page's start is not patient: a person is waiting on it (refactor-stepA5a.test.mjs).
-  assert.match(slice('conversationStartNow'), /await conversationPaneStart\(id, cli\)\.catch\(/);
+  // The page's start is not patient: a person is waiting on it (refactor-stepA5a.test.mjs). Only the line's is, for a chat with messages kept.
+  assert.match(slice('conversationStart'), /await conversationStartNow\(id, cli\)/);
+  assert.match(slice('conversationStartNow'), /await conversationPaneStart\(id, cli, kept \? \{ patient: \{ boundMs: \w+ \} \} : \{\}\)\.catch\(/);
   assert.doesNotMatch(slice('conversationPaneStart') + slice('wsStartPane'), /podExec|inAgent\(|\/seed\/shell\.sh/);
   // The A4a block's exec fallback is gone, now that this has shipped and been verified (0.3.770).
   // The A steps' own transitional code; step B3 marks its own the same way (`TRANSITIONAL (step B3)`).

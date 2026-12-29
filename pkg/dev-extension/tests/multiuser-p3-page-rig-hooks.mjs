@@ -171,7 +171,7 @@ function standInModule(spec) {
     'import { h } from "vue";',
     'const rig = () => globalThis.pageRig || {};',
     'const named = () => new Proxy({}, { get: (_, key) => (typeof key === "string" ? key : undefined) });',
-    'const stubComponent = (label) => ({ name: label, inheritAttrs: false, render() { return h("rig-stub", { "data-stub": label }, this.$slots.default ? this.$slots.default() : undefined); } });',
+    'const stubComponent = (label) => ({ name: label, inheritAttrs: false, methods: { focus() {} }, render() { return h("rig-stub", { "data-stub": label }, this.$slots.default ? this.$slots.default() : undefined); } });',
   ];
 
   for (const name of names) {

@@ -31,6 +31,7 @@ const fn = (name) => {
 function github(conclusion, { repository = 'o/r', refuse = () => {}, hold = null, head = () => 'abc', pull = {} } = {}) {
   const wrote = [];
   const off = [];
+  const merged = [];
   const gh = async(method, at, body) => {
     if (method !== 'GET') {
       wrote.push([method, at.replace('/repos/o/r/', ''), body]);
@@ -51,11 +52,11 @@ function github(conclusion, { repository = 'o/r', refuse = () => {}, hold = null
     return /\/status$/.test(at) ? { statuses: [] } : { ...pull, head: { sha: head(), ref: 'bump', repo: { full_name: repository } } };
   };
   const deps = {
-    gh, ciFromRest, MERGE_HELD, mergeWay, mergeRefused, refusedMethod, noteRefusedMerge: (repo, method) => off.push([repo, method]), DEFAULT_REPO: 'o/r',
+    gh, ciFromRest, MERGE_HELD, mergeWay, mergeRefused, refusedMethod, noteRefusedMerge: (repo, method) => off.push([repo, method]), noteMerged: (repo, num) => merged.push(`${ repo }#${ num }`), DEFAULT_REPO: 'o/r',
   };
   const code = ['headToMerge', 'mergeOnce', 'sendMerge', 'mergePr', 'approveAndMerge'].map(fn).join('\n');
 
-  return { wrote, off, ...new Function(...Object.keys(deps), `const toldHeads = new Map(); const mergesUnderWay = new Set();\n${ stripTypeScriptTypes(code) }\nreturn { mergePr, approveAndMerge };`)(...Object.values(deps)) };
+  return { wrote, off, merged, ...new Function(...Object.keys(deps), `const toldHeads = new Map(); const mergesUnderWay = new Set();\n${ stripTypeScriptTypes(code) }\nreturn { mergePr, approveAndMerge };`)(...Object.values(deps)) };
 }
 
 /** GitHub's refusal as dev-api passes it on. */
@@ -161,7 +162,8 @@ test('a refusal is one sentence with what to do now, and a way the repository do
   const cases = [
     ['merge', refusal(405, 'Squash merges are not allowed on this repository.'), 'GitHub didn\'t merge #1: this repository doesn\'t allow squashing. Use Merge instead.', ['o/r', 'squash']],
     ['merge-commit', refusal(405, 'Merge commits are not allowed on this repository.'), 'GitHub didn\'t merge #1: this repository doesn\'t allow merge commits. Use Squash and merge instead.', ['o/r', 'merge']],
-    ['merge', refusal(403, 'Resource not accessible by personal access token'), 'GitHub didn\'t merge #1: you can\'t merge in this repository. Ask somebody who can.'],
+    ['merge', refusal(403, 'Resource not accessible by personal access token'), 'GitHub didn\'t merge #1: your GitHub token may not merge here. Change it in Settings.'],
+    ['merge', refusal(403, 'Must have push access to the repository'), 'GitHub didn\'t merge #1: you can\'t merge in this repository. Ask somebody who can.'],
     ['merge', refusal(404, 'Not Found'), 'GitHub didn\'t merge #1: you can\'t merge in this repository. Ask somebody who can.'],
     ['merge', refusal(405, 'At least 1 approving review is required by reviewers with write access'), 'GitHub didn\'t merge #1: At least 1 approving review is required by reviewers with write access.'],
     ['merge', Object.assign(new Error('Failed to fetch'), {}), 'GitHub\'s answer didn\'t arrive, so #1 may be merged. Look at it on GitHub before you merge again.'],
@@ -212,9 +214,15 @@ test('one that is merged or closed already is said to be, and nothing is sent, n
     await assert.rejects(page.approveAndMerge(1, 'o/r', 'bot-merge'), { message: said });
     await assert.rejects(page.mergePr(1, 'o/r', 'merge-commit', 'an older head'), { message: said });
     assert.deepEqual(page.wrote, []);
+    assert.deepEqual(page.merged, pull.merged ? ['o/r#1', 'o/r#1'] : [], 'a merged one leaves the page\'s lists, a closed one is not called merged');
   }
   const open = github('success', { pull: { state: 'open', merged: false } });
 
   await open.mergePr(1, 'o/r', 'merge');
   assert.equal(open.wrote.length, 1);
+  assert.deepEqual(open.merged, ['o/r#1']);
+  const refused = github('success', { refuse: () => { throw new Error('no'); } });
+
+  await assert.rejects(refused.mergePr(1, 'o/r', 'merge'));
+  assert.deepEqual(refused.merged, [], 'one GitHub refused stays in them');
 });

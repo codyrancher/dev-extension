@@ -57,7 +57,7 @@ const Tools = compile('components/WorkspaceTools.vue', {
   adminStopUserTool:     act('admin stop'),
   isUserToolKind:        (kind) => kind.startsWith('u-'),
   toolHref:              (tool) => (tool.proxy ? `https://here.example${ tool.proxy }` : ''),
-  toolShut:              () => '',
+  toolShut:              (tool) => tool.shut || '',
   adminAnswer:           async() => true,
   toolLogsHref:          (workspace, kind) => `https://here.example/${ workspace }/${ kind }/logs`,
   toolState:             (tool) => (!tool.running ? 'Not running' : tool.ready ? 'Running' : 'Starting…'),
@@ -245,5 +245,15 @@ test('an administrator is given a person\'s own tools to stop, and nothing dev-a
   assert.equal(page.host.querySelectorAll('[data-tool]').length, 0);
   assert.match(page.text(), /Stop Sam Poe's Notebook…/);
   assert.equal(page.badge(), '1');
+  page.unmount();
+});
+
+test('why a tool can\'t be opened has a line of its own under its state, at every width', async() => {
+  const page = await sheet([{ kind: 'rancher', workspace: 'w', running: true, ready: true, shut: 'Only an administrator can open it for now.' }]);
+  const why = page.host.querySelector('[data-testid="workspace-tools-shut-rancher"]');
+
+  // A row's facts run on in one line, but for what stands in a stack (UiListRow).
+  assert.equal(why.parentElement.getAttribute('data-stub'), 'Stack');
+  assert.match(why.parentElement.textContent, /^\s*Running\s*Only an administrator can open it for now\.\s*$/);
   page.unmount();
 });

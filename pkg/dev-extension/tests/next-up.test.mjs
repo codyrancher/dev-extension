@@ -344,11 +344,11 @@ test('defect 6: an empty findings pass and an all-good one both read "Finish the
   assert.deepEqual(nextUpRowActions(ready).primary.link, { open: 'pr', focus: 'post' }, 'the pull request view\'s face, on its Conversation tab');
 });
 
-test('defect 7: a green draft without a workspace offers Mark ready…, in its PR view', () => {
+test('defect 7: a green draft without a workspace offers Mark ready for review…, in its PR view', () => {
   const [draft] = mineItems([{ repo: 'rancher/dashboard', number: 4, draft: true, checks: { failing: 0, pending: 0, total: 3 }, reviewers: [] }]);
 
   assert.equal(draft.task, 'draft-green');
-  assert.equal(nextUpRowActions(draft).primary.label, 'Mark ready…');
+  assert.equal(nextUpRowActions(draft).primary.label, 'Mark ready for review…');
   assert.equal(nextUpRowActions(draft).primary.rule, 'pr');
 });
 
@@ -423,7 +423,7 @@ test('a start is one press behind the gate: each rule-2 face is a start in row-a
     assert.ok(ACTIONS[primary.id]?.starts, `${ primary.id } is not a start in row-actions.mjs`);
   }
   // Feedback and red CI start only where there is no workspace yet; with one, the face reads it there.
-  for (const [task, start, read] of [['fix-feedback', 'Address feedback', 'Read the feedback'], ['changes-requested', 'Address feedback', 'Read the feedback'], ['pr-red', 'Fix checks', 'See the failing checks']]) {
+  for (const [task, start, read] of [['fix-feedback', 'Address the feedback', 'Read the feedback'], ['changes-requested', 'Address the feedback', 'Read the feedback'], ['pr-red', 'Fix checks with the agent', 'See the failing checks']]) {
     assert.equal(nextUpRowActions(item(task, { number: 3, repo: 'rancher/dashboard' })).primary.label, start);
     assert.ok(ACTIONS[nextUpRowActions(item(task, { number: 3, repo: 'rancher/dashboard' })).primary.id]?.starts, task);
     assert.equal(nextUpRowActions(item(task, { workspace: 'lte-pr-3' })).primary.label, read);
@@ -481,10 +481,10 @@ test('a findings face never reads without its count: until the count is read it 
   for (const data of [{}, { pending: 0 }, { counting: true }]) {
     assert.notEqual(nextUpRowActions({ task: 'review-findings', workspace: 'lte-pr-9', data }).primary.label, 'Review findings', JSON.stringify(data));
   }
-  // The read that counts them goes first, and one that failed is tried again on the next pass.
+  // The read that counts them goes first, then the one read longest ago, and one that failed is tried again on the next pass.
   const data = fs.readFileSync(path.join(here, '..', 'home', 'next-up-data.ts'), 'utf8');
 
-  assert.match(data, /\.sort\(\(a, b\) => Number\(\(b\.need as string\[\]\)\.includes\('findings'\)\) - Number\(\(a\.need as string\[\]\)\.includes\('findings'\)\)\)/);
+  assert.match(data, /\.sort\(\(a, b\) => Number\(\(b\.need as string\[\]\)\.includes\('findings'\)\) - Number\(\(a\.need as string\[\]\)\.includes\('findings'\)\) \|\| \(contextAt\.get\(readKey\(a\)\) \|\| 0\) - /);
   assert.match(data, /if \(!d\) \{\n\s+contextAt\.delete\(readKey\(r\)\);/);
 });
 
@@ -495,7 +495,7 @@ test('the faces read §2.2\'s words, and a label naming a write the press does n
   assert.equal(face('review-response'), 'See the new commits');
   assert.equal(face('reply-drafts', { data: { drafts: [{ id: 1 }, { id: 2 }, { id: 3 }] } }), 'Review 3 replies');
   assert.equal(face('conflicts'), 'See the conflicts');
-  for (const [task, label] of [['behind', 'Update branch…'], ['merge', 'Squash and merge'], ['draft-green', 'Mark ready…'], ['rerequest', 'Re-request review…'], ['needs-reviewers', 'Request reviewers…']]) {
+  for (const [task, label] of [['behind', 'Update branch…'], ['merge', 'Squash and merge'], ['draft-green', 'Mark ready for review…'], ['rerequest', 'Re-request review…'], ['needs-reviewers', 'Request reviewers…']]) {
     assert.equal(face(task), label, task);
   }
   assert.equal(face('thin'), 'See the description');

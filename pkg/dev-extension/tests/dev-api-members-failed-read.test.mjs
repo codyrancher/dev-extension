@@ -18,20 +18,20 @@ import {
 
 const OWNER = 'local---u-fakea';
 const PROJECTS = '/apis/management.cattle.io/v3/namespaces/local/projects';
-const PRTBS = '/apis/management.cattle.io/v3/namespaces/c-fake-p-fakea/projectroletemplatebindings';
+const PRTBS = '/apis/management.cattle.io/v3/projectroletemplatebindings?limit=500';
 const WS = 'lte-fakea-ws';
 const OWNER_D = 'local---u-faked';
-const PRTBS_D = '/apis/management.cattle.io/v3/namespaces/c-fake-p-faked/projectroletemplatebindings';
 const WS_D = 'lte-faked-ws';
 
 /**
  * A cluster with A's project, B as its collaborator, and A's one workspace; with `second`, D's too, with E as its
- * collaborator. `fail` names the reads that throw now ('prtbs' is A's).
+ * collaborator. `fail` names the reads that throw now.
  */
 function cluster({ second = false } = {}) {
+  const works = (userName, project) => ({ metadata: { name: 'works', namespace: `c-fake-${ project }` }, projectName: `local:${ project }`, userName, roleTemplateName: 'workbench-collaborator' });
   const it = {
     fail:     new Set(),
-    members:  [{ metadata: { name: 'b' }, userName: 'u-fakeb', roleTemplateName: 'workbench-collaborator' }],
+    members:  [works('u-fakeb', 'p-fakea'), ...(second ? [works('u-fakee', 'p-faked')] : [])],
     projects: true,
     dProject: second,
     deleted:  [],
@@ -62,9 +62,6 @@ function cluster({ second = false } = {}) {
       failing('prtbs');
 
       return { items: it.members };
-    }
-    if (p === PRTBS_D) {
-      return { items: [{ metadata: { name: 'e' }, userName: 'u-fakee', roleTemplateName: 'workbench-collaborator' }] };
     }
     if (method === 'DELETE') {
       it.deleted.push(p);
@@ -109,7 +106,7 @@ test('a load that cannot read a project\'s members, or the projects, or the reco
   const prtbs = await projectMembersLoadAll({ k8s: c.k8s, records: [], previous: first });
 
   assert.equal(prtbs.complete, false);
-  assert.deepEqual(prtbs.failed, ['u-fakea']);
+  assert.deepEqual(prtbs.failed, ['bindings']);
   assert.deepEqual(prtbs.byOwner.get(OWNER).collaborators, ['u-fakeb'], 'the owner\'s entry as last read');
   assert.equal(prtbs.byOwnerUserId.get('u-fakea'), first.byOwnerUserId.get('u-fakea'));
   assert.equal((await projectMembersLoadAll({ k8s: c.k8s, records: [] })).byOwner.size, 0, 'with nothing read before, nothing is made up');
@@ -247,7 +244,7 @@ test('records that cannot be read keep the members last read', async(t) => {
   assert.deepEqual(s.state.current.byOwner.get(OWNER).collaborators, ['u-fakeb']);
 });
 
-test('one owner\'s members that cannot be read stay, while an owner a read that succeeded left out loses theirs', async(t) => {
+test('while the members cannot be read nobody loses theirs, one whose project was read as gone neither; read again, only those go', async(t) => {
   const c = cluster({ second: true });
   const s = syncRun(t, c);
 
@@ -255,10 +252,12 @@ test('one owner\'s members that cannot be read stay, while an owner a read that 
   assert.deepEqual([...s.state.current.byOwner.keys()].sort(), [OWNER, OWNER_D]);
   c.fail.add('prtbs');
   c.dProject = false;
+  assert.deepEqual([(await s.run()).revocations, s.ended()], [[], []]);
+  c.fail.clear();
   const r = await s.run();
 
   assert.deepEqual(r.revocations.map((x) => [x.member, x.kind]), [['u-fakee', 'removed']], 'D\'s project was read as gone');
   assert.deepEqual(s.ended(), [`p-${ WS_D }-1`]);
   assert.ok(c.deleted.some((p) => p.endsWith('/rolebindings/dev-agent-exec-u-fakee')));
-  assert.ok(!c.deleted.some((p) => p.includes('u-fakeb')), 'A\'s collaborator, whose read failed, keeps access');
+  assert.ok(!c.deleted.some((p) => p.includes('u-fakeb')), 'A\'s collaborator keeps access');
 });

@@ -122,7 +122,7 @@ test('P6.6 MembersSheet: exact Designer copy for N2.10 stock roles, N2.11 warnin
   const sheet = readPkg('components/MembersSheet.vue');
 
   assert.ok(sheet.includes('The people who can see your workspaces.'));
-  assert.ok(sheet.includes('Members see every workspace you have, now and later, but not your hooks.'));
+  assert.ok(sheet.includes('Viewers follow every workspace you have, now and later: its stage, issue and pull request, but not your hooks.'));
   assert.ok(sheet.includes('server-search'), 'uses UiCombobox server-search (G3)');
   assert.ok(sheet.includes('can change the code your commands run, and through it act with your GitHub and Rancher access.'), 'N2.11 warning');
   assert.ok(sheet.includes('Add as collaborator'));
@@ -139,12 +139,12 @@ test('P6.6 MembersSheet: exact Designer copy for N2.10 stock roles, N2.11 warnin
   assert.ok(inbox.includes('open-shared') && inbox.includes('read-transcripts'), 'InboxPanel handles sharing/removal bell actions');
 });
 
-test('P6.7 Shared views: WorkspacesPage, WorkspacesWidget, WorkspaceRail N2.12, Viewer Tools D14 (a), and GlobalConversations N2.8', () => {
+test('P6.7 Shared views: WorkspacesPage, WorkspacesWidget, WorkspaceRail N2.12, and Viewer Tools D14 (a)', () => {
   const wsPage = readPkg('pages/WorkspacesPage.vue');
 
   assert.ok(wsPage.includes('Shared with me'));
   assert.ok(wsPage.includes('Your cost'));
-  assert.ok(wsPage.includes('markWorkspaceSeen'));
+  assert.ok(readPkg('pages/WorkspaceDetail.vue').includes('markWorkspaceSeen'), 'said by the page it opens, however it was opened');
   assert.ok(wsPage.includes('MembersSheet'));
   // The header's Members button gave way to Create workspace (2026-12-20); the bell's Open Members still opens the sheet,
   // which workspaces-create.test.mjs holds on the page itself.
@@ -175,19 +175,6 @@ test('P6.7 Shared views: WorkspacesPage, WorkspacesWidget, WorkspaceRail N2.12, 
   assert.ok(tools.includes('Ask ${ this.ownerFirstName } to make you a collaborator if you need to open them.'));
   assert.ok(tools.includes('This workspace is read-only while ${ this.ownerFirstName } has no access.'));
   assert.ok(tools.includes("open === 'tools'") || tools.includes("val === 'tools'"), 'direct ?open=tools opens stacked Tools modal');
-
-  const convs = readPkg('components/GlobalConversations.vue');
-
-  // N2.8's dividers, one for each way an ended conversation came to its end (projectMembersMarkEndedTranscripts).
-  // eslint-disable-next-line no-new-func
-  const { endedShareGroups } = new Function(`return { ${ convs.slice(convs.indexOf('    endedShareGroups() {'), convs.indexOf('\n    },\n', convs.indexOf('    endedShareGroups() {')) + 6) } }`)();
-  const says = (...ended) => endedShareGroups.call({ sessions: ended.map((endedByShare) => ({ endedByShare })) }).map((g) => g.label);
-
-  assert.deepEqual(says({ kind: 'removed', ownerName: 'Alex' }, { kind: 'downgraded', ownerName: 'Alex' }, { kind: 'owner-removed', ownerName: 'Bo' }, null), [
-    'Ended with your access to Alex\'s workspaces', 'Ended when Alex made you a viewer', 'Ended when Bo lost access',
-  ]);
-  assert.deepEqual(says({}), ['Ended with your access to the owner\'s workspaces'], 'a record with neither name nor kind');
-  assert.ok(convs.includes('<Divider :label="group.label" />'));
 });
 
 test('N=59 fixes: UiSplitButton default slots, MembersSheet @select + username, WorkspaceDetail shared resolution, WorkspacesWidget count', () => {

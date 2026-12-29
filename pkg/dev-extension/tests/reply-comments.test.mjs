@@ -69,8 +69,10 @@ test('the caret offers the reply sends whenever replies are drafted, with what e
 });
 
 test('while a reply is still to go its sends wait, saying on what, and nothing is posted together', () => {
-  const toGo = { ...theirs, replies: { all: 3, good: 1, ready: false } };
-  const rows = prMenu({ ...toGo, eligible: ['reviewer-one'] });
+  const mine = {
+    ...theirs, own: true, viewer: 'dev', findings: null, eligible: ['reviewer-one'],
+  };
+  const rows = prMenu({ ...mine, replies: { all: 3, good: 1, ready: false } });
 
   assert.deepEqual(row(rows, 'send-replies'), { id: 'send-replies', label: 'Send 3 replies', disabled: true, description: 'Mark the other 2 good first' });
   assert.deepEqual(row(rows, 'send-rerequest'), { id: 'send-rerequest', label: 'Send and re-request review', disabled: true, description: 'Mark the other 2 good first' });
@@ -86,7 +88,10 @@ test('while a reply is still to go its sends wait, saying on what, and nothing i
 
 test('send and re-request only where someone can be asked again, and never on a closed pull request', () => {
   assert.ok(!row(prMenu(theirs), 'send-rerequest'), 'nobody to ask again');
-  const asked = prMenu({ ...theirs, eligible: ['reviewer-one'] });
+  assert.ok(!row(prMenu({ ...theirs, eligible: ['reviewer-one'] }), 'send-rerequest'), 'nor on somebody else\'s: they ask for their reviews');
+  const asked = prMenu({
+    ...theirs, own: true, viewer: 'dev', eligible: ['reviewer-one'],
+  });
 
   assert.equal(row(asked, 'send-rerequest').description, 'Comments on GitHub with 1 reply, without a verdict, then asks for review again');
   for (const ended of [{ state: 'CLOSED' }, { state: 'CLOSED', merged: true }]) {
@@ -142,7 +147,10 @@ test('the face: findings and drafted replies gone through together, one walk, un
 });
 
 test('the main button carries the rows\' descriptions and waits, on a phone\'s sheet as in the caret', () => {
-  const state = { ...theirs, findings: null, eligible: ['reviewer-one'] };
+  const own = {
+    ...theirs, own: true, viewer: 'dev', eligible: ['reviewer-one'],
+  };
+  const state = { ...own, findings: null };
   const face = prFace(state);
   const offered = [face, ...prMenu(state).filter((r) => !r.divider)].map((r) => ({
     id: prActionId(r.id), host: r.id, label: r.label, description: r.description, disabled: r.disabled,
@@ -154,7 +162,7 @@ test('the main button carries the rows\' descriptions and waits, on a phone\'s s
   assert.equal(button.face.description, 'Comments on GitHub with 1 reply, without a verdict');
   assert.deepEqual(button.items.map((i) => i.id).slice(0, 3), ['send-replies', 'send-rerequest', 'rerequest-only']);
   // With findings marked too, the joint post is on the button.
-  const both = { ...theirs, eligible: ['reviewer-one'] };
+  const both = own;
   const bothItems = actionButton('pr-view', {
     offered: [prFace(both), ...prMenu(both).filter((r) => !r.divider)].map((r) => ({
       id: prActionId(r.id), host: r.id, label: r.label, description: r.description, disabled: r.disabled,

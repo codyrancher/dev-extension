@@ -70,10 +70,8 @@ test('items come Blocking, then Needs you, then For your information, each with 
   assert.match(panel, /blocking: \{ icon: 'icon-error', tone: 'error', label: INBOX_GROUP_LABEL\.blocking \}/);
   assert.match(panel, /needs: {4}\{ icon: 'icon-warning', tone: 'attention', label: INBOX_GROUP_LABEL\.needs \}/);
   assert.match(panel, /fyi: {6}\{ icon: 'icon-info', tone: 'muted', label: INBOX_GROUP_LABEL\.fyi \}/);
-  assert.match(panel, /<template\n\s+v-for="item in view\.shown"/, 'one list, in the view\'s order');
-  // The version item (onboarding P5) is the same row with its split button in place of the action and Dismiss words.
-  assert.match(panel, /<UiNoticeRow\n\s+v-if="item\.id === 'dev-version'"/);
-  assert.match(panel, /<UiNoticeRow\n\s+v-else\n\s+:icon="severity\[item\.group\]\.icon"/);
+  // One list, in the view's order, and one kind of row for whatever the item is about (bell-one-button.test.mjs).
+  assert.match(panel, /<UiNoticeRow\n\s+v-for="item in view\.shown"\n\s+:key="item\.id"\n\s+split\n/);
   // Empty: one line, "Nothing new.", with a check (v2 check 10); the bell has no badge then (criterion 8).
   assert.match(panel, /<UiNoticeRow\n\s+v-if="!view\.shown\.length"\n\s+as="div"\n\s+icon="icon-checkmark"\n\s+tone="done"\n\s+message="Nothing new\."/);
   assert.doesNotMatch(panel, /group\.label|view\.heading|dev-inbox-summary|<UiBadge/);
@@ -197,8 +195,8 @@ test('each item has at most one action and the word "Dismiss", never an icon, an
   const panel = read('components/InboxPanel.vue');
 
   assert.match(panel, /:action="item\.action \? item\.action\.label : ''"/, 'one action');
-  assert.match(panel, /:dismiss="item\.dismissible \? 'Dismiss' : ''"/, 'Dismiss as a word');
-  assert.match(panel, /:busy="busy === item\.id"\n\s+:done="!!done\[item\.id\]"/, 'a fix that works says so on its action before the item goes');
+  assert.match(panel, /:dismiss="dismissWord\(item\)"/, 'Dismiss as a word');
+  assert.match(panel, /:done="!!done\[item\.id\]"/, 'a fix that works says so on its action before the item goes');
   const row = read('ui/base/UiNoticeRow.vue');
 
   assert.equal((row.match(/<button\n/g) || []).length, 2, 'the action and Dismiss, both words');

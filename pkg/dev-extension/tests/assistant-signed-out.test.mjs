@@ -67,7 +67,7 @@ afterEach(() => view?.unmount());
 async function assistant(state) {
   Object.assign(live, { opened: 0, wantsOptions: false });
   const panel = Vue.reactive({
-    signedOut: true, agentLine: null, refused: false, feedView: FEED, pendingAsk: null, assistantBusy: false, assistantError: '', signIns: 0, ...state,
+    signedOut: true, agentLine: null, refused: false, ended: [], narrow: false, feedView: FEED, pendingAsk: null, assistantBusy: false, assistantError: '', signIns: 0, ...state,
   });
   const Tab = {
     components: { ...ui, UiButton: button, UiLinkAction: button, AssistantComposer, AssistantFeed: { render: () => h('p', 'A review waits for you.') } },
@@ -140,8 +140,8 @@ test('an agent its person may no longer open: no New conversation in the drawer 
     return answer;
   };
   const drawer = part('components/AgentPanel.vue', '<!-- New conversation and the', '<!-- A start held');
-  const phone = part('components/GlobalConversations.vue', '<!-- The rows\' places while', '<Stack\n        v-for="group in endedShareGroups"');
-  const common = { NEW_CONVERSATION_CHOICES: [], ACTIONS: [], defaultCli: '', startHeld: '', starting: false, forking: '', renaming: '', loading: false, unread: false, sessions: [], activeSessions: [], endedShareGroups: [], agentOwn: true, narrow: false };
+  const phone = part('components/GlobalConversations.vue', '<!-- The rows\' places while', '<EndedConversations');
+  const common = { NEW_CONVERSATION_CHOICES: [], ACTIONS: [], defaultCli: '', startHeld: '', starting: false, forking: '', renaming: '', loading: false, unread: false, sessions: [], ended: [], agentOwn: true, narrow: false };
 
   assert.deepEqual(await drawn(drawer, { ...common, refused: false }), [['New conversation'], '', 0]);
   assert.deepEqual(await drawn(drawer, { ...common, refused: true }), [[], '', 0]);

@@ -246,7 +246,7 @@ test('nobody to pick: the button that opens Rancher\'s users is there, in Workbe
   window.open = (url) => opened.push(url);
   const AccessPicker = compile('components/settings/AccessPicker.vue', {
     ...stubs(['Row', 'Stack', 'UiField', 'UiModal', 'UiResultLine', 'UiText', 'UiCombobox', 'UiSplitButton']),
-    UiNoticeRow: compile('ui/base/UiNoticeRow.vue', {}), NarrowMixin: { data: () => ({ narrow: false }) },
+    UiNoticeRow: compile('ui/base/UiNoticeRow.vue', { SplitButton: stub('SplitButton') }), NarrowMixin: { data: () => ({ narrow: false }) },
   });
   const Sheet = compile('components/settings/GiveAccessSheet.vue', { AccessPicker, searchRancherUsers: async() => [], givePersonAccess: async() => {} });
   const sheet = mount(() => Vue.h(Sheet));

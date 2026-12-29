@@ -37,6 +37,8 @@ export interface RoomLine {
   owner: string;
   mayStartNow: boolean;
   mayTakeOut: boolean;
+  /** A message to a chat that has run waits, and the chat rests: its agent is what starts. */
+  wake?: boolean;
 }
 
 /** What a start sends as `room`: wait in line when there is none, start whatever it costs, or only open what is paused. */
@@ -198,6 +200,21 @@ export function workspaceLine(name: string, ...known: (RoomLine | null | undefin
   const line = [...read, ...known].find((it) => it?.workspace === name && (it.kind === 'workspace' || it.kind === 'start') && !lineLeft(it));
 
   return line ? lineNow(line) : null;
+}
+
+/** The place in line of a message kept for the resting chat `id`: from the reading, or a list's row that is newer. */
+export function wakeLine(id: string, known?: RoomLine | null): RoomLine | null {
+  const read: RoomLine[] = room.state === 'read' ? room.capacity?.line || [] : [];
+  const newer = known && (room.state !== 'read' || Date.parse(known.since) > Date.parse(room.capacity?.checkedAt)) ? [known] : [];
+
+  return [...read, ...newer].find((it) => it.wake && it.conversation === id && !lineLeft(it)) || null;
+}
+
+/** The place in line of the conversation `id` itself: a new one's, or a message's to one that rests. */
+export function conversationLine(id: string | undefined): RoomLine | null {
+  const read: RoomLine[] = room.state === 'read' ? room.capacity?.line || [] : [];
+
+  return (id && read.find((it) => it.kind === 'agent' && it.conversation === id && !lineLeft(it))) || null;
 }
 
 /** The person's own waiting things, in place order. */

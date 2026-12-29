@@ -124,5 +124,5 @@ export const INSTALL_ROW_COVERS = {
 
 /** The Phase 5 (P5.1) multi-user access objects (ClusterRole, RoleTemplates, S28/S29 admission policies). */
 export function installAccessObjects(ns = INSTALL_NS) {
-  return fromBuilder(workbenchAccessObjects({ namespace: ns }), ns);
+  return fromBuilder(workbenchAccessObjects(), ns);
 }

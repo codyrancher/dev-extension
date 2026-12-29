@@ -23,17 +23,17 @@ import TitleWords from '../../TitleWords.vue';
 import QueueSyncLine from '../QueueSyncLine.vue';
 import NextUpSkeleton from '../NextUpSkeleton.vue';
 import {
-  actionButton, actionOf, actionPrompt, placeActionId, SHIPPED_ACTIONS, OWN_PR_TASKS,
+  actionButton, actionOf, actionPrompt, placeActionId, prActionId, SHIPPED_ACTIONS, OWN_PR_TASKS, REVIEW_PR_TASKS,
 } from '../../../action-registry.mjs';
 import { actionsDoc } from '../../../actions-store';
-import { queueFacts } from '../../../stage-facts.mjs';
+import { queueFacts, bumpFacts } from '../../../stage-facts.mjs';
+import { reviewNext, bumpNext, reviewGoesTo } from '../../../review-next.mjs';
 import { ownNext, goesTo } from '../../../own-next.mjs';
-import { mergeRows } from '../../../merge-ways.mjs';
 import { allowedMerges } from '../../../merge-ways';
 import { advisoryOf, alertWorkspaceName } from '../../../reviews';
 import { ATTENTION_RANK } from '../../../stage-derive.mjs';
 import {
-  agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, startedReviews, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, groupOf, prepLineOf, agentFigure, readyToAskAgain, placedAs,
+  agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, startedReviews, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, groupOf, prepLineOf, agentFigure, placedAs, ownFactsOf,
   snoozeKeyOf, doneMatches,
   orderSettled, ORDER_HOLD_MS, faceDoes, stepPress,
 } from '../../../next-up.mjs';
@@ -60,7 +60,7 @@ import { devApi } from '../../../http';
 import { agoSpaced, agoWords } from '../../../time-format.mjs';
 import { issueTracks, openPrsByIssue, isDocsRepo } from '../../../link-rules.mjs';
 import {
-  attentionTone, attentionReason, agentBackgroundOf, attentionRank,
+  attentionTone, attentionReason, agentBackgroundOf, attentionRank, knownStatus,
 } from '../../../workspace-status';
 import {
   workbenchRank, workbenchOrder, workbenchSections, workbenchWithin, workbenchEpic, WORKBENCH_STEP, WORKBENCH_SECTIONS,
@@ -99,7 +99,7 @@ import { emptySentence } from '../../../first-run-copy.mjs';
 import { srSentences } from '../../../sr-text.mjs';
 import { firstStepsShown } from '../../../home/first-steps';
 import {
-  home, homeRepo, dependabotOf, readDependabot, workspaceOf, prWork, refreshHome, serviceState, queueSyncingNow,
+  home, homeRepo, dependabotOf, readDependabot, readBumpReviews, workspaceOf, prWork, refreshHome, serviceState, queueSyncingNow,
 } from '../../../home/home-data';
 import { connectionWidgetLine } from '../../../connections.mjs';
 import { ask as askConnect } from '../../../connect';
@@ -1200,6 +1200,18 @@ export default {
       return group.id === 'other' && this.isAsking(item) ? `Asking · ${ item.needs }` : item.needs;
     },
 
+    /** Whether a press of the card's face starts the agent, rather than going to where it worked: its icon says so. */
+    faceStarts(item) {
+      const { face } = this.buttonOf(item);
+
+      if (!face || face.kind === 'builtin') {
+        return false;
+      }
+      const step = face.host === STEP && this.actionsOf(item).steps.find((row) => row.id === face.id);
+
+      return !face.own || !!(step ? stepPress(item, step) : this.primaryOf(item)).starts;
+    },
+
     /**
      * What a press of the card's face does (next-up.mjs faceDoes), as runAction decides it: the card's own primary,
      * or, when the person put another action on the face (Edit actions), a start of that prompt or script.
@@ -1731,7 +1743,9 @@ export default {
       const status = item.workspace && item.task !== 'fix-running' ? this.data.statuses?.[item.workspace] : null;
       const asks = status?.agent === 'input';
       // The queue says nothing is left to do on it (a review just asked for): a status read before that does not say otherwise.
-      const its = !status || (item.task === 'pr-ongoing' && !asks) ? null : (status.tone === 'asking' && !asks ? { ...status, tone: 'attention' } : status);
+      // Nor does the workspace of a bump's review, once it said merge: the bump is ready, or waits for its checks.
+      const over = item.task === 'pr-ongoing' || (item.task === 'dependabot' && item.data?.kind === 'cleared' && (item.data.green || item.data.waits) && status?.agent !== 'working');
+      const its = !status || (over && !asks) ? null : (status.tone === 'asking' && !asks ? { ...status, tone: 'attention' } : status);
 
       return workbenchRank(this.infoOf(item).tone.tone, its ? attentionRank(its) : 0, item.task);
     },
@@ -2059,39 +2073,27 @@ export default {
 
         return { ...actions, steps: steps.rows, ...(face ? { primary: stepPress(item, face) } : {}) };
       }
-      // Every open thread answered (the design review's second round, 2026-12-01): the next step is asking the
-      // reviewer to look again, so that is the button; addressing feedback stays one press away in its menu.
-      if (['changes-requested', 'fix-feedback'].includes(item.task) && (item.step || readyToAskAgain(this.askContextOf(item), this.work.login))) {
-        const ask = nextUpRowActions({ ...item, task: 'rerequest' }).primary;
-        const address = { id: 'run-primary', label: actions.primary.label, primary: actions.primary, group: 'look' };
-        // Open workspace stays first, in its own group (open-workspace-brief spec v1); the moved face goes after it.
-        const first = (m) => m.group === 'workspace';
-
-        return {
-          ...actions, primary: ask, menu: [...actions.menu.filter(first), address, ...actions.menu.filter((m) => !first(m))], groups: [...actions.groups.filter((g) => first(g[0])), [address], ...actions.groups.filter((g) => !first(g[0]))],
-        };
-      }
 
       return actions;
     },
 
     /**
      * What a card's pull request asks next, `{ face, rows }`, as its workspace's and its own window have it (own-next.mjs):
-     * the person's own once it is approved, and a bump its review cleared. Null for any other card.
+     * the person's own, somebody else's they review and a bot's bump (review-next.mjs), once what they wait on is read.
+     * Null for any other card.
      */
     stepsOf(item) {
       const merges = () => allowedMerges(item.repo);
 
-      if (OWN_PR_TASKS.includes(item.task)) {
+      if (OWN_PR_TASKS.includes(item.task) && this.prOf(item) && !item.data?.discussion) {
         return ownNext(this.factsFor(item), { merges });
       }
-      if (item.task === 'dependabot' && item.data?.kind === 'cleared' && item.data.green) {
-        const rows = mergeRows(merges(), { bot: true });
+      const review = REVIEW_PR_TASKS.includes(item.task) && !item.data?.discussion && !!this.askContextOf(item).review;
+      const next = review ? reviewNext(this.factsFor(item), { marks: false }) : (item.task === 'dependabot' && item.data?.pr ? bumpNext(this.factsFor(item), { merges }) : null);
 
-        return { face: rows[0].id, rows: [...rows, { id: 'bot-review', label: 'Review again', agent: true }] };
-      }
-
-      return null;
+      return next && {
+        face: prActionId(next.face), rows: next.rows.map((r) => ({ ...r, step: r.id, id: prActionId(r.id), label: reviewGoesTo(r) })), why: next.why || '',
+      };
     },
 
     /** A card whose workspace Open workspace made this visit: its Open workspace row opens that one, with no second line. */
@@ -2111,7 +2113,7 @@ export default {
     /** A card's prep line, with what was read for it (its approvals). */
     prepOf(item) {
       // The person's login, so a feedback card quotes the reviewer, not the person's own last reply.
-      return prepLineOf(this.withPr(item), { ...this.askContextOf(item), me: this.work.login || '' });
+      return prepLineOf(this.withPr(item), { ...this.askContextOf(item), me: this.work.login || '', why: this.stepsOf(item)?.why || '' });
     },
 
     /** What was read for a card, less the reviewers asked since: nobody is offered to be asked twice. */
@@ -2213,7 +2215,10 @@ export default {
         ...(OWN_TASKS.has(task) || OWN_PR_TASKS.includes(task) ? { own: true } : (REVIEW_TASKS.has(task) ? { own: false } : {})),
         responded: ['review-response', 'review-look-again'].includes(task),
         feedback:  ['changes-requested', 'fix-feedback'].includes(task) ? 1 : 0,
-        ...(OWN_PR_TASKS.includes(task) ? this.readFactsOf(item) : {}),
+        ...(OWN_PR_TASKS.includes(task) && this.prOf(item) ? this.ownFactsOf(item) : {}),
+        // The person's reviews and what is new to them, by the one read of it (stage-facts.mjs reviewFacts).
+        ...(REVIEW_PR_TASKS.includes(task) && this.askContextOf(item).review ? { ...this.askContextOf(item).review, askedAgain: !!(this.askContextOf(item).review.askedAgain || this.prOf(item)?.reviewRequested), own: false } : {}),
+        ...(task === 'dependabot' ? bumpFacts(item.data?.pr, item.data?.review) : {}),
         // An issue's docs, with where Start doc writes them (action-applies.mjs start-doc). Its number is the issue's,
         // so a pull request of the same number in its repository is not its pull request.
         ...(task === 'docs-not-started' ? { pr: 0, docs: true, docsRepo: item.data?.docsRepo || '' } : {}),
@@ -2225,14 +2230,13 @@ export default {
       };
     },
 
-    /** What only the read of a card's pull request says (home/next-up-data.ts `own`), nothing until it is there. */
-    readFactsOf(item) {
+    /** What decides the button of a card about an own pull request (next-up.mjs ownFactsOf): its queue row, and the read of it. */
+    ownFactsOf(item) {
       const context = this.askContextOf(item);
-      const drafts = context.drafts || item.data?.drafts || [];
+      const facts = ownFactsOf({ repo: item.repo, ...this.prOf(item) }, { ...context, drafts: context.drafts || item.data?.drafts || [] });
 
-      return {
-        replies: drafts.length, repliesToGo: drafts.filter((draft) => draft.status !== 'approved').length, again: (context.again || []).length, praise: context.praise || 0, ...(context.feedback === undefined ? {} : { feedback: context.feedback }),
-      };
+      // Its workspace knows of feedback the row does not say, until the pull request itself is read.
+      return context.feedback === undefined && ['changes-requested', 'fix-feedback'].includes(item.task) ? { ...facts, feedback: facts.feedback || 1 } : facts;
     },
 
     /**
@@ -2243,7 +2247,7 @@ export default {
       const { primary, steps = [] } = this.actionsOf(item);
       const face = primary.id === 'open-started' ? 'open-at-item' : placeActionId(primary.id);
       const offered = steps.map((row) => ({
-        id: row.id, host: STEP, label: goesTo(row), description: row.description, disabled: row.disabled, group: row.agent ? 'agent' : '',
+        id: row.id, host: STEP, label: goesTo(row), description: row.description, disabled: row.disabled, group: row.group || (row.agent ? 'agent' : ''),
       }));
 
       if (face && !offered.some((one) => one.id === face)) {
@@ -2384,6 +2388,16 @@ export default {
         await this.rerunOf(item);
 
         return;
+      case 'ready':
+        await this.readyOf(item);
+
+        return;
+      case 'forget':
+        if ((await this.pressRow(item, 'bot-forget')).ok) {
+          await readBumpReviews();
+        }
+
+        return;
       default:
         if (primary.external && primary.url) {
           window.open(primary.url, '_blank', 'noopener');
@@ -2392,10 +2406,7 @@ export default {
     },
 
     async runMenu(item, m) {
-      if (m.id === 'run-primary' && m.primary) {
-        // The task's own face, moved into the menu (actionsOf).
-        await this.runPrimary(item, m.primary);
-      } else if (m.id === 'open-workspace') {
+      if (m.id === 'open-workspace') {
         await this.openWorkspaceRow(item, m);
       } else if (m.id === 'look-first') {
         // Looking without starting anything: its pull request's view (its workspace, when it has one, is Open workspace).
@@ -2431,8 +2442,10 @@ export default {
           ...(['review-findings', 'review-post'].includes(item.task) ? ['findings'] : []),
           ...(item.task === 'pr-red' ? ['ci'] : []),
           ...(item.task === 'merge' || (item.task === 'dependabot' && item.data?.kind === 'cleared') ? ['approvals'] : []),
-          // An approved one's button: the replies drafted on it, and what waits on the person (stepsOf).
-          ...(OWN_PR_TASKS.includes(item.task) && this.prOf(item)?.approved ? ['drafts', 'own'] : []),
+          // The button of an own pull request: the replies drafted on it, and what waits on the person (stepsOf).
+          ...(OWN_PR_TASKS.includes(item.task) && this.prOf(item) ? ['drafts', 'own'] : []),
+          // The button of somebody else's: the findings, the drafts and what is new to the person (stepsOf).
+          ...(REVIEW_PR_TASKS.includes(item.task) ? ['review'] : []),
           // The prep lines of a re-review and a re-request.
           ...(['review-response', 'review-look-again'].includes(item.task) ? ['since'] : []),
           // Who reviewed before: a re-request rather than new reviewers (rancher/dashboard#19667).
@@ -2440,6 +2453,7 @@ export default {
         ],
         author: this.prOf(item)?.author || '',
         asked:  this.prOf(item)?.reviewers || [],
+        agent:  item.workspace ? knownStatus(item.workspace)?.agent || '' : '',
       })).filter((r) => r.need.length);
     },
 
@@ -2535,7 +2549,7 @@ export default {
       // Each card's own mark: a second card is pressed while the first still waits for its answer.
       this.starting = { ...this.starting, [item.key]: true };
       const press = pressNow();
-      const done = await (primary.sent ? startNextUpPrompt(item, primary.sent, press) : startNextUp(primary.id, item, press, this.varsOf(item))).finally(() => {
+      const done = await (primary.sent ? startNextUpPrompt(item, primary.sent, press) : startNextUp(NEXT_UP_STARTS[primary.id] || primary.id, item, press, this.varsOf(item))).finally(() => {
         const { [item.key]: _, ...rest } = this.starting;
 
         this.starting = rest;
@@ -2612,6 +2626,22 @@ export default {
       }
       taskDone({
         task: 'merged', repo: item.repo, number: Number(item.number), workspace: item.workspace || undefined,
+      });
+      this.settle(item, `✓ ${ done.said }`);
+      this.clear(item);
+      this.notice(done.said);
+      this.focusAfter(item, true);
+    },
+
+    /** Take a card's draft out of draft, as its workspace does (mark-ready.ts); its card is then what happened, for a moment. */
+    async readyOf(item) {
+      const done = this.busy ? { ok: false } : await this.pressRow(item, 'mark-ready');
+
+      if (!done.ok) {
+        return;
+      }
+      taskDone({
+        task: 'marked-ready', repo: item.repo, number: Number(item.number), workspace: item.workspace || undefined,
       });
       this.settle(item, `✓ ${ done.said }`);
       this.clear(item);
@@ -3960,6 +3990,7 @@ export default {
                         :sheet-title="cardTitle(item)"
                         :more-label="`More for ${ cardTitle(item) }`"
                         :label="faceName(item)"
+                        :agent="faceStarts(item)"
                         :busy="isBusy(item)"
                         :face-disabled="!!primaryOf(item).disabled && !!buttonOf(item).face && buttonOf(item).face.own"
                         :right-icon="primaryOf(item).external && buttonOf(item).face && buttonOf(item).face.own ? 'icon-external-link' : ''"
@@ -4063,7 +4094,7 @@ export default {
                     <UiText
                       role="status"
                       aria-live="polite"
-                      truncate
+                      :truncate="!narrow"
                       data-testid="next-up-resolved"
                       :tone="outcomeOf(item).tone"
                     >

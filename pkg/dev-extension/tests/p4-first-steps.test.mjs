@@ -336,10 +336,17 @@ test('19: every way to post says what GitHub records; on the person\'s own PR on
   assert.equal(postEffectLine('requestChanges', 3, 12), 'Requests changes on #12 on GitHub with 3 comments.');
   // The pull request view's caret, where the findings go out since their sheet went (2026-12-06): each way to post with
   // its second line, and on the person's own pull request only comments.
-  const view = read('components/pr/pr-view.mjs');
+  const { prFace, prMenu } = await import('../components/pr/pr-view.mjs');
+  const waysToPost = (own) => {
+    const state = {
+      own, hosted: true, viewer: 'me', reviewers: [], filed: true, findings: { all: 3, good: 3, ready: true }, meta: { author: own ? 'me' : 'dev', state: 'OPEN', url: 'u', ci: {} },
+    };
 
-  assert.match(view, /const rows = state\.own \? POST_ROWS\.filter\(\(r\) => r\.verdict === 'postComments'\) : POST_ROWS;/, 'own: comments only');
-  assert.match(view, /description: postEffect\(r\.verdict, findings\.all\),/, 'each option\'s second line');
+    return [prFace(state), ...prMenu(state)].filter((r) => /^post/.test(r.id)).map((r) => r.description);
+  };
+
+  assert.deepEqual(waysToPost(true), [postEffect('postComments', 3)], 'own: comments only');
+  assert.deepEqual(waysToPost(false), ['requestChanges', 'shipWithComments', 'postComments'].map((verdict) => postEffect(verdict, 3)), 'each option\'s second line');
   const findings = read('components/review/FindingsSection.vue');
 
   assert.match(findings, /message: {6}`\$\{ postEffectLine\(verdict, n, this\.prNumber\) \} There's no unposting\. \$\{ REVIEW_NOTE_LINE \}`/, 'the confirmation says it too, then where the box\'s words go');

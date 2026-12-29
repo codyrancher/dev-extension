@@ -56,11 +56,10 @@ test('what waits on the person comes before the agent at work, except the commit
   assert.equal(prFace({ ...theirs, since: { shas: [] }, replies: { all: 1, good: 1 } }).label, 'Hide the agent', 'nothing is sent while it is at work');
 });
 
-test('on the Checks tab the button is what to do about the failing checks, not the way to them', () => {
+test('with failing checks the button is what to do about them, on every tab, and the way to them is in its caret', () => {
   const red = { ...own([]), meta: { ...own([]).meta, ci: { total: 3, failing: 1 } } };
 
-  assert.equal(prFace(red).id, 'see-checks');
-  assert.deepEqual([prFace({ ...red, onChecks: true }).label, prFace({ ...red, onChecks: true }).variant], ['Fix checks with the agent', 'primary']);
-  assert.deepEqual(prMenu({ ...red, onChecks: true }).filter((r) => ['fix-ci', 'see-checks'].includes(r.id)), [], 'said once');
-  assert.equal(prFace({ ...red, onChecks: true, hosted: false }).id, 'see-checks', 'no workspace to fix them in');
+  assert.deepEqual([prFace(red).id, prFace(red).label, prFace(red).variant], ['fix-ci', 'Fix checks with the agent', 'primary']);
+  assert.deepEqual(prMenu(red).filter((r) => ['fix-ci', 'see-checks'].includes(r.id)).map((r) => r.id), ['see-checks'], 'said once');
+  assert.equal(prFace({ ...red, hosted: false }).id, 'see-checks', 'no workspace to fix them in');
 });

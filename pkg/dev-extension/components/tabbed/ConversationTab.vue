@@ -12,6 +12,8 @@
 // that owns the conversation does the renaming, popping and ending, because those are API calls.
 import { agentLabel } from '../../workspace-status';
 import { cliMark } from '../../agent-clis.mjs';
+import { conversationLine } from '../../room';
+import { roomChatTitle } from '../../room-words.mjs';
 import SMenu from '../ui/SMenu.vue';
 import {
   CliMark, Row, UiDot, UiIconButton, UiInput, UiText,
@@ -108,8 +110,18 @@ export default {
   },
 
   computed: {
+    /** It waits for room to start its agent, whether it has never run or was sent a message while it rested. */
+    inLine() {
+      return ['working', 'input'].includes(this.agent) ? null : conversationLine(this.conversation.id);
+    },
+
     label() {
-      return agentLabel(this.agent);
+      return this.inLine ? roomChatTitle(this.inLine) : agentLabel(this.agent);
+    },
+
+    /** The state the mark is drawn by: one in line waits, whatever its agent did last. */
+    shown() {
+      return this.inLine ? 'waiting' : this.agent;
     },
 
     title() {
@@ -129,11 +141,12 @@ export default {
         input:    'asking',
         finished: 'done',
         idle:     'muted',
-        // Held until the agent restarts to reach its workspace: still, in the waiting token (phase 3 review, section 2).
+        // Held until the agent restarts to reach its workspace, or in line for room: still, in the waiting token (phase 3
+        // review, section 2).
         waiting:  'waiting',
       };
 
-      return map[this.agent] || 'muted';
+      return map[this.shown] || 'muted';
     },
 
     /**
@@ -259,18 +272,18 @@ export default {
         CLI has run yet, which has no mark.
       -->
       <CliMark
-        v-if="mark && agent !== 'waiting'"
+        v-if="mark && shown !== 'waiting'"
         :mark="mark"
         :size="13"
         :status="agent && agent !== 'none' ? label : ''"
       />
       <UiDot
-        v-else-if="agent && agent !== 'none'"
+        v-else-if="shown && shown !== 'none'"
         size="sm"
         :tone="dotTone"
-        :pulse="agent === 'working'"
+        :pulse="shown === 'working'"
         :title="mark ? `${ mark.label } · ${ label }` : label"
-        :data-agent="agent"
+        :data-agent="shown"
       />
       <UiText
         size="md"

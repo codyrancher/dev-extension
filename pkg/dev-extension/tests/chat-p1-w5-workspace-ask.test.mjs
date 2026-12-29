@@ -231,7 +231,7 @@ test('a start whose first message waits has no conversation, and does not throw'
 
 test('Ask the agent: a new conversation whose prompt waits is none yet, and is not thrown at', async() => {
   const stage = read('stage-actions.ts');
-  const mod = await load('sayInWorkspace', fnOf(stage, 'export async function sayInWorkspace('), [
+  const mod = await load('sayInWorkspace', `${ fnOf(stage, 'export function sendTarget(') }\n${ fnOf(stage, 'export async function sayInWorkspace(') }`, [
     'type ProjectConversation = any;',
     'let answer: any = null; let own: any[] = []; export function answerWith(a: any, list: any[] = []) { answer = a; own = list; }',
     'export const asked: any[] = [];',

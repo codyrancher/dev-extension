@@ -281,7 +281,8 @@ export async function accessPeopleList({
     }
     const rec = recordById.get(userId);
     const admin = await isAdmin(userId);
-    const direct = directSet.has(userId);
+    // Workbench goes by the record, so one that says removed is, until giving access has written it too.
+    const direct = directSet.has(userId) && rec?.state !== 'removed';
     const owner = personIdCanonical(userId);
     const access = admin ? 'admin' : direct ? 'direct' : rec?.state === 'active' ? 'group' : 'none';
     const state = admin || direct || rec?.state === 'active' ? 'active' : 'removed';
@@ -318,7 +319,7 @@ export async function accessPeopleList({
 
 /** Give a Rancher user Workbench access (`POST /people`, `POST /access/users`): bind `workbench-user`, ensure person record & Rancher project. */
 export async function accessPeopleGrantUser({
-  k8s, userId, displayName = '', users = null, actorUserId = '', ensurePerson = null, syncAdmission = true,
+  k8s, userId, displayName = '', users = null, actorUserId = '', ensurePerson = null,
 }) {
   const uid = String(userId || '').trim();
 
@@ -347,13 +348,15 @@ export async function accessPeopleGrantUser({
     await ensurePerson({ userId: uid, displayName: resolvedDisplayName });
   }
   const project = await personProjectEnsure({
-    k8s, userId: uid, displayName: resolvedDisplayName, syncAdmission,
+    k8s, userId: uid, displayName: resolvedDisplayName,
   });
 
-  // Persist projectId onto dev-u-<id>/person if present.
+  // Last, onto their record if they have one: Workbench refuses them while it says they were removed.
   await accessPeoplePatchRecord(k8s, uid, {
     projectId: project.projectId, state: 'active', ...PERSON_RECORD_NOT_REMOVED, ...(actorUserId ? { givenBy: String(actorUserId), givenAt: new Date().toISOString() } : {}),
-  }).catch(() => null);
+  }).catch((e) => {
+    throw accessPeopleFail(502, `Their access is not given yet: it could not be written on their record (${ e?.message || e }). Give it again to finish.`);
+  });
 
   return {
     ok: true, userId: uid, owner: personIdCanonical(uid), crbName, project,
@@ -731,12 +734,14 @@ export async function accessPeopleRemoveOldCopy({ k8s, userId, kind }) {
 
 /**
  * S18 periodic revocation sweep (60 s interval + immediate on group removal):
- * scales down workloads and removes Workbench bindings for any user who no longer has Workbench access.
+ * scales down workloads and removes Workbench bindings for any user who no longer has Workbench access: `hasAccess`
+ * answers false. Null, or a failure, is what could not be told.
  */
 export async function accessPeopleRevocationSweep({
   k8s, records = [], hasAccess = async() => true, instances = async() => [], log = () => {},
 }) {
   const revoked = [];
+  const untold = [];
   let checked = 0;
 
   for (const rec of records || []) {
@@ -746,9 +751,10 @@ export async function accessPeopleRevocationSweep({
       continue;
     }
     checked += 1;
-    const allowed = await hasAccess(uid).catch(() => true);
+    const allowed = await hasAccess(uid).catch(() => null);
 
-    if (allowed) {
+    if (allowed !== false) {
+      untold.push(...(allowed === null ? [uid] : []));
       continue;
     }
     const res = await accessPeopleRevokeWorkloads({ k8s, userId: uid, instances });
@@ -762,6 +768,10 @@ export async function accessPeopleRevocationSweep({
       revoked.push(res);
       log(`revoked ${ uid }: scaled=${ res.scaledDown.join(',') || 'none' } bindings=${ res.removedBindings.join(',') || 'none' }`);
     }
+  }
+
+  if (untold.length) {
+    log(`whether ${ untold.join(', ') } may still use Workbench could not be told, so they keep what they have until the next look`);
   }
 
   return { checked, revoked };
@@ -865,8 +875,12 @@ export function accessPeopleFilterRegistrar(doc, {
     }
     const entry = memberships?.byOwner?.get(wsOwner) || memberships?.byOwnerUserId?.get(wsOwner) || null;
 
+    // An administrator's reason is said to those who may start it again, and a viewer may not.
+    const { pausedBy, ...row } = ws;
+
     workspaces.push({
-      ...ws,
+      ...row,
+      ...(pausedBy && shareRole === 'collaborator' ? { pausedBy } : {}),
       shareRole,
       ownerDisplayName: accessPeopleResolveOwnerDisplayName(wsOwner, { users, records, map: namesMap }),
       ownerRemoved:     entry?.ownerState === 'removed',

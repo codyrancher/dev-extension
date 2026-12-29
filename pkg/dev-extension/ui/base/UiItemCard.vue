@@ -549,7 +549,7 @@ export default {
 /* Medium (the card 600 to 1279): the text beside a 256 action column, 20 apart; a one-line card is 78 tall. */
 .ui-item-card--decision .ui-item-card__frame {
   display:               grid;
-  grid-template-columns: minmax(0, 1fr) var(--dev-card-action, 256px);
+  grid-template-columns: minmax(0, 1fr) var(--dev-card-action, 296px);
   /* One row unless there is detail: an empty second row under a spanning action still took height. */
   grid-template-areas:   "body action";
   align-items:           start;
@@ -569,7 +569,7 @@ export default {
  * title's, its rows the card's small text with even-width digits so the numbers line up from card to card.
  */
 .ui-item-card--decision.ui-item-card--with-lead .ui-item-card__frame {
-  grid-template-columns: var(--dev-card-lead, 148px) minmax(0, 1fr) var(--dev-card-action, 256px);
+  grid-template-columns: var(--dev-card-lead, 148px) minmax(0, 1fr) var(--dev-card-action, 296px);
   grid-template-areas:   "lead body action";
 }
 
@@ -617,7 +617,7 @@ export default {
 .ui-item-card.ui-item-card--decision.ui-item-card--stacked { container-name: ui-item-card-stacked; }
 
 .ui-item-card--decision.ui-item-card--stacked.ui-item-card--with-lead .ui-item-card__frame {
-  grid-template-columns: minmax(0, 1fr) var(--dev-card-action, 256px);
+  grid-template-columns: minmax(0, 1fr) var(--dev-card-action, 296px);
   grid-template-areas:   "lead action" "body action";
 }
 
@@ -840,7 +840,7 @@ export default {
      * the card's middle (the design review's third round: x≈985 at 1920); the rest goes to the state column, whose
      * blank is then before the action column, its own line down the right.
      */
-    grid-template-columns: minmax(0, var(--dev-card-what, 600px)) minmax(300px, 1fr) var(--dev-card-action, 256px);
+    grid-template-columns: minmax(0, var(--dev-card-what, 600px)) minmax(300px, 1fr) var(--dev-card-action, 296px);
     /* A last free row takes what the state column adds, so the left column's lines stay together. */
     grid-template-rows:    auto auto auto 1fr auto;
     grid-template-areas:   "lead meta action" "title meta action" "excerpt meta action" ". meta action" "detail detail action";
@@ -905,7 +905,7 @@ export default {
 }
 
 @media (max-width: 760px) {
-  .ui-item-card__outcome { height: 44px; padding: 0 8px 0 16px; }
+  .ui-item-card__outcome { height: auto; min-height: 44px; padding: 4px 8px 4px 16px; }
 }
 
 </style>

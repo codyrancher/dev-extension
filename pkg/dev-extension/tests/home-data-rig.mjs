@@ -13,7 +13,7 @@ process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 
 /** What a pure module it imports is read from: the package's own file. */
 const REAL = [
-  'read-pacing.mjs', 'me-record.mjs', 'workspace-identity.mjs', 'my-work-standing.mjs', 'store-scope.mjs', 'next-up.mjs', 'next-up-since.mjs', 'task-done-follow.mjs', 'stage-derive.mjs', 'stage-facts.mjs',
+  'read-pacing.mjs', 'conversation-person.mjs', 'me-record.mjs', 'workspace-identity.mjs', 'my-work-standing.mjs', 'store-scope.mjs', 'next-up.mjs', 'next-up-since.mjs', 'task-done-follow.mjs', 'stage-derive.mjs', 'stage-facts.mjs', 'merged-prs.mjs', 'workspace-repos.mjs',
 ];
 
 /** A fresh copy of `file`, `it` handed to the module `rest` that every import but Vue and REAL comes from. */

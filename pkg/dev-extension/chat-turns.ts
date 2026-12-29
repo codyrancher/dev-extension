@@ -59,6 +59,8 @@ export interface ChatRefs {
 export interface ChatTurnsAsk {
   /** Its place in the line for room, or null when it waits for none. */
   line: Ref<unknown>;
+  /** Messages kept for it while it rests, which its agent gets before anything sent from here (chat-line.ts useChatKept). */
+  kept: Ref<any[]>;
   agentWord: () => string;
   when: (iso: string) => string;
   /** A message on its way that the transcript or the queue already shows. */
@@ -332,7 +334,7 @@ export function useChatTurns(chat: ChatRefs, ask: ChatTurnsAsk) {
       return !ask.hiddenByTurn(p) && (!pk || !queuedKeys.some((qk: string) => matchesPromptKey(qk, pk)));
     });
 
-    const extra = [...echoes.value, ...queued, ...remainingPending];
+    const extra = [...echoes.value, ...queued, ...ask.kept.value, ...remainingPending];
     const held = heldOnMachine.value;
     const said = held ? messages.value.map((m) => (m.key === held ? { ...m, structured: true, queued: true, machineHeld: true } : m)) : messages.value;
 

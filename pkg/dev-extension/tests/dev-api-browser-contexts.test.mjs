@@ -140,6 +140,33 @@ test('a person with no browser yet is signed out, where one that could not be as
   }
 });
 
+test('a browser at rest is said to rest, and one that can\'t be told to be at rest is not answering', async() => {
+  const span = (from) => server.slice(server.indexOf(from), server.indexOf('\n}\n', server.indexOf(from)) + 2);
+  const silent = (state, place = { adopted: false, namespace: 'dev-u-x', service: 'browser' }) => {
+    const deps = {
+      cdpBase: async() => 'http://10.0.0.1:9222', fetch: async() => Promise.reject(new Error('refused')), personBrowserPlace: () => place, personBrowserLook: async() => state(), browserNoneYet: () => false, BROWSER_NONE: {}, cdpSession: () => assert.fail('no session'),
+      failure: (status, message) => Object.assign(new Error(message), { status }), browserContextRecords: async() => ({}), browserContextsView: () => ({ contexts: [] }), BROWSER_CONTEXT_IDLE_MS: 1,
+    };
+
+    return new Function(...Object.keys(deps), `${ ['browserSilent', 'githubBrowserSession', 'browserSession', 'browserContextsList'].map((name) => span(`async function ${ name }(`)).join('\n') }\nreturn { session: githubBrowserSession, open: browserSession, contexts: browserContextsList };`)(...Object.values(deps)); // eslint-disable-line no-new-func
+  };
+  const stopped = () => ({ state: { state: 'stopped' } });
+  const rests = silent(stopped);
+
+  assert.deepEqual(await rests.session(PERSON), { signedIn: false, reachable: false, resting: true, detail: 'Your agents\' browser is resting.' });
+  await assert.rejects(rests.open(PERSON), { status: 503, message: 'Your agents\' browser is resting.' });
+  assert.deepEqual(await rests.contexts(PERSON), { reachable: false, resting: true, detail: 'Your agents\' browser is resting.', idleMs: 1, contexts: [] });
+  for (const [other, why] of [
+    [silent(() => ({ state: { state: 'running' } })), 'it is there and gives no answer'],
+    [silent(() => { throw new Error('timed out'); }), 'its Deployment could not be read'],
+    [silent(stopped, { adopted: true, namespace: 'dev-system', service: 'browser' }), 'the first browser is never at rest, and nobody can start it from here'],
+    [silent(stopped, null), 'a call with no person'],
+  ]) {
+    assert.deepEqual(await other.session(PERSON), { signedIn: false, reachable: false, detail: 'Your agents\' browser is not answering.' }, why);
+    assert.equal((await other.contexts(PERSON)).resting, undefined, why);
+  }
+});
+
 test('the contexts and tabs the browser has are one reading, for the list and for the window it always keeps', async() => {
   const span = (from) => server.slice(server.indexOf(from), server.indexOf('\n}\n', server.indexOf(from)) + 2);
   const sent = [];

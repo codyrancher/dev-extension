@@ -21,7 +21,10 @@ const refused = (status, message, more = {}) => Object.assign(new Error(message)
 const owner = (userId) => `local---${ userId }`;
 const NAMES = { 'u-dana': 'Dana Shah', 'u-bo': 'Bo Park', 'u-kai': 'Kai' };
 
-/** One Rancher: its dev-api's POST /system/adopt and GET /me, and the marker of its setup. `earlier` set Workbench up before. */
+/**
+ * One Rancher: its dev-api's POST /system/adopt and GET /me, and the marker of its setup, which only dev-api may end here
+ * (V70). `earlier` set Workbench up before; `at.unrecorded` is why the end could not be recorded.
+ */
 function rancher({ kept = true, earlier = '', fails = null } = {}) {
   const records = new Map();
   const at = {
@@ -45,6 +48,19 @@ function rancher({ kept = true, earlier = '', fails = null } = {}) {
     return { owner: owner(userId), userId };
   };
   at.adopt = (userId, body) => {
+    const answered = adopted(userId, body);
+
+    if (!body?.done) {
+      return answered;
+    }
+    if (at.unrecorded) {
+      throw refused(502, `Workbench is set up, but this cluster could not record that: ${ at.unrecorded }`);
+    }
+    at.marker = { ...at.marker, ...body.done, doneAt: Date.now() };
+
+    return { ...answered, doneAt: at.marker.doneAt };
+  };
+  const adopted = (userId, body) => {
     at.posts.push([userId, body?.mine]);
     if (at.fails) {
       throw at.fails;
@@ -107,6 +123,9 @@ function page(at, userId, { admin = true, setUp = false, kept = true } = {}) {
         return at.adopt(userId, init.body && JSON.parse(init.body));
       }
       if (init.method === 'PATCH') {
+        if (init.body.includes('doneAt')) {
+          throw refused(403, 'not for them');
+        }
         at.marker = JSON.parse(JSON.parse(init.body).metadata.annotations[situation.SETUP_MARKER]);
       }
 
@@ -269,6 +288,26 @@ test('a refusal is the row\'s, with what to press, and the setup is not done', a
     installState.retrying = true;
     await pass();
     assert.ok(installState.setupDoneAt && at.marker.doneAt);
+  }
+});
+
+test('a setup that could not be recorded as done says so, and the notes stay back (V70)', async() => {
+  for (const kept of [true, false]) {
+    const at = rancher({ kept, earlier: kept ? 'u-dana' : '' });
+    const { installState, pass, view, state, line } = page(at, 'u-dana', { kept });
+
+    at.unrecorded = 'not for them';
+    for (let n = 0; n < 2; n++) {
+      assert.equal(await pass(), true, 'read again');
+      const row = installState.steps.find((s) => s.id === 'devApi');
+
+      assert.deepEqual([row.status, row.detail, row.reason], ['failed', 'Running, but setup is not recorded as done yet. Trying again.', 'Workbench is set up, but this cluster could not record that: not for them']);
+      assert.deepEqual([state.keptRow()?.status, installState.setupDoneAt, view()], [kept ? 'ready' : undefined, 0, 'progress'], 'no other row takes the blame');
+    }
+    at.unrecorded = '';
+    await pass();
+    assert.ok(installState.setupDoneAt && at.marker.doneAt);
+    assert.deepEqual([view(), line()], ['ready', kept ? 'Your notes and conversations from before are back.' : ''], 'the last card still knows');
   }
 });
 

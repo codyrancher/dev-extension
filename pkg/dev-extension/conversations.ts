@@ -27,6 +27,7 @@ type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 import {
   workspaceWorkdir, workspaceShellWrapper, AGENT_HOME
 } from './config/constants';
+import { conversationsByPerson } from './conversation-person.mjs';
 import type { SessionMode, ConversationOrigin, AgentActivity } from './agent';
 // One answer to every "which workspace is this id's" and "is this an id at all", shared with
 // agent.ts, the pod's sessions.sh and the in-cluster API. See conversation-id.mjs.
@@ -566,20 +567,22 @@ const CONVERSATIONS_FRESH_MS = 30_000;
 const AGENT_STATES = new Set(['working', 'input', 'idle', 'finished']);
 
 /**
- * The `/conversations` answer this tab last heard, when it was last known current, and whether the
- * last read of it went unanswered.
+ * The `/conversations` answer this tab last heard, by person (conversation-person.mjs), when it was last known current,
+ * and whether the last read of it went unanswered. `sent` is that answer as dev-api sent it.
  */
-export const conversationsHeard: { answer: Json; at: number; failed: boolean } = { answer: null, at: 0, failed: false };
+export const conversationsHeard: { answer: Json; at: number; failed: boolean; sent?: Json } = { answer: null, at: 0, failed: false };
 const conversationListeners = new Set<(answer: Json) => void>();
 let conversationsWatched = false;
 let conversationsReading: Promise<Json> | null = null;
 
 /** A document heard, pushed or read, handed to whoever listens. */
-function takeConversations(answer: Json): void {
-  if (!Array.isArray(answer?.conversations) || answer === conversationsHeard.answer) {
+function takeConversations(sent: Json): void {
+  if (!Array.isArray(sent?.conversations) || sent === conversationsHeard.sent) {
     return;
   }
-  Object.assign(conversationsHeard, { answer, at: Date.now(), failed: false });
+  const answer = conversationsByPerson(sent);
+
+  Object.assign(conversationsHeard, { answer, sent, at: Date.now(), failed: false });
   for (const listener of [...conversationListeners]) {
     try {
       listener(answer);

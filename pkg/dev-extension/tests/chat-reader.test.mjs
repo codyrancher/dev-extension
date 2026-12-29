@@ -6,15 +6,17 @@ import assert from 'node:assert/strict';
 
 import { read } from './sfc-mount-rig.mjs';
 import { ID, openChat } from './chat-whole-rig.mjs';
+import { moduleOf } from './module-of.mjs';
+import { conversationsByPerson } from '../conversation-person.mjs';
 
 const pane = read('components/ChatPane.vue');
 let open = null;
 
 afterEach(() => open?.done());
 
-const typedBy = async(row) => {
+const typedBy = async(row, list = { conversations: row ? [{ id: ID, ...row }] : [] }) => {
   open?.done();
-  open = await openChat({ source: { adapter: 'stream-json' }, list: { conversations: row ? [{ id: ID, ...row }] : [] } });
+  open = await openChat({ source: { adapter: 'stream-json' }, list });
 
   return open.chat.typedBy.value;
 };
@@ -26,6 +28,31 @@ test('who may type is said by the conversation\'s row, and nobody is named while
   assert.equal(await typedBy({ owner: 'fake-other', readOnly: true }), 'its owner');
   assert.equal(await typedBy({ owner: 'fake-me', readOnly: true, endedByShare: { kind: 'removed' } }), 'nobody');
 });
+
+// V100. dev-api lists both, what moved last first, and conversations.ts keeps them apart as it hears them.
+const heard = async(sent) => {
+  const conv = moduleOf('conversations.ts', {
+    conversationsByPerson, DEV_API: '', devFetch: async() => sent, watchPath: () => {}, pushed: () => true,
+  }, ['heardConversations']);
+
+  return conv.heardConversations();
+};
+const OWN = { id: ID, owner: 'fake-me', state: 'idle' };
+const OTHERS = {
+  id: ID, owner: 'fake-other', readOnly: true, ownerDisplayName: 'Fake Other', state: 'finished',
+};
+
+for (const [who, theirs] of [
+  ['a collaborator, when the owner\'s agent spoke last', OTHERS],
+  ['the owner, when a collaborator\'s agent spoke last', { ...OTHERS, ownerDisplayName: 'Second Person' }],
+  ['the owner, when the collaborator\'s share has ended and their row is still listed', { ...OTHERS, state: 'gone', alive: false }],
+]) {
+  test(`one\'s own conversation is typed in though another person\'s has the same id: ${ who }`, async() => {
+    for (const conversations of [[theirs, OWN], [OWN, theirs], [theirs]]) {
+      assert.equal(await typedBy(null, await heard({ conversations })), '', conversations.length === 1 ? 'their own is not listed yet' : `${ conversations[0].owner } first`);
+    }
+  });
+}
 
 test('a reader has the line in place of the box, and none of the owner\'s buttons', () => {
   assert.match(pane, /v-if="typedBy"[\s\S]{0,250}data-testid="chat-reader-line"[\s\S]{0,250}<\/Box>\n {4}<slot\n {6}v-else\n {6}name="composer"/);

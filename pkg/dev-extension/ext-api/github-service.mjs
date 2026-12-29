@@ -811,7 +811,7 @@ export function githubService({
         search(query: $search, type: ISSUE, first: 60) {
           nodes {
             ... on PullRequest {
-              number url title bodyText isDraft updatedAt headRefName mergeable reviewDecision
+              number url title bodyText isDraft updatedAt headRefName mergeable mergeStateStatus reviewDecision
               milestone { title url dueOn }
               commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { conclusion } ... on StatusContext { state } } } } } } }
             }
@@ -838,6 +838,8 @@ export function githubService({
         updatedAt:   n.updatedAt || '',
         approved:    n.reviewDecision === 'APPROVED',
         mergeable:   n.mergeable === 'MERGEABLE' ? true : (n.mergeable === 'CONFLICTING' ? false : null),
+        // BEHIND, among others: a bump that waits for its base branch is not one to merge.
+        mergeState:  n.mergeStateStatus || '',
         ci:          ciFromNode(n),
         // Its milestone, flat as the queue's rows carry one: Next up draws it on every card (2026-12-01).
         milestone:    n.milestone?.title || '',

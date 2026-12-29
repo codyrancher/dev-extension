@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { parse } from 'acorn';
 import { minify } from 'terser';
 import { gzipSync } from 'fflate';
 
@@ -69,17 +70,92 @@ export function inlineModules(file) {
  * dev-api onto the source it already had, on every load. The comments are most of a file and are
  * for whoever reads it here, where they stay; a size test per service holds the shipped size under
  * a budget so the next one is a failing test rather than a cluster that stops updating. dev-api, the
- * one still growing toward the limit, now also travels gzipped behind a loader (gzipBase64 below).
+ * one still growing toward the limit, now also travels gzipped behind a loader (gzipBase64 below), and
+ * `lean`: see leanSource.
  */
-export async function shippedSource(file) {
-  return (await minify(inlineModules(file), {
+export async function shippedSource(file, { lean = false } = {}) {
+  const { code } = await minify(inlineModules(file), {
     module:   true,
     compress: false,
     mangle:   false,
     format:   {
       comments: false, beautify: true, indent_level: 2, quote_style: 3, max_line_len: false,
     },
-  })).code;
+  });
+
+  return lean ? leanSource(code) : code;
+}
+
+const nodesIn = (node) => Object.values(node).flat().filter((n) => typeof n?.type === 'string');
+const nodesOf = (node, wanted) => (wanted(node) ? [node] : nodesIn(node).flatMap((n) => nodesOf(n, wanted)));
+
+/** What a value may be made of for making it to do nothing else. A call, a getter or a spread may do anything. */
+const QUIET = /^(?:Literal|Identifier|Template(?:Literal|Element)|Property|(?:Array|Object|Unary|Binary|Logical)Expression)$/;
+const isQuiet = (node) => /Function/.test(node.type) || (QUIET.test(node.type) && nodesIn(node).every(isQuiet)) ||
+  (node.type === 'NewExpression' && /^(?:Map|Set|WeakMap)$/.test(node.callee.name) && node.arguments.every(isQuiet));
+
+/** Every name a piece of code may refer to: each one in it but a property's own. One too many is safe. */
+function namesIn(node, names = new Set()) {
+  const key = node.computed ? null : node.property || node.key;
+
+  if (node.type === 'Identifier') {
+    names.add(node.name);
+  }
+  nodesIn(node).filter((n) => n !== key).forEach((n) => namesIn(n, names));
+
+  return names;
+}
+
+/** The function a call turns into text, `f.toString()` or `String(f)`: '' when it is none. */
+const textedIn = ({ type, callee, arguments: args }) => (type !== 'CallExpression' ? '' :
+  (callee.property?.name === 'toString' && callee.object.name) || (callee.name === 'String' && args[0]?.name) || '');
+
+/**
+ * A packed server without two things nothing reads: its indentation, a statement still to a line for a stack trace to
+ * name, and the functions and constants at its top that nothing it runs refers to. A module the pages share is
+ * inlined whole, and with it what only the pages use.
+ *
+ * The indentation stays inside a template literal, which is a value, and in a function that is sent somewhere as its
+ * own text: the VPN controller's is hashed into its pod's template, and another text would restart that pod.
+ */
+export function leanSource(code) {
+  const { body } = parse(code, { ecmaVersion: 'latest', sourceType: 'module' });
+  const spare = new Map();
+  const reached = [];
+
+  for (const node of body) {
+    const [one, more] = node.declarations || [node];
+
+    if (node.type === 'FunctionDeclaration' || (node.type === 'VariableDeclaration' && !more && one.id.type === 'Identifier' && (!one.init || isQuiet(one.init)))) {
+      spare.set(one.id.name, node);
+    } else {
+      reached.push(node);
+    }
+  }
+  // It grows while it is walked: what is reached reaches more.
+  for (const node of reached) {
+    for (const name of namesIn(node)) {
+      if (spare.has(name)) {
+        reached.push(spare.get(name));
+        spare.delete(name);
+      }
+    }
+  }
+  const texted = new Set(reached.flatMap((node) => nodesOf(node, textedIn)).map(textedIn));
+
+  return `${ reached.sort((a, b) => a.start - b.start).map((node) => {
+    const kept = texted.has((node.id || node.declarations?.[0].id)?.name) ? [node] : nodesOf(node, (n) => n.type === 'TemplateLiteral').sort((a, b) => a.start - b.start);
+    let at = node.start;
+    const bare = (end) => code.slice(at, end).replace(/\n +/g, '\n');
+
+    return kept.map((n) => {
+      const text = bare(n.start) + code.slice(n.start, n.end);
+
+      at = n.end;
+
+      return text;
+    }).join('') + bare(node.end);
+  }).join('\n') }\n`;
 }
 
 /*
@@ -199,7 +275,7 @@ export function writeLiveServer({
  * Write `out` as a module exporting `name` = the shipped source, or with `--check` write nothing and
  * fail when the committed file is not what this would write.
  *
- * With `loader`, the server is shipped as dev-api is: `loader.name` = the loader's shipped text, which
+ * With `loader`, the server is shipped as dev-api is, `lean`: `loader.name` = the loader's shipped text, which
  * is what the ConfigMap's `server.mjs` becomes, and `name` = the server through gzipBase64, which the
  * loader reads from beside it.
  *
@@ -214,7 +290,7 @@ export async function generateServer({
   let source;
 
   try {
-    source = await shippedSource(src);
+    source = await shippedSource(src, { lean: !!loader });
   } catch (e) {
     if (liveDir) {
       writeLiveServer({

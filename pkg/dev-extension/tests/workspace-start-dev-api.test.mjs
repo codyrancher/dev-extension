@@ -116,6 +116,8 @@ function dev({ cluster, rows, clock, holder = true }) {
     workspaceOwnPods,
     capacity:          openCapacity,
     installationNamed: async() => null,
+    // Whoever asks here is its owner: nobody is asked for a reason.
+    workspaceRoleOf:   async() => ({ caller: null, inst: null, role: 'owner' }),
     startReading,
     startVerdict,
     startDecide,

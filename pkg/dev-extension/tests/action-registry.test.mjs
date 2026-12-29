@@ -2,6 +2,7 @@
 // defaults, the face, the placeholders, the person's document and the edits kept before it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   SHIPPED_ACTIONS, ACTION_CONTEXTS, ACTION_PLACEHOLDERS, LEGACY_PROMPT_KEYS, placeholdersIn, fillTemplate, actionToken,
   normalizeActionsDoc, withLegacyPrompts, legacyKeysIn, actionOf, actionNeeds, missingIn, addReason, defaultSelection,
@@ -87,7 +88,8 @@ test('what an action needs: its placeholders, and a built-in action\'s own; what
 });
 
 test('defaults: everything the place can run, its own presses first in its face order, then the prompts that fit', () => {
-  assert.deepEqual(defaultSelection('fix-feedback').slice(0, 2), ['address-feedback', 'rerun-ci']);
+  assert.deepEqual(defaultSelection('fix-feedback').slice(0, 2), ['merge', 'merge-commit'], 'a pull request\'s steps, in own-next.mjs\'s order');
+  assert.deepEqual(defaultSelection('review-findings').slice(0, 3), ['look-again', 'go-findings', 'go-replies'], 'and somebody else\'s, in review-next.mjs\'s');
   assert.ok(defaultSelection('fix-feedback').includes('fix-ci'), 'fixing checks with the agent fits a fix workspace');
   assert.ok(!defaultSelection('fix-feedback').includes('describe'), 'a prompt kept to its places stays there');
   assert.ok(!defaultSelection('fix-feedback').includes('jira-review'), 'a bug\'s prompt needs a bug');
@@ -103,9 +105,9 @@ test('the button now: the place\'s own presses with its words, the prompts that 
   });
 
   assert.equal(red.face.id, 'address-feedback');
-  assert.deepEqual(red.items.map((i) => i.id), ['address-feedback', 'rerun-ci', 'fix-ci']);
+  assert.deepEqual(red.items.map((i) => i.id), ['rerun-ci', 'address-feedback', 'fix-ci']);
   assert.deepEqual(red.items.map((i) => i.own), [true, true, false], 'fixing checks is not the rail\'s own press: it is sent as a prompt');
-  assert.equal(red.items[1].host, 'rerunCi');
+  assert.equal(red.items[0].host, 'rerunCi');
 
   const green = actionButton('fix-feedback', {
     vars: PR, facts: { pr: 19930, open: true, ci: 'passing', feedback: 2, own: true }, offered: offered.slice(0, 1), face: 'address-feedback',
@@ -177,15 +179,22 @@ test('a script is run by the workspace\'s agent, as written', () => {
 
 test('the document: normalized, the old edits read as edits of their actions, and handed back to the rail\'s own presses', () => {
   assert.deepEqual(normalizeActionsDoc(null), {
-    v: 2, contexts: {}, edited: {}, custom: {},
+    v: 3, contexts: {}, edited: {}, custom: {},
   });
   const cleaned = normalizeActionsDoc({
     contexts: { 'fix-code': ['create-pr', 'create-pr', 3] }, edited: { 'merge': { body: 'x', label: 'Squash' }, nope: { label: 'x' }, 'fix-ci': { kind: 'builtin' } }, custom: { merge: { label: 'x', kind: 'prompt' }, mine: { label: 'Mine', kind: 'bogus' } }, other: 1,
   });
 
   assert.deepEqual(cleaned, {
-    v: 2, contexts: { 'fix-code': ['create-pr'] }, edited: { merge: { label: 'Squash', body: 'x' } }, custom: {},
+    v: 3, contexts: { 'fix-code': ['create-pr'] }, edited: { merge: { label: 'Squash', body: 'x' } }, custom: {},
   });
+  // Before version 3 the workspace had names of its own for what the pull request's window does.
+  const older = normalizeActionsDoc({
+    v: 2, contexts: { 'fix-draft': ['mark-ready', 'add-reviewer', 'request-reviewers'], 'review-findings': ['request-changes', 'approve'] }, edited: { 'ship-with-comments': { label: 'Fine by me' } }, custom: { mine: { label: 'Mine', kind: 'builtin', from: 'post-comments' } },
+  });
+
+  assert.deepEqual(older.contexts, { 'fix-draft': ['mark-ready', 'request-reviewers'], 'review-findings': ['post-request-changes', 'ship-without'] });
+  assert.deepEqual([older.edited['post-approve'].label, older.custom.mine.from], ['Fine by me', 'post-comments-only']);
   const legacy = { answerFeedback: 'Be quick on {{ pr }}', 'my-pr-address-feedback': 'older', startFix: 'Fix {{ issue }} now', unrelated: 'x' };
   const doc = withLegacyPrompts({ edited: { 'fix-issue': { body: 'Mine wins' } } }, legacy);
 
@@ -211,4 +220,19 @@ test('a button a person ordered before there were two ways to merge has the othe
   assert.deepEqual(doc.contexts, { 'fix-approved': ['merge', 'merge-commit', 'rerun-ci'], 'row-bot': ['bot-review', 'bot-merge', 'bot-merge-commit'], 'fix-code': ['create-pr'] });
   // Saved since, one they took out stays out.
   assert.deepEqual(normalizeActionsDoc({ ...doc, contexts: { 'fix-approved': ['merge'] } }).contexts, { 'fix-approved': ['merge'] });
+});
+
+test('a row that opens GitHub has the new tab\'s icon in every place, by the action and not by the place', () => {
+  const offered = ['merge', 'conflicts-github', 'open-github'].map((id) => ({ id, host: id }));
+
+  for (const context of ['fix-approved', 'pr-view']) {
+    const { items } = actionButton(context, { vars: PR, facts: { pr: 19930, open: true, own: true }, offered, face: 'merge' });
+    const icon = (id) => items.find((i) => i.id === id)?.icon;
+
+    assert.deepEqual([icon('merge'), icon('conflicts-github'), icon('open-github')], [undefined, 'icon-external-link', 'icon-external-link'], context);
+  }
+  const button = fs.readFileSync(new URL('../components/actions/ActionButton.vue', import.meta.url), 'utf8');
+
+  assert.match(button, /\.\.\.\(item\.icon \? \{ icon: item\.icon \} : \{\}\),/, 'the caret');
+  assert.match(button, /\.\.\.\(row\.icon \? \{ icon: row\.icon \} : \{\}\),/, 'and a phone\'s sheet');
 });

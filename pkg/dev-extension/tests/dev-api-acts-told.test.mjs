@@ -36,7 +36,7 @@ function handler(head, cls) {
 }
 
 function rig({
-  owner = `local---${ LEE }`, act = async(what) => ({ name: what }), start = null, replicas = 1, notices = true, members = null,
+  owner = `local---${ LEE }`, act = async(what) => ({ name: what }), start = null, replicas = 1, notices = true, members = null, records = [], unread = false,
 } = {}) {
   const objects = new Map([[`${ INSTANCES }/lte-one`, { metadata: { name: 'lte-one', labels: { 'dev.rancher.io/owner': owner } } }]]);
   const calls = [];
@@ -71,8 +71,11 @@ function rig({
   const scope = {
     k8s, hooksStore, INSTANCES, projectMembersCallerRole, routeGuardAdminReason, routeGuardAdminAudit, ROUTE_GUARD_ADMIN_REASON_MESSAGE, personIdOf, accessPeopleStopAgent,
     projectMembersState: { current: members },
+    projectMembersNow:   async() => members,
+    personHere:          async() => ({}),
+    conversationDoc:     async() => ({ items: {} }),
     routeGuard:          { caller: async(req) => req.caller },
-    people:              { byOwner: async() => null, people: async() => [] },
+    people:              { byOwner: async() => null, people: async() => records },
     meUsers:             { get: async() => [{ metadata: { name: 'u-dana' }, displayName: 'Dana Shah' }] },
     failure:             (status, text) => Object.assign(new Error(text), { status }),
     hooksPublishChange:  () => calls.push(['published']),
@@ -80,15 +83,18 @@ function rig({
       titleOf: () => title, pause: done('pause'), leave: async() => {}, start: async() => start,
     },
     installationNamed: async() => ({}),
+    installationRead:  async(name) => (unread ? Promise.reject(fail(500)) : objects.get(`${ INSTANCES }/${ name }`) || null),
     wsStartAsked:      done('start'),
     workspaceDelete:   done('delete'),
     console:           { log() {}, error: (line) => calls.push(['logged', line]) },
   };
   // eslint-disable-next-line no-new-func
-  const made = new Function(...Object.keys(scope), `${ ['meNameOf', 'adminNameOf', 'ownerUserId', 'adminActTold', 'wsRequireAdminReasonIfOther', 'wsRunningAsked'].map(slice).join('\n') }
+  const made = new Function(...Object.keys(scope), `${ ['meNameOf', 'adminNameOf', 'ownerUserId', 'adminActTold', 'workspaceRoleOf', 'peopleRead', 'wsRequireAdminReasonIfOther', 'wsRunningAsked'].map(slice).join('\n') }
     return {
       running: ${ handler('[\'POST\', /^\\/workspaces\\/([a-z0-9][a-z0-9-]{0,40})\\/running$/', 'p:ws1') },
       remove: ${ handler('[\'DELETE\', /^\\/workspaces\\/([a-z0-9][a-z0-9-]{0,40})$/', 'p:ws1') },
+      members: ${ handler('[\'GET\', /^\\/members$/', 'p:me') },
+      search: ${ handler('[\'GET\', /^\\/members\\/search$/', 'p:me') },
       stopAgent: ${ handler('[\'POST\', /^\\/people\\/([a-z0-9][a-z0-9._-]{0,120})\\/stop-agent$/', 'a') },
     };`)(...Object.values(scope));
   const url = new URL('http://dev-api/workspaces/lte-one?tree=1');
@@ -98,7 +104,7 @@ function rig({
   const req = (reason = 'the disk is full', caller = dana) => ({ caller, headers: reason ? { 'x-dev-admin-reason': reason } : {} });
 
   return {
-    calls, req, dana,
+    calls, req, dana, members: () => made.members([], url), search: () => made.search([], url),
     running:   (body, r = req()) => made.running(['', 'lte-one'], url, body, r),
     remove:    (r = req()) => made.remove(['', 'lte-one'], url, {}, r),
     stopAgent: (r = req(), who = LEE) => made.stopAgent(['', who], url, {}, r),
@@ -160,7 +166,13 @@ test('nothing is told of what did not happen, was not asked, or is one\'s own', 
   const own = rig({ owner: 'local---u-dana' });
 
   await own.remove(own.req(''));
-  assert.deepEqual(own.calls.map(([call]) => call), ['delete']);
+  await own.running({ running: false, pause: true }, own.req(''));
+  assert.deepEqual(own.calls.map(([call]) => call), ['delete', 'pause']);
+  assert.equal(own.calls[1][2], null, 'a pause of one\'s own keeps no reason');
+  const shared = rig({ members: { byOwner: new Map([[`local---${ LEE }`, { members: [{ userId: 'u-dana', owner: 'local---u-dana', role: 'collaborator' }] }]]) } });
+
+  await shared.remove(shared.req(''));
+  assert.deepEqual(await shared.told(), [], 'whoever works in it needs no reason, an administrator too');
   const lee = rig();
 
   await lee.remove(lee.req('', { class: 'person', admin: false, username: LEE, names: [`local---${ LEE }`] }));
@@ -180,6 +192,20 @@ test('somebody whose agent was stopped is told, and not when it was not running 
 
   await own.stopAgent(own.req(), 'u-dana');
   assert.deepEqual(own.calls, []);
+});
+
+test('what could not be read is nobody\'s and nobody: nothing is done, and it says to try again', async() => {
+  const whose = rig({ unread: true });
+
+  await assert.rejects(whose.remove(whose.req('')), { status: 503, message: 'Workbench could not check whose workspace this is. Try again in a moment.' });
+  await assert.rejects(whose.running({ running: false }, whose.req('')), { status: 503 });
+  const who = rig({ records: null });
+
+  // Who of the members has access is on those records too: everybody was shown without.
+  for (const ask of [who.stopAgent, who.members, who.search]) {
+    await assert.rejects(ask(), { status: 503, message: 'The people could not be read just now. Try again in a moment.' });
+  }
+  assert.deepEqual([whose.calls, who.calls], [[], []]);
 });
 
 test('an administrator known by no name is one of the administrators, never a user id; their pod speaks for them', async() => {

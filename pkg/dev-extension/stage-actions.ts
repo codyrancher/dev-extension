@@ -140,7 +140,7 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0, 
         // into a box the reader can already see is a button that reads as another decision.
         headline: s.pr ? `Draft pull request #${ s.pr } is open.` : 'The draft pull request is open.',
         detail: 'Checks are running. Next up brings this back if a check fails or someone comments. Mark ready for review takes it out of draft on GitHub, which notifies its reviewers; the description is left as it is.',
-        primary: { label: 'Mark ready for review', run: 'markReady' }, tools: [{ label: 'Add reviewer', run: 'openAddReviewer' }, RESTART_CI],
+        primary: { label: 'Mark ready for review', run: 'markReady' }, tools: [{ label: 'Request reviewers…', run: 'openAddReviewer' }, RESTART_CI],
       };
     // From In review on, a red CI is restarted here rather than on GitHub (2026-11-19): it was Approved's
     // alone, and a flake on a PR waiting for review or answering feedback had to be rerun by hand. A draft's
@@ -213,7 +213,7 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0, 
         // label, which is that count - the other labels this stage carries ("not started")
         // are not a number of anything.
         detail:   `${ s.tone === 'working' && s.label ? `${ s.label } so far. ` : '' }You can close this. Next up shows it when the findings are ready.`,
-        primary:  { label: 'Full review', run: 'startReview' },
+        primary:  { label: 'Start the review', run: 'startReview' },
         tools:    [],
       };
     case 'findings':
@@ -230,9 +230,9 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0, 
           // Zero findings is an outcome, not an empty page (onboarding P4, R28): found none, or every one set aside.
           headline: 'Nothing to post from your agent\'s pass',
           detail:   'Your agent found nothing to raise, or every finding was set aside. Read the change yourself, then post. Nothing is posted until you post the review.',
-          primary:  { label: 'Ship it', run: 'openApprove' },
+          primary:  { label: 'Ship it without comments', run: 'openApprove' },
           tools:    [
-            { label: 'Review this PR again', run: s.reviewed ? 'reviewAgain' : 'startReview' },
+            s.reviewed ? { label: 'See the new commits', run: 'reviewAgain' } : { label: 'Start the review', run: 'startReview' },
           ],
         };
       }
@@ -240,13 +240,13 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0, 
       return {
         headline: s.reviewed ? 'A new pass over what the agent found in the developer\'s changes' : 'The findings are ready for you',
         detail:   s.reviewed ? 'The findings are in the pull request\'s Conversation tab, among the threads of this round; the agent\'s report says what it looked at.' : 'These are your agent\'s draft comments. Nothing is posted until you post the review. Keep, edit or delete each one.',
-        primary:  { label: 'Ask for changes', run: 'requestChanges' },
+        primary:  { label: 'Post and ask for changes', run: 'requestChanges' },
         tools:    [
-          { label: 'Ship it with comments', run: 'shipWithComments' },
-          { label: 'Ship it', run: 'openApprove' },
+          { label: 'Post and approve', run: 'shipWithComments' },
+          { label: 'Ship it without comments', run: 'openApprove' },
           // Filing what is pending without a verdict on the pull request - the third thing
           // a finished pass can do, and the only one that was not on this row.
-          { label: 'Post comments', run: 'postComments' },
+          { label: 'Post as comments only', run: 'postComments' },
           ...(s.reviewed ? [{ label: 'See the new commits', run: 'reviewAgain' }] : []),
           // No "Ask the agent" at this stage, on either round. The conversation is on the
           // page under these buttons, and the row here is for deciding what happens to the
@@ -267,14 +267,14 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0, 
           : 'Waiting for the author. Next up brings this back when they push or reply. Your comments are on the left.',
         // Approving commits nobody has read is never the bright one: the view and My Work say the same.
         ...(s.pushedSince
-          ? { primary: { label: 'See the new commits', run: 'reviewAgain' }, tools: [{ label: 'Approve', run: 'openApprove' }] }
-          : { primary: { label: 'Approve', run: 'openApprove' }, tools: [] }),
+          ? { primary: { label: 'See the new commits', run: 'reviewAgain' }, tools: [{ label: 'Ship it without comments', run: 'openApprove' }] }
+          : { primary: { label: 'Ship it without comments', run: 'openApprove' }, tools: [] }),
       };
     case 'response':
       // Nothing is filed yet: what the agent finds puts the rail back on Your pass, which
       // is where findings are gone through, whichever round it is.
       return {
-        headline: 'The developer responded', detail: 'New commits and replies since your review are on the left. The agent can review what changed against your comments; what it finds comes back here as a second pass.', primary: { label: 'See the new commits', run: 'reviewAgain' }, tools: [{ label: 'Approve', run: 'openApprove' }],
+        headline: 'The developer responded', detail: 'New commits and replies since your review are on the left. The agent can review what changed against your comments; what it finds comes back here as a second pass.', primary: { label: 'See the new commits', run: 'reviewAgain' }, tools: [{ label: 'Ship it without comments', run: 'openApprove' }],
       };
     case 'approved':
       // Your part is over: merging is the author's, so what is left here is to watch it land (its CI
@@ -294,6 +294,14 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0, 
 }
 
 /**
+ * The conversation a prompt into this workspace goes to, of those listed: the one on show, the one the action is about,
+ * else the newest of the workspace's own (conversation-pick.mjs), and never a discussion. null when it starts a new one.
+ */
+export function sendTarget(workspace: string, list: ProjectConversation[], where: { focused?: string; current?: string; pr?: number }): ProjectConversation | null {
+  return pickConversation(list.filter((c) => isProjectConversationId(workspace, c.id) && !isDiscussion(c.title)), where) as ProjectConversation | null;
+}
+
+/**
  * Put a prompt in front of a workspace's agent, the way a stage's action does.
  *
  * Which conversation, in the order a person would expect: the one on show (`focused`), the one
@@ -308,16 +316,14 @@ export function stageAction(s: WorkspaceStatus | any, stage: string, issue = 0, 
 export async function sayInWorkspace(workspace: string, title: string, text: string, {
   reuse = !title, from = title, focused = '', current = '', pr = 0,
 }: { reuse?: boolean; from?: string; focused?: string; current?: string; pr?: number } = {}): Promise<{ conversation: ProjectConversation | null; running: boolean; started: boolean; deferred: boolean }> {
-  const own = reuse ? (await listConversations(workspace, { wake: true, again: true }).catch((e) => {
+  const listed = reuse ? await listConversations(workspace, { wake: true, again: true }).catch((e) => {
     if (e?.agentDown) {
       throw e;
     }
 
     return [] as ProjectConversation[];
-  }))
-    .filter((c) => isProjectConversationId(workspace, c.id))
-    .filter((c) => !isDiscussion(c.title)) : [];
-  const newest = reuse ? pickConversation(own, { focused, current, pr }) as ProjectConversation | null : null;
+  }) : [];
+  const newest = sendTarget(workspace, listed, { focused, current, pr });
   const answer = await askWorkspace({
     name:    workspace,
     create:  false,

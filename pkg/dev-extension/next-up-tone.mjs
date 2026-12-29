@@ -110,6 +110,14 @@ export function nextUpTone(item, { started = false, workspace = null, review = n
   if (item?.task === 'dependabot') {
     const kind = item.data?.kind;
 
+    if (item.data?.waits) {
+      return make('waiting', 'A bump its review cleared, which can\'t be merged yet');
+    }
+    // Cleared, and a check fails since.
+    if (kind === 'cleared' && Number(item.data?.pr?.ci?.failing) > 0) {
+      return make('error', 'A bump that is red, or that its review stopped');
+    }
+
     return kind === 'cleared' ? make('done', 'A bump its review cleared') : (['red', 'stopped'].includes(kind) ? make('error', 'A bump that is red, or that its review stopped') : make('attention'));
   }
 

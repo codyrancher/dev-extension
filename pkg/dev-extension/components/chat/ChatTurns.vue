@@ -180,6 +180,11 @@ function toNewest(): void {
 const mineAt = ref(-1);
 
 /* Whether stepping is worth offering: one message of yours needs no way to find it. */
+/** The two chips over the log's end, and the room kept free under its last message for them: they would lie on it. */
+const steps = ref<{ $el?: HTMLElement } | null>(null);
+const stepsHeight = ref(0);
+let stepsObserver: ResizeObserver | null = null;
+
 const mineCount = computed(() => props.turns.filter((turn) => turn.role === 'user').length);
 
 function stepMine(direction: number): void {
@@ -310,6 +315,25 @@ watch(() => props.working, (now) => now && nextTick(() => scrollToEnd()));
 // A question arriving is brought into view when the log is at the bottom, and never moved to while reading back.
 watch(() => props.asking, (now) => now && nextTick(() => atBottom.value && showAsk()));
 
+// Measured only when they come or change size, never as the log is drawn: an answer that is being written draws it many
+// times a second.
+watch(steps, (now) => {
+  const el = now?.$el;
+
+  stepsObserver?.disconnect();
+  stepsObserver = null;
+  if (!el) {
+    return;
+  }
+  stepsHeight.value = el.offsetHeight;
+  if (typeof ResizeObserver !== 'undefined') {
+    stepsObserver = new ResizeObserver(() => {
+      stepsHeight.value = el.offsetHeight;
+    });
+    stepsObserver.observe(el);
+  }
+}, { flush: 'post' });
+
 let logObserver: ResizeObserver | null = null;
 
 onMounted(() => {
@@ -339,6 +363,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   logObserver?.disconnect();
   logObserver = null;
+  stepsObserver?.disconnect();
+  stepsObserver = null;
 });
 
 defineExpose({ scrollToEnd, atBottom });
@@ -398,6 +424,14 @@ defineExpose({ scrollToEnd, atBottom });
         >
           <slot name="ask" />
         </Box>
+
+        <!-- Room for the two chips below, so that at the end of the log they lie on nothing. -->
+        <Box
+          v-if="mineCount > 1 && stepsHeight"
+          :min-height="`${ stepsHeight }px`"
+          aria-hidden="true"
+          data-testid="chat-turns-room"
+        />
       </Stack>
     </Box>
 
@@ -410,7 +444,9 @@ defineExpose({ scrollToEnd, atBottom });
     -->
     <Box
       v-if="mineCount > 1 || !atBottom"
+      ref="steps"
       anchor="bottom-right"
+      tone="surface"
     >
       <Row gap="1">
         <template v-if="mineCount > 1">

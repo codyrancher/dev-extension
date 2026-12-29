@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deleteQuestion } from '../workspace-inventory.mjs';
+import { questionCheckingHolds } from '../workspace-holds.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -14,7 +15,7 @@ const rail = read('components/WorkspaceRail.vue');
 function remover(deleted) {
   const at = rail.indexOf('\n    async remove() {\n');
   const body = rail.slice(at + 5, rail.indexOf('\n    },\n', at) + 6);
-  const names = { deleteQuestion, DEV_PRODUCT: 'dev', BLANK_CLUSTER: '_', WORKSPACES_ROUTE: 'workspaces' };
+  const names = { deleteQuestion, questionCheckingHolds, workspaceHolds: async() => null, DEV_PRODUCT: 'dev', BLANK_CLUSTER: '_', WORKSPACES_ROUTE: 'workspaces' };
 
   return new Function('deleteWorkspace', ...Object.keys(names), `return ({ ${ body } }).remove;`)(async(store, name) => deleted.push(name), ...Object.values(names));
 }

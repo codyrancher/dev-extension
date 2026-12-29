@@ -216,8 +216,8 @@ test('review section 2: a conversation tab\'s `waiting` is a still disc in the w
   assert.match(status, /export type AgentState = 'working' \| 'input' \| 'idle' \| 'finished' \| 'waiting' \| 'none';/);
   assert.match(status, /waiting: {2}'agent waits for a restart',/);
   assert.match(tab, /waiting: {2}'waiting',/);
-  assert.match(tab, /<CliMark\n\s+v-if="mark && agent !== 'waiting'"/, 'the disc, not the mark, while it waits');
-  assert.match(tab, /:pulse="agent === 'working'"/, 'still');
+  assert.match(tab, /<CliMark\n\s+v-if="mark && shown !== 'waiting'"/, 'the disc, not the mark, while it waits');
+  assert.match(tab, /:pulse="shown === 'working'"/, 'still');
   assert.match(tab, /:title="mark \? `\$\{ mark\.label \} · \$\{ label \}` : label"/, '"Claude · agent waits for a restart"');
 });
 

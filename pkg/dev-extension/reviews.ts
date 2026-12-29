@@ -33,6 +33,7 @@ import {
   MERGE_HELD, mergeWay, mergeRefused, refusedMethod,
 } from './merge-ways.mjs';
 import { noteRefusedMerge } from './merge-ways';
+import { noteMerged } from './merged-prs.mjs';
 import type { MergeWayId } from './merge-ways';
 import {
   rerunFailed, setIssueStatus, githubReadNow, githubLogin
@@ -448,6 +449,9 @@ async function headToMerge(num: number, repo: string, seen = ''): Promise<Json> 
 
   // A list the page read earlier may still offer it: nothing is sent, and a bot's is not approved once more.
   if (meta.merged || meta.state === 'closed') {
+    if (meta.merged) {
+      noteMerged(repo, num);
+    }
     throw new Error(meta.merged ? MERGE_HELD.merged(num) : MERGE_HELD.closed(num));
   }
 
@@ -486,7 +490,11 @@ async function mergeOnce<T>(num: number, repo: string, work: () => Promise<T>): 
   }
   mergesUnderWay.add(key);
   try {
-    return await work();
+    const done = await work();
+
+    noteMerged(repo, num);
+
+    return done;
   } finally {
     mergesUnderWay.delete(key);
   }

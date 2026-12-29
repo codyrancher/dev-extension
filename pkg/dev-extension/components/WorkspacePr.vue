@@ -48,8 +48,9 @@ import {
 } from '../action-registry.mjs';
 import { actionsDoc } from '../actions-store';
 import { editedPrompt, runPromptAction } from '../home/run-action';
-import { feedbackCount } from '../stage-facts.mjs';
-import { praiseOf } from '../stage-derive.mjs';
+import { bumpOf, readBumpReviews } from '../home/home-data';
+import { pressBump } from '../bump-press';
+import { feedbackFacts, reviewFacts } from '../stage-facts.mjs';
 import { mergeWay, mergeQuestion, mergeNotice } from '../merge-ways.mjs';
 import { allowedMerges } from '../merge-ways';
 import type { MergeWayId } from '../merge-ways';
@@ -76,7 +77,7 @@ import type { LocalComment as LocalCommentData, ReviewRun } from '../reviews';
 import {
   agentOriginal, agentReady, paneCommand, listConversations, heardConversations, onConversations
 } from '../conversations';
-import { workspaceRepo } from '../workspace-status';
+import { workspaceRepo, knownStatus } from '../workspace-status';
 import {
   threads as railThreads, findingsItem, reviewerSuggestions, checklist, renderBody, bodyAssetUrls, ago
 } from '../workspace-rail';
@@ -267,6 +268,10 @@ async function load() {
   try {
     detail.value = await prDetail(number.value, repo.value);
     localComments.value = detail.value.localComments || [];
+    if (bumpOf(detail.value.meta?.author || '', repo.value, number.value)) {
+      // Its review's verdict is kept with My Work's list of bumps, which may not be open.
+      readBumpReviews();
+    }
     firstReadAt = firstReadAt || Date.now();
     readExtras();
   } catch (e: Json) {
@@ -1250,7 +1255,10 @@ async function startReview() {
   // A review is the coding agent's work on GitHub's pull request: both are set up first, in place.
   startingReview.value = true;
   try {
-    if (!await requireSetup(['github', 'agent'], `Reviewing #${ number.value } needs GitHub and your coding agent.`)) {
+    // A review already there is continued, by the assistant that holds it.
+    const { cli = '' } = conversations.value.find((c: Json) => c.title === `Review #${ number.value }`) || {};
+
+    if (!await requireSetup(['github', 'agent'], `Reviewing #${ number.value } needs GitHub and your coding agent.`, { cli })) {
       return;
     }
     reviewSession.value = null;
@@ -1334,6 +1342,32 @@ async function triageCi() {
 
 // ── Merging, squashed or with a merge commit (merge-ways.mjs) ──
 const merging = ref(false);
+
+/** A press on a bot's bump (bump-press.ts): merged, reviewed by the agent, or its review forgotten. */
+async function runBump(id: string) {
+  if (merging.value || !detail.value) {
+    return;
+  }
+  merging.value = true;
+  try {
+    const done = await pressBump(store, id, { number: number.value, repo: repo.value, title: detail.value.meta.title }, ask, prVars.value);
+
+    if (done?.merged) {
+      finished('merged');
+    }
+    if (done) {
+      toast(done.said);
+      await load();
+    }
+  } catch (e: Json) {
+    // Closing the "which Rancher?" picker is a quiet abort, not a failure.
+    if (e?.name !== 'RancherPickCancelled') {
+      toast(e?.message || String(e), 'error');
+    }
+  } finally {
+    merging.value = false;
+  }
+}
 
 async function doMerge(way: MergeWayId) {
   if (merging.value || !detail.value || !mergeWay(way)) {
@@ -2510,8 +2544,7 @@ const viewState = computed(() => ({
   own:                    ownPr.value,
   hosted:                 hosted.value,
   merges:                 () => allowedMerges(repo.value),
-  feedback:               detail.value ? feedbackCount(detail.value) : undefined,
-  praise:                 praiseOf(detail.value?.reviews || [], detail.value?.meta?.author || ''),
+  ...(detail.value ? feedbackFacts(detail.value) : {}),
   viewer:                 viewerLogin(),
   meta:                   detail.value?.meta || {},
   reviewers:              reviewerRows.value,
@@ -2536,9 +2569,11 @@ const viewState = computed(() => ({
   findingAfterNewCommits: findingAfterNewCommits.value,
   githubPending:          pendingOnGithub.value,
   filed:                  localComments.value.length > 0,
+  // What waits on a reviewer, by the one reading every place has, with this view's own newer findings and run.
+  review:                 detail.value && !ownPr.value ? reviewFacts({ ...detail.value, localComments: localComments.value }, { viewer: viewerLogin(), agent: hosted.value ? knownStatus(props.workspace.name)?.agent || '' : '', run: run.value }) : null,
+  bump:                   bumpOf(detail.value?.meta?.author || '', repo.value, number.value),
   verdict:                props.verdict || '',
   prLevelFinding:         openComments.value.some((c) => !c.path),
-  onChecks:               tab.value === 'checks',
   now:                    Date.now(),
 }));
 const statusLine = computed(() => prStatusLine(viewState.value));
@@ -2550,11 +2585,11 @@ const prVars = computed(() => {
   const n = number.value;
 
   return {
-    repo: repo.value, pr: `#${ n }`, prNumber: String(n), prUrl: detail.value?.meta?.url || `https://github.com/${ repo.value }/pull/${ n }`, subject: `${ repo.value } PR #${ n }`, title: detail.value?.meta?.title || '', context: `$CLAUDE_HARNESS_API/my-work/pr/${ n }`, contextClause: ` - its context: $CLAUDE_HARNESS_API/my-work/pr/${ n }.`, failures: `(read them from $CLAUDE_HARNESS_API/my-work/pr/${ n }/ci)`, workspace: props.workspace?.name || '',
+    repo: repo.value, pr: `#${ n }`, prNumber: String(n), prUrl: detail.value?.meta?.url || `https://github.com/${ repo.value }/pull/${ n }`, subject: `${ repo.value } PR #${ n }`, title: detail.value?.meta?.title || '', context: `$CLAUDE_HARNESS_API/my-work/pr/${ n }`, contextClause: ` - its context: $CLAUDE_HARNESS_API/my-work/pr/${ n }.`, failures: `(read them from $CLAUDE_HARNESS_API/my-work/pr/${ n }/ci)`, workspace: props.workspace?.name || '', bump: viewState.value.bump ? `$CLAUDE_HARNESS_API/my-work/dependabot/pr/${ n }/review-context` : '',
   };
 });
 /** The rows of the caret that are the agent's, a group of their own (pr-view.mjs prMenu). */
-const AGENT_ROWS = ['address-feedback', 'fix-ci', 'start-review', 'review-new-commits', 'show-agent', 'hide-agent', 'stop-agent'];
+const AGENT_ROWS = ['address-feedback', 'fix-ci', 'start-review', 'review-new-commits', 'see-new-commits', 'bot-review', 'bot-forget', 'show-agent', 'hide-agent', 'stop-agent'];
 /**
  * The header's action button (action-registry.mjs): the face and caret pr-view.mjs picks as the view's own presses,
  * and every other action a pull request view can run now, in the person's order.
@@ -2784,6 +2819,15 @@ function runAction(id: string) {
   case 'merge':
   case 'merge-commit':
     doMerge(id);
+    break;
+  case 'bot-merge':
+  case 'bot-merge-commit':
+  case 'bot-review':
+  case 'bot-forget':
+    runBump(id);
+    break;
+  case 'look-again':
+    jumpToKey('filter:since-review');
     break;
   case 'show-agent':
   case 'hide-agent':
@@ -3525,6 +3569,12 @@ function jumpToKey(key: string) {
 
     return;
   }
+  // Two steps of a review pressed elsewhere: the summary's box, and approving with nothing posted, which asks first.
+  if (key === 'add-summary' || key === 'ship-without') {
+    whenRead(() => runAction(key));
+
+    return;
+  }
   // ── end of the deep links ──
   // What was said (a finding `l:`, a drafted reply `rd:` or a gone one's `u:`, a thread `t:`, a review `r:`) in the
   // walk, else an entry of the feed (a push's `c:`, an update row's `u:e:`) or any commit (`c:<sha>`), each in the tab
@@ -3908,6 +3958,7 @@ function commitUrl(sha: string): string {
               :label="prButton.face ? prButton.face.label : 'Edit actions…'"
               :variant="prButton.face && prButton.face.id === prActionId(face.id) ? face.variant : 'secondary'"
               :busy="!!faceBusy"
+              :agent="!!prButton.face && prButton.face.kind !== 'builtin'"
               :right-icon="face.external && prButton.face && prButton.face.id === prActionId(face.id) ? 'icon-external-link' : ''"
               menu-min="220px"
               menu-max="320px"
@@ -3936,6 +3987,7 @@ function commitUrl(sha: string): string {
               :label="prButton.face ? prButton.face.label : 'Edit actions…'"
               :variant="prButton.face && prButton.face.id === prActionId(face.id) ? face.variant : 'secondary'"
               :busy="!!faceBusy"
+              :agent="!!prButton.face && prButton.face.kind !== 'builtin'"
               :right-icon="face.external && prButton.face && prButton.face.id === prActionId(face.id) ? 'icon-external-link' : ''"
               block
               :sheet="true"
@@ -4278,6 +4330,7 @@ function commitUrl(sha: string): string {
                 :notes="yoursNotes"
                 :collapsed="trackerCollapsed"
                 :own="ownPr"
+                :approved="myReview?.state === 'APPROVED'"
                 @walk="onWalk"
                 @discuss="pressDiscuss"
                 @discuss-finding="onFindingDiscuss"

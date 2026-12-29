@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { askableAgain } from '../stage-derive.mjs';
+import { prFace } from '../components/pr/pr-view.mjs';
 
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 
@@ -79,13 +80,17 @@ test('the panel: Mark good on each draft, no Send it, the count and Send the rep
   // replies", then "Send N replies"; the caret's "Send and re-request review".
   const findings = read('review-findings.ts');
   const section = read('components/review/FindingsSection.vue');
-  const view = read('components/pr/pr-view.mjs');
   const pr = read('components/WorkspacePr.vue');
 
   assert.match(findings, /const good = drafts\.filter\(\(d\) => d\.status === 'approved'\)\.length;\n\n\s+return \{ all: drafts\.length, good, ready: good === drafts\.length \};/);
-  assert.match(view, /return \{ id: 'go-replies', label: goThroughWords\(findings, replies\), variant: 'secondary', external: false \};/);
-  assert.match(view, /id: 'send-replies', label: `Send \$\{ plural\(replies\.all, 'reply', 'replies'\) \}`, variant: 'primary'/);
-  assert.match(view, /\{ id: 'send-rerequest', label: 'Send and re-request review', \.\.\.\(wait \|\| \{ description: replyEffect\(replies\.all, true\) \}\) \}/);
+  const face = (own, good) => prFace({
+    own, hosted: true, viewer: 'me', reviewers: [], filed: true, replies: { all: 2, good }, meta: { author: own ? 'me' : 'dev', state: 'OPEN', url: 'u', ci: {} },
+  });
+
+  for (const own of [true, false]) {
+    assert.deepEqual([face(own, 1).id, face(own, 1).label, face(own, 1).variant], ['go-replies', 'Review 1 reply', 'secondary']);
+    assert.deepEqual([face(own, 2).id, face(own, 2).label, face(own, 2).variant], ['send-replies', 'Send 2 replies', 'primary']);
+  }
   // The face's press asks first (the walk's send), as every post does; sendReplies is what a yes runs.
   assert.match(pr, /case 'send-replies':\n\s+withWalk\(\(walk\) => walk\.send\('send'\)\);/);
   assert.match(pr, /case 'send-rerequest':\n\s+withWalk\(\(walk\) => walk\.send\('sendRerequest'\)\);/);

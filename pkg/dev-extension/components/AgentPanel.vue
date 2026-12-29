@@ -83,6 +83,7 @@ import {
 // The label an unnamed tab gets. An id may now carry where it came from, so "everything after
 // `agent-`" is no longer the ordinal and would have put the whole id on the tab.
 import { conversationLabel } from '../conversation-id.mjs';
+import { endedConversations } from '../conversation-ended.mjs';
 import { ensureAgentCredential } from '../credential';
 import { requireSetup, watchSetupStatus, setupHealth } from '../setup-status';
 import { askAgentSignin, agentSignedInAt } from '../agent-signin';
@@ -93,6 +94,7 @@ import {
 import { agentStartView, agentStartBody, AGENT_START_COMPOSER, AGENT_LIST_UNREAD } from '../agent-start.mjs';
 import { note as devNote } from '../dev-log.mjs';
 import AgentStateBody from './agent/AgentStateBody.vue';
+import EndedConversations from './agent/EndedConversations.vue';
 import { dashboardApp } from '../dashboard-app';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE, AGENTS_ROUTE,
@@ -158,7 +160,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiHeading, UiIcon, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText, SetupAction, AgentStateBody, PodTerminal, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, AssistantFeedSources, WorkbenchCards, ConversationModal, ConversationViewSwitch,
+    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiHeading, UiIcon, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText, SetupAction, AgentStateBody, EndedConversations, PodTerminal, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, AssistantFeedSources, WorkbenchCards, ConversationModal, ConversationViewSwitch,
   },
 
   /** The tab strip is the header its conversation's Terminal/Chat switch goes in (conversation-head.ts). */
@@ -217,6 +219,9 @@ export default {
        * in there: a tab of this drawer, a new one, one a page asked for. The drawer under it stays on the Assistant.
        */
       phoneChat:      '',
+      /** Those that ended with their share of a workspace (conversation-ended.mjs), and the one being read, by id. */
+      ended:          [],
+      reading:        '',
       /** The drawer was opened for that conversation alone (overlay.ts openAgentPanel): it goes again with the dialog. */
       phoneChatAlone: false,
       /** The interval re-reading the conversations' states while the panel is open, or null. */
@@ -418,6 +423,11 @@ export default {
     },
 
     /** The conversation in the phone's dialog, as its tab has it. */
+    /** The ended one being read, gone with its row: given the workspaces again, it is theirs to go on with. */
+    readingSession() {
+      return this.ended.find((s) => s.id === this.reading) || null;
+    },
+
     phoneChatSession() {
       return this.phoneChat && this.agentOwn ? this.byId(this.phoneChat) : null;
     },
@@ -904,6 +914,9 @@ export default {
     startPolling() {
       this.stopPolling();
       this.statesTimer = setInterval(() => this.pollStates(), STATES_POLL_MS);
+      this.stopEnded = onConversations((answer) => {
+        this.ended = endedConversations(answer);
+      });
     },
 
     stopPolling() {
@@ -911,6 +924,9 @@ export default {
         clearInterval(this.statesTimer);
         this.statesTimer = null;
       }
+      this.stopEnded?.();
+      this.stopEnded = null;
+      this.reading = '';
     },
 
     async pollStates() {
@@ -1050,8 +1066,10 @@ export default {
         return;
       }
       this.error = '';
+      const picked = typeof cli === 'string' ? cli : '';
+
       // ── onboarding: the coding agent, asked for here if it is not set up (on a Dev page; elsewhere it goes ahead) ──
-      if (!await requireSetup(['agent'], 'A new conversation starts with your coding agent.')) {
+      if (!await requireSetup(['agent'], 'A new conversation starts with your coding agent.', { cli: picked })) {
         return;
       }
       // ── end onboarding ──
@@ -1060,7 +1078,7 @@ export default {
         // The CLI goes in when it is made, so Settings' model, effort and mode for that CLI are this one's.
         // Made once the agent's pod answers (agentUp): while it starts, its start state is drawn here and the press waits.
         // One that meets the hold on restarts waits for it, saying when beside Start (UP-4).
-        const id = await whileHeld(() => startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' }), (held) => {
+        const id = await whileHeld(() => startAgentSession('panel', '', { ...launch, cli: picked }), (held) => {
           this.startHeld = held ? updateWords('start', held) : '';
         });
 
@@ -1134,7 +1152,8 @@ export default {
      */
     async askAssistant(ask) {
       this.assistantError = '';
-      if (!await requireSetup(['agent', 'github'], 'Suggested work is picked from your pull requests and issues on GitHub.')) {
+      // Always Claude Code's, below, whatever the person's default is.
+      if (!await requireSetup(['agent', 'github'], 'Suggested work is picked from your pull requests and issues on GitHub.', { cli: 'claude' })) {
         return;
       }
       this.assistantBusy = true;
@@ -1749,6 +1768,16 @@ export default {
                 </Stack>
               </Stack>
             </Box>
+            <!-- What ended with their share of somebody's workspaces: read in a dialog, since a tab is one to go on with. -->
+            <Box
+              v-if="ended.length && !narrow && !refused"
+              pad="4"
+            >
+              <EndedConversations
+                :sessions="ended"
+                @open="(s) => { reading = s.id; }"
+              />
+            </Box>
           </Box>
         </Box>
       </Tab>
@@ -1838,6 +1867,24 @@ export default {
         :key="phoneChatSession.id"
         :session="phoneChatSession.id"
         :mode="phoneChatSession.cli || ''"
+      />
+    </ConversationModal>
+    <ConversationModal
+      v-if="!narrow && readingSession"
+      :title="readingSession.title"
+      @close="reading = ''"
+    >
+      <AgentStateBody
+        v-if="agentBody"
+        :body="agentBody"
+        :busy="!!agentNow.pressing"
+        @pick="agentPick"
+      />
+      <PodTerminal
+        v-else
+        :key="readingSession.id"
+        :session="readingSession.id"
+        :mode="readingSession.cli"
       />
     </ConversationModal>
     <UiNoticeRow

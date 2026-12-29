@@ -290,6 +290,14 @@ async function signIn(): Promise<void> {
     :data-dialog-type="dialog.type || dialog.kind"
     @keydown="onKey"
   >
+    <UiText
+      v-if="dialog.asker"
+      size="xs"
+      tone="muted"
+      data-testid="chat-dialog-asker"
+    >
+      The “{{ dialog.asker }}” server asks
+    </UiText>
     <Row
       v-if="dialog.header || dialog.step"
       gap="2"
@@ -425,6 +433,16 @@ async function signIn(): Promise<void> {
     >
       {{ dialog.prompt }}
     </UiCode>
+
+    <UiText
+      v-if="dialog.note"
+      as="p"
+      size="xs"
+      tone="muted"
+      data-testid="chat-dialog-note"
+    >
+      {{ dialog.note }}
+    </UiText>
 
     <!-- The review screen after the last of several questions: what goes back, then Submit. -->
     <Stack

@@ -12,7 +12,7 @@ import { nextUpTone } from '../next-up-tone.mjs';
 import { nextUpKindOf } from '../next-up-filter.mjs';
 import { CLEANUP_RANK, workbenchOrder, workbenchRank, workbenchSections } from '../workbench-order.mjs';
 import { ATTENTION_RANK, STAGE_LABELS } from '../stage-derive.mjs';
-import { actionButton, OWN_PR_TASKS } from '../action-registry.mjs';
+import { actionButton, OWN_PR_TASKS, REVIEW_PR_TASKS } from '../action-registry.mjs';
 import { queueFacts } from '../stage-facts.mjs';
 import { deleteQuestionWith, holdsOf, holdsScript, onlyHere } from '../workspace-holds.mjs';
 
@@ -108,7 +108,7 @@ test('its button deletes, its workspace one row away in the menu', () => {
   assert.deepEqual([button.face.label, button.face.own, button.items.length], ['Delete workspace…', true, 1]);
   // With everything a start needs filled in: a merged pull request is not reviewed again.
   const vars = Object.fromEntries(['workspace', 'title', 'repo', 'pr', 'prNumber', 'prUrl', 'subject', 'context', 'contextClause', 'step'].map((name) => [name, 'x']));
-  const facts = method('factsFor(item)', { queueFacts, OWN_PR_TASKS, OWN_TASKS: new Set(), REVIEW_TASKS: new Set() }).call({ prOf: () => null }, merged);
+  const facts = method('factsFor(item)', { queueFacts, OWN_PR_TASKS, REVIEW_PR_TASKS, OWN_TASKS: new Set(), REVIEW_TASKS: new Set() }).call({ prOf: () => null }, merged);
 
   assert.deepEqual(actionButton('next-workspace-merged', { vars, facts, offered: ['delete-workspace'], face: 'delete-workspace' }).items.map((i) => i.id), ['delete-workspace']);
   assert.equal(menu[0].id, 'open-workspace');

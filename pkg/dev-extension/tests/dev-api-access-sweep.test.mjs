@@ -27,9 +27,10 @@ function slice(name) {
 
 /** server.mjs's sweep over three people: `direct` bound by name, `member` through a Rancher group, `gone` neither. */
 function rig({
-  bindings = null, review = null, attribute = null, group = 'ui.example.internal/v1', instances = null, patch = null, projects = null, roles = null, unbind = null, now = () => Date.now(),
+  bindings = null, review = null, attribute = null, group = 'ui.example.internal/v1', instances = null, patch = null, projects = null, roles = null, unbind = null, records = true, now = () => Date.now(),
 } = {}) {
   const deleted = [];
+  const said = [];
   const removed = [];
   const attributeOf = attribute || ((uid) => (uid === 'member' ? { GroupPrincipals: { github: { items: [{ metadata: { name: GROUP } }] }, local: {} } } : null));
   const reviewed = (spec) => ({ allowed: spec.resourceAttributes.resource === 'devapis' && spec.resourceAttributes.group === 'ui.example.internal' && (spec.groups || []).includes(GROUP) });
@@ -94,12 +95,12 @@ function rig({
     now,
   });
   const run = new Function('k8s', 'people', 'callerClass', 'workbenchUse', 'accessPeopleBindings', 'accessPeopleRevocationSweep', 'INSTANCES', 'LABEL_WORKSPACE', 'NAMESPACE',
-    `${ slice('accessPeopleInstances') } ${ slice('accessPeopleSweepRun') } return accessPeopleSweepRun;`)(
-    k8s, { people: async() => ['direct', 'member', 'gone'].map((userId) => ({ userId, owner: `local---${ userId }`, state: 'active' })) }, callerClass, workbenchUse,
-    accessPeopleBindings, accessPeopleRevocationSweep, '/apis/appsplus.io/v1alpha1/appinstances', 'dev.rancher.io/workspace', 'dev-system');
+    'failure', 'console', `${ slice('accessPeopleInstances') } ${ slice('peopleRead') } ${ slice('accessPeopleSweepRun') } return accessPeopleSweepRun;`)(
+    k8s, { people: async() => (records ? ['direct', 'member', 'gone'].map((userId) => ({ userId, owner: `local---${ userId }`, state: 'active' })) : null) }, callerClass, workbenchUse,
+    accessPeopleBindings, accessPeopleRevocationSweep, '/apis/appsplus.io/v1alpha1/appinstances', 'dev.rancher.io/workspace', 'dev-system', (status, message) => Object.assign(new Error(message), { status }), { log: (line) => said.push(line) });
 
   return {
-    run: () => run().catch((e) => ({ failed: e.message, revoked: [] })), callerClass, deleted, removed, k8s,
+    run: () => run().catch((e) => ({ failed: e.message, revoked: [] })), said, callerClass, deleted, removed, k8s,
   };
 }
 
@@ -126,6 +127,14 @@ for (const [what, over] of [
     assert.deepEqual([out.revoked, r.deleted], [[], []]);
   });
 }
+
+test('what could not be told is said, and records that could not be read are not nobody', async() => {
+  const r = rig({ review: () => Promise.reject(fail(500)) });
+
+  await r.run();
+  assert.deepEqual(r.said, ['[dev-api] access-revoke: whether member, gone may still use Workbench could not be told, so they keep what they have until the next look']);
+  assert.match((await rig({ records: false }).run()).failed, /^The people could not be read just now\./);
+});
 
 test('a caller who is somebody else\'s pod is judged with that person\'s Rancher groups, held until the rights are let go', async() => {
   let groups = [GROUP];

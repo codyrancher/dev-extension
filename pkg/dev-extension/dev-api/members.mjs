@@ -280,8 +280,8 @@ export function membersMarkBellRead({
 }
 
 /**
- * Read `<homeDir>/ended-by-share.json` (`{ [convId]: { kind, owner, ownerName, workspace, at } }`), without the
- * conversations in the workspaces of somebody `userId` is a collaborator of again: those are theirs to go on with.
+ * Read `<homeDir>/ended-by-share.json` (`{ [convId]: { kind, owner, ownerName, workspace, title, cli, at, closedAt } }`),
+ * without the conversations in the workspaces of somebody `userId` is a collaborator of again: those are theirs to go on with.
  */
 export function membersReadEnded({
   fs, path, homeDir, userId = '', memberships = null,
@@ -297,4 +297,21 @@ export function membersReadEnded({
   };
 
   return held && typeof held === 'object' && !Array.isArray(held) ? Object.fromEntries(Object.entries(held).filter(([, meta]) => !sharedAgain(meta))) : {};
+}
+
+/**
+ * Put conversation `id` of those away: whether it is one. Marked and not taken out, since dev-api's own document lists it
+ * for hours yet, where it would be one of theirs like any other. The transcript stays.
+ */
+export function membersCloseEnded({
+  fs, path, homeDir, id, at = new Date().toISOString(),
+}) {
+  const held = membersReadEnded({ fs, path, homeDir });
+
+  if (!Object.hasOwn(held, id)) {
+    return false;
+  }
+  membersWriteJson(fs, path, path.join(homeDir, PROJECT_MEMBERS_ENDED_FILE), { ...held, [id]: { ...held[id], closedAt: at } });
+
+  return true;
 }

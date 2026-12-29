@@ -514,7 +514,7 @@ test('each workspace\'s agent is the busiest of its conversations, by the one fu
 
   // dev-api's status `agent` and the page's dot are the same function over the same document.
   assert.match(fnOf(server, 'async function agentsByWorkspace('), /return workspaceAgents\(Object\.values\(doc\?\.items \|\| \{\}\)\);/);
-  assert.match(fnOf(read('workspace-status.ts'), 'function takeAgents('), /workspaceStatusStore\.agents = workspaceAgents\(answer\?\.conversations \|\| \[\]\)/);
+  assert.match(fnOf(read('workspace-status.ts'), 'function takeAgents('), /const all = conversationsOfAll\(answer\);\n\n\s+workspaceStatusStore\.agents = workspaceAgents\(all\)/);
 });
 
 /** conversations.ts's document half, as it ships, over a fake dev-api and a fake socket. */
@@ -527,6 +527,7 @@ async function documentRig() {
   globalThis.stepA3Rig = rig;
 
   const mod = await tsModule([
+    `import { conversationsByPerson } from '${ pathToFileURL(path.join(PKG, 'conversation-person.mjs')).href }';`,
     'type Json = any;',
     'type AgentActivity = string;',
     'const rig = (globalThis as any).stepA3Rig;',
@@ -637,6 +638,7 @@ async function statusRig() {
     mod: await tsModule([
       `import { workspaceAgents } from '${ pathToFileURL(path.join(PKG, 'stage-derive.mjs')).href }';`,
       `import { workspaceBackground } from '${ pathToFileURL(path.join(PKG, 'workspace-background.mjs')).href }';`,
+      `import { conversationsOfAll } from '${ pathToFileURL(path.join(PKG, 'conversation-person.mjs')).href }';`,
       'type Json = any; type AgentState = string; type WorkspaceStatus = any;',
       'const rig = (globalThis as any).stepA3Status;',
       'const reactive = (o: any) => o;',

@@ -195,6 +195,39 @@ function stockRoleItem(person) {
   };
 }
 
+/** How long the bell tells of a share, a role or a removal. Past that it is how things are and no news. */
+const INBOX_SHARE_MS = 30 * 24 * 60 * 60_000;
+
+/**
+ * What the owner of shared workspaces did about the reader (GET /members/notifications, in dev-api's own words): shared
+ * them, changed the reader's role, or removed them. One item an owner, the last thing they did: it is what is so now.
+ * One with a `member` is to the owner, about a collaborator who lost access to Workbench (Q82): one item each, and no button,
+ * since the conversations that ended are the collaborator's to read.
+ */
+function shareItems(notices, now) {
+  const last = new Map();
+
+  for (const notice of notices || []) {
+    const at = Date.parse(notice?.at || '');
+    const about = notice?.member ? `member-lost-${ notice.member }` : `share-${ notice?.owner }`;
+
+    if (notice?.text && now - at < INBOX_SHARE_MS && !(Date.parse(last.get(about)?.at) >= at)) {
+      last.set(about, notice);
+    }
+  }
+
+  return [...last].map(([about, {
+    id, kind, member, text, at, endedCount,
+  }]) => {
+    const open = kind === 'removed' ? null : { id: 'open-shared', label: 'Open' };
+    const action = endedCount > 0 ? { id: 'read-transcripts', label: 'Read them' } : open;
+
+    return {
+      id: about, group: 'fyi', title: text, at, action: member ? null : action, fp: String(id), wrap: true,
+    };
+  });
+}
+
 /** The bell's words about room on this Rancher (designs/capacity, section 7): nothing for busy or full alone. */
 function roomItems({ capacity, from, watched = {} }) {
   const short = (entry) => ({ ...entry, what: inboxShort(entry.what, 48) });
@@ -238,6 +271,8 @@ function roomItems({ capacity, from, watched = {} }) {
  *   room          `{ capacity, from, watched }`: the last reading of the room on this Rancher (room.ts), when this spell of
  *                 waiting began (inboxRoomSpell) and the ids that started with a tab on show; null while nobody can tell
  *   members       GET /members' `stockMembers`: the people with one of Rancher's own roles in the reader's project
+ *   shares        GET /members/notifications' `items`: what the owners of workspaces shared with the reader did about them,
+ *                 and who of the reader's own collaborators lost access to Workbench
  *   notices       what an administrator did to the reader's hooks, tools, workspaces or agent (GET /me/hooks), and
  *   noticesDismissed  the ids of those dismissed in this browser before their marks were kept with the rest
  *   hookItems     the items for the hooks a release broke, ready made: only the page that runs them can tell (inbox.ts)
@@ -298,6 +333,9 @@ export function inboxItems(src) {
     if (service.id === 'shared-browser' && (install.steps || []).find((one) => one.id === 'browser')?.downloading) {
       continue;
     }
+    if (service.id === 'policies') {
+      continue;
+    }
     if (service.id === 'aggregator-apiservice') {
       add({
         id: 'apiservice', group: 'blocking', title: 'Workbench\'s background service is down, so no namespace on this cluster can finish deleting.', action: { id: 'retry', label: 'Try again' }, details: `ui-aggregator-api's APIService ${ UI_AGG_APISERVICE }: ${ service.reason || 'unavailable' }`, fp: service.reason || 'down',
@@ -311,6 +349,20 @@ export function inboxItems(src) {
         id: `service-${ service.id }`, group: 'blocking', title: `Part of Workbench (${ inboxShort(String(service.label || service.id).toLowerCase(), 40) }) isn't running, so anything that uses it fails.`, action: { id: 'retry', label: 'Try again' }, details: `${ service.id }: ${ service.reason || service.state }`, fp: service.reason || service.state,
       });
     }
+  }
+
+  // What dev-api found when it tried the access policies, and one the apiserver would not take from this page: it keeps
+  // the policy from before, which may pass every try (V84).
+  const policies = (s.health?.services || []).find((one) => one?.id === 'policies');
+  const refused = Object.entries(install.problems || {}).filter(([what, why]) => what.startsWith('admissionregistration.') && /invalid/i.test(why)).map(([what, why]) => `${ what.split('/').pop() }: ${ why }`);
+  const rules = [...(policies?.state === 'down' ? [policies.reason] : []), ...refused].join('; ');
+
+  if (rules && !settling) {
+    add({
+      id: 'service-policies', group: 'blocking', title: 'Workbench\'s access rules aren\'t working, so people could get too much access.', action: { id: 'retry', label: 'Try again' }, details: rules, fp: rules,
+      // dev-api tries the rules once a minute, so right after a press that worked its row is still the old one.
+      ...(refused.length ? {} : { retried: 'Tried again. If it worked, this goes away within two minutes.' }),
+    });
   }
 
   // ── Needs you ───────────────────────────────────────────────────────────────────────────────
@@ -432,6 +484,7 @@ export function inboxItems(src) {
       id: 'finished-by', group: 'fyi', title: finishedBy, fp: `${ s.me.finishedBy.owner || s.me.finishedBy.name }:${ s.me.finishedBy.setup ? 'setup' : 'update' }`,
     });
   }
+  shareItems(s.shares, now).forEach(add);
   // Onboarding P5 (U36, A1): one item about Dev's version at a time, `dev-version`, whatever state it is in: available,
   // installing, installed (reload), the services rolling, What changed, going back, paused, or a failure that needs a
   // press. It replaces the release, release-next, release-failed, release-rollback, pin and upgrading items. The

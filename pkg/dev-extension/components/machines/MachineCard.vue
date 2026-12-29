@@ -534,6 +534,7 @@ export default {
           :busy="!!busy || working === 'use-key'"
           :block="sheet && narrow"
           :more-label="`More for ${ machine.name }`"
+          :menu-title="machine.name"
           :testid="sheet ? 'machine-sheet-face' : 'machine-card-face'"
           @pick="pick"
         >

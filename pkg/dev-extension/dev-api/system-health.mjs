@@ -9,8 +9,8 @@
 // What is in it:
 //   - `services`: dev-api (this process answered, so it is up), external-services-api and
 //     ui-aggregator-api by their Deployments and pods, the aggregator's APIService (while it is
-//     unavailable no namespace on the cluster finishes deleting), the agent pod, and the shared browser by whether
-//     its Chromium answers (shared-browser.mjs);
+//     unavailable no namespace on the cluster finishes deleting), the agent pod, the shared browser by whether
+//     its Chromium answers (shared-browser.mjs), and the admission policies by whether they refuse (policy-check.mjs);
 //   - `github`: how many stores in dev-system have GH_TOKEN. A count, never the stores' names, which are
 //     people's ids. Nothing is chosen from it: since multi-user R2 a call is made for its person or not at all;
 //   - `cli`: whether the caller's own Claude login is signed in, and whether Antigravity is installed and
@@ -361,6 +361,7 @@ export function systemHealthOf(input) {
   });
   // Whether its Chromium answers, which its pod cannot say: it stayed Running for five hours without one (2026-12-15).
   services.push(sharedBrowserService(i.browser));
+  services.push({ id: 'policies', label: 'Access policies', ...(i.policies || { state: 'unknown', reason: 'could not be read' }) });
   const github = i.stores === undefined ? null : systemHealthStores(i.stores, 'GH_TOKEN');
   const cli = systemHealthCli(i.usage, i.claude);
   const callers = systemHealthCallers(i.callers);

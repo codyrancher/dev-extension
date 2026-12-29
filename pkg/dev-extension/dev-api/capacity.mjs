@@ -16,7 +16,7 @@
 //
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with `capacity` or `CAPACITY_`.
 import {
-  CAPACITY_AGENT_COMING_MS, CAPACITY_COMMAND_CORES, CAPACITY_GIB, CAPACITY_LATE_MS, CAPACITY_PASSES, CAPACITY_ROOM_MS, CAPACITY_SERVED_MS, CAPACITY_SLOWED_NOTE, CAPACITY_WRITE_MS,
+  CAPACITY_AGENT_COMING_MS, CAPACITY_COMMAND_CORES, CAPACITY_GIB, CAPACITY_LATE_MS, CAPACITY_PASSES, CAPACITY_ROOM_MS, CAPACITY_SERVED_MS, CAPACITY_SLOWED_NOTE, CAPACITY_WRITE_MS, capacitySlow,
   capacityAsk, capacityAsksFirst, capacityComing, capacityCores, capacityDoing, capacityEffective, capacityGovern, capacityHealth, capacityLevel, capacityLine,
   capacityMayStart, capacityNodeForNew, capacityOrder, capacityQuantity, capacityReserve, capacitySettingsFrom, capacitySetupNote, capacityShort, capacityStillComing, capacityText,
 } from '../capacity.mjs';
@@ -49,6 +49,12 @@ const CAPACITY_UNANSWERED_MS = 10 * 60_000;
 const CAPACITY_LET_GO_MS = 10_000;
 /** Starts made in one look at the line. */
 const CAPACITY_STARTS = 5;
+/** A chat in line whose agent runs was woken by its person meanwhile. One this new may only have been listed before its rest. */
+const CAPACITY_UP_MS = 20_000;
+/** A rate covers this long, so what it says of a pod sooner is of its first seconds alone. */
+const CAPACITY_SEEN_MS = 60_000;
+/** Limits written at once: one after another they would take a slow apiserver longer than the machine has. */
+const CAPACITY_WRITES = 5;
 /** Rows of what uses the most. */
 const CAPACITY_USERS = 9;
 /** A server that used next to nothing for this long has nobody looking at it. */
@@ -137,7 +143,8 @@ function capacityRates() {
  * @param k8s The apiserver client.
  * @param fetch For the kubelets, which answer with a certificate of the cluster's own (NODE_EXTRA_CA_CERTS): one that
  *   does not verify is never sent the token, and that node is read from /proc or not at all.
- * @returns `{ read(), last() }`; `last()` is `{ at, nodes, pods }`, or null while there is nothing recent enough.
+ * @returns `{ read(), last(), api(), kubelet() }`; `last()` is `{ at, nodes, pods }`, or null while there is nothing
+ *   recent enough. `api()` is capacitySlow's of the apiserver's last answer; `apiMs()` and `kubelet()` the ms they take.
  */
 export function capacityReaderFor({
   k8s, fetch, token, readFile, podPath = '', now = Date.now, log = () => {},
@@ -147,6 +154,22 @@ export function capacityReaderFor({
   let held = null;
   let own = '';
   let said = '';
+  let api = null;
+  let asking = 0;
+  let kubelet = 0;
+
+  /** The nodes, and how long the apiserver took to say, an answer that never came too. */
+  async function nodesNow() {
+    const asked = now();
+
+    asking = asked;
+    try {
+      return (await k8s('/api/v1/nodes', { signal: AbortSignal.timeout(CAPACITY_WAIT_MS) })).items || [];
+    } finally {
+      asking = 0;
+      api = capacitySlow(now() - asked, api, now());
+    }
+  }
 
   function proc() {
     const text = (file) => {
@@ -187,7 +210,7 @@ export function capacityReaderFor({
       const containers = Object.fromEntries((pod.containers || []).map((c) => [c.name, coresOf(`${ key }/${ c.name }`, c.cpu, at).cores]));
 
       into.set(key, {
-        namespace: pod.podRef?.namespace, name: pod.podRef?.name, node, cores, memory: pod.memory?.workingSetBytes || 0, containers,
+        namespace: pod.podRef?.namespace, name: pod.podRef?.name, uid: pod.podRef?.uid || '', node, cores, memory: pod.memory?.workingSetBytes || 0, wait: pod.cpu?.psi?.some?.avg10 || 0, containers,
         // Not one nanosecond over most of a minute: its processes were stopped by hand, not idle.
         frozen: cores === 0 && span >= 40_000,
       });
@@ -224,6 +247,11 @@ export function capacityReaderFor({
       node.memoryUsed = body.node.memory?.workingSetBytes || 0;
       node.pods = (body.pods || []).length;
       node.read = 'kubelet';
+      for (const [part, called] of [['k3s', 'kubelet'], ['podsUse', 'pods']]) {
+        const group = (body.node.systemContainers || []).find((c) => c.name === called);
+
+        node[part] = group ? { cores: coresOf(`node ${ name } ${ called }`, group.cpu, at).cores, memory: group.memory?.workingSetBytes || 0, wait: group.cpu?.psi?.some?.avg10 || 0 } : null;
+      }
       podsOf(name, body, at, pods);
     } catch (e) {
       const why = `${ name }: ${ e?.cause?.code || e?.message || e }`;
@@ -277,7 +305,7 @@ export function capacityReaderFor({
     let items = null;
 
     try {
-      items = (await k8s('/api/v1/nodes', { signal: AbortSignal.timeout(CAPACITY_WAIT_MS) })).items || [];
+      items = await nodesNow();
       if (items.length > 1 && !own && podPath) {
         own = String((await k8s(podPath)).spec?.nodeName || '');
       }
@@ -289,11 +317,13 @@ export function capacityReaderFor({
         log(`the ${ why }`);
       }
     }
+    const asked = now();
     // Without the right to read nodes yet, as in the minutes after an update, the one this runs on is still seen.
     const nodes = items?.length ? await Promise.all(items.map((item) => readNode(item, items.length === 1, pods, at))) : [{
       name: '', cores: 0, used: 0, pressure: 0, memory: 0, memoryUsed: 0, pods: 0, podsOf: 0, schedulable: true, read: '',
     }];
 
+    kubelet = now() - asked;
     if (!items?.length) {
       procInto(nodes[0], at);
     }
@@ -325,8 +355,12 @@ export function capacityReaderFor({
 
   return {
     read,
-    last:  () => (held && now() - held.at < CAPACITY_BLIND_MS ? held : null),
-    quiet: (key) => quiet.get(key) || null,
+    last:    () => (held && now() - held.at < CAPACITY_BLIND_MS ? held : null),
+    quiet:   (key) => quiet.get(key) || null,
+    api:     () => api,
+    /** How long the apiserver takes to answer, one it has not answered yet as long as it has waited. */
+    apiMs:   () => Math.max(api?.ms || 0, asking ? now() - asking : 0),
+    kubelet: () => kubelet,
   };
 }
 
@@ -443,11 +477,12 @@ export function capacityOursAt(pod, container) {
  * @param begin       By kind, `(entry) => Promise`: start it now, as its owner. `workspace` lets its setup go on.
  * @param dropped     `(entry) => Promise`: it was taken out of line.
  * @param gone        `(entry) => ` whether what it is for is not there any more.
+ * @param up          `(entry) => ` whether the agent of a chat that waits for one runs already.
  * @param deployment  `(namespace) => ` the Deployment there, whose template says what each limit is.
  * @param moved       `(entry | null) => void`: somebody's answer changed.
  */
 export function capacityFor({
-  k8s, reader, store, settings: settingsNow, holder, places, titles = () => ({}), agents = () => [], setups = () => [], begin, dropped = async() => {}, gone = () => false,
+  k8s, reader, store, settings: settingsNow, holder, places, titles = () => ({}), agents = () => [], setups = () => [], begin, dropped = async() => {}, gone = () => false, up = () => false,
   deployment = async() => null, moved = () => {}, now = Date.now, newId = () => Math.random().toString(36).slice(2, 12), log = () => {},
 }) {
   const levels = new Map();
@@ -461,7 +496,10 @@ export function capacityFor({
   const refused = new Map();
   /** When somebody last waited for each node's processor. Forgotten by a restart, which gives back a little early. */
   const wantedAt = new Map();
+  /** By start, what this process saw of it: `{ node, since, placed, left, cores, memory }`. */
+  const seen = new Map();
   let governed = false;
+  let slowSaid = false;
   let wasHolder = false;
   let turn = Promise.resolve();
 
@@ -508,13 +546,60 @@ export function capacityFor({
     return what.namespace || (what.workspace ? `dev-${ what.workspace }${ what.kind === 'tool' ? `-${ what.tool }` : '' }` : '');
   }
 
-  /** What was started lately on a node, each with what it is seen to use now. */
+  const startKey = (start) => [start.kind, start.workspace, start.tool, start.conversation || '', start.at].join(':');
+
+  /** What a start uses, over what its workspace used before it. */
+  function usedBy(start, reading) {
+    const { cores, memory, node } = useOf(reading, placeOf(start));
+
+    return { cores: Math.max(0, cores - (start.base?.cores || 0)), memory: Math.max(0, memory - (start.base?.memory || 0)), node };
+  }
+
+  /**
+   * One look at what was started lately. What was stopped or paused since is still to come no more, or pausing it would
+   * make no room until its time is up; and neither is what a start has come to already, though it uses less by now.
+   */
+  function seeStarts(reading) {
+    const starts = store.get()?.starts || [];
+    const placed = new Set(places().map((place) => place.namespace));
+
+    for (const start of starts) {
+      const use = usedBy(start, reading);
+      const was = seen.get(startKey(start)) || {
+        node: '', since: 0, placed: false, left: false, cores: 0, memory: 0,
+      };
+      const next = { ...was, placed: was.placed || placed.has(placeOf(start)) };
+
+      if (use.node) {
+        Object.assign(next, { node: use.node, since: was.since || reading.at, left: false });
+        if (reading.at - next.since >= CAPACITY_SEEN_MS) {
+          Object.assign(next, { cores: Math.max(was.cores, use.cores), memory: Math.max(was.memory, use.memory) });
+        }
+      } else if (was.node) {
+        // Gone, and not only unread: its node's kubelet has just named every pod there.
+        next.left = reading.nodes.some((node) => node.name === was.node && node.read === 'kubelet');
+      }
+      // A tool that is stopped loses its namespace, which is known at once and before its pod was ever seen.
+      next.left = next.left || (start.kind === 'tool' && was.placed && !placed.has(placeOf(start)));
+      seen.set(startKey(start), next);
+    }
+    const kept = new Set(starts.map(startKey));
+
+    [...seen.keys()].filter((key) => !kept.has(key)).forEach((key) => seen.delete(key));
+  }
+
+  /** What was started lately on a node and has not been stopped since, each with the most it was seen to use. */
   function startsOn(node, reading, fresh) {
-    return (store.get()?.starts || []).map((start) => {
-      const use = useOf(reading, placeOf(start));
+    return (store.get()?.starts || []).filter((start) => !gone(start) && !seen.get(startKey(start))?.left).map((start) => {
+      const use = usedBy(start, reading);
+      const most = seen.get(startKey(start));
 
       return {
-        ...start, node: use.node || fresh, cores: Math.max(0, use.cores - (start.base?.cores || 0)), memory: Math.max(0, use.memory - (start.base?.memory || 0)),
+        ...start,
+        node:   use.node || fresh,
+        cores:  Math.max(use.cores, most?.cores || 0),
+        memory: Math.max(use.memory, most?.memory || 0),
+        ...(start.kind === 'tool' && slowed.has(placeOf(start)) ? { limit: slowed.get(placeOf(start)).limit } : {}),
       };
     }).filter((start) => start.node === node);
   }
@@ -629,6 +714,7 @@ export function capacityFor({
       mayStartNow:  capacityMayStart(at, { level: words.level, mine, admin: who.admin }),
       mayTakeOut:   mine || !!who.admin,
       text:         capacityText(at, words),
+      ...(entry.wake ? { wake: true } : {}),
     };
   }
 
@@ -639,9 +725,12 @@ export function capacityFor({
     return at ? view(at, who) : null;
   }
 
-  /** What a workspace itself waits as - being set up, started, or for its agent - and never a tool of it; null for none. */
+  /**
+   * What a workspace itself waits as - being set up, started, or for its agent; null for none. Never a tool of it, nor a
+   * chat of it that is kept a message: the workspace runs, and waits for nothing.
+   */
   function lineOf(workspace, who = {}) {
-    const at = lineNow().find((l) => l.entry.workspace === workspace && l.entry.kind !== 'tool');
+    const at = lineNow().find((l) => l.entry.workspace === workspace && l.entry.kind !== 'tool' && !l.entry.wake);
 
     return at ? view(at, who) : null;
   }
@@ -668,19 +757,52 @@ export function capacityFor({
     const base = entry.kind !== 'agent' || !reading ? { cores: 0, memory: 0 } : useOf(reading, placeOf({ workspace: entry.workspace }));
 
     return {
-      id: entry.id || '', kind: entry.kind, tool: entry.tool, workspace: entry.workspace, namespace: entry.namespace || '', at: now(), base: { cores: base.cores, memory: base.memory },
+      id: entry.id || '', kind: entry.kind, tool: entry.tool, workspace: entry.workspace, namespace: entry.namespace || '', conversation: entry.conversation || '', at: now(), base: { cores: base.cores, memory: base.memory },
     };
   }
 
   /** `past`: a person's conversation, let past a full machine. */
+  function countStart(doc, entry, past = false) {
+    // Started again, it comes to its cost once: only of agents and runs may one place have several.
+    const again = (s) => s.kind === entry.kind && !['agent', 'run'].includes(s.kind) && placeOf(s) === placeOf(entry);
+
+    // A setup slower than its time is kept until it ends, which is when its agent's start is noted.
+    doc.starts = doc.starts.filter((s) => !again(s) && (capacityStillComing(s, now()) || (s.kind === 'workspace' && !s.over)));
+    doc.starts.push({ ...startOf(entry), ...(past ? { past } : {}) });
+  }
+
   function noteStart(doc, entry, past = false) {
     if (entry.kind === 'workspace') {
       letGo.set(entry.workspace, now());
     }
-    // A setup slower than its time is kept until it ends, which is when its agent's start is noted.
-    doc.starts = doc.starts.filter((s) => capacityStillComing(s, now()) || (s.kind === 'workspace' && !s.over));
-    doc.starts.push({ ...startOf(entry), ...(past ? { past } : {}) });
+    countStart(doc, entry, past);
     doc.served = { ...Object.fromEntries(Object.entries(doc.served).filter(([, at]) => now() - at < CAPACITY_SERVED_MS)), [entry.owner]: now() };
+  }
+
+  /**
+   * Agents that came to life, `[{ conversation, workspace, run }]`. One nobody weighed, as for a person's own message,
+   * costs what any other does, so it counts from here. One that was weighed is counted already: by itself, by its
+   * workspace's setup, or, for `run`, as an automation's.
+   */
+  async function woke(agents) {
+    await inTurn(async() => {
+      const doc = holder() ? store.get() || await store.load() : null;
+      const counted = (a) => doc.starts.some((s) => capacityStillComing(s, now()) && (
+        s.conversation ? s.conversation === a.conversation : (s.kind === 'run' ? !!a.run : !!a.workspace && s.workspace === a.workspace && ['workspace', 'agent'].includes(s.kind))
+      ));
+      const fresh = doc ? agents.filter((a) => !counted(a)) : [];
+
+      if (fresh.length) {
+        await store.change((next) => fresh.forEach((a) => countStart(next, { kind: 'agent', workspace: a.workspace || '', conversation: a.conversation })));
+      }
+    });
+  }
+
+  /** The guard was passed on somebody's word while it said no: whose, and what the machine was at, for whoever asks later. */
+  function pastFull(entry, who) {
+    const { node, coming } = judge(entry.workspace && !['workspace', 'run'].includes(entry.kind) ? `dev-${ entry.workspace }` : '');
+
+    log(`started now though this Rancher is full: ${ entry.key } (${ entry.kind }), by ${ who.by || 'somebody unknown' }, with ${ Math.round(10 * (node?.used || 0)) / 10 } of ${ node?.cores || 0 } cores in use, ${ Math.round(10 * coming.cores) / 10 } more to come and ${ store.get()?.entries.length || 0 } in line`);
   }
 
   /**
@@ -688,8 +810,9 @@ export function capacityFor({
    *
    * Never an error: whatever goes wrong here, it goes ahead. Asking again for what waits answers the same entry.
    *
-   * @param ask `{ kind, workspace, tool, namespace, conversation, automation, run, what, owner, from, body, room, front }`.
-   * @param who Whom the answer is for.
+   * @param ask `{ kind, workspace, tool, namespace, conversation, automation, run, what, owner, from, body, room, front, wake }`,
+   *   `wake` for a chat that has run and is sent a message while its agent rests.
+   * @param who Whom the answer is for, and `by`, the id of whoever asks.
    */
   async function admit(ask, who = {}) {
     const key = [ask.kind, ask.workspace, ask.tool, ask.conversation, ask.run].map((part) => part || '').join(':');
@@ -740,12 +863,16 @@ export function capacityFor({
         roomed:       false,
         tries:        0,
         body,
+        ...(ask.wake ? { wake: true } : {}),
       }),
       ...(mode.forced ? { forced: true, needs: mode.needs } : {}),
       // Asked for again by the person, it is theirs, whoever asked first.
       ...(ask.from === 'page' ? { from: 'page' } : {}),
     };
 
+    if (mode.forced && effective === 'full') {
+      pastFull(entry, who);
+    }
     if ((mode.forced || ask.front) && !entry.front) {
       entry.front = now();
     }
@@ -780,8 +907,13 @@ export function capacityFor({
     await store.change((doc) => {
       doc.going = doc.going.filter((e) => e.id !== entry.id);
       doc.entries = doc.entries.filter((e) => e.id !== entry.id);
+      // A chat that was sent a message has its answer to show for it. When its agent would not start, or somebody took it
+      // out, it says why the message still waits.
+      if (entry.wake && !['failed', 'taken-out'].includes(how)) {
+        return;
+      }
       doc.ended = [...doc.ended.filter((e) => toldStill(e) && e.id !== entry.id).slice(1 - CAPACITY_ENDED_MOST), {
-        id: entry.id, kind: entry.kind, what: entry.what, workspace: entry.workspace, tool: entry.tool, conversation: entry.conversation, automation: entry.automation, run: entry.run, owner: entry.owner, how, by: how === 'started' ? (entry.forced ? 'person' : (entry.roomed ? 'room' : 'turn')) : '', why: String(why).slice(0, 300), at: now(), asked: entry.at,
+        id: entry.id, kind: entry.kind, ...(entry.wake ? { wake: true } : {}), what: entry.what, workspace: entry.workspace, tool: entry.tool, conversation: entry.conversation, automation: entry.automation, run: entry.run, owner: entry.owner, how, by: how === 'started' ? (entry.forced ? 'person' : (entry.roomed ? 'room' : 'turn')) : '', why: String(why).slice(0, 300), at: now(), asked: entry.at,
       }];
     });
     moved(entry);
@@ -848,11 +980,31 @@ export function capacityFor({
 
     if (doc.starts.some(ended)) {
       await store.change((next) => {
-        const agents = new Set(next.starts.filter(ended).map((s) => s.workspace));
+        const counted = (workspace) => next.starts.some((s) => s.kind === 'agent' && s.workspace === workspace && capacityStillComing(s, now()));
+        const agents = new Set(next.starts.filter((s) => ended(s) && !gone(s) && !seen.get(startKey(s))?.left).map((s) => s.workspace).filter((workspace) => !counted(workspace)));
 
         next.starts = [...next.starts.filter((s) => !ended(s)), ...[...agents].map((workspace) => startOf({ kind: 'agent', workspace }))];
       });
     }
+  }
+
+  /** An entry out of the line and into what is being started; `counts` unless its agent runs and has been counted. */
+  async function taken(entry, { counts = true, past = false } = {}) {
+    starting.add(entry.key);
+    try {
+      await store.change((doc) => {
+        doc.entries = doc.entries.filter((e) => e.id !== entry.id);
+        doc.going.push(entry);
+        if (counts) {
+          noteStart(doc, entry, past);
+        }
+      });
+    } catch (e) {
+      starting.delete(entry.key);
+      throw e;
+    }
+
+    return entry;
   }
 
   let ticking = false;
@@ -895,6 +1047,16 @@ export function capacityFor({
       for (const entry of store.get().going.filter((e) => !starting.has(e.key))) {
         run(entry);
       }
+      // A chat whose person woke it needs no room any more: its message goes to the agent that runs.
+      for (const { id } of store.get().entries.filter((e) => e.wake && now() - e.at >= CAPACITY_UP_MS && !(e.notBefore > now()) && up(e))) {
+        const entry = await inTurn(async() => {
+          const kept = store.get().entries.find((e) => e.id === id);
+
+          return kept && taken(kept, { counts: false });
+        });
+
+        entry && run(entry);
+      }
       for (let i = 0; i < CAPACITY_STARTS; i++) {
         const entry = await inTurn(async() => {
           const next = lineNow(store.get().entries.filter((e) => !(e.notBefore > now()))).find((l) => l.go);
@@ -904,19 +1066,7 @@ export function capacityFor({
           }
           const { level: _level, node: _node, short: _short, passes: _passes, ...kept } = next.entry;
 
-          starting.add(kept.key);
-          try {
-            await store.change((doc) => {
-              doc.entries = doc.entries.filter((e) => e.id !== kept.id);
-              doc.going.push(kept);
-              noteStart(doc, kept, next.past);
-            });
-          } catch (e) {
-            starting.delete(kept.key);
-            throw e;
-          }
-
-          return kept;
+          return taken(kept, { past: next.past });
         });
 
         if (!entry) {
@@ -963,6 +1113,9 @@ export function capacityFor({
         } else if (entry.level === 'full' && !who.admin) {
           refused.push({ id, why: 'This Rancher is full, so only an administrator starts it now.' });
         } else {
+          if (entry.level === 'full') {
+            pastFull(entry, who);
+          }
           await store.change((doc) => {
             for (const e of doc.entries.filter((x) => x.id === id)) {
               Object.assign(e, {
@@ -986,7 +1139,7 @@ export function capacityFor({
 
     for (const entry of entries) {
       await dropped(entry);
-      await end(entry, 'taken-out');
+      await end(entry, entry.wake ? 'left' : 'taken-out');
     }
 
     return entries.length;
@@ -1084,7 +1237,12 @@ export function capacityFor({
       return;
     }
     const set = settings();
+    const { slow = false, ms = 0 } = reader.api() || {};
 
+    if (slow !== slowSaid) {
+      slowSaid = slow;
+      log(slow ? `Kubernetes took ${ ms } ms to answer, the second time in a row: what is busy goes to its floor` : 'Kubernetes answers quickly again: limits go back in steps');
+    }
     if (!await resizes()) {
       slowed.clear();
 
@@ -1099,22 +1257,22 @@ export function capacityFor({
       }
 
       // On a machine with room and nobody slowed there is nothing to do; the first look has to find that out.
-      if (governed && !mine && !wanted && (set.governor === 'off' || node.used / node.cores < 0.75)) {
+      if (governed && !mine && !wanted && (set.governor === 'off' || node.used / node.cores < (slow ? 0.5 : 0.75))) {
         continue;
       }
       const containers = await containersOn(node, reading);
-      const changes = capacityGovern(node, containers, set, { wanted, lately: now() - (wantedAt.get(node.name) || 0) < CAPACITY_ROOM_MS });
+      const changes = capacityGovern(node, containers, set, { slow, wanted, lately: now() - (wantedAt.get(node.name) || 0) < CAPACITY_ROOM_MS });
       const limits = new Map(containers.map((c) => [c.key, c.ours ? c.limit : null]));
       const pods = new Map();
 
       for (const change of changes) {
         const c = containers.find((x) => x.key === change.key);
 
-        if (now() - c.wroteAt >= CAPACITY_WRITE_MS && !(refused.get(c.namespace) > now())) {
+        if ((slow || now() - c.wroteAt >= CAPACITY_WRITE_MS) && !(refused.get(c.namespace) > now())) {
           pods.set(c.uid, [...(pods.get(c.uid) || []), { ...change, c }]);
         }
       }
-      for (const [uid, some] of pods) {
+      const write = async([uid, some]) => {
         const { namespace, pod } = some[0].c;
 
         try {
@@ -1133,6 +1291,11 @@ export function capacityFor({
             refused.set(namespace, now() + CAPACITY_REFUSED_MS);
           }
         }
+      };
+      const writes = [...pods];
+
+      while (writes.length) {
+        await Promise.all(writes.splice(0, CAPACITY_WRITES).map(write));
       }
       const low = new Map();
 
@@ -1140,7 +1303,11 @@ export function capacityFor({
         const limit = limits.get(c.key);
 
         if (limit !== null && limit !== undefined && limit < (c.template ?? node.cores)) {
-          low.set(c.namespace, { node: node.name, since: slowed.get(c.namespace)?.since || c.wroteAt || now() });
+          low.set(c.namespace, {
+            node:  node.name,
+            since: slowed.get(c.namespace)?.since || c.wroteAt || now(),
+            limit: containers.filter((x) => x.namespace === c.namespace).reduce((sum, x) => sum + (limits.get(x.key) ?? x.limit ?? Infinity), 0),
+          });
         }
       }
       for (const [namespace, s] of slowed) {
@@ -1183,6 +1350,9 @@ export function capacityFor({
         await store.load();
       }
       await reader.read();
+      if (reader.last()) {
+        seeStarts(reader.last());
+      }
       await govern();
     } catch (e) {
       log(`a look at the machine failed: ${ e?.message || e }`);
@@ -1382,8 +1552,19 @@ export function capacityFor({
     });
   }
 
+  /** What the guard goes by and says now, for the machine's log (capacity-recorder.mjs). */
+  function vitals() {
+    const here = judge();
+    const doc = store.get() || capacityEmpty();
+
+    return {
+      guard:   { level: here.effective, reason: here.reason, coming: here.coming.cores, waiting: doc.entries.length, slowed: slowed.size, api: reader.apiMs(), kubelet: reader.kubelet() },
+      reading: reader.last(),
+    };
+  }
+
   return {
-    admit, waiting, lineOf, linesOf, toolsOf, has, held, tick, act, leave, look, answer, pauseLook, health, judge, titleOf,
+    admit, waiting, lineOf, linesOf, toolsOf, has, held, tick, act, leave, look, answer, pauseLook, health, judge, titleOf, woke, vitals,
     setupNote: (line) => capacitySetupNote(line, { level: line.level, most: settings().setupsAtOnce }),
     slowedNote: (workspace) => (places().some((place) => place.workspace === workspace && slowed.has(place.namespace)) ? CAPACITY_SLOWED_NOTE : ''),
   };

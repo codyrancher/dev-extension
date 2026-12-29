@@ -42,10 +42,12 @@ import { prTabs, focusTab } from '../components/pr/pr-view.mjs';
 import { appsPlusAvailable, workspaceInstance } from '../apps';
 import { adminAnswer } from '../admin-hold.mjs';
 import { workspaceLookupRefused } from '../workspace-lookup.mjs';
-import { devServerState, startDevServer, stopDevServer } from '../workspace-tools';
+import { devServerState, restartDevServer } from '../workspace-tools';
+import { questionWithHolds } from '../workspace-holds.mjs';
+import { deleteQuestion } from '../workspace-inventory.mjs';
 import {
   getWorkspace, takeRegistrar, setWorkspaceRunning, workspacePod, workspaceLogTail, setCluster, activeCluster, workspaceFromInstance, workspaceFromSetup, missingCluster, workspaceIdentity, workspaceStartPieces,
-  registrarState, meNow, readMe, markWorkspaceSeen, listSharedWorkspaces,
+  registrarState, meNow, readMe, markWorkspaceSeen, listSharedWorkspaces, deleteWorkspace,
 } from '../api';
 import { meRecordFinished, meRecordKeeps } from '../me-record.mjs';
 import { rememberWorkspace } from '../recent';
@@ -134,6 +136,8 @@ export default {
       sharedRecord:  null,
       /** Workspace name for which listSharedWorkspaces() has already been checked. */
       sharedChecked: '',
+      /** The shared workspace whose mark as new this page has seen to (noteOpened). */
+      openedNoted:   '',
       /** Whether its dev server was stopped on purpose, which is not the same as not being up. */
       devPaused:   false,
       devPausedAt: 0,
@@ -456,7 +460,7 @@ export default {
 
     /** What every start view is told: whose it is, and that a viewer has nothing to press. */
     startOf() {
-      const it = { name: this.wsName, title: this.title };
+      const it = { name: this.wsName, title: this.title, owns: this.canShare };
 
       return this.viewsOnly ? {
         ...it, viewOnly: true, owner: String(this.sharedMeta?.ownerDisplayName || '').split(/\s+/)[0], ownerRemoved: !!this.sharedMeta?.ownerRemoved,
@@ -480,7 +484,7 @@ export default {
         return { kind: 'start', ...it, refused: this.refused };
       }
       if (this.stopped) {
-        return { kind: 'stopped', ...it };
+        return { kind: 'stopped', ...it, pausedBy: this.workspace.pausedBy };
       }
       if (this.restarting && (!this.workspace || this.notReady)) {
         return { kind: 'waiting', ...it, since: this.restartingSince };
@@ -519,11 +523,9 @@ export default {
   },
 
   watch: {
-    /** Found to be someone else's while open (Finish done in this tab): a start waiting on the person's visit is called off. */
     workspace(next) {
-      if (next && this.isSharedWorkspace && next.seen === false) {
-        next.seen = true;
-        markWorkspaceSeen(next.name).catch(() => {});
+      if (next && this.isSharedWorkspace) {
+        this.noteOpened();
       }
     },
 
@@ -541,6 +543,7 @@ export default {
       this.takeMembers();
     },
 
+    /** Found to be someone else's while open (Finish done in this tab): a start waiting on the person's visit is called off. */
     notYours(on) {
       if (on) {
         this.startWait?.();
@@ -616,6 +619,7 @@ export default {
     this.stopRoom?.();
     this.stopClock?.();
     this.startWait?.();
+    this.seenWait?.();
     /*
      * Put it back, but only if this page is still the one that moved it.
      *
@@ -862,6 +866,24 @@ export default {
       }
     },
 
+    /**
+     * A workspace shared with the person is marked as new in their lists until they open it, whichever way they came:
+     * dev-api is told here, once. Only the shared list says whether it still is new, not the row this page is drawn from.
+     */
+    async noteOpened() {
+      const name = this.wsName;
+
+      if (this.openedNoted === name) {
+        return;
+      }
+      this.openedNoted = name;
+      const row = this.sharedRecord?.name === name ? this.sharedRecord : (await listSharedWorkspaces().catch(() => [])).find((w) => w?.name === name);
+
+      if (row?.seen === false && !this.gone) {
+        this.seenWait = pageVisit().onVisit(() => markWorkspaceSeen(name).catch(() => {}));
+      }
+    },
+
     /** Read the workspace again. `latest` is the newest read, which is the one that answers. */
     refresh() {
       this.latest = this.readPage();
@@ -935,7 +957,6 @@ export default {
           shareRole:        this.sharedMeta.shareRole || this.sharedMeta.role || fresh.shareRole || fresh.role,
           ownerDisplayName: this.sharedMeta.ownerDisplayName || this.sharedMeta.ownerName || fresh.ownerDisplayName || fresh.ownerName,
           ownerRemoved:     Boolean(this.sharedMeta.ownerRemoved || this.sharedMeta.ownerState === 'removed' || fresh.ownerRemoved),
-          seen:             this.sharedMeta.seen ?? fresh.seen,
         } : fresh)
         : (this.sharedMeta ? {
           ...this.sharedMeta,
@@ -1006,12 +1027,13 @@ export default {
 
       // Opening a paused workspace starts it: a workspace is here because someone came to use it,
       // whoever or whatever paused it. Once per open; the next poll reads it as `starting`. One paused
-      // while its page stood open stays paused: the page of a tab nobody looked at undid every pause. On a
+      // while its page stood open stays paused: the page of a tab nobody looked at undid every pause. So does
+      // one an administrator paused with a reason, which the page gives beside Start it. On a
       // Rancher with no room for it, it is only opened (`open`): the page says why it did not start.
       // ── workspace design ── Starting a pod is a write: only once a person is here (visit-gate.mjs),
       // never under a preview, never after the person paused it here, and never while it waits in line.
       this.sawRunning = this.sawRunning || fresh?.replicas > 0;
-      if (!this.autoStarted && !this.sawRunning && !this.heldStopped && !this.startPreview && !ROOM_PREVIEW && !this.roomLine && !this.isSharedViewer && this.workspace?.state === 'stopped' && !this.startWait) {
+      if (!this.autoStarted && !this.sawRunning && !this.heldStopped && !this.workspace?.pausedBy && !this.startPreview && !ROOM_PREVIEW && !this.roomLine && !this.isSharedViewer && this.workspace?.state === 'stopped' && !this.startWait) {
         this.startWait = pageVisit().onVisit(() => {
           if (this.gone || this.autoStarted || this.sawRunning || this.heldStopped || this.workspace?.state !== 'stopped') {
             return;
@@ -1104,6 +1126,10 @@ export default {
 
     /** What a start came to: taken, in line, or nothing at all because there is no room. This page says which itself. */
     async startTook(answer) {
+      // Only opened, and an administrator paused it since the page read it: the next read says who, and why.
+      if (answer?.pausedBy) {
+        return;
+      }
       const came = startAnswered(answer, { press: false });
 
       this.refused = null;
@@ -1203,8 +1229,7 @@ export default {
     /** A stuck dev server's restart, from before leasing: the pod stays. */
     restartDevServer() {
       return this.run(async() => {
-        await stopDevServer(this.wsName);
-        await startDevServer(this.wsName);
+        await restartDevServer(this.wsName);
         this.logSince = Date.now();
       }, () => {});
     },
@@ -1239,6 +1264,30 @@ export default {
         this.startStopped(id === 'start' && this.heldNow ? 'now' : 'wait');
       } else if (id === 'restart-dev') {
         this.restartDevServer();
+      } else if (id === 'members') {
+        this.membersOpen = true;
+      } else if (id === 'delete-workspace') {
+        this.remove();
+      }
+    },
+
+    /** Delete it while it is paused, when what it holds that GitHub does not can't be read: the question says so. */
+    async remove() {
+      const name = this.wsName;
+
+      this.error = '';
+      try {
+        const gone = await this.askQuestion({
+          ...questionWithHolds(deleteQuestion(this.title), null), work: () => deleteWorkspace(this.$store, name),
+        });
+
+        if (gone && this.embedded) {
+          this.$emit('deleted');
+        } else if (gone) {
+          this.goToWorkspaces();
+        }
+      } catch (e) {
+        this.error = e?.message || String(e);
       }
     },
   },

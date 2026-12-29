@@ -72,10 +72,10 @@ test('P6.1: classifies workbench roles and legacy stock roles (N2.10), granting 
   assert.equal(resolved.stockMembers[0].stockRoles[0].kind, 'stock-member');
 });
 
-test('P6.1: projectMembersLoadAll reads PRTBs from backingNamespace and projectMembersCallerRole enforces N3.2 & §8.4', async() => {
-  const seenUrls = [];
+test('P6.1: projectMembersLoadAll reads the PRTBs that name a project and projectMembersCallerRole enforces N3.2 & §8.4', async() => {
+  const PRTBS = '/apis/management.cattle.io/v3/projectroletemplatebindings';
+  const at = (name, binding, namespace = 'local-p-12345') => ({ metadata: { name, namespace }, projectName: 'local:p-12345', ...binding });
   const k8s = async(url) => {
-    seenUrls.push(url);
     if (url.includes('/projects?')) {
       return {
         items: [{
@@ -84,13 +84,26 @@ test('P6.1: projectMembersLoadAll reads PRTBs from backingNamespace and projectM
         }],
       };
     }
-    if (url === '/apis/management.cattle.io/v3/namespaces/local-p-12345/projectroletemplatebindings') {
+    if (url === `${ PRTBS }?limit=500`) {
       return {
-        items: [
-          { metadata: { name: 'b1' }, userName: 'u-alice', roleTemplateName: 'workbench-owner' },
-          { metadata: { name: 'b2' }, userName: 'u-bob', roleTemplateName: 'workbench-collaborator' },
-          { metadata: { name: 'b3' }, userName: 'u-vera', roleTemplateName: 'workbench-viewer' },
-          { metadata: { name: 'b4' }, userName: 'u-stock', roleTemplateName: 'project-member' },
+        metadata: { continue: 'the/rest' },
+        items:    [
+          at('b1', { userName: 'u-alice', roleTemplateName: 'workbench-owner' }),
+          at('b2', { userName: 'u-bob', roleTemplateName: 'workbench-collaborator' }),
+          at('b3', { userName: 'u-vera', roleTemplateName: 'workbench-viewer' }),
+        ],
+      };
+    }
+    if (url === `${ PRTBS }?limit=500&continue=the%2Frest`) {
+      return {
+        metadata: {},
+        items:    [
+          at('b4', { userName: 'u-stock', roleTemplateName: 'project-member' }),
+          // Made by hand in another project's namespace, where S28 lets it pass (V70).
+          at('b5', { userName: 'u-stray', roleTemplateName: 'project-owner' }, 'local-p-other'),
+          at('b6', { userName: 'u-other', roleTemplateName: 'workbench-collaborator' }, 'local-p-other'),
+          at('b7', { userName: 'u-far', roleTemplateName: 'project-member', projectName: 'c-m-1:p-12345' }),
+          at('b8', { userName: 'u-near', roleTemplateName: 'project-member', projectName: 'local:p-other' }),
         ],
       };
     }
@@ -100,14 +113,19 @@ test('P6.1: projectMembersLoadAll reads PRTBs from backingNamespace and projectM
 
   const memberships = await projectMembersLoadAll({ k8s, records: [{ userId: 'u-alice', state: 'active' }] });
 
-  assert.ok(seenUrls.includes('/apis/management.cattle.io/v3/namespaces/local-p-12345/projectroletemplatebindings'));
+  assert.deepEqual(memberships.byOwnerUserId.get('u-alice').members.map((m) => [m.userId, m.role]), [['u-bob', 'collaborator'], ['u-stock', 'none'], ['u-stray', 'none'], ['u-vera', 'viewer']]);
+  // Shown like any other with one of Rancher's own roles, with where it is: that is what removes it.
+  assert.deepEqual(
+    memberships.byOwnerUserId.get('u-alice').stockMembers.map((m) => m.stockRoles.map((r) => [m.userId, r.kind, r.namespace, r.bindingName])).flat(),
+    [['u-stock', 'stock-member', 'local-p-12345', 'b4'], ['u-stray', 'stock-owner', 'local-p-other', 'b5']],
+  );
   const ws = { name: 'lte-ws1', owner: 'local---u-alice' };
 
   assert.equal(projectMembersCallerRole({ caller: { username: 'u-alice', names: ['local---u-alice'] }, workspace: ws, memberships }), 'owner');
   assert.equal(projectMembersCallerRole({ caller: { username: 'u-bob', names: ['local---u-bob'] }, workspace: ws, memberships }), 'collaborator');
   assert.equal(projectMembersCallerRole({ caller: { username: 'u-vera', names: ['local---u-vera'] }, workspace: ws, memberships }), 'viewer');
   assert.equal(projectMembersCallerRole({ caller: { username: 'u-stock', names: ['local---u-stock'] }, workspace: ws, memberships }), 'none', 'stock member has no access');
-  assert.equal(projectMembersCallerRole({ caller: { username: 'u-other', names: ['local---u-other'] }, workspace: ws, memberships }), 'none');
+  assert.equal(projectMembersCallerRole({ caller: { username: 'u-other', names: ['local---u-other'] }, workspace: ws, memberships }), 'none', 'a Workbench role given in another project\'s namespace is none');
   assert.equal(projectMembersCallerRole({ caller: { username: 'u-admin', admin: true }, workspace: ws, memberships }), 'admin');
 
   // Owner removed (§8.4): collaborator downgrades to viewer.
@@ -223,7 +241,7 @@ test('P6.1: sync makes the collab-exec Deployment, then revokes/downgrades endin
       records,
       displayNameOf:     () => 'Alex Chen',
       homeOf:            () => tmpHome,
-      conversationsOf:   async() => (endedIds.length ? [] : [{ id: 'conv-b-1', workspace: 'lte-ws1' }]),
+      conversationsOf:   async() => (endedIds.length ? [] : [{ id: 'conv-b-1', workspace: 'lte-ws1', title: 'Fix the list', cli: 'agy' }]),
       endConversations:  async({ userId }, ids) => {
         endedIds.push([userId, ...ids]);
 
@@ -249,6 +267,8 @@ test('P6.1: sync makes the collab-exec Deployment, then revokes/downgrades endin
       owner:     'local---u-alice',
       ownerName: 'Alex Chen',
       workspace: 'lte-ws1',
+      title:     'Fix the list',
+      cli:       'agy',
       at:        '2026-12-13T01:00:00.000Z',
     });
     const bell = JSON.parse(fs.readFileSync(path.join(tmpHome, PROJECT_MEMBERS_BELL_FILE), 'utf8'));

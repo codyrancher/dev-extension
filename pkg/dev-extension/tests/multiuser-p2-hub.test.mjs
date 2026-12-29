@@ -278,7 +278,7 @@ test('C\'s POST /conversations into A\'s workspace is 403; into C\'s own it goes
     conversationRequest: (body) => body,
     wsDeletingNames:     () => new Set(),
     personOf:            async(req) => ({ owner: req.who, names: [req.who] }),
-    installationNamed:   async(name) => instances[name] || null,
+    installationRead:    async(name) => (name === 'lte-unread' ? Promise.reject(new Error('the apiserver did not answer')) : instances[name] || null),
     failure:             (status, message) => Object.assign(new Error(message), { status }),
     locationSlug:        () => 'chat',
     launchOfAsk:         async() => {
@@ -290,13 +290,17 @@ test('C\'s POST /conversations into A\'s workspace is 403; into C\'s own it goes
     routeGuard:               { caller: async(req) => ({ class: 'person', admin: req.admin !== false }) },
     projectMembersCallerRole: () => 'none',
     projectMembersState:      { current: null },
-  }, slice('conversationCreate'), ['conversationCreate']);
+  }, [slice('workspaceRoleOf'), slice('conversationCreate')].join('\n'), ['conversationCreate']);
   const refused = await conversationCreate({ workspace: 'lte-a', cli: 'claude' }, { who: C }).catch((e) => e);
 
   assert.equal(refused.status, 403);
   assert.equal(refused.message, 'This workspace isn\'t yours.');
   assert.equal(await conversationCreate({ workspace: 'lte-c', cli: 'claude' }, { who: C }).catch((e) => e), went);
   assert.equal(await conversationCreate({ workspace: 'lte-a', cli: 'claude' }, { who: A }).catch((e) => e), went);
+  // An administrator either: a workspace that could not be read was taken for nobody's, which is theirs to start in.
+  const unread = await conversationCreate({ workspace: 'lte-unread', cli: 'claude' }, { who: C }).catch((e) => e);
+
+  assert.deepEqual([unread.status, unread.message], [503, 'Workbench could not check whose workspace this is. Try again in a moment.']);
   // dev-api's own (no request) and a workspace nobody owns go on as before.
   assert.equal(await conversationCreate({ workspace: 'lte-a', cli: 'claude' }).catch((e) => e), went);
   assert.equal(await conversationCreate({ workspace: 'lte-live', cli: 'claude' }, { who: C }).catch((e) => e), went);

@@ -250,3 +250,13 @@ test('Dependabot is the last kind of work in a section, after not started, and k
 
   assert.deepEqual(workbenchOrder(waiting, () => 3, (c) => workbenchWithin({ task: c.task, refs: [{ kind: 'pr', updatedAt: ago(c.key === 'bot' ? 1 : 600) }] }, AT)).map((c) => c.key), ['own', 'reviewed', 'bot']);
 });
+
+test('a bump that is ready to merge is in Ready to wrap up, whatever its review\'s workspace says; reviewed again, it is in progress', () => {
+  const pr = { number: 403, packageName: 'a-package', url: '', ci: { failing: 0, pending: 0, total: 3 }, checks: { failing: 0, pending: 0, total: 3 } };
+  const groups = nextUp(dependabotItems({ repo: REPO, prs: [pr], reviews: { 403: { verdict: 'MERGE', workspace: 'lte-pr-403' } } })).groups;
+  const at = (status) => drawn(groups, { statuses: status ? { 'lte-pr-403': { kind: 'review', pr: 403, stage: 'agent', ...status } } : {}, workspaceRows: {}, issueRows: {} }).map(([id]) => id);
+
+  const said = [null, { agent: 'idle', tone: 'muted', stage: '' }, { agent: 'none', tone: 'attention' }, { agent: 'working', tone: 'working' }, { agent: 'input', tone: 'asking' }].map(at);
+
+  assert.deepEqual(said, [['done'], ['done'], ['done'], ['moving'], ['asking']], JSON.stringify(said));
+});

@@ -249,7 +249,8 @@ test('the pull request view\'s header agrees: no Re-run on a passing CI, Mark re
 
   assert.equal(prFace(draft({ failing: 0, pending: 0, total: 9 })).id, 'ready');
   assert.ok(!ids(draft({ failing: 1, pending: 0, total: 9 })).includes('ready'));
-  assert.equal(prFace(draft({ failing: 1, pending: 0, total: 9 })).id, 'see-checks');
+  assert.equal(prFace(draft({ failing: 1, pending: 0, total: 9 })).id, 'fix-ci');
+  assert.equal(prFace({ ...draft({ failing: 1, pending: 0, total: 9 }), hosted: false }).id, 'see-checks', 'no agent without a workspace');
   assert.ok(!ids(draft({ failing: 0, pending: 4, total: 9 })).includes('ready'));
   // Nobody to ask again: no "Send and re-request".
   const sent = { ...passing, replies: { all: 2, good: 2 } };

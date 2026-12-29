@@ -592,7 +592,7 @@ test('AWS: the networks EC2 answered through Rancher, the account as its last fo
 });
 
 test('the first fix is confirmed on every way a fix starts (#7), and an agent\'s fix asks the person (#7)', () => {
-  assert.match(read('components/WorkspaceRail.vue'), /requireSetup\(\['github', 'agent', 'author'\], `Fixing #\$\{ this\.issue \}[^`]*`, \{ repo: this\.repo \}\)/);
+  assert.match(read('components/WorkspaceRail.vue'), /requireSetup\(\['github', 'agent', 'author'\], `Fixing #\$\{ this\.issue \}[^`]*`, \{ repo: this\.repo, cli: this\.sendsTo\([^;]*?\) \}\)\) \{/);
   assert.match(read('components/WorkspacePr.vue'), /requireSetup\(\['github', 'agent', 'author'\], `Fixing #\$\{ number\.value \}'s checks/);
   assert.match(read('components/CreateWorkspaceModal.vue'), /requireSetup\(\['github', 'author'\]/);
   assert.match(read('home/run-action.ts'), /if \(COMMITS\.includes\(id\) && !\(await requireAuthor\(repo\)\)\)/, 'the issue list, Next up\'s card and a pasted link go through runAction');

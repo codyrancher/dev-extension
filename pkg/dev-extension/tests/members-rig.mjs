@@ -21,7 +21,57 @@ export const owned = (name, owner, more = {}) => ({
 export const toolOf = (name, kind) => ({ metadata: { name: `dev-${ name }-${ kind }`, labels: { 'dev.rancher.io/tool': kind, 'dev.rancher.io/tool-of': name } } });
 export const person = (userId, more = {}) => ({ userId, owner: `local---${ userId }`, state: 'active', projectId: '', ...more });
 
-const NAMES = ['projectMembersState', 'projectMembersPlaceNew', 'projectMembersProjectMade', 'projectMembersSyncFresh', 'projectMembersSyncRun'];
+/** An apiserver that keeps what it is given, by path, and names what comes without one. `refuse(method, at)` answers a status to refuse with. */
+export function apiserver() {
+  const fail = (status) => Object.assign(new Error('refused'), { status });
+  const kept = new Map();
+  const it = { kept, writes: [], refuse: () => 0 };
+
+  it.k8s = async(at, { method = 'GET', body = '' } = {}) => {
+    const [url, query = ''] = at.split('?');
+    const refused = it.refuse(method, at);
+    const asked = body ? JSON.parse(body) : null;
+
+    if (refused) {
+      throw fail(refused);
+    }
+    if (method === 'POST') {
+      asked.metadata.name ||= `${ asked.metadata.generateName }${ kept.size }`;
+      const to = `${ url }/${ asked.metadata.name }`;
+
+      if (kept.has(to)) {
+        throw fail(409);
+      }
+      it.writes.push(`${ method } ${ to }`);
+      // Rancher gives a project the namespace its roles are kept in.
+      kept.set(to, { ...asked, metadata: { ...asked.metadata, namespace: /\/namespaces\/([^/]+)\//.exec(url)?.[1] }, ...(url.endsWith('/projects') ? { status: { backingNamespace: `local-${ asked.metadata.name }` } } : {}) });
+
+      return asked;
+    }
+    if (kept.has(url)) {
+      if (method !== 'GET') {
+        it.writes.push(`${ method } ${ url }`);
+        kept[method === 'DELETE' ? 'delete' : 'set'](url, method === 'PATCH' ? { ...kept.get(url), spec: { ...kept.get(url).spec, ...asked.spec } } : asked);
+      }
+
+      return asked || kept.get(url);
+    }
+    // A collection, of one namespace or of all.
+    const [, api, ns, kind] = /^(\/fake|\/api\/v1|\/apis\/[^/]+\/[^/]+)(?:\/namespaces\/([^/]+))?\/([^/]+)$/.exec(url) || [];
+    const all = [...kept].filter(([p]) => p.startsWith(`${ api }/`) && (ns ? p.startsWith(`${ url }/`) : p.split('/').at(-2) === kind)).map(([, o]) => o);
+
+    if (method !== 'GET' || !kind || !['projects', 'projectroletemplatebindings', 'deployments', 'rolebindings', 'clusterrolebindings', 'namespaces', 'instances'].includes(kind)) {
+      throw fail(404);
+    }
+    const wanted = decodeURIComponent(query.split('labelSelector=')[1] || '').split(',').filter(Boolean).map((s) => s.split('='));
+
+    return { items: all.filter((o) => wanted.every(([k, v]) => (v === undefined ? k in (o.metadata.labels || {}) : o.metadata.labels?.[k] === v))) };
+  };
+
+  return it;
+}
+
+const NAMES = ['projectMembersState', 'projectMembersPlaceNew', 'projectMembersProjectMade', 'projectMembersSyncFresh', 'projectMembersSyncRun', 'workspaceConversationsEnd'];
 
 /** The part over `c` (`k8s`, `records`, `instances`, `spaces`, `isAdmin`, and `said` for what it logs), with `more` in its scope. */
 export function membersParts(c, more = {}) {
@@ -33,6 +83,7 @@ export function membersParts(c, more = {}) {
     path,
     k8s:                           (...a) => c.k8s(...a),
     people:                        { people: async({ removed = false } = {}) => c.records.filter((r) => removed || r.state !== 'removed'), run: (who, fn) => c.run(who, fn) },
+    partsPerson:                   () => c.acting || null,
     INSTANCES,
     LABEL_WORKSPACE:               'dev.rancher.io/workspace',
     // eslint-disable-next-line no-new-func

@@ -87,6 +87,6 @@ test('a feedback card never offers to ask somebody who is asked already', () => 
   assert.deepEqual(askContextOf.call(self(['Octo-Reviewer']), { subject: 's' }).again, ['octo-second']);
   assert.deepEqual(askContextOf.call(self(undefined), { subject: 's' }).again, ['octo-reviewer', 'octo-second']);
   assert.deepEqual(askContextOf.call(self([]), { subject: 'none' }), {});
-  assert.match(widget, /readyToAskAgain\(this\.askContextOf\(item\), this\.work\.login\)/);
+  assert.match(widget, /const context = this\.askContextOf\(item\);\n\s+const facts = ownFactsOf\(/, 'and its button is decided by that read');
   assert.match(widget, /prepLineOf\(this\.withPr\(item\), \{ \.\.\.this\.askContextOf\(item\), me: /);
 });

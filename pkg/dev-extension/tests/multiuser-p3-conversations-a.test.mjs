@@ -362,7 +362,7 @@ test('a waiting conversation is made in its person\'s pod, listed `waiting` in t
     agentIsTheirs:          (p) => p.agentPod === 'dev-agents/agent',
     personPodNamespace,
     agentNotYours:          async() => 'not yours',
-    installationNamed:      async(name) => ({ metadata: { name, labels: { 'dev.rancher.io/owner': person.owner } } }),
+    workspaceRoleOf:        async(req, name) => ({ role: 'owner', inst: { metadata: { name, labels: { 'dev.rancher.io/owner': person.owner } } } }),
     agentPlacesAdopted:     (p) => p.agentPod === 'dev-agents/agent',
     LABEL_CLUSTER:          'dev.rancher.io/cluster',
     locationSlug:           () => '',

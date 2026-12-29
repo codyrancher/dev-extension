@@ -99,7 +99,7 @@ async function startAgents(tmp) {
   write(path.join(tmp, 'token'), TOKEN, 0o600);
 
   const agents = {
-    w, home, bin, stderr: '', update: (over = {}) => mountSeed(seed, { ...files, ...over }),
+    w, home, bin, stderr: '', toolWait: '200', update: (over = {}) => mountSeed(seed, { ...files, ...over }),
   };
 
   agents.launch = async() => {
@@ -119,6 +119,7 @@ async function startAgents(tmp) {
         STATE_API_PROC:       path.join(tmp, 'proc'),
         // No idle pass may rest a chat the rig is reading.
         STATE_API_STRUCTURED_IDLE_MS: '3600000',
+        STATE_API_TOOL_WAIT_MS:       agents.toolWait,
       },
       stdio: ['ignore', 'ignore', 'pipe'],
     });
@@ -316,10 +317,12 @@ test('pod claude: a turn cut with nothing kept, as a killed agents-api leaves it
   assert.deepEqual(now.turns.map((t) => [t.role, t.text, t.status]), [['user', 'WORDS 20', undefined], ['assistant', '', 'interrupted']]);
 });
 
+// kubectl of a cluster whose new conversations start on Claude Platform on AWS.
+const AWS_KUBECTL = `#!/bin/sh\ncase "$*" in *configmap*) echo '${ JSON.stringify({ via: 'aws', workspace: 'wrkspc_sample01', region: 'us-east-1' }) }' ;; *) printf sample-key-0123456789 | base64 ;; esac\n`;
+
 test('pod claude: a chat on Claude Platform on AWS comes back by itself once its pod has kubectl, and reads idle until then (V34)', async() => {
   const kubectl = path.join(api.bin, 'kubectl');
-  const settings = JSON.stringify({ via: 'aws', workspace: 'wrkspc_sample01', region: 'us-east-1' });
-  const laidOut = () => write(kubectl, `#!/bin/sh\ncase "$*" in *configmap*) echo '${ settings }' ;; *) printf sample-key-0123456789 | base64 ;; esac\n`);
+  const laidOut = () => write(kubectl, AWS_KUBECTL);
   const listed = async(id) => {
     const res = await fetch(`http://127.0.0.1:${ api.port }/conversations`, { headers: { 'x-state-token': TOKEN } });
     const { alive, state } = (await res.json()).conversations.find((c) => c.id === id);
@@ -353,6 +356,54 @@ test('pod claude: a chat on Claude Platform on AWS comes back by itself once its
   assert.deepEqual(await listed(id), { alive: true, state: 'idle' });
   assert.ok(!api.stderr.includes(`restored structured session ${ rested }`));
   assert.equal((await listed(rested)).alive, false);
+});
+
+test('pod claude: a chat asked for while its pod still lays kubectl out waits for it, and one that never gets it says so (V102)', async(t) => {
+  const kubectl = path.join(api.bin, 'kubectl');
+  const seen = path.join(tmp, 'kubectl-seen');
+  const born = async() => (await api.post('/conversations/new', { adapter: 'stream-json' })).body.id;
+  const start = async(id) => {
+    const at = Date.now();
+    const { status, body } = await api.post('/conversations/start', { id, adapter: 'stream-json' });
+
+    return { status, body, took: Date.now() - at };
+  };
+
+  t.after(() => {
+    write(kubectl, AWS_KUBECTL);
+    api.toolWait = '200';
+    api.update();
+  });
+  fs.rmSync(kubectl);
+  api.update({ 'rancher-credential.sh': `#!/bin/sh\necho "$(command -v kubectl)." >> ${ seen }\n` });
+  api.toolWait = '60000';
+  await api.restart();
+  const id = await born();
+  let ended = false;
+  const first = start(id).finally(() => {
+    ended = true;
+  });
+
+  await sleep(700);
+  // Its download is under way: there, and not to be run yet.
+  write(kubectl, AWS_KUBECTL, 0o644);
+  await sleep(1_200);
+  assert.equal(ended, false);
+  fs.chmodSync(kubectl, 0o755);
+  assert.deepEqual([(await first).status, fs.readFileSync(path.join(api.w, 'sessions', `${ id }.connection`), 'utf8').trim()], [200, 'aws']);
+  assert.deepEqual([...new Set(fs.readFileSync(seen, 'utf8').trim().split('\n'))], [`${ kubectl }.`], 'the person\'s credential is read after it too');
+
+  fs.rmSync(kubectl);
+  api.toolWait = '6000';
+  await api.restart();
+  const failed = await start(await born());
+  const again = await start(await born());
+
+  for (const one of [failed, again]) {
+    assert.equal(one.status, 500);
+    assert.match(one.body.error, /^Claude cannot connect: your agent is still starting\. Try again in a moment$/);
+  }
+  assert.ok(again.took < 5_000, `waited for once in a process, not at each start: ${ again.took } ms`);
 });
 
 test('an update mounted under a running agents-api: what it had not loaded yet works, and a file that is not there is said in the log (V49)', async() => {

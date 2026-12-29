@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { minify_sync as print } from 'terser';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const generated = fs.readFileSync(path.join(here, '..', 'dev-api.generated.ts'), 'utf8');
@@ -30,6 +31,20 @@ export const DEV_API_PAYLOAD = exported('DEV_API_PAYLOAD');
 /** The shipped server, as the loader unpacks it. */
 export function devApiSource() {
   return zlib.gunzipSync(Buffer.from(DEV_API_PAYLOAD, 'base64')).toString('utf8');
+}
+
+let laidOut;
+
+/**
+ * The shipped server with its indentation, which it travels without (leanSource in scripts/server-bundle.mjs): the same
+ * code, printed as the packer prints it before that. A test that cuts a function out, or asks for several lines, reads this.
+ */
+export function devApiLaidOut() {
+  laidOut ||= print(devApiSource(), {
+    module: true, compress: false, mangle: false, format: { beautify: true, indent_level: 2, quote_style: 3, max_line_len: false },
+  }).code;
+
+  return laidOut;
 }
 
 /**

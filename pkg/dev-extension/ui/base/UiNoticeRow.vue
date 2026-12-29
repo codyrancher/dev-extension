@@ -4,13 +4,20 @@
 // the list's own close. Three distinct type steps so nothing blends: the sentence 14/400 body color, the action
 // 13/600 accent, Dismiss 13/400 muted. On a phone the sentence is 15/22 and both words are 44px targets.
 //
+// With `split` the two are one outlined split button at the right instead, full width on a phone (the bell, Q39): its
+// face is the action, Dismiss is in its caret, and with nothing to offer Dismiss is the face.
+//
 // The sentence is clamped to two lines with the whole of it in `title`, unless `wrap` asks for all of it. `label` is said before it to a screen reader
 // only (its severity), and `description` after it (when it began); neither is drawn. `unread` has the
 // icon breathe and says "New".
+import SplitButton from '../../components/SplitButton.vue';
+
 let ids = 0;
 
 export default {
   name: 'UiNoticeRow',
+
+  components: { SplitButton },
 
   props: {
     /** `li` inside a UiList, `div` anywhere else. */
@@ -94,6 +101,30 @@ export default {
       default: false,
     },
 
+    /** What the action says while it is `done`. */
+    doneLabel: {
+      type:    String,
+      default: 'Done',
+    },
+
+    /** One split button at the right in place of the two words. */
+    split: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** With `split`: filled, for a notice that cannot wait. */
+    filled: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** With `split`: the caret's rows over Dismiss, `{ id, label }` or `{ divider: true }`. One pressed is `pick`, with its id. */
+    menu: {
+      type:    Array,
+      default: () => [],
+    },
+
     /** The dismiss word; empty for none. */
     dismiss: {
       type:    String,
@@ -112,7 +143,7 @@ export default {
     },
   },
 
-  emits: ['action', 'dismiss'],
+  emits: ['action', 'dismiss', 'pick'],
 
   data() {
     return { uid: ++ids };
@@ -121,6 +152,31 @@ export default {
   computed: {
     descriptionId() {
       return this.description ? `ui-notice-row-desc-${ this.uid }` : undefined;
+    },
+
+    /** The split button's rows, the first of them its face. */
+    rows() {
+      return [
+        ...(this.action ? [{ id: 'notice-action', label: this.action }] : []),
+        ...this.menu,
+        ...(this.dismiss ? [{ id: 'notice-dismiss', label: this.dismiss }] : []),
+      ];
+    },
+
+    face() {
+      return this.rows.find((row) => row.id);
+    },
+  },
+
+  methods: {
+    picked(id) {
+      if (id === 'notice-action') {
+        this.$emit('action');
+      } else if (id === 'notice-dismiss') {
+        this.$emit('dismiss');
+      } else {
+        this.$emit('pick', id);
+      }
     },
   },
 };
@@ -155,7 +211,29 @@ export default {
       >{{ [unread ? 'New' : '', label].filter(Boolean).join(', ') }}: </span>{{ message }}</span>
       <slot />
       <span
-        v-if="action || dismiss"
+        v-if="split && face"
+        class="ui-notice-row__split"
+      >
+        <SplitButton
+          small
+          :variant="filled ? 'primary' : 'secondary'"
+          :options="[face]"
+          :menu="rows.slice(rows.indexOf(face) + 1)"
+          :label="face.id === 'notice-dismiss' && message ? `${ face.label }: ${ message }` : face.label"
+          :more-label="message ? `More for: ${ message }` : 'More'"
+          :menu-title="message"
+          :face-expanded="actionExpanded"
+          :busy="busy"
+          :done="done"
+          :done-label="doneLabel"
+          :testid="face.id === 'notice-dismiss' ? dismissTestid : actionTestid"
+          @pick="picked"
+        >
+          {{ face.label }}
+        </SplitButton>
+      </span>
+      <span
+        v-else-if="action || dismiss"
         class="ui-notice-row__actions"
       >
         <button
@@ -175,7 +253,7 @@ export default {
             :class="busy ? 'icon-spinner icon-spin' : 'icon-checkmark'"
             aria-hidden="true"
           />
-          {{ done && !busy ? 'Done' : action }}
+          {{ done && !busy ? doneLabel : action }}
         </button>
         <button
           v-if="dismiss"
@@ -275,6 +353,11 @@ export default {
   align-items: center;
   flex-wrap:   wrap;
   gap:         0 var(--dev-card-pad);
+}
+
+.ui-notice-row__split {
+  display:         flex;
+  justify-content: flex-end;
 }
 
 .ui-notice-row__action,

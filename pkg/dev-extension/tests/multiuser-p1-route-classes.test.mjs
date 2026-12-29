@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   ROUTE_GUARD_CLASS, routeGuardFind, routeGuardParse, routeGuardOpenApi,
 } from '../dev-api/route-guard.mjs';
-import { devApiSource } from './dev-api-shipped.mjs';
+import { devApiLaidOut } from './dev-api-shipped.mjs';
 import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -197,7 +197,7 @@ test('the handler\'s own routes are its own patterns, letter for letter, so the 
 });
 
 test('the shipped server carries the classes and the guard on every road in', () => {
-  const src = devApiSource();
+  const src = devApiLaidOut();
   // Asked of the text by includes, so a failure names the piece rather than printing the whole bundle.
   const has = (piece) => assert.ok(src.includes(piece), piece);
 

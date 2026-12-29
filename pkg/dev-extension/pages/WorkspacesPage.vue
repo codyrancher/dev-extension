@@ -26,7 +26,7 @@ import { NarrowMixin } from '../design/narrow';
 import { subscribeNow } from '../now';
 import { everyWhileShown } from '../read-pacing.mjs';
 import {
-  listAllWorkspaces, listWorkspacesAll, listSharedWorkspaces, markWorkspaceSeen,
+  listAllWorkspaces, listWorkspacesAll, listSharedWorkspaces,
   takeRegistrar, registrarState, deleteWorkspace, meNow, readMe,
 } from '../api';
 import { canMakeRoom, openRoom, pause, room, ROOM_PREVIEW, startAnswered, watchRoom, workspaceLine } from '../room';
@@ -45,6 +45,7 @@ import {
 import { machineWorkspaceRemoveQuestion } from '../machine-words.mjs';
 import { showMachineNotice } from '../machine-notice.mjs';
 import { onConversations, restConversation } from '../conversations';
+import { conversationsOfAll } from '../conversation-person.mjs';
 import {
   workspaceStatuses, knownStatus, statusLine, stageName, attentionTone, attentionReason, workspaceTitle, unread, loadSeen,
   agentLabel, agentOf, statusDoc,
@@ -58,6 +59,7 @@ import {
   INVENTORY_GROUPS, RUN_STATES, wordsAfterStage, isWorkspaceRow, inventoryGroup, runStateOf, runStateWhat,
   lastMovedAt, workRefs, inventoryOrder, inventoryActions, deleteQuestion, runSummary, machineWorkspaceRows,
 } from '../workspace-inventory.mjs';
+import { questionCheckingHolds } from '../workspace-holds.mjs';
 import { parseWorkspaceFilter, workspaceFilterMatches, workspaceRepoOf } from '../workspace-filter.mjs';
 import { attentionRank } from '../stage-derive.mjs';
 import {
@@ -128,6 +130,8 @@ export default {
       allWorkspaces:    [],
       allLoaded:        false,
       scope:            'mine',
+      /** The tab was gone to, by the person or by where the page put them: it doesn't move by itself again. */
+      scopeSettled:     false,
       membersOpen:      false,
       /** Create workspace is opening its agent: the button spins and takes no second press. */
       creating:         false,
@@ -202,9 +206,9 @@ export default {
       return new Map(this.apps.map((app) => [app.id, app]));
     },
 
-    /** Every conversation, or null while dev-api has not said. */
+    /** Every conversation, other people's in the workspaces they share too, or null while dev-api has not said. */
     conversations() {
-      return this.heard ? (this.heard.conversations || []) : null;
+      return this.heard ? conversationsOfAll(this.heard) : null;
     },
 
     mineRows() {
@@ -266,7 +270,7 @@ export default {
       if (PREVIEW === 'none') {
         return [];
       }
-      const source = this.allLoaded ? this.allWorkspaces : this.workspaces;
+      const source = this.allLoaded ? this.withState(this.allWorkspaces) : this.workspaces;
 
       return source
         .filter((workspace) => isWorkspaceRow(workspace, this.appsById, LEGACY_WORKSPACE_APPS))
@@ -278,7 +282,7 @@ export default {
         return [];
       }
 
-      return this.sharedWorkspaces
+      return this.withState(this.sharedWorkspaces)
         .filter((workspace) => isWorkspaceRow(workspace, this.appsById, LEGACY_WORKSPACE_APPS))
         .map((workspace) => this.rowOf(workspace, this.conversations, false, true));
     },
@@ -369,7 +373,11 @@ export default {
 
   watch: {
     scope() {
+      this.scopeSettled = true;
       this.readScope();
+      if (this.scope !== 'shared') {
+        this.dropLink('tab');
+      }
     },
 
     /** The bell's Open Members, pressed while this is the page on show. */
@@ -395,7 +403,6 @@ export default {
     this.stopMachines = watch('/me/machines', (doc) => this.takeMachines(doc), { every: MACHINES_MS });
     this.stopScope = everyWhileShown(() => this.readScope(), SCOPE_MS);
     this.read();
-    this.readShared();
     listApps(this.$store).then((apps) => {
       this.apps = apps;
     }).catch(() => {}).finally(() => {
@@ -435,12 +442,16 @@ export default {
       }
     },
 
-    /** Its link goes off the address with it, so that the bell's next press is a link again. */
     closeMembers() {
       this.membersOpen = false;
-      const { open, ...query } = this.$route?.query || {};
+      this.dropLink('open');
+    },
 
-      if (open === 'members') {
+    /** What a link asked for goes off the address with what it showed, so that the bell's next press is a link again. */
+    dropLink(name) {
+      const { [name]: asked, ...query } = this.$route?.query || {};
+
+      if (asked) {
         this.$router.replace({ query, hash: this.$route.hash }).catch(() => {});
       }
     },
@@ -481,13 +492,9 @@ export default {
       await this.readScope();
     },
 
-    /** What the scope on show lists beside the person's own. */
+    /** What the scope on show lists beside the person's own, and always what is shared with them: its tab comes with the first. */
     async readScope() {
-      if (this.scope === 'all' && this.isAdmin) {
-        await this.readAll();
-      } else if (this.scope === 'shared') {
-        await this.readShared();
-      }
+      await Promise.all([this.scope === 'all' && this.isAdmin ? this.readAll() : null, this.readShared()]);
     },
 
     async readAll() {
@@ -509,7 +516,8 @@ export default {
         workspaceStatuses(rows).catch(() => {});
         if (this.scope === 'shared' && !rows.length) {
           this.scope = 'mine';
-        } else if (this.scope === 'mine' && this.listed && !this.mineRows.length && rows.length && !this.$route?.query?.tab) {
+        } else if (this.scope === 'mine' && !this.scopeSettled && this.listed && !this.mineRows.length && rows.length && !this.$route?.query?.tab) {
+          // Somebody with none of their own lands on what they have. Once a tab was gone to, it is theirs to change.
           this.scope = 'shared';
         }
       } catch { /* keep last known list */ }
@@ -581,6 +589,16 @@ export default {
       }
     },
 
+    /**
+     * A scope's own list says whose a workspace is and nothing of how it is: that is in `/registrar`, which has every
+     * workspace an administrator may see, or that is shared with the person, and is pushed as one is paused or started.
+     */
+    withState(list) {
+      const held = new Map(this.workspaces.map((workspace) => [workspace.name, workspace]));
+
+      return list.map((workspace) => ({ ...held.get(workspace.name), ...workspace }));
+    },
+
     /** The rows on show under who owns them, the person's own first; what they are to the person where the scope is shared. */
     ownerGroups() {
       const groups = new Map();
@@ -639,6 +657,7 @@ export default {
       const opens = isMine || inSharedScope || this.sharedWorkspaces.some((shared) => shared.name === name);
       // A workspace's lifecycle colors its disc where it is not up (stopped quiet, failing or going red); otherwise the
       // disc and the stage share what the work wants of you (attentionTone).
+      const starts = isMine || (inSharedScope && shareRole === 'collaborator' && !ownerRemoved);
       const lifecycle = { stopped: 'muted', removing: 'error', error: 'error', 'in-line': 'waiting' }[run.state];
       const tone = lifecycle || (status ? TONE[attentionTone({ ...status, agent })] || 'muted' : (agent === 'working' ? 'working' : 'muted'));
       let actions = inventoryActions(run);
@@ -688,7 +707,7 @@ export default {
         ownerRemoved,
         next:         line || unmade ? '' : ownWords(rawNext),
         tone,
-        dotTitle:     lifecycle ? (unmade && ROOM_TAKEN_OUT) || RUN_STATES[run.state].what : (status ? attentionReason({ ...status, agent }) : ''),
+        dotTitle:     lifecycle ? (unmade && ROOM_TAKEN_OUT) || runStateWhat(run, workspace, { starts }) : (status ? attentionReason({ ...status, agent }) : ''),
         signal:       line ? null : this.agentSignal(agent),
         fresh:        inSharedScope ? workspace.seen === false : opens && !!(this.seenLoaded && unread(name, status)),
         refs:         workRefs(status?.links),
@@ -700,7 +719,7 @@ export default {
         run,
         runLabel:     (line && roomInLine(line)) || (unmade && 'Not made') || RUN_STATES[run.state]?.label || '',
         runTone:      RUN_STATES[run.state]?.tone || 'muted',
-        runWhat:      (line && roomPlaceHint(room.capacity)) || (unmade && 'It was taken out of line before it was made.') || runStateWhat(run, workspace),
+        runWhat:      (line && roomPlaceHint(room.capacity)) || (unmade && 'It was taken out of line before it was made.') || runStateWhat(run, workspace, { starts }),
         movedAt,
         moved:        movedAt ? ago(new Date(Math.min(movedAt, this.now)).toISOString()) : '',
         movedOn:      movedAt ? new Date(movedAt).toLocaleString() : '',
@@ -727,10 +746,6 @@ export default {
     open(row) {
       if (!row.opens) {
         return;
-      }
-      if (row?.inSharedScope && row.workspace?.seen === false) {
-        row.workspace.seen = true;
-        markWorkspaceSeen(row.name).catch(() => {});
       }
       this.$router.push(row.to);
     },
@@ -786,7 +801,7 @@ export default {
       this.error = '';
       try {
         const reason = await this.askText({
-          ...question, input: true, inputLabel: 'Why', placeholder: `${ first } sees this`,
+          ...(actionId === 'admin-delete' ? this.checked(row, question) : question), input: true, inputLabel: 'Why', placeholder: `${ first } sees this`,
         });
 
         if (reason === null) {
@@ -853,11 +868,21 @@ export default {
       });
     },
 
+    /** `question`, which deletes `row`'s workspace, with what that holds and GitHub does not: read while it is up. */
+    checked(row, question) {
+      // One that was never made holds nothing.
+      return row.unmade ? question : questionCheckingHolds(question, async() => {
+        const { workspaceHolds } = await import('../workspace-tools');
+
+        return workspaceHolds(row.name, { repo: row.repo, pr: row.status?.pr });
+      });
+    },
+
     /** Delete, asked first as the workspace page asks, with the dialog up and spinning while it goes. */
     async remove(row) {
       this.error = '';
       try {
-        const gone = await this.askQuestion({ ...deleteQuestion(row.title), work: () => deleteWorkspace(this.$store, row.name) });
+        const gone = await this.askQuestion({ ...this.checked(row, deleteQuestion(row.title)), work: () => deleteWorkspace(this.$store, row.name) });
 
         if (gone) {
           this.deleting = { ...this.deleting, [row.name]: 'mine' };

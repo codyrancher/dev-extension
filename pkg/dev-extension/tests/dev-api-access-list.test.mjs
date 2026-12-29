@@ -74,10 +74,10 @@ const ACCESS = [
   },
 ];
 
-/** What gives a service of Workbench's its own rights, or passes one service's word to another: no person has it. */
+/** What gives a service of Workbench's its own rights, passes one service's word to another, or is only asked by dry run (policy-check.mjs): no person has it. */
 const SERVICES = [
   'api-bootstrap.ts ensureWorkspaceApi', 'certs.ts ensureCertController', 'ext-api-install.mjs extApiObjects', 'pod.ts clusterRoleBindingBody', 'ui-aggregator-install.mjs uiAggregatorObjects',
-  'dev-api/server.mjs mintExtServicesToken', 'dev-api/server.mjs releaseRunnerProof', 'ext-api/ext-http.mjs extHttpHandler', 'live-tool.mjs server', 'install-previews.mjs PREVIEW_FAILURES',
+  'dev-api/policy-check.mjs policyCheckTries', 'dev-api/server.mjs mintExtServicesToken', 'dev-api/server.mjs releaseRunnerProof', 'ext-api/ext-http.mjs extHttpHandler', 'live-tool.mjs server', 'install-previews.mjs PREVIEW_FAILURES',
 ];
 
 /** How anybody is given anything here: bound to a role, handed a token or a ticket, or answered on a connection that stays open. */

@@ -107,6 +107,8 @@ export function mergeRefused(id, error, { number = 0, approved = false } = {}) {
     why = `this repository ${ way.refused }. Use ${ mergeWay(id)?.bot ? Object.values(WAYS).find((one) => one.bot && one.method !== refused).label : way.other } instead.`;
   } else if (status === 409 || /head branch was modified/i.test(said)) {
     return approved ? `#${ number } is approved, but not merged: it has new commits. Look at them, then merge again.` : MERGE_HELD.moved(number);
+  } else if (status === 403 && /\btoken\b/i.test(said)) {
+    why = 'your GitHub token may not merge here. Change it in Settings.';
   } else if (status === 403 || status === 404) {
     why = 'you can\'t merge in this repository. Ask somebody who can.';
   } else if (said) {

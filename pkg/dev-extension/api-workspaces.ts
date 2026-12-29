@@ -13,14 +13,15 @@ import { identityOf, identityRow } from './workspace-identity.mjs';
 import { browserFallbackDue } from './dev-api/housekeeping.mjs';
 import { note } from './dev-log.mjs';
 import { runningPods, forgetPod } from './pod-memo.mjs';
-import { workspaceOwnDeployment, workspaceOwnPods, workspaceOwnRunning } from './workspace-own.mjs';
+import { workspaceOwnCollaborator, workspaceOwnDeployment, workspaceOwnPods, workspaceOwnRunning } from './workspace-own.mjs';
+import { workspacePausedBy } from './workspace-paused.mjs';
 import {
   LABEL_WORKSPACE, LABEL_APP, LABEL_CLUSTER, LABEL_ROLE,
   WORKSPACE_PORT_ANNOTATION, WORKSPACE_SCHEME_ANNOTATION, WORKSPACE_TITLE_ANNOTATION, DEFAULT_WORKSPACE_PORT, DEFAULT_WORKSPACE_SCHEME, PREVIEW_ANNOTATION,
   APP_INSTANCE,
 } from './config/constants';
 import {
-  activeBase, activeCluster, clusterBase, DEFAULT_CLUSTER, DEV_API, DEV_SYSTEM_NAMESPACE, devFetch, podExecOnce, WORKSPACE_CONTAINER,
+  activeBase, activeCluster, clusterBase, DEFAULT_CLUSTER, DEV_API, DEV_SYSTEM_NAMESPACE, devFetch, podExecOnce, readMe, WORKSPACE_CONTAINER,
 } from './api';
 import type {
   DevService, DevWorkspace, Json, Store, WorkspaceIdentity, WorkspaceState,
@@ -263,6 +264,7 @@ function workspaceFrom(namespace: Json, deployment: Json | undefined, pod?: Json
     ready:         deployment?.status?.readyReplicas ?? 0,
     // The pod's own words where there is a pod, and the controller's where there is not.
     detail:        podDetail(pod) || (pod ? '' : replicaFailure(deployment)),
+    pausedBy:      workspacePausedBy(deployment),
   };
 }
 
@@ -886,12 +888,33 @@ export async function deleteWorkspace(store: Store, name: string, reason = ''): 
  * its probes is the one somebody wants a shell in. It throws only when the person may not read it (403).
  */
 export async function workspacePod(name: string): Promise<string | null> {
+  return podIn(name, '', (pods) => workspaceOwnRunning(name, pods));
+}
+
+/**
+ * The pod this person's commands go into, and whether it is the workspace's own. A collaborator has one beside it, with
+ * the same tree and a user of its own (dev-api/collab-exec.mjs): the owner's processes are not theirs to go into (V98).
+ * An administrator is let into any.
+ */
+export async function workspaceCommandPod(name: string): Promise<{ pod: string | null; own: boolean }> {
+  const row = await adminAnswer() === false ? registrarState.list?.workspaces?.find((w: Json) => w.name === name) || await listedWorkspace(name).catch(() => null) : null;
+
+  if (row?.shareRole !== 'collaborator') {
+    return { pod: await workspacePod(name), own: true };
+  }
+  const { userId = '' } = await readMe() || {};
+
+  return { pod: await podIn(name, userId, (pods) => workspaceOwnCollaborator(userId, pods)), own: false };
+}
+
+/** One of the pods in workspace `name`'s namespace, the one `pick` takes, remembered under `whose`. */
+async function podIn(name: string, whose: string, pick: (pods: Json[]) => Json): Promise<string | null> {
   const namespace = workspaceNamespace(name);
-  const pod = await runningPods.lookup(`${ activeBase() }|${ namespace }`, namespace, async() => {
+  const pod = await runningPods.lookup(`${ activeBase() }|${ namespace }|${ whose }`, namespace, async() => {
     // Read whole, since Steve ignores labelSelector (see WORKSPACE_FILTER), and waited for five seconds at most, on the
     // way to drawing a page: a slow answer reads as no pod yet, which the next look corrects.
     const pods = await devFetch(`${ activeBase() }/v1/pods/${ namespace }`, { timeoutMs: 5000 }).catch((e) => (e?.status === 403 ? Promise.reject(e) : null));
-    const found = workspaceOwnRunning(name, pods?.data);
+    const found = pick(pods?.data);
 
     return found ? { name: found.metadata.name, startedAt: Date.parse(found.status?.startTime || '') || 0 } : null;
   });

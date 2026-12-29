@@ -234,10 +234,15 @@ test('baseScript gates apt-get and chown on uid 0, sets HOME=$WS/.home for git c
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-reg-base-'));
 
   t.after(() => fs.rmSync(ws, { recursive: true, force: true }));
-  const out = execFileSync('bash', ['-c', rootScript(ws, script)], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+  // An exec's own umask is 022.
+  const out = execFileSync('bash', ['-c', `umask 022\n${ rootScript(ws, script) }`], { encoding: 'utf8', env: { PATH: process.env.PATH } });
 
   assert.match(out, /BASE-OK/);
   assert.ok(fs.existsSync(path.join(ws, '.home', '.gitconfig')));
+  const theGroups = (name) => !!(fs.statSync(path.join(ws, name)).mode & 0o020);
+
+  assert.deepEqual(['.claude', '.queue', 'artifacts', 'artifacts/a11y'].filter((name) => !theGroups(name)), [], 'a collaborator writes in all of them (V104)');
+  assert.deepEqual(['.kube', '.home/.gitconfig', '.home/.config/gh'].filter(theGroups), [], 'and in none of the owner\'s own settings');
 });
 
 test('a pod that was up before its /seed gets tmux and kubectl once /seed is there, and one that has them installs nothing', async(t) => {

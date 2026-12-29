@@ -54,7 +54,7 @@ import {
 import { socketAskSegment, socketAskOf } from '../socket-ask.mjs';
 import { shapeOf } from '../call-counter.mjs';
 import { chatSocketQuery } from '../chat-socket.mjs';
-import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
+import { devApiSource, devApiLaidOut, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -203,7 +203,7 @@ function fakeKube() {
 
 /** dev-api's `upgradeCaller`, cut out of the shipped bundle and run over `gate`, counting into `counted`. */
 function shippedUpgradeCaller(gate, counted) {
-  const code = fnOf(devApiSource(), 'async function upgradeCaller(');
+  const code = fnOf(devApiLaidOut(), 'async function upgradeCaller(');
 
   // eslint-disable-next-line no-new-func
   return new Function('callerIdentity', 'inboundCalls', 'shapeOf', `${ code }\nreturn upgradeCaller;`)(gate, { count: (key) => counted.push(key) }, shapeOf);
@@ -821,7 +821,7 @@ test('dev-api: every upgrade meets the gate first; a claim of nobody is served a
   assert.deepEqual(reviews, ['dev-api'], 'one review, held for the next');
 
   // The dispatcher: the gate before any route, the socket's errors caught while it asks.
-  const src = devApiSource();
+  const src = devApiLaidOut();
   const dispatcher = fnOf(src, 'async function serveUpgrade(');
 
   assert.equal((src.match(/\.on\('upgrade'/g) || []).length, 1, 'no upgrade is taken anywhere else');
@@ -1094,7 +1094,7 @@ test('the page: a chat\'s push opens through the aggregator, falls back only whe
     'const conversationChatUrl = (id: string, query: string, road: string) => rig.chatUrl(id, query, road);',
     chatSource.slice(chatSource.indexOf('const POLL_MS'), chatSource.indexOf('\n', chatSource.indexOf('const POLL_MS'))),
     chatSource.slice(chatSource.indexOf('const PUSH_ASK_MS'), chatSource.indexOf('\n', chatSource.indexOf('const PUSH_ASK_MS'))),
-    'const enabled = ref(true); const inAgentPod = ref(true); const paneId = ref(\'p-ws-1\'); const cli = ref(\'claude\');',
+    'const enabled = ref(true); const inAgentPod = ref(true); const endedWhy = ref(\'\'); const paneId = ref(\'p-ws-1\'); const cli = ref(\'claude\');',
     'const workdir = ref(\'/workspaces/ws/dashboard\'); const paneHome = ref(\'/workspace/.home\'); const view = ref(\'main\');',
     'const sub = ref({ offset: 0 }); const offset = ref(0); const error = ref(\'\'); const polledAt = ref(\'\'); const clock = ref(0);',
     'const projectKey = () => \'-workspaces-ws-dashboard\';',

@@ -53,11 +53,36 @@ test('each start asks, and the loops run', () => {
   assert.match(body('async function startAutoRun('), /capacity\.admit\(\{\s+kind: 'run'/);
   assert.match(body('async function settleAutoRuns('), /if \(run\.inLine\)/);
   assert.match(body('async function wsRunningAsked('), /capacity\.start\(name, body/);
-  assert.match(server, /= await wsRunningAsked\(m\[1\], body\)/);
+  assert.match(server, /= await wsRunningAsked\(m\[1\], body, /);
   assert.match(server, /capacity\.tool\(m\[1\], m\[2\], body/);
   assert.match(server, /capacity\.tool\('', m\[1\], body/);
   assert.match(server, /setInterval\(\(\) => capacity\.look\(\), CAPACITY_READ_MS\)/);
   assert.match(server, /setInterval\(\(\) => capacity\.tick\(\)/);
+  assert.match(server, /setInterval\(\(\) => capacity\.record\(\), CAPACITY_RECORD_MS\)/);
+});
+
+test('an agent that came to life since the last list is counted, but not on a process\'s first look', () => {
+  const at = server.indexOf('  // Never on this process\'s first look');
+  const text = server.slice(at, server.indexOf('\n  }\n', at) + 5);
+  const told = [];
+  const look = (first, before) => {
+    // eslint-disable-next-line no-new-func
+    new Function('first', 'rows', 'items', 'doc', 'capacity', text)(first, [{ key: 'a', row: { id: 'agent-1' } }, { key: 'b', row: { id: 'agent-2' } }, { key: 'c', row: { id: 'agent-3' } }], { a: { alive: true }, b: { alive: true }, c: { alive: false } }, before, { woke: async(ids) => told.push(ids) });
+  };
+
+  look(false, { items: { a: { alive: true }, b: { alive: false }, c: { alive: true } } });
+  look(false, { items: { a: { alive: true }, b: { alive: true } } });
+  look(true, {});
+  look(false, {});
+  assert.deepEqual(told, [['agent-2'], ['agent-1', 'agent-2']]);
+});
+
+test('a message with a workspace that is asked for again wakes its chat in its turn, when it comes from inside', () => {
+  const at = server.indexOf('async function workspaceRequest(');
+  const text = server.slice(at, server.indexOf('\n}\n', at));
+
+  assert.match(text, /const wakes = conversation\?\.delivery === 'queued' && !conversation\.runs && await capacity\.inside\(req\);/);
+  assert.match(text, /if \(conversation && \(!conversation\.reused \|\| wakes\) && !unmade && !stopped && !live && !record\.inLine && capacity\.local\(instance\)\) \{\n[\s\S]{0,200}capacity\.setup\(record, 'agent'/);
 });
 
 test('a setup in line is left alone, and one taken out before it was made is kept', () => {

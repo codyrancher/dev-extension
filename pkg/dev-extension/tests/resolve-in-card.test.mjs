@@ -44,7 +44,9 @@ test('the outcome row: 40 tall at once, focus on the next card\'s primary, its p
   assert.match(card, /transition: height 200ms ease, opacity 200ms ease;/);
   assert.match(card, /@media \(prefers-reduced-motion: reduce\) \{\n\s+\.ui-item-card\.ui-item-card--outcome \{ transition: none; \}/);
   // The row is a polite live region.
-  assert.match(widget, /role="status"\n\s+aria-live="polite"\n\s+truncate\n\s+data-testid="next-up-resolved"/);
+  assert.match(widget, /role="status"\n\s+aria-live="polite"\n\s+:truncate="!narrow"\n\s+data-testid="next-up-resolved"/);
+  // On a phone it is read whole, on two lines when it needs them (the designer, 2026-12-29).
+  assert.match(card, /@media \(max-width: 760px\) \{\n\s+\.ui-item-card__outcome \{ height: auto; min-height: 44px;/);
 });
 
 // ── The phone (390): at most 260 at rest ──

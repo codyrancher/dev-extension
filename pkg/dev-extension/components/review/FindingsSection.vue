@@ -127,6 +127,11 @@ export default {
       type:    Boolean,
       default: true,
     },
+    /** Whether the person's review on GitHub approves it: setting the findings aside is no approval yet. */
+    approved: {
+      type:    Boolean,
+      default: false,
+    },
     /** The person's own pull request: no "Ship it without comments", since GitHub refuses an approval of your own. */
     own: {
       type:    Boolean,
@@ -267,11 +272,11 @@ export default {
       return this.own || POST_PREVIEW === 'own';
     },
 
-    /** Every finding skipped, none left in play: the approval went, and that is what the section says. */
+    /** Every finding skipped and the pull request approved: the approval went, and that is what the section says. */
     shippedSaid() {
       const t = this.findings;
 
-      return t && !t.all && t.skipped ? shippedLine(t.skipped) : '';
+      return this.approved && t && !t.all && t.skipped ? shippedLine(t.skipped) : '';
     },
 
     replies() {
@@ -1300,7 +1305,7 @@ export default {
           </Card>
         </Stack>
       </template>
-      <!-- Every finding skipped: approved on GitHub without them, which is what the section says now. Yours has no findings. -->
+      <!-- Every finding skipped and the approval sent: approved on GitHub without them, which is what the section says now. Yours has no findings. -->
       <UiText
         v-if="shippedSaid && view !== 'yours'"
         tone="done"

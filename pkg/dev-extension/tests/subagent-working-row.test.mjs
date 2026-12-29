@@ -251,7 +251,7 @@ test('the status row is one line on a phone: its words truncate rather than wrap
   const pane = source('components/ChatPane.vue');
 
   assert.match(pane, /<StatusBar :stack-narrow="!!lineWords \|\| \(state\.terminal && restingShown\)">\n\s*<Box\n\s*v-if="statusLeft"\n\s*fill\n\s*>/, 'the place in line, and a terminal that has the chat, alone have a line of their own there (R9)');
-  assert.match(pane, /:truncate="!narrow"\n\s*:title="lineWords \|\| wakeWords"/, 'and is read whole: a phone has no hover');
+  assert.match(pane, /:truncate="!narrow && !keptWords"\n\s*:title="lineWords \|\| wakeWords"/, 'and is read whole: a phone has no hover');
   assert.doesNotMatch(pane, /:wrap="!!error"|:min-width="error \? '50%' : ''"/);
   assert.match(pane, /<template #controls>[\s\S]*?My messages\n[\s\S]*?&#8593;[\s\S]*?<\/template>/);
   assert.match(pane, /<template\n\s*v-if="error \|\| stale \|\| notice \|\| mineNote(?: \|\| heldNote \|\| answering)?"\n\s*#note\n\s*>/);

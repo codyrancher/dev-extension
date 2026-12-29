@@ -211,7 +211,9 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
   assert.match(server, /\['POST', \/\^\\\/workspaces\\\/me\\\/running\$\/, [\s\S]{0,700}?\n {2}\}, 'p:me'\],/);
   // When a person's saved tokens end (2026-12-27): their own list alone (+1 = 93).
   // Somebody's first share makes their project (V74, +1 = 94).
-  assert.equal((server.match(/'p:me'/g) || []).length, 94, 'and no other');
+  // Putting away a conversation that ended with a share (+1 = 95).
+  assert.match(server, /\['DELETE', \/\^\\\/me\\\/ended-conversations\\\/[\s\S]{0,600}?\n {2}\}, 'p:me'\],/);
+  assert.equal((server.match(/'p:me'/g) || []).length, 95, 'and no other');
 });
 
 /** personHere as server.mjs has it: `person` with no record yet, `caller` as the guard classified them. */
@@ -250,12 +252,12 @@ test('N=42: personHere makes a record for a binding holder as for an administrat
 
 test('N=42: a conversation in a workspace nobody owns is still an administrator\'s to start, though POST /conversations is `p:me`', async() => {
   const start = (caller) => new Function(
-    'conversationRequest', 'wsDeletingNames', 'personOf', 'agentIsTheirs', 'agentPodNamespaceOf', 'agentNotYours', 'privateOwn', 'installationNamed', 'routeGuard', 'failure',
+    'conversationRequest', 'wsDeletingNames', 'personOf', 'agentIsTheirs', 'agentPodNamespaceOf', 'agentNotYours', 'privateOwn', 'workspaceRoleOf', 'failure',
     'agentPlacesAdopted', 'LABEL_CLUSTER',
     `${ slice('conversationCreate') }\nreturn conversationCreate;`,
   )(
     () => ({ workspace: 'lte-live' }), () => new Set(), async() => ({ owner: 'local---u-b', names: ['local---u-b'] }), () => false, () => 'dev-u-u-b', async() => '', async() => {},
-    async() => ({ metadata: { labels: {} } }), { caller: async() => caller }, failure, () => false, 'dev.rancher.io/cluster',
+    async() => ({ caller, inst: { metadata: { labels: {} } }, role: '' }), failure, () => false, 'dev.rancher.io/cluster',
   )({}, {}).then(() => 'passed', (e) => (e.status === 403 ? e.message : 'passed'));
 
   assert.equal(await start({ class: 'person', admin: false, user: true }), 'This workspace is nobody\'s, so only an administrator starts a conversation in it.');

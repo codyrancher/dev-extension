@@ -252,11 +252,11 @@ test('personEnsure honors adopt.moved when provided and defaults to [] when omit
 });
 
 test('wiring: POST /system/adopt is registered as admin, documented in OpenAPI, allowed by aggregator, and called before readyCard/releaseSetupHold', () => {
-  assert.match(server, /\['POST', \/\^\\\/system\\\/adopt\$\/, async\(m, url, body, req\) => wsLocked\('\/system\/adopt', \(\) => systemAdopt\(req, body\)\), 'a'\]/);
+  assert.match(server, /\['POST', \/\^\\\/system\\\/adopt\$\/, async\(m, url, body, req\) => wsLocked\('\/system\/adopt', async\(\) => systemSetupDone\(await systemAdopt\(req, body\), body\?\.done\)\), 'a'\]/);
   assert.match(openapi, /'\/system\/adopt': \{/);
   assert.equal(uiAggDevApiAllowed('POST', '/system/adopt'), true);
   assert.match(installSetup, /devFetch\(`\$\{ DEV_API \}\/system\/adopt`, \{\s+method: 'POST'/);
-  assert.match(installReadiness, /await markSetupDone\(\);[\s\S]{0,420}?return true;\s*\}\s*\}\s*installState\.setupDoneAt = Date\.now\(\);\s*installState\.setUp = true;\s*installState\.readyCard = true;\s*releaseSetupHold\(\);/);
+  assert.match(installReadiness, /await markSetupDone\(\);[\s\S]{0,650}?return true;\s*\}\s*\}\s*installState\.setupDoneAt = Date\.now\(\);\s*installState\.setUp = true;\s*installState\.readyCard = true;\s*releaseSetupHold\(\);/);
 });
 
 test('followGithub exits quietly without logging or retrying when an ownerless stream hits a v8+ external-services-api', async() => {

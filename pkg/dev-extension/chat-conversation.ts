@@ -62,6 +62,7 @@ import {
   frameNonce, isFramed, readFrames, readSpan, spliceEarlier,
 } from './chat-frames.mjs';
 import { chatReadScript, CHAT_READ_CAP } from './chat-read.mjs';
+import { endedWords } from './conversation-ended.mjs';
 import {
   chatTroubleNone, chatTroubleFailed, chatTroubleDue, chatTroubleLine,
 } from './chat-quiet.mjs';
@@ -90,7 +91,7 @@ import type { HookConversationContext, HookConversationModalOptions } from './ho
 import { conversationCostIn, chatCost } from './conversation-cost.mjs';
 import { freeImageChar, expandImages, markImages } from './draft-images.mjs';
 import { readDraft, writeDraft, readSending, writeSending, draftSaver } from './page-memory.mjs';
-import { useChatLine, useWorkspaceWake } from './chat-line';
+import { useChatKept, useChatLine, useWorkspaceWake } from './chat-line';
 import {
   ADAPTER_CODE_WORDS, adapterErrorOf, adapterTroubleLine, heardEvent, heardState, type AdapterChat, type AdapterShown,
 } from './chat-adapter';
@@ -293,7 +294,11 @@ export interface ConversationDialog {
   /** Whose dialog: the CLI that drew it, which decides how it is answered. */
   cli?: 'claude' | 'agy';
   header?: string;
+  /** The MCP server a form is from: what is answered goes to it, and not to the agent. */
+  asker?: string;
   prompt: string;
+  /** What a form says of the field it asks for. */
+  note?: string;
   options: DialogOption[];
   url: string;
   /**
@@ -653,12 +658,15 @@ export function useConversation(source: () => ConversationSource) {
   /**
    * Who alone may type here, when it is not this person: the conversation's row is somebody else's, or their own that
    * ended with their share of a workspace. From the row, so no place that draws a chat has to say it; '' for theirs.
+   * Not from a row in `others` (conversation-person.mjs): the chat reads the person's own agent, where that id is theirs.
    */
   const typedBy = computed<string>(() => {
     const row = (heardList.value?.conversations || []).find((c: any) => c?.id === paneId.value);
 
     return !row?.readOnly ? '' : (row.endedByShare ? 'nobody' : String(row.ownerDisplayName || '').trim().split(/\s+/)[0] || 'its owner');
   });
+  /** Why it ended, when it ended with their share of a workspace: only its transcript is left. '' for any other. */
+  const endedWhy = computed<string>(() => endedWords((heardList.value?.conversations || []).find((c: any) => c?.id === paneId.value)));
   /** Whether a machine's own CLI holds it, whose page says some of what the red line would (C3): not Workbench's agent there. */
   const onMachine = computed(() => !!conversationMachine(paneId.value) && (heardList.value?.conversations || []).find((c: any) => c?.id === paneId.value)?.machineAgent !== 'workbench');
   /*
@@ -957,6 +965,16 @@ export function useConversation(source: () => ConversationSource) {
     send:    (copy) => sendLined(copy),
     refused: (e) => e?.message || String(e),
   });
+  /** What waits for it while it rests: sent from inside the cluster, when there was no room to start its agent. */
+  const chatKept = useChatKept({
+    id:     paneId,
+    row:    computed(() => (heardList.value?.conversations || []).find((c: any) => c?.id === paneId.value) || null),
+    own:    computed(() => inAgentPod.value && !typedBy.value),
+    atRest: computed(() => !!state.value?.resting && !state.value.waking),
+    said:   computed(() => !!state.value?.kept),
+    queued: (id) => readConversationPlace(id, 'queued').then((read) => read.text),
+    agentWord,
+  });
   /** Its workspace, started for a message to it when it is paused. */
   const workspaceWake = useWorkspaceWake(paneId);
   /** Full texts of messages sent in this conversation, so truncated terminal queue lines (`▸ ...`) expand back to the full prompt. */
@@ -1049,7 +1067,7 @@ export function useConversation(source: () => ConversationSource) {
   const {
     agents, agentRows, heldOnMachine, subagents, turnAt, turns, workingAgents,
   } = useChatTurns(shared, {
-    line: chatLine.line, agentWord, when, hiddenByTurn, waitsOnWake,
+    line: chatLine.line, kept: chatKept.kept, agentWord, when, hiddenByTurn, waitsOnWake,
   });
 
   /** Every command that could be typed here: claude's own, then this pod's own. */
@@ -4336,6 +4354,9 @@ export function useConversation(source: () => ConversationSource) {
     // What this tab's own start of it ran (B3), for a row that names nothing yet: agents-api's word, not a preference.
     const started = typeof startedAdapter === 'function' ? startedAdapter(id) : '';
 
+    if (row?.endedByShare) {
+      return '';
+    }
     if (row) {
       return String(row.adapter || '') || started;
     }
@@ -4474,7 +4495,7 @@ export function useConversation(source: () => ConversationSource) {
 
   /** Whether this chat is to be pushed now: a pane agents-api reads, read at all, in front of somebody. */
   function pushable(): boolean {
-    return !handed && (!ended || sending.value) && inAgentPod.value && enabled.value && inView() && typeof WebSocket !== 'undefined' && refusedFor !== paneId.value;
+    return !handed && !endedWhy.value && (!ended || sending.value) && inAgentPod.value && enabled.value && inView() && typeof WebSocket !== 'undefined' && refusedFor !== paneId.value;
   }
 
   /** What a send waited on came after its conversation left this view, or another view of it opened. */
@@ -5217,7 +5238,9 @@ export function useConversation(source: () => ConversationSource) {
   /**
    * Start a resting chat's agent for its owner before the first message (CC-4): on the composer's focus or the draft's
    * first character, once a rest, and only of an agents-api that says it can. With no socket, or none that has said
-   * where the conversation is yet, it goes after the open, if the box still has focus or text then.
+   * where the conversation is yet, it goes after the open, if the box still has focus or text then. Not while something
+   * is kept for it: that would be delivered with the start, and the person may be writing because of it. Their message
+   * starts it, or Start now.
    */
   function warm(): void {
     if (noWarmAtLoad || warmedThisRest || !isStructuredConversation() || !ownRow()) {
@@ -5229,11 +5252,15 @@ export function useConversation(source: () => ConversationSource) {
       return;
     }
     warmWanted = false;
-    if (!state.value?.resting || state.value?.waking || !socketFeatures.has('warm')) {
+    if (!state.value?.resting || state.value?.waking || chatKept.holds.value || !socketFeatures.has('warm')) {
       return;
     }
     warmedThisRest = true;
-    sendAdapterCommand('warm', {}, { waitMs: WARM_ACK_MS }).catch((e: any) => {
+    sendAdapterCommand('warm', {}, { waitMs: WARM_ACK_MS }).then((ack: any) => {
+      if (ack?.kept) {
+        chatKept.heard();
+      }
+    }).catch((e: any) => {
       devNote('chat', `${ paneId.value }: the warm did not start the agent`, e);
       if (e?.ack) {
         // Said in the status row, muted (ST-9, ST-7): the next send tries again.
@@ -5733,6 +5760,10 @@ export function useConversation(source: () => ConversationSource) {
 
       return;
     }
+    // One that ended says nothing more: read once, it is read.
+    if (endedWhy.value && polledAt.value) {
+      return;
+    }
     follow();
     if (!socket && !isStructuredConversation()) {
       readByAsking();
@@ -5845,8 +5876,10 @@ export function useConversation(source: () => ConversationSource) {
     });
 
     restoring = looking;
-    readCommands();
-    readOptions();
+    if (!endedWhy.value) {
+      readCommands();
+      readOptions();
+    }
   }
 
   /** Keep what is held a moment from now, at most once every KEPT_SAVE_MS while the transcript grows. */
@@ -5902,6 +5935,7 @@ export function useConversation(source: () => ConversationSource) {
   // The images agy's tool calls name (`media`), read once each into `thumbs` for the rows above.
   watch(messages, (list) => {
     chatLine.settle(list);
+    chatKept.settle(list);
     for (const m of list) {
       for (const t of m.tools || []) {
         for (const one of (Array.isArray((t as any).media) ? (t as any).media : [])) {
@@ -6135,6 +6169,7 @@ export function useConversation(source: () => ConversationSource) {
     state,
     pane,
     typedBy,
+    endedWhy,
     paneText,
     paneTail,
     signedOut,
@@ -6153,6 +6188,8 @@ export function useConversation(source: () => ConversationSource) {
     heldNote,
     chatLine:   chatLine.line,
     chatOut:    chatLine.out,
+    keptLine:   chatKept.line,
+    keptWords:  chatKept.words,
     wakeWords:  workspaceWake.words,
     warm,
     composerFocus,

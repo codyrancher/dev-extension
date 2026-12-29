@@ -10,7 +10,7 @@ import { NarrowMixin } from '../../design/narrow';
 import { subscribeNow } from '../../now';
 import { lineNow, room, roomAct } from '../../room';
 import {
-  roomEntryAction, roomNamed, roomPlace, roomPlaceHint, roomSince, roomWhose,
+  roomAboutWords, roomEntryAction, roomNamed, roomPlace, roomPlaceHint, roomSince, roomWhose,
 } from '../../room-words.mjs';
 import { BLANK_CLUSTER, DEV_PRODUCT, WORKSPACE_ROUTE } from '../../config/constants';
 
@@ -51,9 +51,14 @@ export default {
           line,
           hint,
           place:  roomPlace(line),
-          about:  [roomWhose(line), this.about[line.workspace] || line.about || ''].filter(Boolean).join(' · '),
+          about:  [roomWhose(line), roomAboutWords(line) || this.about[line.workspace] || line.about || ''].filter(Boolean).join(' · '),
           waited: roomSince(line.since, this.now),
-          to:     line.workspace ? { name: WORKSPACE_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: line.workspace } } : null,
+          to:     line.workspace ? {
+            name:   WORKSPACE_ROUTE,
+            params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: line.workspace },
+            // At the chat that waits (workspace-link.mjs), which can be any of the workspace's.
+            ...(line.wake ? { query: { open: 'conversation', focus: line.conversation } } : {}),
+          } : null,
         };
       });
     },

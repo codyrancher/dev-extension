@@ -453,7 +453,8 @@ function noteInstall(what: string, why: string | null) {
 function noteFailed(what: string, e: Json) {
   const why = String(e?.message || e);
 
-  noteInstall(what, Number(e?.status) === 409 || /409|already ?exists/i.test(why) ? null : why.slice(0, 200));
+  // An apiserver quotes the whole of an admission policy's rule before it says what is wrong with it (V84).
+  noteInstall(what, Number(e?.status) === 409 || /409|already ?exists/i.test(why) ? null : why.slice(0, 600));
 }
 
 export async function ensureDevNamespace(base = activeBase()): Promise<void> {
@@ -1895,13 +1896,11 @@ export async function ensureUiAggregatorApi(): Promise<void> {
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_STREAMERS, objects.streamsRole, 'rules', base);
   // P4.6: who may edit cluster defaults without full admin rights (F40.4-F40.5); bound to no one by default.
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, objects.defaultsEditorRole.metadata.name, objects.defaultsEditorRole, 'rules', base);
-  // P5.1: workbench-user ClusterRole, dev-system/workbench-admission ConfigMap, three Rancher project RoleTemplates,
-  // and S28/S29 ValidatingAdmissionPolicies + Bindings. Each ensureVersioned/ensure call logs its own failure via
-  // noteInstall without aborting the rest of ensureUiAggregatorApi.
+  // P5.1: workbench-user ClusterRole, three Rancher project RoleTemplates, and S28/S29 ValidatingAdmissionPolicies +
+  // Bindings. Each ensureVersioned call logs its own failure via noteInstall without aborting the rest of this function.
   const access = objects.installAccess();
 
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, access.workbenchUserRole.metadata.name, access.workbenchUserRole, 'rules', base);
-  await ensure('configmaps', namespace, access.admissionConfigMap.metadata.name, access.admissionConfigMap, base);
   for (const tpl of access.roleTemplates) {
     // Rancher Steve rejects POST on /v1/management.cattle.io.roletemplates with 403; use the raw k8s API instead.
     await ensureVersioned(tpl.type, null, tpl.body.metadata.name, tpl.body, tpl.owned, base, false, 'apis/management.cattle.io/v3/roletemplates');

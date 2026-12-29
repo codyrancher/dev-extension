@@ -153,7 +153,7 @@ test('the decision card is laid out by its own width: three columns at 1280, a 2
   const stack = read('ui/base/UiDecisionStack.vue');
 
   assert.match(card, /container: ui-item-card \/ inline-size;/);
-  assert.match(card, /grid-template-columns: minmax\(0, 1fr\) var\(--dev-card-action, 256px\);\n(\s+\/\*[^\n]*\n)?\s+grid-template-areas:\s+"body action";/);
+  assert.match(card, /grid-template-columns: minmax\(0, 1fr\) var\(--dev-card-action, 296px\);\n(\s+\/\*[^\n]*\n)?\s+grid-template-areas:\s+"body action";/);
   assert.match(card, /\.ui-item-card--decision\.ui-item-card--with-detail \.ui-item-card__frame \{ grid-template-areas: "body action" "detail action"; \}/);
   assert.match(card, /@container ui-item-card \(min-width: 1278px\) \{\n\s+\.ui-item-card--decision \.ui-item-card__frame \{\n\s+grid-template-columns: minmax\(320px, 2fr\) minmax\(0, 3fr\) auto;\n\s+grid-template-areas:\s+"title info action";\n\s+column-gap:\s+var\(--dev-space-6\);/);
   // The detail row exists only with detail: an empty one under the spanning action took 3px (measured, build 2573).
@@ -165,10 +165,10 @@ test('the decision card is laid out by its own width: three columns at 1280, a 2
   assert.match(card, /\.ui-item-card--decision \.ui-item-card__excerpt-text \{ -webkit-line-clamp: 3; \}/);
   assert.doesNotMatch(card, /:deep\(\.ui-image\) \{ display: inline-block/, 'the inline avatar hack is gone');
   assert.doesNotMatch(card, /padding-right: 52px/, 'no lane for a ⋯');
-  assert.match(read('design/tokens.css'), /--dev-card-action: 256px;/);
+  assert.match(read('design/tokens.css'), /--dev-card-action: 296px;/);
   // The action is the split button alone, 256 on a desktop (a confirm's Cancel under it), the card's width on a phone.
   assert.doesNotMatch(stack, /@container ui-item-card \(min-width/, 'no link beside the button at any width');
-  assert.match(stack, /width:\s+var\(--dev-card-action, 256px\);/);
+  assert.match(stack, /width:\s+var\(--dev-card-action, 296px\);/);
   assert.doesNotMatch(stack, /secondary/);
 });
 

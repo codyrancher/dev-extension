@@ -79,7 +79,7 @@ test('Fix checks with the agent, and a review, from the pull request view', asyn
     const busy = ref(false);
     const run = setupFunction('components/WorkspacePr.vue', name, {
       [flag]: busy, [start]: async() => { writes.push(name); return { conversation: { id: 'c', title: 't' } }; },
-      requireSetup: g.requireSetup, agentReady: async() => {}, number: ref(7), repo: ref('acme/app'), store: {}, props: { issue: 0, workspace: { name: 'w' } },
+      requireSetup: g.requireSetup, conversations: ref([]), agentReady: async() => {}, number: ref(7), repo: ref('acme/app'), store: {}, props: { issue: 0, workspace: { name: 'w' } },
       editedTemplate: () => '', editedPrompt: () => '', actionsDoc: () => ({}), prVars: ref({}), finished: () => {}, toast: () => {},
       reviewLive: ref(false), reviewSession: ref(null), readRun: async() => {}, showReview: () => {}, sheetNarrow: ref(false), reviewSheet: ref(false), showReviewPanel: ref(false),
     });
@@ -95,7 +95,7 @@ test('a new conversation, a prompt sent and a review asked for again, on a works
   const asked = [];
   const it = {
     starting: false, busy: '', workspace: { name: 'w' }, unmarkMade: () => {}, loadConversations: async() => {}, showConversation: () => {}, refreshLive: async() => {},
-    say: async(...args) => { sent.push(args); }, finished: () => {}, noteError: (e) => { throw e; },
+    sendsTo: () => '', say: async(...args) => { sent.push(args); }, finished: () => {}, noteError: (e) => { throw e; },
   };
   const newConversation = method('components/WorkspaceRail.vue', 'async newConversation(cli = \'\', launch = {})', {
     requireSetup: g.requireSetup, whileHeld: (run) => run(), createConversation: async() => { made.push(1); return { id: 'c' }; }, updateWords: () => '', focusConversation: () => {}, agentNoteDownstream: () => false,

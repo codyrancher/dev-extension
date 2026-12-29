@@ -96,17 +96,19 @@ export const WORKBENCH_COLLABORATOR_ROLE = 'workbench-collaborator';
 export const WORKBENCH_VIEWER_ROLE = 'workbench-viewer';
 export const WORKBENCH_ROLE_TEMPLATES = [WORKBENCH_OWNER_ROLE, WORKBENCH_COLLABORATOR_ROLE, WORKBENCH_VIEWER_ROLE];
 
-/** ConfigMap in dev-system holding Workbench project owners and cluster admins for admission policies (P5.1, S28, S29). */
-export const WORKBENCH_ADMISSION_CM = 'workbench-admission';
+/** On a project's own namespace: the Rancher user whose Workbench project it is (dev-api/person-project.mjs writes it). */
+export const WORKBENCH_PROJECT_OWNER = 'dev.rancher.io/project-owner';
 
 /** S28 ValidatingAdmissionPolicy name and refusal wording (design.md §4.5, Designer §2.3). */
 export const WORKBENCH_ROLES_POLICY = 'workbench-roles.dev.rancher.io';
 export const WORKBENCH_ROLES_REFUSAL = 'This is a Workbench project, so it shares only through Workbench roles. Choose Workbench viewer or Workbench collaborator.';
-export const WORKBENCH_ELSEWHERE_REFUSAL = 'A Workbench project is shared from its own namespace only. Use Members in Workbench instead.';
+export const WORKBENCH_ELSEWHERE_REFUSAL = 'A Workbench role can only be given in the project\'s own namespace. Use Members in Workbench instead.';
 
 /** S29 ValidatingAdmissionPolicy name and refusal wording. */
 export const WORKBENCH_NAMESPACES_POLICY = 'workbench-namespaces.dev.rancher.io';
 export const WORKBENCH_NAMESPACES_REFUSAL = 'Only Workbench or an administrator can create or change dev-* or dev.rancher.io/* namespaces.';
+/** Refused to everybody, so that dev-api, which may make the others, can see by dry run that the policy holds (dev-api/policy-check.mjs). */
+export const WORKBENCH_CHECK_NAMESPACE = 'dev--policy-check';
 
 /**
  * Where the APIService sorts among groups. Rancher's own `ext.cattle.io` and metrics-server use 100;
@@ -262,11 +264,10 @@ export function uiAggregatorObjects({ namespace }) {
     }),
     /** Phase 5 (P5.1) multi-user access objects to ensure alongside the aggregator. */
     installAccess: () => {
-      const access = workbenchAccessObjects({ namespace });
+      const access = workbenchAccessObjects();
 
       return {
         workbenchUserRole:  access.workbenchUserRole,
-        admissionConfigMap: workbenchAdmissionConfigMap({ namespace }),
         roleTemplates:      uiAggregatorRoleTemplates(access),
         admissionPolicies:  uiAggregatorAdmissionPolicies(access),
       };
@@ -359,7 +360,11 @@ export function uiAggMerge(kind, live, wanted) {
       rules:             wanted.rules,
     };
   }
-  if (kind === 'service' || kind === 'admissionPolicy' || kind === 'admissionBinding') {
+  // Whole: one from before V70 keeps its parameters otherwise.
+  if (kind === 'admissionPolicy' || kind === 'admissionBinding') {
+    return { ...live, spec: wanted.spec };
+  }
+  if (kind === 'service') {
     return { ...live, spec: { ...live.spec, ...wanted.spec } };
   }
 
@@ -385,37 +390,31 @@ function workbenchRoleTemplate(name, displayName, description, rules) {
   };
 }
 
-/** A ValidatingAdmissionPolicy on what those resources are created or changed into. */
-function workbenchPolicy(name, { apiGroups, apiVersions, resources }, variables, ...validations) {
+/**
+ * A ValidatingAdmissionPolicy on what those resources are created or changed into. It has no parameters, which would come
+ * from a ConfigMap: the apiserver stops its watch of those with the last policy that uses one and, up to Kubernetes 1.37,
+ * never starts it again, so a second setup's policies went by the first one's administrators and projects (V70).
+ */
+function workbenchPolicy(name, { apiGroups, apiVersions, operations, resources }, variables, ...validations) {
   return {
     apiVersion: 'admissionregistration.k8s.io/v1',
     kind:       'ValidatingAdmissionPolicy',
     metadata:   { name, labels: UI_AGG_LABELS },
     spec:       {
       failurePolicy:    'Fail',
-      paramKind:        { apiVersion: 'v1', kind: 'ConfigMap' },
-      matchConstraints: {
-        resourceRules: [{
-          apiGroups, apiVersions, operations: ['CREATE', 'UPDATE'], resources,
-        }],
-      },
+      matchConstraints: { resourceRules: [{ apiGroups, apiVersions, operations, resources }] },
       variables,
       validations,
     },
   };
 }
 
-/** Its binding, with the ConfigMap that says which projects and administrators are Workbench's. */
-function workbenchPolicyBinding(name, namespace) {
+function workbenchPolicyBinding(name) {
   return {
     apiVersion: 'admissionregistration.k8s.io/v1',
     kind:       'ValidatingAdmissionPolicyBinding',
     metadata:   { name, labels: UI_AGG_LABELS },
-    spec:       {
-      policyName:        name,
-      validationActions: ['Deny'],
-      paramRef:          { name: WORKBENCH_ADMISSION_CM, namespace, parameterNotFoundAction: 'Allow' },
-    },
+    spec:       { policyName: name, validationActions: ['Deny'] },
   };
 }
 
@@ -446,10 +445,8 @@ const WORKBENCH_SHARES = [
  * RoleTemplates (`workbench-owner`, `workbench-collaborator`, `workbench-viewer`), and the S28/S29
  * ValidatingAdmissionPolicy + Binding pairs. Separate from `uiAggregatorObjects()` until the setup
  * installer wires them in, keeping the setup consent snapshot consistent.
- *
- * @param {{ namespace?: string }} [options]
  */
-export function workbenchAccessObjects({ namespace = 'dev-system' } = {}) {
+export function workbenchAccessObjects() {
   return {
     workbenchUserRole:           uiAggClusterRole(WORKBENCH_USER, Object.values(uiAggGrants()).flat()),
     workbenchViewerRoleTemplate: workbenchRoleTemplate(WORKBENCH_VIEWER_ROLE, 'Workbench viewer', 'Follows the owner\'s workspaces: the stage, issue and pull request of each.', WORKBENCH_READS),
@@ -458,56 +455,43 @@ export function workbenchAccessObjects({ namespace = 'dev-system' } = {}) {
       'Works in the owner\'s workspaces as themselves, and can change the code the owner\'s commands run, so can act with the owner\'s GitHub and Rancher access through it.', WORKBENCH_WORKS,
     ),
     workbenchOwnerRoleTemplate: workbenchRoleTemplate(WORKBENCH_OWNER_ROLE, 'Workbench owner', 'The person this project belongs to. Not for anyone else.', [...WORKBENCH_WORKS, ...WORKBENCH_SHARES]),
-    workbenchRolesPolicy:       workbenchPolicy(WORKBENCH_ROLES_POLICY, { apiGroups: ['management.cattle.io'], apiVersions: ['v3'], resources: ['projectroletemplatebindings'] }, [
-      { name: 'rawPid', expression: "has(object.projectName) ? object.projectName : ''" },
-      { name: 'pid', expression: "variables.rawPid.contains(':') ? variables.rawPid.split(':')[1] : variables.rawPid" },
-      { name: 'projectKey', expression: "'project.' + variables.pid" },
-      { name: 'isWorkbench', expression: "variables.pid != '' && has(params.data) && (variables.projectKey in params.data)" },
+    // Only when it is made: Rancher refuses a change of its role, project or person, and its controllers write to a
+    // binding for as long as it is there, one made before this policy too.
+    workbenchRolesPolicy:       workbenchPolicy(WORKBENCH_ROLES_POLICY, {
+      apiGroups: ['management.cattle.io'], apiVersions: ['v3'], operations: ['CREATE'], resources: ['projectroletemplatebindings'],
+    }, [
+      { name: 'owner', expression: `has(namespaceObject.metadata.labels) && '${ WORKBENCH_PROJECT_OWNER }' in namespaceObject.metadata.labels ? namespaceObject.metadata.labels['${ WORKBENCH_PROJECT_OWNER }'] : ''` },
       { name: 'role', expression: "has(object.roleTemplateName) ? object.roleTemplateName : ''" },
       { name: 'user', expression: "has(object.userName) ? object.userName : ''" },
-      { name: 'actor', expression: 'request.userInfo.username' },
-      { name: 'isSystem', expression: "variables.actor in ['system:serviceaccount:dev-system:dev-api', 'system:serviceaccount:cattle-fleet-system:fleet-agent', 'system:serviceaccount:cattle-fleet-local-system:fleet-agent']" },
-      { name: 'isOwner', expression: "variables.isWorkbench && variables.user != '' && params.data[variables.projectKey] == variables.user" },
+      { name: 'rawPid', expression: "has(object.projectName) ? object.projectName : ''" },
+      { name: 'pid', expression: "variables.rawPid.contains(':') ? variables.rawPid.split(':')[1] : variables.rawPid" },
+      // Rancher's own check asks what the maker holds in the project the binding names, not where it is written: a
+      // collaborator could pass on a project that isn't theirs from their own. A project's own namespace is in none.
+      { name: 'elsewhere', expression: "request.namespace != variables.pid && request.namespace != variables.rawPid.replace(':', '-')" },
+      { name: 'inProject', expression: "has(namespaceObject.metadata.annotations) && 'field.cattle.io/projectId' in namespaceObject.metadata.annotations" },
     ], {
-      expression: "!variables.isWorkbench || (variables.role in ['workbench-viewer', 'workbench-collaborator']) || (variables.isOwner && (variables.role in ['project-owner', 'workbench-owner'])) || (variables.isSystem && variables.isOwner)",
+      expression: "variables.owner == '' || variables.role in ['workbench-viewer', 'workbench-collaborator'] || (variables.user == variables.owner && variables.role in ['project-owner', 'workbench-owner'])",
       message:    WORKBENCH_ROLES_REFUSAL,
     }, {
-      // Rancher's own check asks what the maker holds in the project the binding names, not where it is written: a
-      // collaborator could pass on a project that isn't theirs from their own. An update can't change what it names.
-      expression: "request.operation != 'CREATE' || !(variables.role in ['workbench-viewer', 'workbench-collaborator', 'workbench-owner']) || request.namespace == variables.pid || request.namespace == variables.rawPid.replace(':', '-')",
+      expression: "!variables.elsewhere || (variables.owner == '' && !variables.inProject && !(variables.role in ['workbench-viewer', 'workbench-collaborator', 'workbench-owner']))",
       message:    WORKBENCH_ELSEWHERE_REFUSAL,
     }),
-    workbenchRolesBinding:     workbenchPolicyBinding(WORKBENCH_ROLES_POLICY, namespace),
-    workbenchNamespacesPolicy: workbenchPolicy(WORKBENCH_NAMESPACES_POLICY, { apiGroups: [''], apiVersions: ['v1'], resources: ['namespaces'] }, [
+    workbenchRolesBinding:     workbenchPolicyBinding(WORKBENCH_ROLES_POLICY),
+    // An administrator is whoever may do everything, asked of the apiserver as dev-api asks it (caller-class.mjs).
+    workbenchNamespacesPolicy: workbenchPolicy(WORKBENCH_NAMESPACES_POLICY, {
+      apiGroups: [''], apiVersions: ['v1'], operations: ['CREATE', 'UPDATE'], resources: ['namespaces'],
+    }, [
       { name: 'isDevName', expression: "object.metadata.name.startsWith('dev-')" },
       { name: 'hasDevLabel', expression: "has(object.metadata.labels) && object.metadata.labels.exists(k, k.startsWith('dev.rancher.io/'))" },
       { name: 'hasDevAnnotation', expression: "has(object.metadata.annotations) && object.metadata.annotations.exists(k, k.startsWith('dev.rancher.io/'))" },
       { name: 'isWorkbenchNs', expression: 'variables.isDevName || variables.hasDevLabel || variables.hasDevAnnotation' },
       { name: 'actor', expression: 'request.userInfo.username' },
-      { name: 'admins', expression: "has(params.data) && 'admins' in params.data ? params.data['admins'] : '[]'" },
-      { name: 'isAllowedActor', expression: "variables.actor in ['system:serviceaccount:dev-system:dev-api', 'system:serviceaccount:cattle-fleet-system:fleet-agent', 'system:serviceaccount:cattle-fleet-local-system:fleet-agent'] || ('system:masters' in request.userInfo.groups) || variables.admins.contains('\"' + variables.actor + '\"')" },
+      { name: 'isAllowedActor', expression: "variables.actor in ['system:serviceaccount:dev-system:dev-api', 'system:serviceaccount:cattle-fleet-system:fleet-agent', 'system:serviceaccount:cattle-fleet-local-system:fleet-agent'] || ('system:masters' in request.userInfo.groups) || authorizer.group('*').resource('*').check('*').allowed()" },
     ], {
-      expression: '!variables.isWorkbenchNs || variables.isAllowedActor',
+      expression: `!variables.isWorkbenchNs || (variables.isAllowedActor && object.metadata.name != '${ WORKBENCH_CHECK_NAMESPACE }')`,
       message:    WORKBENCH_NAMESPACES_REFUSAL,
     }),
-    workbenchNamespacesBinding: workbenchPolicyBinding(WORKBENCH_NAMESPACES_POLICY, namespace),
-  };
-}
-
-/** Initial dev-system/workbench-admission ConfigMap so S28/S29 paramRef resolves immediately on install (P5.1). */
-export function workbenchAdmissionConfigMap({ namespace = 'dev-system' } = {}) {
-  return {
-    apiVersion: 'v1',
-    kind:       'ConfigMap',
-    metadata:   {
-      namespace,
-      name:   WORKBENCH_ADMISSION_CM,
-      labels: { 'app.kubernetes.io/part-of': 'dev-extension', 'dev.rancher.io/kind': 'admission-config' },
-    },
-    data: {
-      projects: '{}',
-      admins:   '[]',
-    },
+    workbenchNamespacesBinding: workbenchPolicyBinding(WORKBENCH_NAMESPACES_POLICY),
   };
 }
 

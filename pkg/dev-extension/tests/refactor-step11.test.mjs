@@ -27,7 +27,7 @@ import {
   renderValuesSecretName, renderSecretValues, renderValuesHold, RENDER_VALUES_NAMESPACE,
 } from '../render-core.mjs';
 import {
-  renderFingerprint, renderWanted, renderWorkspaces, renderCandidates, renderSame, renderOwned, renderBundleBody, renderDue, renderCanonical,
+  renderFingerprint, renderWanted, renderWorkspaces, renderCandidates, renderLeft, renderSame, renderOwned, renderBundleBody, renderDue, renderCanonical,
   renderRollGate,
 } from '../dev-api/render-bundles.mjs';
 import { wsTokenOwnerMayHand } from '../dev-api/workspace-token-owner.mjs';
@@ -338,6 +338,7 @@ function renderer(c, { holder = true } = {}) {
     renderFingerprint,
     renderWanted,
     renderCandidates,
+    renderLeft,
     renderSame,
     renderOwned,
     renderBundleBody,
@@ -451,6 +452,55 @@ test('a change to one Installation\'s own input is rendered exactly once, by dev
   assert.deepEqual(report.counts, { wrote: 3, stamped: 1 });
   assert.deepEqual(report.last.slice(-2).map((x) => [x.name, x.why, x.result]), [['lte-a', 'changed', 'wrote'], ['lte-a', 'changed', 'stamped']]);
   assert.deepEqual(report.waiting, []);
+});
+
+// V101: a pause writes `replicas: 0` on the Deployment a Bundle said `replicas: 1` of. Fleet then refuses the release, and
+// tries again up to 1,000 s later, in the middle of what somebody does in the workspace they have started since.
+test('a paused workspace takes a release while it is paused, and no Bundle is written for the line that goes alone', async() => {
+  const c = fakeCluster();
+  const r = renderer(c);
+  const app = (image, line = '') => anApp('lte-workspace', `kind: Deployment\nmetadata:\n  name: \${namespace}\nspec:\n${ line }  template:\n    image: ${ image }\n`, {}, `0.3.1075|${ image }${ line.length }`);
+  const names = ['lte-runs', 'lte-paused', 'lte-refused'];
+  const says = (name) => bundleAt(c, 'fleet-local', name).spec.resources[0].content;
+  const released = async(definition) => {
+    c.apps.set('lte-workspace', definition);
+    c.log.length = 0;
+    r.rendersSoon();
+    await settled(r);
+
+    return c.bundleWrites().map((l) => l.split('apps-plus-')[1]).sort();
+  };
+
+  c.apps.set('lte-workspace', app('one', '  replicas: 1\n'));
+  for (const name of names) {
+    c.add(anInstallation(name));
+    await r.wsRenderBundle(name, { why: 'setup', force: true });
+    bundleAt(c, 'fleet-local', name).status = { summary: { desiredReady: 1, ready: 1 } };
+  }
+  await settled(r);
+  // Paused while an older release came: Fleet has not applied what its Bundle says, for the line in it.
+  bundleAt(c, 'fleet-local', 'lte-refused').status = { summary: { desiredReady: 1, waitApplied: 1 } };
+
+  assert.deepEqual(await released(app('one')), ['lte-refused'], 'only the refused one, which Fleet then takes');
+  assert.equal(c.stampWrites().length, 3, 'and none is asked about again');
+  assert.deepEqual(names.map((name) => says(name).includes('replicas')), [true, true, false]);
+  assert.deepEqual(await released(app('two')), ['lte-paused', 'lte-refused', 'lte-runs']);
+  for (const name of names) {
+    assert.match(says(name), /image: two/);
+    assert.doesNotMatch(says(name), /replicas/, `${ name }: whether it runs is a pause's and a start's alone to write`);
+  }
+});
+
+test('a Bundle Fleet could not apply is not left with the line, and one that says anything else is never left', () => {
+  const spec = (content) => ({ resources: [{ name: 'deployment.yaml', content }], targets: [{ clusterName: 'local' }], defaultNamespace: 'dev-lte-a' });
+  const old = 'kind: Deployment\nspec:\n  replicas: 1\n  selector: x\n';
+  const now = spec('kind: Deployment\nspec:\n  selector: x\n');
+
+  assert.equal(renderLeft({ spec: spec(old) }, now), true);
+  assert.equal(renderLeft({ spec: spec(old), status: { summary: { errApplied: 1 } } }, now), false);
+  assert.equal(renderLeft({ spec: spec(old.replace(': 1', ': 3')) }, now), false, 'a number somebody chose');
+  assert.equal(renderLeft({ spec: spec(old.replace(': x', ': y')) }, now), false);
+  assert.equal(renderLeft(null, now), false);
 });
 
 test('an App\'s definition changing renders each of its Installations once; another App\'s, and a Rancher\'s, are not touched', async() => {

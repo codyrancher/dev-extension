@@ -100,16 +100,16 @@ test('an issue: its workspace when there is one, else Start fix; Unfollow for a 
   assert.ok(ids(rowActions('issue', { ...issue, followed: true })).includes('unfollow'));
 });
 
-test('a Dependabot pull request: Approve & merge only on a MERGE verdict with green CI; Forget review names the PR', () => {
+test('a Dependabot pull request: Approve, squash and merge only on a MERGE verdict with green CI, in the words its card has', () => {
   const pr = { number: 44, ci: green };
 
-  assert.equal(rowActions('bot', pr).primary.label, 'Review');
+  assert.equal(rowActions('bot', pr).primary.label, 'Review the bump');
   assert.equal(rowActions('bot', pr, { review: { verdict: 'merge' } }).primary.id, 'bot-merge');
   assert.equal(rowActions('bot', { ...pr, ci: red }, { review: { verdict: 'merge' } }).primary.label, 'Review again');
   assert.equal(rowActions('bot', pr, { review: { verdict: 'stop' } }).primary.label, 'Review again');
   const forget = rowActions('bot', pr, { review: { verdict: 'merge' } }).menu.find((m) => m.id === 'bot-forget');
 
-  assert.equal(forget.label, 'Forget review for #44');
+  assert.equal(forget.label, 'Forget review');
 });
 
 test('an advisory starts a fix; a Jira bug offers its step, else opens in Jira', () => {

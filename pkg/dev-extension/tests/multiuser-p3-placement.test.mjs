@@ -205,7 +205,7 @@ test('decision 13: a conversation in a downstream workspace is refused, reason d
     personOf:            async() => person,
     agentIsTheirs:       (p) => p.agentPod === 'dev-agents/agent',
     agentNotYours:       async() => 'not yours',
-    installationNamed:   async() => ({ metadata: { labels: { 'dev.rancher.io/owner': person.owner, ...(cluster ? { 'dev.rancher.io/cluster': cluster } : {}) } } }),
+    workspaceRoleOf:     async() => ({ role: 'owner', inst: { metadata: { labels: { 'dev.rancher.io/owner': person.owner, ...(cluster ? { 'dev.rancher.io/cluster': cluster } : {}) } } } }),
     failure,
     agentPlacesAdopted,
     LABEL_CLUSTER:       'dev.rancher.io/cluster',

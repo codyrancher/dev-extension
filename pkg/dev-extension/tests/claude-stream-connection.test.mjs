@@ -60,7 +60,7 @@ async function until(what, ok, ms = 15_000) {
 
 /** A pod's world for conversation `p-test-1`: its home, sessions and working directory, and the stand-ins. */
 function rig({
-  settings, key, recorded, started = false, kubectlFails = false, title = '',
+  settings, key, recorded, started = false, kubectlFails = false, kubectlMode = 0o755, title = '',
 } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stream-conn-'));
   const bin = path.join(root, 'bin');
@@ -118,7 +118,10 @@ case "$*" in
 esac
 echo 'Error from server (NotFound): not found' >&2
 exit 1
-`);
+`, kubectlMode || 0o755);
+  if (!kubectlMode) {
+    fs.rmSync(path.join(bin, 'kubectl'));
+  }
   // The pane loop's `node /seed/...` (the login sync, the trust defaults) does nothing; anything else is node.
   write(path.join(bin, 'node'), `#!/bin/bash
 ${ log } "${ logs }/argv" node "$@"
@@ -390,6 +393,11 @@ test('so does one whose workspace or region is gone, or whose cluster cannot be 
       settings: AWS_SETTINGS, key: KEY, recorded: 'aws', started: true, kubectlFails: true,
     }, /^Claude cannot connect: it started on Claude Platform on AWS, and its workspace and region could not be read \(Unable to connect to the server/],
     [{ settings: AWS_SETTINGS, key: KEY, kubectlFails: true }, /^Claude cannot connect: how new conversations connect could not be read \(/],
+    // A pod whose kubectl has not come, or is still being written (V102).
+    [{ settings: AWS_SETTINGS, key: KEY, kubectlMode: 0 }, /^Claude cannot connect: your agent is still starting\. Try again in a moment$/],
+    [{
+      settings: AWS_SETTINGS, key: KEY, recorded: 'aws', started: true, kubectlMode: 0o644,
+    }, /^Claude cannot connect: your agent is still starting\. Try again in a moment$/],
   ];
 
   for (const [given, reason] of cases) {

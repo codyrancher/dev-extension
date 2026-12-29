@@ -312,8 +312,8 @@ export const OPENAPI = {
       post: {
         operationId: 'setWorkspaceRunning',
         summary:     'Start or pause it: `{"running": true|false}`. `"manual": true` marks a person\'s Restart, after which nothing restarts it automatically.',
-        description: 'With `"running": false, "pause": true` its agents are rested and its tools stopped as well. A start may have to wait for room: `room` is `wait`, or left out (it waits while this Rancher is full), `now` (it starts anyway; at full an administrator\'s alone), or `open` (a page that only shows it: while busy or full neither started nor put in line, answered `held`). `front` puts it next.',
-        responses:   { 200: { description: '{name, running}, with `line` when it waits, `held` when it was only opened, or `paused`, `rested` and `stopped`.' }, 404: { description: 'No such workspace.' }, 502: { description: 'Not paused: what still runs.' } },
+        description: 'With `"running": false, "pause": true` its agents are rested and its tools stopped as well. A start may have to wait for room: `room` is `wait`, or left out (it waits while this Rancher is full), `now` (it starts anyway; at full an administrator\'s alone), or `open` (a page that only shows it: while busy or full neither started nor put in line, answered `held`; nor is one an administrator paused with a reason, answered `pausedBy`: {by, reason}, which the workspace\'s row has too while it stays paused). `front` puts it next.',
+        responses:   { 200: { description: '{name, running}, with `line` when it waits, `held` or `pausedBy` when it was only opened, or `paused`, `rested` and `stopped`.' }, 404: { description: 'No such workspace.' }, 502: { description: 'Not paused: what still runs.' } },
       },
     },
     '/workspaces/{name}/pause': {
@@ -1202,13 +1202,29 @@ export const OPENAPI = {
           'now; else the caller. Another administrator gets a record and places of their own on their first route. While there are',
           'notes and chats here and nothing says whose, it is a 409 with `finish: \'whose\'` until the body answers: `mine: true` for',
           'the caller\'s, `mine: false` for places of their own, with what is here left as it is and shown to nobody. The next',
-          'administrator with no record is then asked the same: `GET /me` answers them that 409. For anybody else a Workbench that',
-          'is set up changes nothing, and answers whose record that is.',
+          'administrator with no record is then asked the same: `GET /me` answers them that 409. An administrator with a home of',
+          'their own here, with something of theirs in it, is not asked and gets that. For anybody else a Workbench that is set up',
+          'changes nothing, and answers whose record that is. With `done`, dev-system\'s setup marker is then given `doneAt` and',
+          'what `done` holds.',
         ].join('\n'),
-        requestBody: { required: false, content: { 'application/json': { schema: { type: 'object', properties: { mine: { type: 'boolean' } } } } } },
+        requestBody: {
+          required: false,
+          content:  {
+            'application/json': {
+              schema: {
+                type:       'object',
+                properties: {
+                  mine: { type: 'boolean' },
+                  done: { type: 'object', properties: { pluginUid: { type: 'string' }, version: { type: 'string' } } },
+                },
+              },
+            },
+          },
+        },
         responses:   {
-          200: { description: '`{ adopted: true, owner, userId, name, wrote }`: whose record it is, which need not be the caller\'s.' },
+          200: { description: '`{ adopted: true, owner, userId, name, wrote, doneAt }`: whose record it is, which need not be the caller\'s; `doneAt` with `done` only.' },
           409: { description: 'Nothing says whose the data here is: `{ error, finish: \'whose\' }`.' },
+          502: { description: 'Workbench is set up, and the marker could not be written; ask again.' },
           503: { description: 'What is here could not be read; ask again.' },
         },
       },
@@ -1301,7 +1317,8 @@ export const OPENAPI = {
         description: [
           '`services`: dev-api, external-services-api and ui-aggregator-api by their Deployments and pods,',
           'the aggregator\'s APIService (from its discovery: while it is unavailable no namespace finishes',
-          'deleting), the agent pod and the shared browser, each `{ id, label, state, reason }` with `state` ready, starting, down,',
+          'deleting), the agent pod, the shared browser and the access policies (`policies`: down while one does not refuse what',
+          'it must, tried by dry run), each `{ id, label, state, reason }` with `state` ready, starting, down,',
           'missing or unknown (could not be read). `github`: how many of the stores in dev-system have GH_TOKEN',
           '(`holding`), never a store\'s name. `cli`: whether the shared Claude login is',
           'signed in and Antigravity installed, from the last /system/usage read. `callers`: the route guard\'s',
@@ -1543,7 +1560,7 @@ export const OPENAPI = {
         operationId: 'queueConversationMessage',
         summary:     'Queue `{ text }` for its pane to open with, after whatever is already waiting.',
         description: 'Appended under the queue\'s lock with a line between messages, so a second message sent before the pane starts is said after the first rather than instead of it. The pane reads them all as its first prompt when it starts; a pane already running does not read the queue (type into it instead).',
-        responses:   { 200: { description: '`{ id, queued }`: all that is waiting now.' }, 400: { description: 'No text.' }, 409: { description: 'There is no such conversation.' } },
+        responses:   { 200: { description: '`{ id, queued }`: all that is waiting now. `line` and `note` too when it was sent from inside the cluster to a conversation that waits for room, where words it was sent before are kept once.' }, 400: { description: 'No text.' }, 409: { description: 'There is no such conversation.' } },
       },
       delete: {
         operationId: 'unqueueConversationMessage',
@@ -1568,7 +1585,7 @@ export const OPENAPI = {
       post: {
         operationId: 'startConversationPane',
         summary:     'Start its pane detached, so its agent runs (and reads what is queued) with nobody attached.',
-        description: '`{ cli }` (`claude` or `agy`) for a conversation that has never run; otherwise its pane\'s own record says. A workspace\'s pane runs in the workspace\'s checkout with its commands tunnelled into the workspace\'s pod. One that has never run may have to wait for room (`room`, as for `/workspaces/{name}/running`): `{ id, started: false, line }`. `text` with `messageId` is queued for it first, once per id; for one that has run nothing is queued, and `taken` says whether that id went with its start.',
+        description: '`{ cli }` (`claude` or `agy`) for a conversation that has never run; otherwise its pane\'s own record says. A workspace\'s pane runs in the workspace\'s checkout with its commands tunnelled into the workspace\'s pod. One that has never run may have to wait for room (`room`, as for `/workspaces/{name}/running`): `{ id, started: false, line }`. `text` with `messageId` is queued for it first, once per id; for one that has run nothing is queued, and `taken` says whether that id went with its start. One that rests is started at once for a person at a page; asked from inside the cluster (another chat, an automation, a hook) while this Rancher is full, it waits in line too.',
         responses:   { 200: { description: '`{ id, started: true, adapter?, fallback?, taken? }`: `adapter` is what agents-api started (`tmux`, `stream-json` or `acp`), absent from one too old to say; `fallback` when a structured start fell back to the terminal.' }, 400: { description: 'Not a CLI.' }, 502: { description: 'The pane did not start.' }, 503: { description: 'The agent pod is still installing the pane\'s tools (GET /system/agent-tools says how far): start it again when that is done.' } },
       },
     },
@@ -1621,8 +1638,12 @@ export const OPENAPI = {
           '`NOPANE` (not running: start it, or queue the message), `NOBUFFER`, `STUCK` (sitting in its',
           'prompt box unsent) or `NOTTYPED` (never taken). Nothing is read first: a conversation waiting on',
           'an answer takes this as its answer.',
+          '',
+          'A person\'s message starts a resting agent at once. One from inside the cluster (another chat, an automation, a',
+          'hook) waits while this Rancher is full: `said` is then `WAITS`, with its place as `line` and a `note` in words. It is',
+          'kept and delivered by itself when the agent starts, in the order it came: do not send it again.',
         ].join('\n'),
-        responses:   { 200: { description: '`{ id, said }`' }, 400: { description: 'No text.' }, 503: { description: 'agents-api could not be reached.' } },
+        responses:   { 200: { description: '`{ id, said, line?, note? }`' }, 400: { description: 'No text.' }, 503: { description: 'agents-api could not be reached.' } },
       },
     },
     '/conversations/{id}/keys': {
@@ -2129,7 +2150,7 @@ export const OPENAPI = {
       post: { operationId: 'credentialAsk', summary: 'Ask the person for an integration\'s token, as an agent that needs it (a design review needing Figma): body { service: confluence|figma|jira|vpn, reason?, from? }. Their Workbench page opens that integration\'s prompt.', responses: { 200: { description: '{ asked, note }' }, 400: { description: 'An unknown service.' } } },
     },
     '/github/signin': {
-      get: { operationId: 'githubSigninStatus', summary: 'Whether the shared browser is signed in to GitHub, as whom, and who is waiting for it to be: { signedIn, login, reachable, detail, asks: [{ who, reason, at }] }. Signed in, the asks are cleared.', responses: { 200: { description: 'The sign-in and its asks.' } } },
+      get: { operationId: 'githubSigninStatus', summary: 'Whether the shared browser is signed in to GitHub, as whom, and who is waiting for it to be: { signedIn, login, reachable, resting, detail, asks: [{ who, reason, at }] }. `resting` is true of a browser that is stopped until somebody starts it. Signed in, the asks are cleared.', responses: { 200: { description: 'The sign-in and its asks.' } } },
     },
     '/github/signin/request': {
       post: { operationId: 'githubSigninRequest', summary: 'Ask the person to sign the shared browser in to GitHub, as an agent whose evidence cannot be uploaded: every Workbench page shows them a prompt. Body { reason?, from? }; ?wait= up to 600 seconds for it.', responses: { 200: { description: '{ signedIn, waiting?, note }' } } },
@@ -2156,7 +2177,7 @@ export const OPENAPI = {
       post: { operationId: 'connectionCheck', summary: 'Check a credential with its provider before the page saves it, from the cluster (external-services-api, version 6): body { id, value, base, username }, id one of github, jira, confluence, figma, registry, jira-address, confluence-address. Answers { state: ok|refused|forbidden|expired|unreachable|not-found, identity, version, host, expiresAt }, never the value or the provider\'s words.', responses: { 200: { description: 'What the check meant.' } } },
     },
     '/browser/contexts': {
-      get: { operationId: 'browserContexts', summary: 'The shared browser\'s contexts: each workspace\'s { workspace, id, created, used, live, closes, tabs: [{ id, title, url }] }, the contexts nobody filed (others), and the default context\'s tabs (shared). An idle workspace\'s context is closed with its tabs.', responses: { 200: { description: '{ reachable, idleMs, contexts, others, shared }' } } },
+      get: { operationId: 'browserContexts', summary: 'The shared browser\'s contexts: each workspace\'s { workspace, id, created, used, live, closes, tabs: [{ id, title, url }] }, the contexts nobody filed (others), and the default context\'s tabs (shared). An idle workspace\'s context is closed with its tabs.', responses: { 200: { description: '{ reachable, resting, idleMs, contexts, others, shared }' } } },
     },
     '/browser/contexts/{workspace}': {
       post: { operationId: 'browserContextFor', summary: 'The workspace\'s own context in the shared browser, made if it has none, with the person\'s GitHub session copied in: what a browser script drives instead of the default context. A workspace may ask only for its own.', responses: { 200: { description: '{ workspace, id, created, used, made, github }' } } },
@@ -3083,6 +3104,16 @@ export const OPENAPI = {
         operationId: 'readMemberNotifications',
         summary:     'Mark the caller\'s share bell notifications as read.',
         responses:   { 200: { description: 'Updated share bell items.' } },
+      },
+    },
+    '/me/ended-conversations/{id}': {
+      parameters: [{
+        name: 'id', in: 'path', required: true, schema: { type: 'string' },
+      }],
+      delete: {
+        operationId: 'closeEndedConversation',
+        summary:     'Put away one of the caller\'s conversations that ended with their share of a workspace: `GET /conversations` lists it no longer. The transcript stays.',
+        responses:   { 200: { description: '{ ok: true }' }, 404: { description: 'It is not one of those.' } },
       },
     },
     '/workspaces/{name}/seen': {

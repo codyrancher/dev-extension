@@ -28,6 +28,9 @@
 // `never` keeps it from coming up. `is: 'none'` is somebody with no workspace yet, on the Workspaces page, and `signin`
 // has Claude Code signed out. A press may also be `{ text }` (a button by its words), `{ label }` (one by how its
 // accessible name begins) or `{ twice }` (a test id pressed twice at once).
+//
+// `pausedBy` (`{ by, reason }`) is the administrator who paused the workspace, and why. `seen: false` has it still marked as
+// new for the person it is shared with.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +38,7 @@ import { fileURLToPath } from 'node:url';
 import { pageRoutesTables } from './mu-p3-page-routes.mjs';
 import { pageRigWaits } from './page-rig-wait.mjs';
 import { routeGuardParse, routeGuardRule } from '../dev-api/route-guard.mjs';
+import { workspacePausedBy, workspacePausedMark } from '../workspace-paused.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const asked = JSON.parse(process.argv[2] || '{}');
@@ -60,6 +64,9 @@ process.argv[2] = JSON.stringify({ path: `/dashboard/dev/c/_/workspaces${ scenar
 let outside = {};
 
 // ── The workspace ────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Whether the person has opened what is shared with them, as dev-api keeps it: from then on it has been. */
+let seen = scenario.seen !== false;
 
 /** What is running of it: `paused` until it is started here, up again two seconds later. */
 const now = { is: scenario.is, startedAt: 0 };
@@ -120,6 +127,11 @@ function counts() {
 
 const identity = () => (scenario.is === 'pr' ? { kind: 'review', pr: PR, leased: true } : { kind: 'fix', issue: 101, leased: true });
 
+/** Its Deployment, as Rancher has it. */
+const deployment = (c = counts()) => ({
+  metadata: { name: NS, namespace: NS, labels: LABELS, ...workspacePausedMark(scenario.pausedBy) }, spec: { replicas: c.replicas, template: { spec: { containers: [{ name: 'workspace', image: 'node:22' }] } } }, status: { readyReplicas: c.ready },
+});
+
 /** Its row in dev-api's list (reconcileRegistrar), as a person reads it. */
 function row() {
   return {
@@ -139,6 +151,7 @@ function row() {
     owner,
     identity:  identity(),
     ...counts(),
+    ...(workspacePausedBy(deployment()) ? { pausedBy: scenario.pausedBy } : {}),
   };
 }
 
@@ -256,7 +269,7 @@ const listedAs = () => (as() === 'owner' ? [row()] : as() ? [{ ...row(), shareRo
 /** The rows of `GET /workspaces`, which say nothing of how a workspace is: no state, no counts, no title, no identity. */
 function plainRows() {
   return listedAs().map(({ name, namespace, app, cluster, repo, createdAt, owner: whose, shareRole }) => ({
-    name, namespace, app, cluster, repo, createdAt, owner: whose, ownerDisplayName: 'Alex Chen', ...(shareRole ? { shareRole, ownerRemoved: false, unseen: false } : {}),
+    name, namespace, app, cluster, repo, createdAt, owner: whose, ownerDisplayName: 'Alex Chen', ...(shareRole ? { shareRole, ownerRemoved: false, seen } : {}),
   }));
 }
 
@@ -296,6 +309,9 @@ function devApi(method, route, where) {
       }
 
       return { id };
+    }
+    if (route === `/workspaces/${ NAME }/seen`) {
+      seen = true;
     }
 
     return {};
@@ -339,10 +355,14 @@ function objects() {
 
   return {
     namespace: there ? { metadata: { name: NS, labels: LABELS, annotations: { 'dev.rancher.io/title': 'Fix the list\'s order', 'dev.rancher.io/port': '8005', 'dev.rancher.io/scheme': 'https' }, creationTimestamp: iso(3_600_000) } } : null,
-    deployment: there ? { metadata: { name: NS, namespace: NS, labels: LABELS }, spec: { replicas: c.replicas, template: { spec: { containers: [{ name: 'workspace', image: 'node:22' }] } } }, status: { readyReplicas: c.ready } } : null,
+    deployment: there ? deployment(c) : null,
     pod:       there && c.replicas ? {
       metadata: { name: POD, namespace: NS, labels: { ...LABELS, app: NS }, creationTimestamp: iso(60_000) }, spec: {}, status: { phase: 'Running', startTime: iso(60_000), containerStatuses: [{ name: 'workspace', ready: c.ready > 0, restartCount: 0 }] },
     } : null,
+    // Where each collaborator's commands go, beside the workspace's own (dev-api/collab-exec.mjs): this person's, and Kai's.
+    theirs: there ? [...(as() === 'collaborator' ? [['u-rigb', MY_POD]] : []), ['u-kai', `${ NAME }-u-00000001-x`]].map(([userId, name]) => ({
+      metadata: { name, namespace: NS, labels: { ...LABELS, app: name.slice(0, -2), 'dev.rancher.io/kind': 'collab-exec', 'dev.rancher.io/user': userId }, creationTimestamp: iso(60_000) }, spec: {}, status: { phase: 'Running', startTime: iso(60_000) },
+    })) : [],
     instance:  listed() ? { metadata: { name: NAME, labels: LABELS, creationTimestamp: iso(3_600_000) }, spec: { app: 'lte-workspace', namespace: NS, values: { repo: REPO } } } : null,
   };
 }
@@ -355,17 +375,19 @@ const OPEN = /^\/v3\/(?:users|clusters|tokens|token)\b|^\/v1\/uiplugins|^\/v1\/m
 
 /**
  * What the page asks for in a workspace's namespace that Workbench's project roles have, once the namespace is in the
- * owner's project: its pods, their logs and its services for each of them, and a command in a pod for all but a viewer.
+ * owner's project: its pods, their logs and its services for each of them, and a command in one pod for all but a viewer.
  * What else the page asks for there is refused.
  */
 const RIGHTS = [
   new RegExp(`^/v1/pods/${ NS }$`), new RegExp(`^/v1/services/${ NS }(?:/|$)`), new RegExp(`^/api/v1/namespaces/${ NS }/pods/[^/]+/log$`),
 ];
-const COMMAND = new RegExp(`^/api/v1/namespaces/${ NS }/pods/[^/]+/exec$`);
+/** A collaborator's go into a pod of their own, and into the owner's no more (V98). */
+const MY_POD = `${ NAME }-u-1a2b3c4d-x`;
+const command = () => new RegExp(`^/api/v1/namespaces/${ NS }/pods/${ as() === 'collaborator' ? MY_POD : POD }/exec$`);
 let refusedAt = 0;
 /** Counted from the first refusal: a page that draws late, on a busy computer, still meets one. */
 const joined = () => !scenario.joinsMs || Date.now() - (refusedAt ||= Date.now()) >= scenario.joinsMs;
-const mayIn = (at) => !!as() && (RIGHTS.some((re) => re.test(at)) || (as() !== 'viewer' && COMMAND.test(at))) && joined();
+const mayIn = (at) => !!as() && (RIGHTS.some((re) => re.test(at)) || (as() !== 'viewer' && command().test(at))) && joined();
 
 /** What a command in the workspace's pod prints: the branch and one change, whatever it asks of the two. */
 function printed(call) {
@@ -404,7 +426,7 @@ function rancher(method, call) {
     return list(it.deployment);
   }
   if (at === `/v1/pods/${ NS }`) {
-    return list(it.pod);
+    return [200, { data: [...(it.pod ? [it.pod] : []), ...it.theirs] }];
   }
   if (at === `/v1/services/${ NS }/${ NS }`) {
     return it.namespace ? [200, { metadata: { name: NS, namespace: NS }, spec: { ports: [{ name: 'http', port: 8005 }] } }] : [404, { message: 'not found' }];

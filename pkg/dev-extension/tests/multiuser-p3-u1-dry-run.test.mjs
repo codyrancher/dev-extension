@@ -202,8 +202,10 @@ const readBotVerdicts = async() => {};
 const held = { loading: false, loaded: false, error: '', groups: [], prs: [] };
 const dependabotOf = () => held;
 const home = { botReviews: {} };
+const markMerged = (rows) => rows;
 type Json = any;
 ${ fnOf(read('home/home-data.ts'), 'export async function readDependabot(') }
+${ fnOf(read('home/home-data.ts'), 'export async function readBumpReviews(') }
 export { held };
 `);
 
@@ -471,10 +473,10 @@ test('whenAgentUp: every New conversation and ask in the drawer and the phone\'s
   assert.match(fnOf(read('conversations.ts'), 'export async function conversationApi('), /agentUp\(\(\) => conversationCall\(path, init\)\)/);
   assert.match(fnOf(read('conversations.ts'), 'export async function agentUp<T>('), /made = await whenAgentUp\(/);
 
-  assert.match(panel, /async startNew\(cli = '', launch = \{\}\) \{[\s\S]*?const id = await whileHeld\(\(\) => startAgentSession\('panel', '', \{ \.\.\.launch, cli: typeof cli === 'string' \? cli : '' \}\), \(held\) => \{\n\s+this\.startHeld = held \? updateWords\('start', held\) : '';\n\s+\}\);/);
+  assert.match(panel, /async startNew\(cli = '', launch = \{\}\) \{[\s\S]*?const picked = typeof cli === 'string' \? cli : '';[\s\S]*?const id = await whileHeld\(\(\) => startAgentSession\('panel', '', \{ \.\.\.launch, cli: picked \}\), \(held\) => \{\n\s+this\.startHeld = held \? updateWords\('start', held\) : '';\n\s+\}\);/);
   assert.match(panel, /async pickPrompt\(prompt\) \{[\s\S]*?const id = await startAgentSession\('panel', 'first-prompt'\);/);
   assert.match(panel, /async askAssistant\(ask\) \{[\s\S]*?const made = await createConversation\(\{/);
-  assert.match(phone, /async startNew\(cli = '', launch = \{\}\) \{[\s\S]*?const id = await whileHeld\(\(\) => startAgentSession\('panel', '', \{ \.\.\.launch, cli: typeof cli === 'string' \? cli : '' \}\), \(held\) => \{\n\s+this\.startHeld = held \? updateWords\('start', held\) : '';\n\s+\}\);/);
+  assert.match(phone, /async startNew\(cli = '', launch = \{\}\) \{[\s\S]*?const picked = typeof cli === 'string' \? cli : '';[\s\S]*?const id = await whileHeld\(\(\) => startAgentSession\('panel', '', \{ \.\.\.launch, cli: picked \}\), \(held\) => \{\n\s+this\.startHeld = held \? updateWords\('start', held\) : '';\n\s+\}\);/);
   // What it throws is shown where the press was made.
   assert.match(panel, /this\.show\(id\);\n\s+\} catch \(e\) \{\n\s+this\.error = e\?\.message \|\| String\(e\);/);
   assert.match(phone, /this\.open\(session\);\n\s+\} catch \(e\) \{\n\s+this\.error = e\?\.message \|\| String\(e\);/);

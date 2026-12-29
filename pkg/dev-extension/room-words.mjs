@@ -222,7 +222,7 @@ export const ROOM_ROWS = 5;
 /** Why it is busy, by what is short, and why it is full: the rows under it can be small beside either. */
 const roomWhatIsShort = {
   busy: {
-    processor: 'Most of its processor is in use, so everything on it is getting slower.',
+    processor: 'Most of its processor is in use.',
     memory:    'Most of its memory is in use.',
     started:   'A lot was started here in the last few minutes and is still coming up.',
     pods:      'It is running almost as many things as it can.',
@@ -268,7 +268,7 @@ export function roomSheetWords({ level, reason = '', capacity = null, eased = fa
   const started = !full ? 'You can still start work, but it may run slower.' :
     `${ ['memory', 'pods'].includes(reason) ? 'What' : 'A workspace or a tool' } you start waits in line and starts by itself when there is room.`;
   const others = (capacity?.others?.count || 0) > 0 || (capacity?.users || []).some((user) => !user.mine);
-  const last = !capacity || roomCanPause(capacity) ? ` Pause something to make room${ full ? ' sooner' : '' }.` : others ? ' Other people\'s work is using most of it.' : '';
+  const last = !capacity || roomCanPause(capacity) ? ` Pause something to make room${ full ? ' sooner' : '' }.` : others ? ' Most of what is in use is other people\'s work.' : '';
 
   return {
     title: full ? 'This Rancher is full' : 'This Rancher is busy',
@@ -382,13 +382,18 @@ export function roomNamed({ kind, what }) {
   return kind !== 'tool' ? identityQuoted(what) : what.replace(/( for “[^”]*…)$/, '$1”');
 }
 
-/** What was pressed, over the largest users: "“Fix #101” is 3rd in line.", or "13 of yours are in line.". */
+/**
+ * What was pressed, over the largest users: "“Fix #101” is 3rd in line.", or "13 of yours are in line.". What waits only
+ * for its turn at being set up says so: pausing something, which the sheet is for, brings that no nearer.
+ */
 export function roomPressedWords(lines) {
+  const turn = lines.every((line) => line.for === 'turn');
+
   if (lines.length === 1) {
-    return `${ roomNamed(lines[0]) } is ${ roomInLine(lines[0], { inside: true }) }.`;
+    return `${ roomNamed(lines[0]) } is ${ roomInLine(lines[0], { inside: true }) }${ turn ? ' and waits for its turn' : '' }.`;
   }
 
-  return lines.length ? `${ lines.length } of yours are in line.` : '';
+  return lines.length ? `${ lines.length } of yours ${ turn ? 'wait for their turn' : 'are in line' }.` : '';
 }
 
 /** The sheet's one action for what was pressed (`lines`), or null when nothing was just asked. */
@@ -425,7 +430,7 @@ export function roomEntryAction(line) {
     return null;
   }
   if (line.for !== 'turn' && line.level !== 'full' && line.mayStartNow) {
-    return { face: roomStartNow, menu: out ? [roomTakeOutOfLine] : [] };
+    return { face: roomStartNow, menu: out ? [line.wake ? { ...roomTakeOutOfLine, description: 'What was sent to it goes with your next message' } : roomTakeOutOfLine] : [] };
   }
   // On a full Rancher only an administrator may start it, and is asked first.
   const anyway = line.for !== 'turn' && line.level === 'full' && line.mayStartNow;
@@ -508,8 +513,8 @@ export function roomWorkspaceView({
   return { heading, line: said, row, action: { face: face.id === 'take-out' ? roomTakeOut : face, menu } };
 }
 
-/** The one line over a workspace that is held below its usual speed. */
-export const ROOM_SLOWED = 'Slower for now, because this Rancher is full. It speeds up by itself.';
+/** The one line over a workspace that is held below its usual speed, which goes on for minutes after it stops being full. */
+export const ROOM_SLOWED = 'Slower for now, to make room for other work. It speeds up by itself.';
 
 /** What a tool that was started and finds no room says of itself: it starts by itself once there is. */
 export const ROOM_NONE = 'There is no room for it right now.';
@@ -526,7 +531,34 @@ export function roomChatWords(line) {
   return `${ roomInLine(line) }. Your message goes when ${ line?.for === 'turn' ? 'its turn comes' : 'there is room' }.`;
 }
 
-/** The one link after roomChatWords, `{ id, label }` ('start' or 'make-room'), or null. */
+/**
+ * A chat at rest that was sent something from inside the cluster, which is kept until its agent runs: its place while it
+ * waits for room, then how it left the line (`left`, one of the reading's `ended`), else that it rests. `mine` is false
+ * for somebody who only reads it: they have no next message to send, and are told only that it goes once there is room.
+ *
+ * @param {{ line?: any, left?: any, agent?: string, mine?: boolean }} at
+ * @returns {string}
+ */
+export function roomKeptWords({ line = null, left = null, agent = 'Claude', mine = true }) {
+  if (line) {
+    return `${ roomInLine(line) }. What was sent here goes when there is room${ mine ? ', or with your next message' : '' }.`;
+  }
+  const why = left?.how === 'failed' ? roomReason(left.why, `${ agent } did not start`) : left ? 'Taken out of line.' : `${ agent } is resting.`;
+
+  return mine ? `${ why } What was sent here goes with your next message.` : '';
+}
+
+/** What waits in line under a chat's title: not the chat, but a message to it. '' for anything else. */
+export function roomAboutWords(line) {
+  return line?.wake ? 'A message to this chat' : '';
+}
+
+/** A chat in line, where only a mark says it: its title there, and the words beside it on a phone (ROOM_RUN). */
+export function roomChatTitle(line) {
+  return `${ ROOM_RUN }, ${ roomInLine(line, { inside: true }) }`;
+}
+
+/** The one link after roomChatWords or roomKeptWords, `{ id, label }` ('start' or 'make-room'), or null. */
 export function roomChatAction(line, capacity) {
   if (line?.for === 'turn') {
     return null;
@@ -576,7 +608,7 @@ export function roomSign(capacity) {
 
 /** The bell's three (design section 7), each about one thing by name or about several by their number. */
 export function roomLateWords(lines) {
-  return lines.length === 1 ? `${ roomNamed(lines[0]) } has waited over 30 minutes for room on this Rancher.` : `${ lines.length } things have waited over 30 minutes for room on this Rancher.`;
+  return lines.length === 1 ? `${ lines[0].wake ? 'A message to ' : '' }${ roomNamed(lines[0]) } has waited over 30 minutes for room on this Rancher.` : `${ lines.length } things have waited over 30 minutes for room on this Rancher.`;
 }
 
 export function roomEasedWords(ended) {

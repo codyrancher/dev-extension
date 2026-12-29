@@ -8,7 +8,7 @@ const GIB = 1024 ** 3;
 
 export function rig({ nodes = [{ name: 'node-1', cores: 12 }], psi = true, resize = true, rights = true, settings = '' } = {}) {
   const world = {
-    now: Date.parse('2026-11-12T12:00:00Z'), pods: [], maps: new Map(), patches: [], resize, rights, kubelet: true, settings, other: { 'node-1': 0.8 }, version: 100, proc: null, calls: [], logs: [], begun: [], dropped: [], moved: 0, fail: null, setups: [], agents: {}, titles: {},
+    now: Date.parse('2026-11-12T12:00:00Z'), pods: [], maps: new Map(), patches: [], resize, rights, kubelet: true, settings, other: { 'node-1': 0.8 }, version: 100, proc: null, calls: [], logs: [], begun: [], dropped: [], moved: 0, fail: null, apiMs: 0, setups: [], agents: {}, titles: {},
   };
   const refuse = (status, message) => Object.assign(new Error(message), { status });
   const nodeOf = (name) => nodes.find((n) => n.name === name);
@@ -54,9 +54,11 @@ export function rig({ nodes = [{ name: 'node-1', cores: 12 }], psi = true, resiz
     const n = nodeOf(name);
 
     return {
-      node: { cpu: cpu(n.total || 1000, used(name)), memory: { workingSetBytes: (n.memoryUsed ?? 20) * GIB } },
+      node: {
+        cpu: cpu(n.total || 1000, used(name)), memory: { workingSetBytes: (n.memoryUsed ?? 20) * GIB }, systemContainers: n.k3s ? [{ name: 'kubelet', cpu: cpu(1000 + n.k3s * world.now / 1000, n.k3s), memory: { workingSetBytes: GIB } }, { name: 'pods', cpu: cpu(1000 + world.now / 1000, 1), memory: { workingSetBytes: 2 * GIB } }] : undefined,
+      },
       pods: world.pods.filter((p) => p.node === name).map((p) => ({
-        podRef:     { namespace: p.namespace, name: p.object.metadata.name },
+        podRef:     { namespace: p.namespace, name: p.object.metadata.name, uid: p.object.metadata.uid },
         cpu:        cpu(p.total, p.useNow()),
         memory:     { workingSetBytes: p.memory },
         containers: [{ name: p.object.spec.containers[0].name, cpu: cpu(p.total, p.useNow()) }],
@@ -72,6 +74,8 @@ export function rig({ nodes = [{ name: 'node-1', cores: 12 }], psi = true, resiz
       throw refuse(500, 'the apiserver is not well');
     }
     if (path === '/api/v1/nodes') {
+      // A slow apiserver: what asks it waits.
+      world.now += world.apiMs;
       if (!world.rights) {
         throw refuse(403, 'nodes is forbidden');
       }
@@ -186,7 +190,7 @@ export function rig({ nodes = [{ name: 'node-1', cores: 12 }], psi = true, resiz
     process.store = capacityStoreFor({ k8s, namespace: 'dev-system' });
     process.capacity = capacityFor({
       k8s, reader: process.reader, store: process.store, settings: () => world.settings, holder: () => process.holder, now: () => world.now, log, begin,
-      places:     () => world.pods.map((p) => ({ namespace: p.namespace, workspace: p.workspace, tool: p.tool, own: p.tool.startsWith('u-'), label: '', owner: p.owner, since: '' })),
+      places:     () => [...world.pods.map((p) => ({ namespace: p.namespace, workspace: p.workspace, tool: p.tool, own: p.tool.startsWith('u-'), label: '', owner: p.owner, since: '' })), ...(world.made || [])],
       titles:     (workspace) => world.titles[workspace] || {},
       agents:     (workspace) => world.agents[workspace] || [],
       setups:     () => world.setups,

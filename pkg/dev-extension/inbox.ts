@@ -14,7 +14,8 @@
 // ask-<service>, vpn, github-signin, github-scope, dev-version (onboarding P5: every state of Dev's version, in one
 // slot, replacing release, release-next, release-failed, release-rollback, pin and upgrading), and
 // announcement-<id>, room-late, room-eased and room-failed-<entry> (what waits for room on this Rancher),
-// hook-admin-<notice> (what an administrator did to the person's things), member-stock-<user> (Members), and
+// hook-admin-<notice> (what an administrator did to the person's things), member-stock-<user> (Members),
+// share-<owner> (somebody shared their workspaces with the person, changed their role or removed them), and
 // hook-upgrade-<hook> and hooks-upgrade (hooks a release broke; the second has the marks of its hooks). Which items
 // exist is inbox-items.mjs's; what was read and dismissed is inbox-state.mjs's, kept in the person's preferences
 // (`prefs.inbox`) and in this browser until dev-api keeps that field.
@@ -87,9 +88,9 @@ export const inboxState = reactive<{
 const src = reactive<{
   setup: Json; credential: Json; live: Json; asks: Json[]; sessionAsks: Json[]; vpnStatus: Json; signinStatus: Json; pin: string; connections: Json; ends: Json;
   owner: string; local: Record<string, Mark>; prefs: Record<string, Mark> | null; asked: Record<string, { at: string; reason: string }>; now: number;
-  releaseNews: Json[]; room: RoomKept; members: Json[]; notices: Json[]; hookItems: Json[]; authorSaved: boolean;
+  releaseNews: Json[]; room: RoomKept; members: Json[]; shares: Json[]; notices: Json[]; hookItems: Json[]; authorSaved: boolean;
 }>({
-  setup: null, credential: null, live: null, asks: [], sessionAsks: [], vpnStatus: null, signinStatus: null, pin: '', connections: null, ends: null, owner: '', local: {}, prefs: null, asked: {}, now: Date.now(), releaseNews: [], room: {}, members: [], notices: [], hookItems: [], authorSaved: false,
+  setup: null, credential: null, live: null, asks: [], sessionAsks: [], vpnStatus: null, signinStatus: null, pin: '', connections: null, ends: null, owner: '', local: {}, prefs: null, asked: {}, now: Date.now(), releaseNews: [], room: {}, members: [], shares: [], notices: [], hookItems: [], authorSaved: false,
 });
 
 const listeners = new Set<(view: Json) => void>();
@@ -218,6 +219,7 @@ function recompute(): void {
     room:          room.state === 'read' ? { capacity: room.capacity, from: src.room.from || 0, watched: src.room.watched } : null,
     version:       versionItem(),
     members:       src.members,
+    shares:        src.shares,
     notices:       src.notices,
     noticesDismissed,
     hookItems:     src.hookItems,
@@ -471,6 +473,10 @@ function follow(): void {
     watchApi('/members', (value: Json) => {
       src.members = Array.isArray(value?.stockMembers) ? value.stockMembers : [];
     }, { every: 300_000 });
+    // What the owners of workspaces shared with the person did about them: shared, another role, or no longer.
+    watchApi('/members/notifications', (value: Json) => {
+      src.shares = Array.isArray(value?.items) ? value.items : [];
+    }, { every: 60_000 });
   }, { immediate: true });
   // What waits for room: anybody's who starts something, so it is not only an administrator's. A dev-api without it
   // answers 404, and nothing is listed.
@@ -721,16 +727,19 @@ export async function runInboxAction(item: Json): Promise<boolean> {
   }
 
   switch (action.id) {
-  case 'retry':
+  case 'retry': {
     await retryClusterInstall();
     await probeDevApiHealth();
     recompute();
+    const still = inboxState.view.shown.find((one: Json) => one.id === item.id);
+
     // A row that is fixed leaves the list by itself, so "Done" would only be read on one that is not.
-    if (inboxState.view.shown.some((one: Json) => one.id === item.id)) {
-      throw new Error('Still not working. This goes away by itself once it does.');
+    if (still) {
+      throw new Error(still.retried || 'Still not working. This goes away by itself once it does.');
     }
 
     return true;
+  }
   case 'setup':
     await closeInbox();
     await router()?.push({ name: SETUP_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } }).catch(() => undefined);

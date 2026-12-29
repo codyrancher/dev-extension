@@ -63,9 +63,8 @@ export function onlyHere(holds) {
   ]);
 }
 
-/** The delete's question (workspace-inventory.mjs deleteQuestion), with what would be lost said first. */
-export function deleteQuestionWith(title, holds) {
-  const question = deleteQuestion(title);
+/** A question before a workspace is deleted, with what would be lost said first. */
+export function questionWithHolds(question, holds) {
   const lost = onlyHere(holds);
 
   if (lost) {
@@ -73,4 +72,32 @@ export function deleteQuestionWith(title, holds) {
   }
 
   return { ...question, message: `${ holds?.known ? 'All its work is on GitHub.' : 'It could not be checked for work that is not on GitHub, which would be lost.' } ${ question.message }` };
+}
+
+/** The delete's question (workspace-inventory.mjs deleteQuestion), with what would be lost said first. */
+export function deleteQuestionWith(title, holds) {
+  return questionWithHolds(deleteQuestion(title), holds);
+}
+
+/** How long a delete's button waits to hear what the workspace holds. */
+export const HOLDS_BUTTON_MS = 5_000;
+
+/**
+ * `question` opened at once (components/ask.ts `check`), while `read` finds out what the workspace holds. Its button waits
+ * for that, but never longer than HOLDS_BUTTON_MS: then it says that it could not be checked, until the answer does come.
+ */
+export function questionCheckingHolds(question, read) {
+  return {
+    ...question,
+    message: `Checking for work that is not on GitHub… ${ question.message }`,
+    check:   (say) => {
+      const told = (holds) => say(questionWithHolds(question, holds));
+      const late = setTimeout(() => told(null), HOLDS_BUTTON_MS);
+
+      Promise.resolve().then(read).catch(() => null).then((holds) => {
+        clearTimeout(late);
+        told(holds);
+      });
+    },
+  };
 }

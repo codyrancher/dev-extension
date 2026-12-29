@@ -42,6 +42,7 @@ import { machineWorkspaceRows } from '../workspace-inventory.mjs';
 import { conversationProject, locationSlug } from '../conversation-id.mjs';
 import { personIdOf } from '../person-id.mjs';
 import { machineConversationRoute } from './machines-b-rig.mjs';
+import { openCapacity } from './capacity-open.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -251,7 +252,6 @@ function creator({ caller = 'person', person = A, made = (body) => ({ id: 'm-lab
     agentsApiFor:             () => client,
     agentsHeldFor:            () => agentsListingEmpty(),
     conversationsRing:        () => {},
-    installationNamed:        async() => null,
     projectMembersCallerRole: () => '',
     projectMembersState:      {},
     agentPlacesAdopted:       () => true,
@@ -617,6 +617,7 @@ function fold() {
   const written = [];
   let held = { v: 1, items: {} };
   const absorb = built({
+    capacity:           openCapacity,
     conversationDoc:    async() => held,
     listingDocHeld:     false,
     agentsListingRow,

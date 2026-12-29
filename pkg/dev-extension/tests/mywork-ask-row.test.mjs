@@ -22,6 +22,7 @@ import {
 import { asksFromConversations } from '../ask-chips.mjs';
 import { ClaudeStreamAdapter } from '../seed/agent/claude-stream-adapter.mjs';
 import { FakeTransport } from './claude-replay.mjs';
+import { openCapacity } from './capacity-open.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -196,7 +197,7 @@ function devApi() {
   const said = { now: 'Here is the plan for the badge.' };
   const absorb = new Function(...[
     'conversationDoc', 'listingDocHeld', 'agentsListingRow', 'agentsListingReborn', 'agentsListingState', 'agentsListingUnseen', 'watch', 'hookGap',
-    'SETTLED', 'detailOf', 'agentRootOf', 'ITEM_CAP', 'GONE_TTL_MS', 'writeConversations', 'console', 'Date',
+    'SETTLED', 'detailOf', 'agentRootOf', 'ITEM_CAP', 'GONE_TTL_MS', 'writeConversations', 'console', 'capacity', 'Date',
   ], `${ serverSlice('absorb') }\n${ serverSlice('foldOne') }\nreturn absorb;`)(
     async() => doc, false, agentsListingRow, agentsListingReborn, agentsListingState, agentsListingUnseen, { first: false }, () => null,
     new Set(['input', 'idle', 'finished']),
@@ -207,7 +208,7 @@ function devApi() {
     },
     () => '/agent-workspace', 400, 6 * 3600_000, async(next) => {
       doc = next;
-    }, { log: () => {} },
+    }, { log: () => {} }, openCapacity,
     class extends Date {
       constructor(...args) {
         super(...(args.length ? args : [clock.t]));

@@ -512,8 +512,8 @@ export function lteWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED, {
             '  labels:',
             '    app: ${namespace}',
             WORKSPACE_LABELS,
+            // No `replicas`: a pause and a start write it, and Fleet refuses a whole release that says otherwise (V101).
             'spec:',
-            '  replicas: 1',
             '  selector:',
             '    matchLabels:',
             '      app: ${namespace}',

@@ -5,28 +5,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ADMISSION_CONFIG_MAP,
-  ADMISSION_CONFIG_MANAGED_BY_LABEL, ADMISSION_CONFIG_MANAGED_BY_VALUE, ADMISSION_CONFIG_WORKSPACE_LABEL,
-  admissionConfigMapBody, admissionConfigParse, admissionConfigSync,
-  admissionConfigNamespaceProvenance,
+  ADMISSION_CONFIG_MANAGED_BY_LABEL, ADMISSION_CONFIG_MANAGED_BY_VALUE,
 } from '../dev-api/admission-config.mjs';
 import {
   PERSON_PROJECT_ANNOTATION, PERSON_PROJECT_CREATOR_RBAC,
   personProjectBackingNamespace, personProjectDisplayName, personProjectIsExcludedNamespace, personProjectAssertUnprojected,
-  personProjectBody, personProjectEnsure,
+  personProjectBody, personProjectEnsure, personProjectsMark, PERSON_PROJECT_OWNER_LABEL,
 } from '../dev-api/person-project.mjs';
 import {
   TREE_VOLUMES_STORAGE_CLASS,
   treeVolumesObjects, treeVolumesPodSpec, treeVolumesNamespacePatch, treeVolumesEnsure, treeVolumesDelete,
 } from '../dev-api/tree-volumes.mjs';
 import {
-  callerClassPlace, callerClassFor, callerClassDownstreamMint, callerClassDownstreamVerify,
+  callerClassFor, callerClassDownstreamMint, callerClassDownstreamVerify,
 } from '../dev-api/caller-class.mjs';
 import {
   routeGuardMode, routeGuardWorkspaceMode, routeGuardFor,
 } from '../dev-api/route-guard.mjs';
 import {
-  WORKBENCH_ELSEWHERE_REFUSAL, WORKBENCH_NAMESPACES_POLICY, WORKBENCH_NAMESPACES_REFUSAL, WORKBENCH_ROLES_POLICY, WORKBENCH_ROLES_REFUSAL,
+  WORKBENCH_ELSEWHERE_REFUSAL, WORKBENCH_NAMESPACES_POLICY, WORKBENCH_NAMESPACES_REFUSAL, WORKBENCH_PROJECT_OWNER, WORKBENCH_ROLES_POLICY, WORKBENCH_ROLES_REFUSAL,
   workbenchAccessObjects,
 } from '../ui-aggregator-install.mjs';
 import {
@@ -53,94 +50,53 @@ test('P5.0: all 7 soft-line pins enforce 800,000 with Phase 5 Q1 + Live hooks LH
 
 // ── P5.1: Admission policies (S28, S29) and namespace provenance ────────────────────────────────
 
-test('P5.1 S28: policy manifest uses exact Designer §2.3 name and refusal sentence', () => {
-  const [policy, binding] = [workbenchRolesPolicy, workbenchRolesBinding];
-
-  assert.equal(policy.apiVersion, 'admissionregistration.k8s.io/v1');
-  assert.equal(policy.kind, 'ValidatingAdmissionPolicy');
-  assert.equal(policy.metadata.name, 'workbench-roles.dev.rancher.io');
-  assert.equal(policy.spec.validations[0].message, 'This is a Workbench project, so it shares only through Workbench roles. Choose Workbench viewer or Workbench collaborator.');
-  assert.equal(binding.kind, 'ValidatingAdmissionPolicyBinding');
-  assert.equal(binding.metadata.name, WORKBENCH_ROLES_POLICY);
-  assert.equal(binding.spec.policyName, WORKBENCH_ROLES_POLICY);
-  assert.deepEqual(binding.spec.validationActions, ['Deny']);
-  assert.equal(binding.spec.paramRef.name, ADMISSION_CONFIG_MAP);
-  // Verify S28 CEL extracts bare project id from `local:p-...` and checks flat `project.<id>` key in params.data
-  const vars = Object.fromEntries(policy.spec.variables.map((v) => [v.name, v.expression]));
-
-  assert.match(vars.pid, /contains\(':'\).*split\(':'\)\[1\]/);
-  assert.equal(vars.projectKey, "'project.' + variables.pid");
-  assert.match(vars.isWorkbench, /variables\.projectKey in params\.data/);
-  assert.match(vars.isOwner, /params\.data\[variables\.projectKey\] == variables\.user/);
+test('P5.1 S28, S29: the manifests, which take nothing from a ConfigMap (V70)', () => {
+  for (const [policy, binding, name, message, operations] of [
+    [workbenchRolesPolicy, workbenchRolesBinding, WORKBENCH_ROLES_POLICY, 'This is a Workbench project, so it shares only through Workbench roles. Choose Workbench viewer or Workbench collaborator.', ['CREATE']],
+    [workbenchNamespacesPolicy, workbenchNamespacesBinding, WORKBENCH_NAMESPACES_POLICY, WORKBENCH_NAMESPACES_REFUSAL, ['CREATE', 'UPDATE']],
+  ]) {
+    assert.deepEqual([policy.apiVersion, policy.kind, policy.metadata.name], ['admissionregistration.k8s.io/v1', 'ValidatingAdmissionPolicy', name]);
+    assert.equal(policy.spec.validations[0].message, message);
+    assert.deepEqual(policy.spec.matchConstraints.resourceRules[0].operations, operations);
+    assert.deepEqual([binding.kind, binding.metadata.name], ['ValidatingAdmissionPolicyBinding', name]);
+    // An apiserver that has stopped its watch of ConfigMaps never starts it again, so a parameter is as it was then.
+    assert.deepEqual(binding.spec, { policyName: name, validationActions: ['Deny'] });
+    assert.equal('paramKind' in policy.spec, false);
+    assert.doesNotMatch(JSON.stringify(policy.spec), /params/);
+  }
+  assert.equal(WORKBENCH_ROLES_POLICY, 'workbench-roles.dev.rancher.io');
+  assert.equal(WORKBENCH_PROJECT_OWNER, PERSON_PROJECT_OWNER_LABEL, 'the label dev-api writes is the one the policy reads');
 });
 
-test('P5.1 S28: CEL evaluator enforces Workbench roles on Workbench projects', () => {
-  const params = admissionConfigMapBody({ projects: { 'local:p-alex': 'u-alex', 'local:p-6gklz': 'u-4xw7c' }, admins: ['u-admin'] });
-
-  // Flat ConfigMap keys are written alongside JSON `projects` with `<cluster>:` stripped (N=56 Blocker 1)
-  assert.equal(params.data['project.p-alex'], 'u-alex');
-  assert.equal(params.data['project.p-6gklz'], 'u-4xw7c');
-  assert.equal(params.data['project.local:p-6gklz'], undefined);
-
-  // Refused for another user B (even when requested by admin D or owner A)
-  for (const [actor, role] of [
-    ['u-admin', 'project-member'],
-    ['u-alex', 'project-owner'],
-    ['u-alex', 'read-only'],
-    ['u-alex', 'workbench-owner'],
-  ]) {
-    const res = askRoles({
-      object:  { projectName: 'local:p-alex', roleTemplateName: role, userName: 'u-bo' },
-      request: { operation: 'CREATE', namespace: 'local-p-alex', userInfo: { username: actor, groups: ['system:authenticated'] } },
-      params,
-    });
-
-    assert.equal(res.allowed, false, `${ actor } adding u-bo as ${ role } must be refused`);
-    assert.equal(res.message, WORKBENCH_ROLES_REFUSAL);
-  }
-
-  // N=56 Blocker 1: explicitly verify local:p-6gklz denies project-owner and project-member for non-owner
-  for (const role of ['project-owner', 'project-member']) {
-    const denied = askRoles({
-      object:  { projectName: 'local:p-6gklz', roleTemplateName: role, userName: 'u-g2f2f' },
-      request: { operation: 'CREATE', namespace: 'local-p-alex', userInfo: { username: 'u-admin', groups: ['system:authenticated'] } },
-      params,
-    });
-
-    assert.equal(denied.allowed, false, `local:p-6gklz must deny ${ role } for non-owner`);
-    assert.equal(denied.message, WORKBENCH_ROLES_REFUSAL);
-  }
-
-  // Allowed for B: workbench-viewer and workbench-collaborator
-  for (const role of ['workbench-viewer', 'workbench-collaborator']) {
-    const res = askRoles({
-      object:  { projectName: 'local:p-alex', roleTemplateName: role, userName: 'u-bo' },
-      request: { operation: 'CREATE', namespace: 'local-p-alex', userInfo: { username: 'u-alex', groups: ['system:authenticated'] } },
-      params,
-    });
-
-    assert.equal(res.allowed, true, `u-bo as ${ role } must be allowed`);
-  }
-
-  // Allowed for owner's own project-owner / workbench-owner
-  for (const role of ['project-owner', 'workbench-owner']) {
-    const res = askRoles({
-      object:  { projectName: 'local:p-alex', roleTemplateName: role, userName: 'u-alex' },
-      request: { operation: 'CREATE', namespace: 'local-p-alex', userInfo: { username: 'system:serviceaccount:dev-system:dev-api', groups: [] } },
-      params,
-    });
-
-    assert.equal(res.allowed, true, `owner u-alex as ${ role } must be allowed`);
-  }
-
-  // Non-Workbench project is unaffected
-  const other = askRoles({
-    object:  { projectName: 'local:p-other', roleTemplateName: 'project-member', userName: 'u-bo' },
-    request: { operation: 'CREATE', namespace: 'local-p-alex', userInfo: { username: 'u-admin', groups: [] } },
-    params,
+test('P5.1 S28: a Workbench project is shared through Workbench roles only, whoever asks', () => {
+  const namespace = { metadata: { name: 'local-p-alex', labels: { [WORKBENCH_PROJECT_OWNER]: 'u-alex' } } };
+  const asked = (object, actor = 'u-alex', where = namespace) => askRoles({
+    object: { projectName: 'local:p-alex', ...object }, request: { operation: 'CREATE', namespace: where.metadata.name, userInfo: { username: actor, groups: ['system:authenticated'] } }, namespace: where, may: actor === 'u-admin',
   });
 
-  assert.equal(other.allowed, true);
+  for (const [object, actor] of [
+    [{ roleTemplateName: 'project-member', userName: 'u-bo' }, 'u-admin'],
+    [{ roleTemplateName: 'project-owner', userName: 'u-bo' }],
+    [{ roleTemplateName: 'read-only', userName: 'u-bo' }],
+    [{ roleTemplateName: 'workbench-owner', userName: 'u-bo' }],
+    // A group's, or somebody's from the login provider, has no `userName`.
+    [{ roleTemplateName: 'project-owner', groupPrincipalName: 'github_team://1' }],
+    [{}],
+  ]) {
+    assert.deepEqual(asked(object, actor), { allowed: false, message: WORKBENCH_ROLES_REFUSAL, asked: [] }, JSON.stringify(object));
+  }
+  for (const object of [
+    { roleTemplateName: 'workbench-viewer', userName: 'u-bo' }, { roleTemplateName: 'workbench-collaborator', groupPrincipalName: 'github_team://1' },
+    { roleTemplateName: 'project-owner', userName: 'u-alex' }, { roleTemplateName: 'workbench-owner', userName: 'u-alex' },
+  ]) {
+    assert.equal(asked(object).allowed, true, JSON.stringify(object));
+  }
+  // Any other project, on a Rancher without Workbench projects too, is none of ours: also with nothing on its namespace.
+  for (const metadata of [{ name: 'local-p-other' }, { name: 'local-p-other', labels: {} }, { name: 'local-p-other', labels: { env: 'dev' }, annotations: {} }]) {
+    for (const object of [{ roleTemplateName: 'project-member', userName: 'u-bo' }, { groupPrincipalName: 'github_team://1' }, {}]) {
+      assert.equal(asked({ projectName: 'local:p-other', ...object }, 'system:serviceaccount:cattle-system:rancher', { metadata }).allowed, true);
+    }
+  }
 });
 
 test('V84: every list in a policy holds plain strings: the apiserver refuses one with a computed value in it, and keeps the old policy', () => {
@@ -154,209 +110,93 @@ test('V84: every list in a policy holds plain strings: the apiserver refuses one
 });
 
 test('V76: a project is shared from its own namespace, so nobody passes on one that is not theirs', () => {
-  const params = admissionConfigMapBody({ projects: { 'local:p-alex': 'u-alex', 'local:p-bo': 'u-bo' }, admins: [] });
-  const asked = (role, projectName, namespace, operation = 'CREATE') => askRoles({
-    object: { projectName, roleTemplateName: role, userName: 'u-cam' }, request: { operation, namespace, userInfo: { username: 'u-bo', groups: [] } }, params,
+  const asked = (role, projectName, metadata, userName = 'u-cam') => askRoles({
+    object: { ...(projectName ? { projectName } : {}), roleTemplateName: role, userName }, request: { operation: 'CREATE', namespace: metadata.name, userInfo: { username: 'u-bo', groups: [] } }, namespace: { metadata },
   });
+  const theirs = { name: 'local-p-bo', labels: { [WORKBENCH_PROJECT_OWNER]: 'u-bo' } };
+  const workspace = { name: 'dev-lte-one', annotations: { 'field.cattle.io/projectId': 'local:p-bo' } };
 
   // Bo works in Alex's project, so holds there what they would give, and may write bindings where their own project is.
-  for (const role of ['workbench-viewer', 'workbench-collaborator']) {
-    for (const namespace of ['local-p-bo', 'dev-lte-one']) {
-      assert.deepEqual(asked(role, 'local:p-alex', namespace), { allowed: false, message: WORKBENCH_ELSEWHERE_REFUSAL }, `${ role } from ${ namespace }`);
+  for (const role of ['workbench-viewer', 'workbench-collaborator', 'project-member']) {
+    for (const metadata of [theirs, workspace]) {
+      assert.deepEqual(asked(role, 'local:p-alex', metadata), {
+        allowed: false, message: metadata === theirs && role === 'project-member' ? WORKBENCH_ROLES_REFUSAL : WORKBENCH_ELSEWHERE_REFUSAL, asked: [],
+      }, `${ role } from ${ metadata.name }`);
     }
-    assert.equal(asked(role, 'local:p-bo', 'local-p-bo').allowed, true);
   }
-  assert.equal(asked('project-member', 'local:p-bo', 'dev-lte-one').message, WORKBENCH_ROLES_REFUSAL, 'nor their own with another role');
+  assert.equal(asked('project-member', 'local:p-bo', workspace).allowed, false, 'nor their own with another role, from where the project is not known');
+  assert.equal(asked('project-owner', 'local:p-alex', theirs, 'u-bo').message, WORKBENCH_ELSEWHERE_REFUSAL, 'nor what is theirs in their own');
+  assert.equal(asked('workbench-viewer', 'local:p-bo', theirs).allowed, true);
   // An older Rancher's namespace is the project's name, another cluster's has that cluster's.
-  assert.equal(asked('workbench-viewer', 'local:p-bo', 'p-bo').allowed, true);
-  assert.equal(asked('workbench-viewer', 'c-m-1:p-2', 'c-m-1-p-2').allowed, true);
-  // Rancher finishes with one that is there already, wherever it is, and a role of Rancher's own is none of ours.
-  assert.equal(asked('workbench-viewer', 'local:p-alex', 'dev-lte-one', 'UPDATE').allowed, true);
-  assert.equal(asked('project-member', 'local:p-other', 'elsewhere').allowed, true);
-});
-
-test('P5.1 S29: policy manifest and CEL evaluator block non-Workbench dev-* and dev.rancher.io/* namespaces', () => {
-  const [policy, binding] = [workbenchNamespacesPolicy, workbenchNamespacesBinding];
-
-  assert.equal(policy.metadata.name, WORKBENCH_NAMESPACES_POLICY);
-  assert.equal(binding.spec.policyName, WORKBENCH_NAMESPACES_POLICY);
-
-  const params = admissionConfigMapBody({ projects: {}, admins: ['u-admin'] });
-
-  // Standard user C refused for dev-* name, dev.rancher.io/* label, or dev.rancher.io/* annotation
-  for (const object of [
-    { metadata: { name: 'dev-fake' } },
-    { metadata: { name: 'ordinary', labels: { 'dev.rancher.io/workspace': 'x' } } },
-    { metadata: { name: 'ordinary', annotations: { 'dev.rancher.io/owner': 'local---u-c' } } },
-  ]) {
-    const res = askNamespaces({
-      object,
-      request: { userInfo: { username: 'u-cam', groups: ['system:authenticated'] } },
-      params,
-    });
-
-    assert.equal(res.allowed, false);
-    assert.equal(res.message, WORKBENCH_NAMESPACES_REFUSAL);
-  }
-
-  // Standard user C allowed on ordinary namespace without dev.rancher.io/*
-  assert.equal(askNamespaces({
-    object:  { metadata: { name: 'my-app', labels: { env: 'dev' } } },
-    request: { userInfo: { username: 'u-cam', groups: ['system:authenticated'] } },
-    params,
-  }).allowed, true);
-
-  // Allowed actors: dev-api, Fleet agent, admin, system:masters
-  for (const userInfo of [
-    { username: 'system:serviceaccount:dev-system:dev-api', groups: [] },
-    { username: 'system:serviceaccount:cattle-fleet-local-system:fleet-agent', groups: [] },
-    { username: 'u-admin', groups: ['system:authenticated'] },
-    { username: 'kube-admin', groups: ['system:masters'] },
-  ]) {
-    assert.equal(askNamespaces({
-      object:  { metadata: { name: 'dev-ws1' } },
-      request: { userInfo },
-      params,
-    }).allowed, true);
+  assert.equal(asked('workbench-viewer', 'local:p-bo', { ...theirs, name: 'p-bo' }).allowed, true);
+  assert.equal(asked('workbench-viewer', 'c-m-1:p-2', { name: 'c-m-1-p-2' }).allowed, true);
+  assert.equal(asked('workbench-viewer', 'local:p-bo', { name: 'elsewhere' }).allowed, false);
+  // And what has nothing to do with Workbench is none of ours, a binding Rancher itself has yet to refuse too.
+  for (const projectName of ['local:p-other', '']) {
+    assert.equal(asked('project-member', projectName, { name: 'elsewhere' }).allowed, true);
   }
 });
 
-test('P5.1: admissionConfigSync creates, skips identical, and patches on change', async() => {
-  const store = new Map();
-  const calls = [];
-  const k8s = async(url, init = {}) => {
-    const method = init.method || 'GET';
+test('P5.1 S29: only Workbench and administrators make a dev-* namespace or one with a dev.rancher.io/* mark', () => {
+  const asked = (metadata, username, { may = false, groups = ['system:authenticated'] } = {}) => askNamespaces({
+    object: { metadata }, request: { userInfo: { username, groups } }, namespace: null, may,
+  });
+  const ours = [
+    { name: 'dev-fake' },
+    { name: 'ordinary', labels: { 'dev.rancher.io/workspace': 'x' } },
+    { name: 'ordinary', annotations: { 'dev.rancher.io/owner': 'local---u-c' } },
+  ];
 
-    calls.push(`${ method } ${ url }`);
-    if (method === 'GET') {
-      if (!store.has(url)) {
-        throw Object.assign(new Error('not found'), { status: 404 });
-      }
-
-      return store.get(url);
+  for (const metadata of ours) {
+    assert.deepEqual(asked(metadata, 'u-cam'), { allowed: false, message: WORKBENCH_NAMESPACES_REFUSAL, asked: [['*', '*', '*']] });
+    // Whoever may do everything, as the apiserver has it now: a second setup's administrator, and Rancher itself.
+    for (const actor of ['u-admin', 'system:serviceaccount:cattle-system:rancher']) {
+      assert.equal(asked(metadata, actor, { may: true }).allowed, true, actor);
     }
-    if (method === 'POST') {
-      const body = JSON.parse(init.body);
-
-      store.set(`${ url }/${ body.metadata.name }`, body);
-
-      return body;
+    for (const actor of ['dev-system:dev-api', 'cattle-fleet-system:fleet-agent', 'cattle-fleet-local-system:fleet-agent']) {
+      assert.equal(asked(metadata, `system:serviceaccount:${ actor }`).allowed, true, actor);
     }
-    if (method === 'PATCH') {
-      const held = store.get(url);
-      const patch = JSON.parse(init.body);
-      const nextData = { ...held.data };
+    assert.equal(asked(metadata, 'kube-admin', { groups: ['system:masters'] }).allowed, true);
+  }
+  // Everybody else's namespaces, whoever makes them, and the apiserver is not even asked.
+  for (const metadata of [{ name: 'my-app' }, { name: 'my-app', labels: { env: 'dev' }, annotations: { 'field.cattle.io/projectId': 'c-1:p-1' } }, { name: 'c-m-1', labels: {}, annotations: {} }]) {
+    assert.deepEqual(asked(metadata, 'u-cam'), { allowed: true, message: '', asked: [] });
+  }
+});
 
-      for (const [k, v] of Object.entries(patch.data || {})) {
-        if (v === null) {
-          delete nextData[k];
-        } else {
-          nextData[k] = v;
+test('V70: every person\'s project is marked as theirs, those of an earlier setup or release too', async() => {
+  const project = (name, user, more = {}) => ({ metadata: { name, labels: { 'dev.rancher.io/kind': 'person-project', 'dev.rancher.io/user': user }, ...more }, status: { backingNamespace: `local-${ name }` } });
+  const cluster = (projects, marked = {}, fails = () => false) => {
+    const it = { patched: [] };
+
+    it.k8s = async(url, init = {}) => {
+      if (init.method === 'PATCH') {
+        if (fails(url)) {
+          throw new Error('no answer');
         }
-      }
-      const next = { ...held, data: nextData };
+        it.patched.push([url, JSON.parse(init.body).metadata.labels[PERSON_PROJECT_OWNER_LABEL]]);
 
-      store.set(url, next);
-
-      return next;
-    }
-    throw new Error(`unexpected ${ method }`);
-  };
-
-  const r1 = await admissionConfigSync({ k8s, projects: { 'local:p-1': 'u-a' }, admins: ['u-d'] });
-
-  assert.deepEqual(r1, { wrote: true, created: true });
-  const cmUrl = `/api/v1/namespaces/dev-system/configmaps/${ ADMISSION_CONFIG_MAP }`;
-
-  assert.equal(store.get(cmUrl).data['project.p-1'], 'u-a');
-  assert.equal(store.get(cmUrl).data['project.local:p-1'], undefined);
-  const r2 = await admissionConfigSync({ k8s, projects: { 'p-1': 'u-a' }, admins: ['u-d'] });
-
-  assert.deepEqual(r2, { wrote: false, created: false });
-  const r3 = await admissionConfigSync({ k8s, projects: { 'p-1': 'u-a', 'local:p-2': 'u-c' }, admins: ['u-d'] });
-
-  assert.deepEqual(r3, { wrote: true, created: false });
-  assert.equal(store.get(cmUrl).data['project.p-1'], 'u-a');
-  assert.equal(store.get(cmUrl).data['project.p-2'], 'u-c');
-  assert.deepEqual(admissionConfigParse(store.get(cmUrl)).projects, { 'p-1': 'u-a', 'p-2': 'u-c' });
-
-  // Added to, never written over: a project out of the map is one Rancher's own sharing works on again.
-  assert.deepEqual(await admissionConfigSync({ k8s, projects: { 'p-3': 'u-e' } }), { wrote: true, created: false });
-  assert.deepEqual(admissionConfigParse(store.get(cmUrl)), { projects: { 'p-1': 'u-a', 'p-2': 'u-c', 'p-3': 'u-e' }, admins: ['u-d'] });
-
-  // Another's project written between the read and the write is kept: the write is refused, and made again over it.
-  let between = true;
-  const contended = async(url, init = {}) => {
-    if (init.method === 'PATCH' && between) {
-      between = false;
-      const held = store.get(url);
-
-      store.set(url, { ...held, data: { ...held.data, projects: JSON.stringify({ ...JSON.parse(held.data.projects), 'p-4': 'u-f' }), 'project.p-4': 'u-f' } });
-      throw Object.assign(new Error('the object has been modified'), { status: 409 });
-    }
-
-    return k8s(url, init);
-  };
-
-  await admissionConfigSync({ k8s: contended, projects: { 'p-5': 'u-g' } });
-  assert.deepEqual(Object.keys(admissionConfigParse(store.get(cmUrl)).projects), ['p-1', 'p-2', 'p-3', 'p-4', 'p-5']);
-
-  // And one that cannot be read is not one with nothing in it.
-  calls.length = 0;
-  await assert.rejects(admissionConfigSync({
-    k8s: async(url, init = {}) => {
-      if (url === cmUrl && !init.method) {
-        throw Object.assign(new Error('no answer'), { status: 503 });
+        return {};
       }
 
-      return k8s(url, init);
-    },
-    projects: { 'p-6': 'u-h' },
-  }), (e) => e.status === 503);
-  assert.deepEqual(calls.filter((c) => !c.startsWith('GET')), []);
-});
+      return url.startsWith('/api/v1/namespaces?') ? { items: Object.entries(marked).map(([name, owner]) => ({ metadata: { name, labels: { [PERSON_PROJECT_OWNER_LABEL]: owner } } })) } : { items: projects };
+    };
 
-test('P5.1 S29: callerClassPlace rejects unmanaged namespace and wrong-cluster Installation', () => {
-  const pod = {
-    metadata: { name: 'ws-0', namespace: 'dev-hijack', uid: 'uid-1' },
-    status:   { phase: 'Running' },
-    spec:     {},
+    return it;
   };
-  const instance = {
-    metadata: { name: 'hijack', labels: { 'dev.rancher.io/owner': 'local---u-a' } },
-    spec:     { namespace: 'dev-hijack', targets: [{ clusterName: 'local' }] },
-  };
+  const all = [project('p-1', 'u-ann'), project('p-2', 'u-bob'), project('p-3', 'u-cat', { deletionTimestamp: '2026-12-28T00:00:00Z' }), project('p-4', '')];
+  const c = cluster(all, { 'local-p-1': 'u-ann', 'local-p-2': 'u-ann' });
 
-  // Unmanaged namespace -> unproven
-  const unmanaged = callerClassPlace([pod], {
-    instance,
-    namespaceObj: { metadata: { name: 'dev-hijack', labels: {} } },
-    clusterId:    'local',
-  });
+  await personProjectsMark({ k8s: c.k8s });
+  assert.deepEqual(c.patched, [['/api/v1/namespaces/local-p-2', 'u-bob']], 'what is marked right is left, and what is going too');
+  const none = cluster([]);
 
-  assert.equal(unmanaged.class, 'unproven');
-  assert.match(unmanaged.why, /lacks Workbench provenance/);
+  await personProjectsMark({ k8s: none.k8s });
+  assert.deepEqual(none.patched, []);
+  const one = cluster(all, {}, (url) => url.endsWith('/local-p-1'));
 
-  // Wrong cluster -> unproven
-  const wrongCluster = callerClassPlace([pod], {
-    instance,
-    namespaceObj: { metadata: { name: 'dev-hijack', labels: { [ADMISSION_CONFIG_MANAGED_BY_LABEL]: ADMISSION_CONFIG_MANAGED_BY_VALUE, [ADMISSION_CONFIG_WORKSPACE_LABEL]: 'hijack' } } },
-    clusterId:    'c-m-other',
-  });
-
-  assert.equal(wrongCluster.class, 'unproven');
-  assert.match(wrongCluster.why, /does not target cluster/);
-
-  // Valid provenance + matching cluster -> workspace
-  const valid = callerClassPlace([pod], {
-    instance,
-    namespaceObj: { metadata: { name: 'dev-hijack', labels: { [ADMISSION_CONFIG_MANAGED_BY_LABEL]: ADMISSION_CONFIG_MANAGED_BY_VALUE, [ADMISSION_CONFIG_WORKSPACE_LABEL]: 'hijack' } } },
-    clusterId:    'local',
-  });
-
-  assert.equal(valid.class, 'workspace');
-  assert.equal(valid.workspace, 'hijack');
-  assert.equal(admissionConfigNamespaceProvenance({ metadata: { labels: { [ADMISSION_CONFIG_MANAGED_BY_LABEL]: ADMISSION_CONFIG_MANAGED_BY_VALUE, [ADMISSION_CONFIG_WORKSPACE_LABEL]: 'hijack' } } }, 'hijack'), true);
+  await assert.rejects(personProjectsMark({ k8s: one.k8s }), /not refused yet for local-p-1: no answer/);
+  assert.deepEqual(one.patched, [['/api/v1/namespaces/local-p-2', 'u-bob']], 'and the others are marked');
 });
 
 // ── P5.2: Per-person projects, S16 exclusion, baseline PSS, and PV/PVC tree volumes ─────────────
@@ -378,13 +218,14 @@ test('P5.2 N1.1 & S16: personProjectEnsure creates project without creator RBAC,
   assert.equal(personProjectIsExcludedNamespace('dev-ws1'), false);
   assert.equal(personProjectIsExcludedNamespace('dev-ws1-storybook'), false);
 
-  // Full ensure flow: creates project, deletes stray D project-owner PRTB, creates ONLY u-alex workbench-owner (never project-owner), syncs admission CM
+  // Full ensure flow: creates project, deletes stray D project-owner PRTB, creates ONLY u-alex workbench-owner (never project-owner), marks the project's namespace
   const prtbs = [
-    { metadata: { name: 'creator-prtb' }, userName: 'u-admin', roleTemplateName: 'project-owner' },
+    { metadata: { name: 'creator-project-owner' }, userName: 'u-admin', roleTemplateName: 'project-owner' },
+    { metadata: { name: 'prtb-given' }, userName: 'u-admin', roleTemplateName: 'project-owner' },
   ];
   const deletedPrtbs = [];
   const createdPrtbs = [];
-  let admissionCm = null;
+  let marked = null;
 
   const k8s = async(url, init = {}) => {
     const method = init.method || 'GET';
@@ -417,17 +258,10 @@ test('P5.2 N1.1 & S16: personProjectEnsure creates project without creator RBAC,
 
       return b;
     }
-    if (url === `/api/v1/namespaces/dev-system/configmaps/${ ADMISSION_CONFIG_MAP }` && method === 'GET') {
-      if (!admissionCm) {
-        throw Object.assign(new Error('not found'), { status: 404 });
-      }
+    if (url === '/api/v1/namespaces/p-alex123' && method === 'PATCH') {
+      marked = JSON.parse(init.body);
 
-      return admissionCm;
-    }
-    if (url === '/api/v1/namespaces/dev-system/configmaps' && method === 'POST') {
-      admissionCm = JSON.parse(init.body);
-
-      return admissionCm;
+      return {};
     }
     throw new Error(`unexpected ${ method } ${ url }`);
   };
@@ -440,12 +274,11 @@ test('P5.2 N1.1 & S16: personProjectEnsure creates project without creator RBAC,
   assert.equal(result.fullProjectId, 'local:p-alex123');
   assert.equal(result.backingNamespace, 'p-alex123');
   assert.equal(result.created, true);
-  assert.deepEqual(deletedPrtbs, ['creator-prtb']);
+  assert.deepEqual(deletedPrtbs, ['creator-project-owner'], 'and not the one somebody gave by hand');
   assert.deepEqual(createdPrtbs.map((b) => [b.userName, b.roleTemplateName]), [
     ['u-alex', 'workbench-owner'],
   ]);
-  assert.deepEqual(admissionConfigParse(admissionCm).projects, { 'p-alex123': 'u-alex' });
-  assert.equal(admissionCm.data['project.p-alex123'], 'u-alex');
+  assert.deepEqual(marked, { metadata: { labels: { [PERSON_PROJECT_OWNER_LABEL]: 'u-alex' } } });
 });
 
 test('P5.2 (N=55 Blocker 2): personProjectEnsure polls for status.backingNamespace and uses it for all PRTB calls', async() => {
@@ -456,7 +289,7 @@ test('P5.2 (N=55 Blocker 2): personProjectEnsure polls for status.backingNamespa
   const slept = [];
   const deletedPrtbs = [];
   const createdPrtbs = [];
-  let admissionCm = null;
+  let marked = null;
 
   const k8s = async(url, init = {}) => {
     const method = init.method || 'GET';
@@ -484,10 +317,10 @@ test('P5.2 (N=55 Blocker 2): personProjectEnsure polls for status.backingNamespa
     }
     if (url === '/apis/management.cattle.io/v3/namespaces/local-p-6gklz/projectroletemplatebindings' && method === 'GET') {
       return {
-        items: [{ metadata: { name: 'stray-admin-prtb' }, userName: 'u-admin', roleTemplateName: 'project-owner' }],
+        items: [{ metadata: { name: 'creator-project-owner' }, userName: 'u-admin', roleTemplateName: 'project-owner' }],
       };
     }
-    if (url === '/apis/management.cattle.io/v3/namespaces/local-p-6gklz/projectroletemplatebindings/stray-admin-prtb' && method === 'DELETE') {
+    if (url === '/apis/management.cattle.io/v3/namespaces/local-p-6gklz/projectroletemplatebindings/creator-project-owner' && method === 'DELETE') {
       deletedPrtbs.push(url);
 
       return {};
@@ -499,13 +332,10 @@ test('P5.2 (N=55 Blocker 2): personProjectEnsure polls for status.backingNamespa
 
       return b;
     }
-    if (url === `/api/v1/namespaces/dev-system/configmaps/${ ADMISSION_CONFIG_MAP }` && method === 'GET') {
-      throw Object.assign(new Error('not found'), { status: 404 });
-    }
-    if (url === '/api/v1/namespaces/dev-system/configmaps' && method === 'POST') {
-      admissionCm = JSON.parse(init.body);
+    if (url === '/api/v1/namespaces/local-p-6gklz' && method === 'PATCH') {
+      marked = JSON.parse(init.body);
 
-      return admissionCm;
+      return {};
     }
     throw new Error(`unexpected ${ method } ${ url }`);
   };
@@ -526,7 +356,7 @@ test('P5.2 (N=55 Blocker 2): personProjectEnsure polls for status.backingNamespa
   assert.equal(result.projectId, 'p-6gklz');
   assert.equal(result.fullProjectId, 'local:p-6gklz');
   assert.equal(result.backingNamespace, 'local-p-6gklz');
-  assert.deepEqual(deletedPrtbs, ['/apis/management.cattle.io/v3/namespaces/local-p-6gklz/projectroletemplatebindings/stray-admin-prtb']);
+  assert.deepEqual(deletedPrtbs, ['/apis/management.cattle.io/v3/namespaces/local-p-6gklz/projectroletemplatebindings/creator-project-owner']);
   assert.deepEqual(createdPrtbs.map((b) => ({
     ns:          b.metadata.namespace,
     projectName: b.projectName,
@@ -537,8 +367,7 @@ test('P5.2 (N=55 Blocker 2): personProjectEnsure polls for status.backingNamespa
       ns: 'local-p-6gklz', projectName: 'local:p-6gklz', userName: 'u-g2f2f', role: 'workbench-owner',
     },
   ]);
-  assert.deepEqual(admissionConfigParse(admissionCm).projects, { 'p-6gklz': 'u-g2f2f' });
-  assert.equal(admissionCm.data['project.p-6gklz'], 'u-g2f2f');
+  assert.deepEqual(marked, { metadata: { labels: { [PERSON_PROJECT_OWNER_LABEL]: 'u-g2f2f' } } });
 });
 
 test('P5.2 S15 & S16: treeVolumes emits zero hostPath on Pod specs, baseline PSS on workspace namespaces, and deletes PVC before PV', async() => {

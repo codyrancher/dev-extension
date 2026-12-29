@@ -86,7 +86,8 @@ const interrupted = computed(() => interruptedLine(props.turn, { latest: !!props
 
 const who = computed(() => {
   switch (props.turn.role) {
-  case 'user': return 'You';
+  // Kept for a chat at rest: the person's own message never waits, so somebody or something else sent this one.
+  case 'user': return props.turn.lined === 'kept' ? 'Sent here' : 'You';
   case 'summary': return 'Summary';
   // The CLI's own lines are claude's "Claude Code", and any other CLI's its own name.
   case 'note': return props.turn.tone === 'error' ? 'Error' : (props.agent || 'Claude') === 'Claude' ? 'Claude Code' : props.agent;

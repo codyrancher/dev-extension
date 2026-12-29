@@ -636,6 +636,7 @@ export default {
           :face-disabled="faceDisabled"
           :block="narrow"
           :more-label="`More for ${ title }`"
+          :menu-title="title"
           testid="add-machine-face"
           @pick="pick"
         >

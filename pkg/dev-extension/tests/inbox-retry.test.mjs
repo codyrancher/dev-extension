@@ -10,6 +10,8 @@ import * as state from '../inbox-state.mjs';
 
 const ts = createRequire(import.meta.url)('typescript');
 
+let made = 0;
+
 /** inbox.ts, with what it imports taken from `given` by name; a name not given is a function that answers nothing. */
 async function inbox(given) {
   const js = ts.transpileModule(fs.readFileSync(new URL('../inbox.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
@@ -22,7 +24,8 @@ async function inbox(given) {
   assert.doesNotMatch(js, /^import\b/m, 'every import is given');
   globalThis.__inboxGiven = given;
 
-  return import(`data:text/javascript;base64,${ Buffer.from(js).toString('base64') }`);
+  // Its number makes each a module of its own: the same text again would be the first one, with what that was given.
+  return import(`data:text/javascript;base64,${ Buffer.from(`${ js }\n// ${ ++made }`).toString('base64') }`);
 }
 
 test('Try again says Done only when the row it is on is gone, and otherwise that it is still broken', async() => {
@@ -53,4 +56,21 @@ test('Try again says Done only when the row it is on is gone, and otherwise that
   back = true;
   assert.equal(await bell.runInboxAction(row), true);
   assert.ok(!bell.inboxState.view.shown.some((one) => one.id === 'dev-api'));
+});
+
+test('an item whose own word after a press is another than "Still not working" says that one', async() => {
+  const rules = { id: 'service-policies', group: 'blocking', title: 'The rules.', fp: 'one', action: { id: 'retry', label: 'Try again' } };
+  let listed = [];
+  const bell = await inbox({
+    ...items, ...state, reactive, inboxItems: () => listed, installState: { steps: [] }, releaseNotice: {}, meNow: { record: null }, updates: {}, updatesView: () => null, ANNOUNCEMENTS: [], OUR_VERSION: '0.0.2', subscribeNow: () => () => {},
+  });
+
+  bell.inboxState.ready = true;
+  listed = [{ ...rules, retried: 'Tried again.' }];
+  await assert.rejects(bell.runInboxAction(rules), /^Error: Tried again\.$/);
+  // Refused again in that same press: the item that is listed now has no such word, whatever the one pressed had.
+  listed = [rules];
+  await assert.rejects(bell.runInboxAction({ ...rules, retried: 'Tried again.' }), /^Error: Still not working\./);
+  listed = [];
+  assert.equal(await bell.runInboxAction(rules), true);
 });

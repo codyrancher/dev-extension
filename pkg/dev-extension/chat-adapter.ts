@@ -190,6 +190,7 @@ export function dialogFromAdapterRequests(activeRequests: any, cli: 'claude' | '
     ...(req.warning ? { warning: String(req.warning) } : {}),
     ...(req.toolCall?.toolCallId ? { callId: String(req.toolCall.toolCallId) } : {}),
     ...(questions ? { questions } : {}),
+    ...(req.asker ? { asker: String(req.asker) } : {}),
   };
 }
 
@@ -264,6 +265,8 @@ export function projectAdapterState(
     // What agents-api holds for a machine that has not taken it (C8): a pod chat has none.
     machineHeld:  Array.isArray(src.machineHeld) ? src.machineHeld.filter((t: any) => typeof t === 'string' && t) : [],
     resting:      !!src.resting && !src.terminal,
+    // Something waits for it that came while there was no room to start its agent (chat-line.ts useChatKept).
+    kept:         !!src.kept,
     waking:       !!src.waking,
     // Its agent runs in its terminal: nothing here wakes it, and agents-api refuses what would (state-api.mjs `wake`).
     terminal:     !!src.terminal,
@@ -433,6 +436,7 @@ export function heardState(was: AdapterChat, said: any, of: AdapterOf, worked?: 
     ...said,
     // Each state's own, absent when there is nothing to say: `waking` comes on the waking frame alone.
     resting:        !!said.resting,
+    kept:           !!said.kept,
     waking:         !!said.waking,
     terminal:       !!said.terminal,
     closedReason:   said.closedReason || '',

@@ -22,10 +22,12 @@ import { watch as watchPath } from '../events';
 import { listApps } from '../apps';
 import { readPrefs, onPrefs } from '../prefs';
 import { identityOf, identityIs } from '../workspace-identity.mjs';
+import { notedRepo } from '../workspace-repos.mjs';
 import { DEFAULT_APP } from '../config/constants';
 import {
   DEFAULT_REPO, dependabotData, dependabotReviews, refreshDependabotReview, listConversations,
 } from '../reviews';
+import { markMerged, queueWithMerged, onMerged } from '../merged-prs.mjs';
 import { jiraQueue, watchJiraQueue } from '../jira';
 import { watchSetupStatus as watchSetup } from '../setup-status';
 import { whenAdminKnown } from '../install-gate';
@@ -181,9 +183,16 @@ export function takeQueue(queue: Json) {
   if (!queue.work) {
     return;
   }
-  home.queue.work = queue.work;
+  home.queue.work = queueWithMerged(queue.work);
   home.queue.checkedAt = queue.checkedAt || '';
 }
+
+onMerged(() => {
+  home.queue.work = queueWithMerged(home.queue.work);
+  for (const [repo, held] of Object.entries(home.dependabot)) {
+    held.prs = markMerged(held.prs, repo);
+  }
+});
 
 function queueSource(): () => void {
   let heard = false;
@@ -520,16 +529,36 @@ export async function readDependabot(repo: string): Promise<void> {
     const data = await dependabotData(repo);
 
     held.groups = (data.groups || []).map((group: Json) => ({ ...group, key: group.slug }));
-    held.prs = (data.prs || []).map((pr: Json) => ({ ...pr, key: pr.number, repo }));
+    held.prs = markMerged((data.prs || []).map((pr: Json) => ({ ...pr, key: pr.number, repo })));
     held.error = '';
-    home.botReviews = await dependabotReviews().catch(() => home.botReviews);
-    readBotVerdicts().catch(() => {});
+    await readBumpReviews();
   } catch (e) {
     held.error = (e as Error)?.message || String(e);
   } finally {
     held.loading = false;
     held.loaded = true;
   }
+}
+
+/** What the agent said of Dependabot's bumps: read with My Work's list of them, and by the window of one. */
+export async function readBumpReviews(): Promise<void> {
+  home.botReviews = await dependabotReviews().catch(() => home.botReviews);
+  readBotVerdicts().catch(() => {});
+}
+
+/**
+ * What the agent's review of a bump said, for its button (review-next.mjs bumpNext), or null for a pull request that is
+ * not Dependabot's. Reviews are kept by number alone, so one of another repository's bump is none of this one's.
+ */
+export function bumpOf(author = '', repo = '', number = 0): { verdict: string; reviewed: boolean } | null {
+  if (!/^(app\/)?dependabot(\[bot\])?$/i.test(author)) {
+    return null;
+  }
+  const kept = home.botReviews[String(number)];
+  // A window opened from a link has not read My Work's repository: the workspace the review was done in says whose it is.
+  const review = kept && (notedRepo(kept.workspace) || homeRepo()).toLowerCase() === repo.toLowerCase() ? kept : null;
+
+  return { verdict: String(review?.verdict || '').toLowerCase(), reviewed: !!review };
 }
 
 async function readBotVerdicts(): Promise<void> {

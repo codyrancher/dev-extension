@@ -39,9 +39,43 @@ opened('the owner has Members in the caret, just above Delete the workspace', { 
   assert.equal(open(page), false, 'and it is not open before it is picked');
 });
 
+const PAUSED = { is: 'paused', hand: false, until: { says: /is paused/ } };
+const CARD = 'dev-workspace-start-action-more';
+
+opened('paused, the owner\'s card has Members and Delete the workspace behind Start it', { ...PAUSED, press: [CARD] }, (page) => {
+  assert.match(last(page), /is paused/);
+  assert.deepEqual(page.menu, ['action-members', 'action-delete-workspace']);
+});
+
+opened('Members picked there opens the sheet', { ...PAUSED, press: [CARD, 'action-members'], until: SHOWN }, (page) => {
+  assert.equal(open(page), true);
+});
+
+opened('Delete picked there asks first, and says what could not be checked', { ...PAUSED, press: [CARD, 'action-delete-workspace'], until: { says: /could not be checked/ } }, (page) => {
+  assert.match(last(page), /Delete the workspace “Fix the list's order”\?/);
+  assert.match(last(page), /It could not be checked for work that is not on GitHub, which would be lost\./);
+  assert.deepEqual(page.calls.filter((c) => c.method === 'DELETE'), []);
+});
+
+opened('confirmed, it is deleted and the page goes to the Workspaces page', { ...PAUSED, press: [CARD, 'action-delete-workspace', { text: 'Delete' }], until: { says: /Create workspace/ } }, (page) => {
+  assert.deepEqual(page.calls.filter((c) => c.method === 'DELETE').map((c) => c.where.replace(/^.*\/devapis\/(\w+)\/proxy/, '/$1').split('?')[0]), ['/workspaces/lte-issue-101']);
+  assert.match(last(page), /Create workspace/);
+});
+
+for (const as of ['collaborator', 'viewer']) {
+  opened(`a paused workspace shared with a ${ as } has no caret`, { ...PAUSED, as }, (page) => {
+    assert.match(last(page), /is paused/);
+    assert.equal(page.buttons.includes(CARD), false);
+  });
+}
+
+opened('while it starts the card has neither', { is: 'starting', runMs: 3000, until: { says: /Starting “Fix the list's order”/ } }, (page) => {
+  assert.equal(page.buttons.includes(CARD), false);
+});
+
 opened('picked, it opens over the page and says that it is about every workspace they have', { press: [CARET, 'action-members'], until: SHOWN }, (page) => {
   assert.equal(open(page), true);
-  assert.match(last(page), /The people who can see your workspaces\. Members see every workspace you have, now and later\./);
+  assert.match(last(page), /The people who can see your workspaces\. Viewers follow every workspace you have, now and later:/);
   assert.match(last(page), /Fix the list's order/, 'the page is still there under it');
 });
 
@@ -50,7 +84,7 @@ opened('closed, the page is as it was', { press: [CARET, 'action-members', { lab
   assert.match(last(page), /Fix the list's order/);
 });
 
-opened('on a phone it is in the sheet the caret opens', { size: 'phone', press: [CARET, 'ui-action-sheet-a:members'], until: SHOWN }, (page) => {
+opened('on a phone it is in the sheet the caret opens', { size: 'phone', press: [CARET, 'ui-action-sheet-x:members'], until: SHOWN }, (page) => {
   assert.equal(open(page), true);
 });
 

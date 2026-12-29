@@ -18,6 +18,7 @@ import { startReading, startVerdict } from './workspace-start.mjs';
 import { formatSpacedDuration } from './time-format.mjs';
 import { roomSince, roomWorkspaceView } from './room-words.mjs';
 import { identityQuoted } from './workspace-identity.mjs';
+import { workspacePausedWords } from './workspace-paused.mjs';
 
 /**
  * The four rows, in order. A label never changes with the state, so nothing jumps as the rows tick over. `cluster` is the
@@ -319,14 +320,31 @@ function startsIt(owner, ownerRemoved) {
   return ownerRemoved ? `It can't be started while ${ owner || 'its owner' } has no access to Workbench.` : `${ owner || 'Its owner' } or a collaborator can start it.`;
 }
 
-/** G: paused, with room for it. */
+/** Members in a workspace's caret, for its owner: the sheet is about every workspace they have, so the row says that. */
+export const MEMBERS_ROW = Object.freeze({
+  id: 'members', label: 'Members', description: 'Who can see your workspaces, and adding someone', testid: 'action-members',
+});
+
+/** What a paused workspace's owner can do besides starting it. Once it runs, the rail's own caret holds these. */
+const PAUSED_ROWS = Object.freeze([MEMBERS_ROW, Object.freeze({
+  id: 'delete-workspace', label: 'Delete the workspace', danger: true, testid: 'action-delete-workspace',
+})]);
+
+/** A paused workspace's view with its owner's rows behind the caret, under what else is there. */
+function withPausedRows(view) {
+  const { menu = [] } = view.action;
+
+  return { ...view, action: { ...view.action, menu: [...menu, ...(menu.length ? [{ id: 'paused', divider: true }] : []), ...PAUSED_ROWS] } };
+}
+
+/** G: paused, with room for it. `pausedBy`: an administrator did, and why (workspace-paused.mjs). */
 export function startViewOfStopped({
-  name, title = name, viewOnly = false, owner = '', ownerRemoved = false,
+  name, title = name, viewOnly = false, owner = '', ownerRemoved = false, pausedBy = null,
 }) {
   return {
     kind:    'stopped',
     heading: `${ identityQuoted(title) } is paused`,
-    line:    viewOnly ? startsIt(owner, ownerRemoved) : 'Start it to work in it.',
+    line:    viewOnly ? startsIt(owner, ownerRemoved) : (pausedBy ? workspacePausedWords(pausedBy) : 'Start it to work in it.'),
     notice:  '',
     rows:    [],
     action:  { face: { id: 'start', label: 'Start it' }, menu: [], about: title },
@@ -375,6 +393,7 @@ function viewOf(input, now) {
  * held, takenOut, withAgent, canMake }`, `{ kind: 'server', leased, since, logLine, logSince }`, or `{ kind: 'start',
  * verdict, refused, autoStarted, createdAt, waitedAt, canMake }`; `name` on all, and its `title` where it has one.
  * `viewOnly`, with `owner` and `ownerRemoved`: for a viewer, whom dev-api refuses every action here, so none is offered.
+ * `owns`: for its owner, whose paused workspace has Members and Delete the workspace behind its caret.
  */
 export function startView(input, now = Date.now()) {
   if (!input) {
@@ -382,7 +401,11 @@ export function startView(input, now = Date.now()) {
   }
   const view = viewOf(input, now);
 
-  return input.viewOnly ? { ...view, action: null } : view;
+  if (input.viewOnly) {
+    return { ...view, action: null };
+  }
+
+  return input.owns && view.action && (input.kind === 'stopped' || input.held) ? withPausedRows(view) : view;
 }
 
 /** `?start-preview=` names: each draws a fixture, and nothing on the page writes while one is shown. */

@@ -354,6 +354,17 @@ test('the review says how many are answered, once, and a blank one on a chat wit
   skipped.unmount();
 });
 
+test('a server\'s form says whose it is over the question, and what a field is for under it', () => {
+  const card = mountCard(stepDialog({
+    kind: 'question', type: 'question', cli: 'claude', press: 'adapter', requestId: 'form-1', asker: 'lunch', options: [],
+    questions: [{ question: 'Outside', note: 'If the weather holds', header: 'Details of the table', closed: true, options: [{ label: 'Yes' }, { label: 'No' }] }],
+  }, freshSteps('form-1')));
+
+  assert.match(card.seen().text, /^The “lunch” server asks Details of the table Outside If the weather holds .*Yes .*No/);
+  assert.equal(card.seen().other, null, 'and no box for words the form has no field for');
+  card.unmount();
+});
+
 test('a box row\'s number is on its box\'s line, Other\'s and a No\'s alike; a question come back to starts with its answer', () => {
   const card = mountCard(stepDialog({
     kind: 'question', type: 'question', cli: 'claude', press: 'adapter', requestId: 'cr-1', options: [], questions: [COLOR],

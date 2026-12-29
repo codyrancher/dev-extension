@@ -33,6 +33,7 @@ import { openCapacity } from './capacity-open.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { identityOf, identityRow } from '../workspace-identity.mjs';
 import { workspaceOwnDeployment, workspaceOwnPods } from '../workspace-own.mjs';
+import { workspacePausedBy } from '../workspace-paused.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -597,6 +598,7 @@ async function rig({
     terminalRepairOutcome,
     treeVolumesBaselineFixes,
     workspaceOwnDeployment,
+    workspacePausedBy,
     workspaceOwnPods,
     INSTANCES,
     APPS:               '/apis/appsplus.io/v1alpha1/apps',

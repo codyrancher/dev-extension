@@ -16,8 +16,11 @@ const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 const refused = (status, message = `HTTP ${ status }`) => Object.assign(new Error(message), { status });
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-/** install-setup.ts over a dev-api whose POST /system/adopt answers each of `answers` in turn. */
-function setupOver(answers, calls = []) {
+/**
+ * install-setup.ts over a dev-api whose POST /system/adopt answers each of `answers` in turn. `recorded` is what it answers
+ * once setup is done, `{}` from an older one, which records nothing; a number is a refusal.
+ */
+function setupOver(answers, calls = [], recorded = { doneAt: 5 }) {
   return moduleOf('install-setup.ts', {
     CHANNEL:              'stable',
     DEV_API:              '/dev-api',
@@ -41,6 +44,16 @@ function setupOver(answers, calls = []) {
     window:               { sessionStorage: { getItem: () => 'tab', setItem: () => {} } },
     sessionStorage:       { getItem: () => 'tab', setItem: () => {} },
     devFetch:             async(url, init = {}) => {
+      if (init.body?.includes('"done"')) {
+        calls.push(`done ${ JSON.stringify(JSON.parse(init.body).done) }`);
+        const status = typeof recorded === 'number' ? recorded : answers[0];
+
+        if (status !== 200) {
+          throw refused(status);
+        }
+
+        return recorded;
+      }
       if (url === '/dev-api/system/adopt') {
         calls.push('adopt');
         const answer = answers.length > 1 ? answers.shift() : answers[0];
@@ -70,7 +83,7 @@ test('setup is not stamped done while dev-api cannot make the installing person\
   const calls = [];
 
   await setupOver([503, 200], calls).markSetupDone();
-  assert.deepEqual(calls.slice(0, 5), ['adopt', 'adopt', 'readMe true', 'forget', 'marker done'], 'and done once it went through');
+  assert.deepEqual(calls.slice(0, 5), ['adopt', 'adopt', 'readMe true', 'forget', 'done {"pluginUid":"p","version":"1.0.0"}'], 'and done once it went through');
   // With no version recorded, an update made on Rancher's Extensions page is never checked, nor taken back when it is bad.
   assert.equal(calls[5], 'record [null,{"good":"1.0.0"}]', 'the version to go back to, created and never written over');
 });
@@ -88,6 +101,26 @@ test('an answer that will not change ends setup as before: no Rancher user, or a
 
   await assert.rejects(setupOver([409], calls).markSetupDone(), (e) => e.status === 409);
   assert.deepEqual(calls, ['adopt', 'kept failed'], 'asked once, said on its row, and no doneAt written');
+});
+
+test('dev-api records that setup is done; the page does it itself only where dev-api is older', { timeout: 15_000 }, async() => {
+  const calls = [];
+
+  await setupOver([200], calls).markSetupDone();
+  assert.equal(calls.includes('marker done'), false, 'a cluster can refuse the person that write');
+  const older = [];
+
+  await setupOver([200], older, {}).markSetupDone();
+  assert.deepEqual(older.slice(4, 6), ['marker done', 'record [null,{"good":"1.0.0"}]']);
+
+  // Refused or no answer: setup is not over, and whoever asked is told that the record itself is made.
+  for (const status of [502, 503, 0]) {
+    const failed = [];
+
+    await assert.rejects(setupOver([200], failed, status).markSetupDone(), (e) => e.status === status && e.adopted === true);
+    assert.deepEqual(failed.map((c) => c.split(' ')[0]), ['adopt', 'readMe', 'forget', 'done']);
+  }
+  await assert.rejects(setupOver([503], []).markSetupDone(), (e) => !e.adopted, 'a record that is not made is another matter');
 });
 
 test('while the record is not made the rows say so, nothing opens, and the next pass tries again', { timeout: 15_000 }, async() => {

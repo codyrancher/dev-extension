@@ -18,13 +18,15 @@ function method(name) {
 
   return rail.slice(at + 1, rail.indexOf('\n    },\n', at) + 7);
 }
-const page = (unread) => Object.assign(new Function(`return {\n${ method('phoneMark') }\n${ method('conversationSaid') }\n};`)(), { unread });
+const page = (unread, waits = []) => Object.assign(new Function('conversationLine', 'ROOM_RUN', `return {\n${ method('phoneMark') }\n${ method('conversationSaid') }\n};`)((id) => (waits.includes(id) ? { id } : null), 'Waiting for room'), { unread });
 
 test('a phone\'s row says what the conversation needs, in the discussions\' own words', () => {
   assert.deepEqual(page({ a: 'question' }).phoneMark({ id: 'a', agent: 'input' }), { label: 'Needs you', tone: 'asking' });
   assert.deepEqual(page({ a: 'results' }).phoneMark({ id: 'a', agent: 'finished' }), { label: 'New reply', tone: 'accent' });
   assert.deepEqual(page({ a: '' }).phoneMark({ id: 'a', agent: 'working' }), { label: 'Working', tone: 'working' });
   assert.equal(page({}).phoneMark({ id: 'a', agent: 'idle' }), null, 'nothing to say is nothing drawn');
+  assert.deepEqual(page({}, ['a']).phoneMark({ id: 'a', agent: 'idle' }), { label: 'Waiting for room', tone: 'waiting' }, 'its agent, or a message to it, is in line');
+  assert.deepEqual([page({ a: 'results' }, ['a']).phoneMark({ id: 'a', agent: 'idle' }).label, page({}, ['a']).phoneMark({ id: 'a', agent: 'working' }).label], ['New reply', 'Working']);
 });
 
 test('its name for a screen reader says it too, as the desktop\'s tab does', () => {

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { everyWhileShown, sharedRead } from '../read-pacing.mjs';
+import { prFace } from '../components/pr/pr-view.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -207,13 +208,16 @@ test('one discussion panel: a finding, a pull request\'s thread and a Jira concl
 test('findings are posted together, from the pull request view\'s face, once every one is marked good (findings-header.md §2)', () => {
   const findings = source('review-findings.ts');
   const section = source('components/review/FindingsSection.vue');
-  const view = source('components/pr/pr-view.mjs');
 
   assert.match(findings, /export const FINDINGS_SECTIONS = \['findings', 'findings-so-far'\];/, 'both findings sections');
   assert.match(findings, /all: live\.length, good, ready: live\.length > 0 && good === live\.length, skipped: findings\.length - live\.length,/, 'a skipped finding is out of play');
   // Until then the face goes through them; then it posts (pr-view.mjs prFace), and the walk asks first.
-  assert.match(view, /if \(toGo\(findings\) \|\| \(findings\?\.all && toGo\(replies\)\)\) \{\n\s+return \{\n\s+id: toGo\(findings\) \? 'go-findings' : 'go-replies', label: goThroughWords\(findings, replies\)/);
-  assert.match(view, /return \{ id: 'post-findings', label: findingsAlone\(faceVerdict\(state\), findings\.all\), variant: 'primary', external: false \};/);
+  const face = (good) => prFace({
+    own: false, hosted: true, viewer: 'me', reviewers: [], filed: true, findings: { all: 3, good }, verdict: 'shipWithComments', meta: { author: 'dev', state: 'OPEN', url: 'u', ci: {} },
+  });
+
+  assert.deepEqual([face(1).id, face(1).label, face(1).variant], ['go-findings', 'Review 2 findings', 'secondary']);
+  assert.deepEqual([face(3).id, face(3).label, face(3).variant], ['post-findings', 'Post 3 findings and approve', 'primary'], 'the stage\'s verdict on its face');
   assert.match(section, /decide\(id = ''\) \{\n\s+const post = \/\^post:\(\.\+\)\$\/\.exec\(String\(id \|\| ''\)\);\n\n\s+if \(id === SHIP_WITHOUT\.id\) \{\n\s+this\.shipWithout\(\);\n\n\s+return;\n\s+\}\n\s+if \(!this\.tally\?\.ready\) \{\n\s+this\.inNeeds\(\(\) => this\.toNextToGo\(\)\);/);
   assert.match(section, /title: {8}`Post \$\{ n \} finding\$\{ n === 1 \? '' : 's' \} to #\$\{ this\.prNumber \}\?`/);
   // Onboarding P4 (R27, signoff 4): the message is the effect line, what GitHub will record.
@@ -228,15 +232,12 @@ test('findings are posted together, from the pull request view\'s face, once eve
 test('a review\'s findings go out from the view\'s one split button: "Review N findings", then "Post N findings and <verdict>", the other verdicts in its caret', () => {
   const rail = source('components/WorkspaceRail.vue');
   const section = source('components/review/FindingsSection.vue');
-  const view = source('components/pr/pr-view.mjs');
   const findings = source('review-findings.ts');
   const verdicts = findings.slice(findings.indexOf('export const FINDING_VERDICTS = ['), findings.indexOf('];', findings.indexOf('export const FINDING_VERDICTS = [')));
 
   // The person, 2026-11-27: "The action should be a split button". No radios.
   assert.doesNotMatch(section, /UiRadioGroup|dev-findings-verdict|UiSplitButton/);
-  assert.match(view, /return \{ requestChanges: `Post \$\{ what \} and ask for changes`, shipWithComments: `Post \$\{ what \} and approve`, postComments: `Post \$\{ what \} as comments only` \}\[verdict\];/, 'the stage\'s verdict on its face');
-  assert.match(view, /first\.push\(\.\.\.rows\.filter\(\(r\) => r\.verdict !== used\)/, 'the caret never repeats the face');
-  assert.match(view, /description: postEffect\(r\.verdict, findings\.all\),/, 'each saying what it records');
+  // The caret never repeats the face, and each way says what it records: tests/pr-view.test.mjs and p4-first-steps.
   assert.match(section, /:variant="c\.status === 'approved' \? 'success' : 'primary'"/, 'Mark good turns green once marked');
   assert.match(verdicts, /id: 'requestChanges', label: 'Ask for changes', event: 'REQUEST_CHANGES'/);
   assert.match(verdicts, /id: 'shipWithComments', label: 'Ship it with comments', event: 'APPROVE'/);
