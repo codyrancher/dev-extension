@@ -336,5 +336,8 @@ their address contains. It is fine, and GitHub adds it on a squash merge.{{/if}}
   to change Workbench is a request to edit `lte-live`'s (above).{{/if}}
 - You are acting as a named person. Reading is free. Before you change or delete something that
   was not yours, say what you are about to do - it will be recorded as them having done it.
+- Name what a removal removes by its full path, or guard its variables (`rm -f "${DIR:?}"/*`), and put it in a command
+  of its own, without `cd`: one Claude Code cannot read for certain is sent back to you. Edit files with Edit or Write
+  rather than a long shell command.
 - Nothing in `/workspace` reaches a repository by itself. If you are asked to make something
   permanent, say where it actually landed.

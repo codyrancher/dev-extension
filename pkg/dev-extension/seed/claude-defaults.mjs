@@ -223,7 +223,8 @@ const answer = () => [
     // PermissionRequest names the tool call a permission prompt is about, which the screen cuts to
     // its last lines; StopFailure says a turn ended on an API error and which (a usage limit);
     // PreCompact/PostCompact bracket a compaction, which no turn opens; Elicitation is an MCP
-    // server asking for input. The script decides none of them: it prints nothing for them.
+    // server asking for input. The script decides none of them but a removal Claude Code could not read,
+    // which it sends back to claude (removal-asks.mjs): it prints nothing for the others.
     for (const event of ['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification', 'PermissionRequest', 'PreCompact', 'PostCompact', 'Elicitation', 'SessionEnd']) {
       register(event, 'node /seed/chat-hook.mjs');
     }

@@ -8,7 +8,7 @@
 // object after, which chat-turns.ts draws no turn again by.
 import type { ChatMessage, ChatToolCall } from './chat';
 import type { AdapterMode, ConversationDialog, DialogOption } from './chat-conversation';
-import { permissionDetail } from './chat-dialog.mjs';
+import { isSentBackResult, permissionDetail } from './chat-dialog.mjs';
 import { formatToolOutput } from './chat-format.mjs';
 import { RAW_WORDS, keptMessages } from './chat-state.mjs';
 import { isCompactText, noteOf } from './chat-transcript.mjs';
@@ -37,8 +37,9 @@ function drawnCall(raw: any, id: string): ChatToolCall {
   const rawOut = raw?.result !== undefined ? raw.result : (raw?.rawOutput !== undefined && raw?.rawOutput !== null ? raw.rawOutput : undefined);
   const status = String(raw?.status || '').toLowerCase();
   const terminal = status === 'completed' || status === 'failed' || status === 'error' || status === 'cancelled';
-  const isErr = Boolean(raw?.resultIsError || raw?.isError || raw?.error || status === 'failed' || status === 'error');
   const formatted = rawOut !== undefined ? formatToolOutput(rawOut) : (terminal ? '' : undefined);
+  const sentBack = isSentBackResult(formatted);
+  const isErr = !sentBack && Boolean(raw?.resultIsError || raw?.isError || raw?.error || status === 'failed' || status === 'error');
 
   return {
     id:            String(raw?.id || raw?.toolCallId || raw?.callId || id),
@@ -49,6 +50,7 @@ function drawnCall(raw: any, id: string): ChatToolCall {
     result:        formatted,
     resultIsError: isErr,
     isError:       isErr,
+    ...(sentBack ? { sentBack: true } : {}),
     ...(Number.isFinite(raw?.textAt) ? { textAt: raw.textAt } : {}),
     ...(Number.isFinite(raw?.startedAt) ? { at: new Date(raw.startedAt).toISOString() } : {}),
   } as ChatToolCall;
@@ -160,7 +162,7 @@ export function dialogFromAdapterRequests(activeRequests: any, cli: 'claude' | '
   const input = req.toolCall?.rawInput;
   const said = String(req.prompt || req.question || req.message || '');
   const about = isPermission && cli === 'claude' && plan === null && tool && input && typeof input === 'object' && !req.detail
-    ? { ...permissionDetail(tool, input), ...(req.toolCall?.toolCallId ? { id: String(req.toolCall.toolCallId) } : {}) } : null;
+    ? { ...permissionDetail(tool, input, String(req.warning || '')), ...(req.toolCall?.toolCallId ? { id: String(req.toolCall.toolCallId) } : {}) } : null;
 
   if (about && !about.description && said && said !== tool) {
     about.description = said.slice(0, 300);
@@ -188,6 +190,7 @@ export function dialogFromAdapterRequests(activeRequests: any, cli: 'claude' | '
     ...(otherOpt ? { otherKey: otherOpt.key } : {}),
     ...(about ? { detail: about } : (req.detail && typeof req.detail === 'object' ? { detail: req.detail } : {})),
     ...(req.warning ? { warning: String(req.warning) } : {}),
+    ...(req.note ? { note: String(req.note) } : {}),
     ...(req.toolCall?.toolCallId ? { callId: String(req.toolCall.toolCallId) } : {}),
     ...(questions ? { questions } : {}),
     ...(req.asker ? { asker: String(req.asker) } : {}),

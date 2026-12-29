@@ -12,6 +12,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { JSDOM } from 'jsdom';
 import { parse, compileScript } from '@vue/compiler-sfc';
+import { removalExtract, removalNotice } from '../chat-dialog.mjs';
 
 import { read } from './chat-p1-page-rig.mjs';
 import * as pin from '../chat-ask-pin.mjs';
@@ -315,15 +316,20 @@ test('QH1: the inline chat draws one card, in its history', () => {
 
 /* ── ChatQuestion ─────────────────────────────────────────────────────────────────────────────────────────────── */
 
-test('QH1: nothing inside the card scrolls on its own: a command, a diff, a plan and a preview are drawn in full', () => {
+test('QH1: nothing inside the card scrolls on its own except Q91 safety-check code blocks: a command, a diff, a plan and a preview are drawn in full', () => {
   const root = ast('components/chat/ChatQuestion.vue');
   const capped = all(root, (n) => has(n, 'max-height') || has(n, 'scroll'));
 
-  assert.deepEqual(capped.map((c) => c.node.tag), []);
+  // Only Q91 safety-check blocks (`chat-dialog-removal` and the disclosure's `chat-dialog-detail`) cap at 260px.
+  assert.deepEqual(capped.map((c) => [c.node.tag, attr(c.node, 'data-testid'), attr(c.node, 'max-height')]), [
+    ['UiCode', 'chat-dialog-removal', '260px'],
+    ['UiCode', 'chat-dialog-removal', '260px'],
+    ['UiCode', 'chat-dialog-detail', '260px'],
+  ]);
   // And each still wraps, so a long line is never a sideways scroll.
   const blocks = byTag(root, 'UiCode');
 
-  assert.equal(blocks.length, 4);
+  assert.equal(blocks.length, 7);
   assert.ok(blocks.every((b) => attr(b.node, 'wrap') !== undefined || (b.node.props || []).some((p) => p.name === 'wrap')));
   // A command drawn whole is copied whole, from its corner (the design, section 1).
   const [command] = blocks.filter((b) => vIf(b.node) === 'detail.command');
@@ -663,6 +669,9 @@ const ChatQuestion = setupComponent('components/chat/ChatQuestion.vue', (from) =
   }
   if (from === '../../chat') {
     return { renderMarkdown: (t) => `<p>${ t }</p>` };
+  }
+  if (from === '../../chat-dialog.mjs') {
+    return { removalExtract, removalNotice };
   }
   throw new Error(`ChatQuestion imports ${ from }`);
 });

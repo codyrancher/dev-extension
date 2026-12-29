@@ -452,7 +452,14 @@ export function parseClaudeTranscript(lines) {
 
         if (call) {
           call.result = resultText(result.content);
-          call.resultIsError = !!result.is_error;
+          const sentBack = call.result.trimStart().startsWith('Workbench sent this command back without running it, and nobody was asked:');
+
+          if (sentBack) {
+            call.sentBack = true;
+            call.resultIsError = false;
+          } else {
+            call.resultIsError = !!result.is_error;
+          }
           // A safety check that blocked a command is the CLI's decision, not the person's: said so,
           // because a red row alone reads as "you said no" or "it failed".
           if (/^Permission for this command was denied by a built-in Claude Code safety check/.test(call.result)) {

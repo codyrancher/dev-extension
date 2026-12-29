@@ -24,7 +24,7 @@ const emit = defineEmits<{
   (e: 'view', image: string): void;
 }>();
 
-const own = ref(!!props.toolIo);
+const own = ref(!!props.toolIo && !props.call.sentBack);
 const shown = computed(() => props.open ?? own.value);
 const running = computed(() => props.call.result === undefined && !props.call.ended && !props.call.over);
 
@@ -41,63 +41,75 @@ const CUT = 6000;
   <UiDisclosure
     :open="shown"
     :bordered="!drawer"
-    :tone="call.resultIsError ? 'error' : running ? 'accent' : 'default'"
+    :tone="!call.sentBack && call.resultIsError ? 'error' : running ? 'accent' : 'default'"
     @toggle="toggle"
   >
     <template #summary>
-      <UiWorking
-        v-if="drawer && running"
-        size="sm"
-        data-testid="chat-tool-running"
-      />
-      <UiText
-        size="xs"
-        weight="semibold"
-        mono
-        :nowrap="drawer"
-        :tone="call.resultIsError ? 'error' : 'default'"
-      >
-        {{ call.label || call.name }}
-      </UiText>
-      <!-- The summary carries marked-up paths, which is why it is HTML and not text. -->
-      <UiRichText
-        inline
-        :html="call.summaryHtml"
-      />
-      <!-- Still running: the mark that moves while something works, where a still "…" was. -->
-      <UiWorking
-        v-if="!drawer && running && !(call.decided && call.decided.word)"
-        size="sm"
-        data-testid="chat-tool-running"
-      />
-      <!-- Its turn ended without its result, which nothing will bring now: how it ended, as the mark (callEnded). -->
-      <UiText
-        v-if="call.ended"
-        size="xs"
-        tone="idle"
-        nowrap
-        data-testid="chat-tool-ended"
-      >
-        {{ call.ended.word }}
-      </UiText>
-      <!-- What the person chose when it asked, at its end (QH3): a permission leaves no record of its own. -->
-      <template v-if="call.decided && call.decided.word">
-        <UiIcon
-          v-if="call.decided.check"
-          name="icon-checkmark"
+      <template v-if="call.sentBack">
+        <UiText
           size="xs"
-          :tone="call.decided.tone"
+          tone="muted"
+          data-testid="chat-tool-sent-back"
+        >
+          Sent back to Claude to write it more clearly
+        </UiText>
+        <ToolTime :at="call.at" />
+      </template>
+      <template v-else>
+        <UiWorking
+          v-if="drawer && running"
+          size="sm"
+          data-testid="chat-tool-running"
         />
         <UiText
           size="xs"
-          :tone="call.decided.tone"
-          nowrap
-          data-testid="chat-tool-decided"
+          weight="semibold"
+          mono
+          :nowrap="drawer"
+          :tone="call.resultIsError ? 'error' : 'default'"
         >
-          {{ call.decided.word }}
+          {{ call.label || call.name }}
         </UiText>
+        <!-- The summary carries marked-up paths, which is why it is HTML and not text. -->
+        <UiRichText
+          inline
+          :html="call.summaryHtml"
+        />
+        <!-- Still running: the mark that moves while something works, where a still "…" was. -->
+        <UiWorking
+          v-if="!drawer && running && !(call.decided && call.decided.word)"
+          size="sm"
+          data-testid="chat-tool-running"
+        />
+        <!-- Its turn ended without its result, which nothing will bring now: how it ended, as the mark (callEnded). -->
+        <UiText
+          v-if="call.ended"
+          size="xs"
+          tone="idle"
+          nowrap
+          data-testid="chat-tool-ended"
+        >
+          {{ call.ended.word }}
+        </UiText>
+        <!-- What the person chose when it asked, at its end (QH3): a permission leaves no record of its own. -->
+        <template v-if="call.decided && call.decided.word">
+          <UiIcon
+            v-if="call.decided.check"
+            name="icon-checkmark"
+            size="xs"
+            :tone="call.decided.tone"
+          />
+          <UiText
+            size="xs"
+            :tone="call.decided.tone"
+            nowrap
+            data-testid="chat-tool-decided"
+          >
+            {{ call.decided.word }}
+          </UiText>
+        </template>
+        <ToolTime :at="call.at" />
       </template>
-      <ToolTime :at="call.at" />
     </template>
     <Stack gap="1">
       <UiText size="xs" weight="semibold" tone="muted">IN</UiText>

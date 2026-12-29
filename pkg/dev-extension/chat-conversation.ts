@@ -297,7 +297,7 @@ export interface ConversationDialog {
   /** The MCP server a form is from: what is answered goes to it, and not to the agent. */
   asker?: string;
   prompt: string;
-  /** What a form says of the field it asks for. */
+  /** What a form says of the field it asks for, or why a permission is asked for. */
   note?: string;
   options: DialogOption[];
   url: string;
@@ -324,7 +324,7 @@ export interface ConversationDialog {
   reply?: 'clarify' | 'feedback' | 'other' | 'dismiss';
   refuse?: string;
   /** What a permission is about, from claude's own record rather than the screen. */
-  detail?: { tool?: string; title?: string; command?: string; description?: string; path?: string; diff?: string; url?: string; agent?: string; id?: string; scrolled?: boolean };
+  detail?: { tool?: string; title?: string; command?: string; removal?: string; removalMore?: number; removalNone?: boolean; removalShort?: boolean; truncatedChars?: number; description?: string; path?: string; diff?: string; url?: string; agent?: string; id?: string; scrolled?: boolean };
   /** The CLI's warning on the dialog: the safety check's "can't be sure it read this command". */
   warning?: string;
   /** A countdown the CLI is running, and what it does at zero; `readAt` is when it was read. */

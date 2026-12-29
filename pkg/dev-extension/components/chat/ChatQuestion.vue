@@ -25,6 +25,7 @@ import {
   Card, Row, Stack, StickyBar, UiButton, UiChip, UiCode, UiDisclosure, UiInput, UiLink, UiRichText, UiSplitButton, UiText,
 } from '../../ui';
 import { renderMarkdown } from '../../chat';
+import { removalExtract, removalNotice } from '../../chat-dialog.mjs';
 import type { ConversationDialog, DialogOption } from '../../chat-conversation';
 import { askState, askedByItself } from '../../connect';
 import { askAgentSignin, signinAsk } from '../../agent-signin';
@@ -48,12 +49,40 @@ const given = () => Object.fromEntries(props.dialog.options.filter((o) => o.inpu
 /** What has been typed into each row that wants words, by the row's key. */
 const words = ref<Record<string, string>>(given());
 const openPreview = ref('');
+const wholeOpen = ref(false);
 const now = useNow(1000);
+
+const detail = computed(() => props.dialog.detail || null);
+const safetyNotice = computed(() => (props.dialog.type === 'permission' && props.dialog.warning ? removalNotice(props.dialog.warning) : null));
+const isSafetyCheck = computed(() => !!safetyNotice.value);
+const safetyRemoval = computed(() => {
+  if (!isSafetyCheck.value || !detail.value?.command) {
+    return null;
+  }
+  if (detail.value.removalShort !== undefined || detail.value.removalNone !== undefined || detail.value.removalMore !== undefined || detail.value.removal) {
+    return {
+      short: Boolean(detail.value.removalShort),
+      lines: String(detail.value.removal || ''),
+      more:  Number(detail.value.removalMore || 0),
+      none:  Boolean(detail.value.removalNone),
+    };
+  }
+
+  return removalExtract(detail.value.command, props.dialog.warning || '');
+});
+const wholeCharCount = computed(() => {
+  const cmd = detail.value?.command || '';
+  const total = cmd.length + Number(detail.value?.truncatedChars || 0);
+
+  return total.toLocaleString('en-US');
+});
+
 // A different question starts with what it was answered with, else nothing typed for it.
-watch(() => `${ props.dialog.id || '' }:${ props.dialog.prompt }`, () => {
+watch(() => `${ props.dialog.id || '' }:${ props.dialog.prompt }:${ props.dialog.warning || '' }`, () => {
   words.value = given();
   openPreview.value = '';
-});
+  wholeOpen.value = Boolean(safetyRemoval.value?.none);
+}, { immediate: true });
 
 const chips = computed(() => props.dialog.options.filter((o) => !(o.input && o.action)));
 /** The answer that lets the agent go on, a permission's Allow or a plan's Approve: the likely press, and drawn so. */
@@ -126,6 +155,9 @@ const cardName = computed(() => {
   const who = `${ props.agent.charAt(0).toUpperCase() }${ props.agent.slice(1) }`;
 
   if (d.type === 'permission') {
+    if (safetyNotice.value?.isDelete) {
+      return `${ who } asks to delete files`;
+    }
     const tool = String(d.detail?.tool || (d.header && !/^(Permission|Safety check)$/.test(d.header) ? d.header : ''));
 
     return tool ? `${ who } asks to run ${ tool }` : `${ who } asks for permission`;
@@ -170,7 +202,6 @@ const left = computed(() => {
   return seconds ? `${ Math.floor(seconds / 60) }:${ String(seconds % 60).padStart(2, '0') }` : 'any moment';
 });
 
-const detail = computed(() => props.dialog.detail || null);
 /** A plan from claude's own record is its markdown, drawn as a reply is; one read off the terminal's screen is its text. */
 const planHtml = computed(() => (props.dialog.type === 'plan' && !props.dialog.fromPane && props.dialog.prompt ? renderMarkdown(props.dialog.prompt) : ''));
 
@@ -298,86 +329,210 @@ async function signIn(): Promise<void> {
     >
       The “{{ dialog.asker }}” server asks
     </UiText>
-    <Row
-      v-if="dialog.header || dialog.step"
-      gap="2"
-      align="baseline"
-      wrap
-    >
+    <template v-if="isSafetyCheck && safetyNotice">
       <UiText
-        v-if="dialog.step"
-        size="sm"
-        tone="muted"
-      >
-        {{ dialog.kind === 'review' ? reviewHead : `Question ${ dialog.step.at } of ${ dialog.step.of }` }}
-      </UiText>
-      <UiText
-        v-if="dialog.header"
         size="sm"
         weight="semibold"
+        data-testid="chat-dialog-safety-heading"
       >
-        {{ dialog.header }}
+        {{ safetyNotice.heading }}
       </UiText>
-    </Row>
-
-    <!-- What a permission is about: the command, the change, the address - read from claude's own record. -->
-    <Stack
-      v-if="detail && (detail.command || detail.diff || detail.url || detail.path || detail.agent)"
-      gap="1"
-      data-testid="chat-dialog-detail"
-    >
       <UiText
-        v-if="detail.agent"
+        v-if="detail && detail.agent"
         size="xs"
         tone="muted"
+        data-testid="chat-dialog-subagent"
       >
         Asked by a subagent: {{ detail.agent }}
       </UiText>
       <UiText
-        v-if="detail.path"
+        as="p"
         size="sm"
-        mono
+        tone="attention"
+        data-testid="chat-dialog-safety-reason"
       >
-        {{ detail.path }}
+        {{ safetyNotice.sentence }}
       </UiText>
-      <UiLink
-        v-if="detail.url"
-        :href="detail.url"
-        external
-      >
-        {{ detail.url }}
-      </UiLink>
       <UiCode
-        v-if="detail.command"
+        v-if="detail && detail.command && safetyRemoval && safetyRemoval.short"
         block
         wrap
         :copy="detail.command"
         copy-label="Copy command"
+        max-height="260px"
+        data-testid="chat-dialog-removal"
       >
         {{ detail.command }}
       </UiCode>
       <UiCode
-        v-if="detail.diff"
+        v-else-if="safetyRemoval && safetyRemoval.lines"
         block
         wrap
+        max-height="260px"
+        data-testid="chat-dialog-removal"
       >
-        {{ detail.diff }}
+        {{ safetyRemoval.lines }}
       </UiCode>
       <UiText
-        v-if="detail.description"
+        v-if="safetyRemoval && safetyRemoval.more > 0"
+        size="xs"
+        tone="attention"
+        data-testid="chat-dialog-removal-more"
+      >
+        {{ safetyRemoval.more }} more {{ safetyRemoval.more === 1 ? 'delete is' : 'deletes are' }} in the whole command.
+      </UiText>
+      <UiText
+        v-if="safetyRemoval && safetyRemoval.none"
+        size="xs"
+        tone="attention"
+        data-testid="chat-dialog-removal-none"
+      >
+        The delete couldn't be picked out. Read the whole command.
+      </UiText>
+      <UiText
+        v-if="detail && detail.description"
         size="xs"
         tone="muted"
+        data-testid="chat-dialog-description"
       >
         {{ detail.description }}
       </UiText>
+      <UiDisclosure
+        v-if="detail && detail.command && (!safetyRemoval || !safetyRemoval.short)"
+        row
+        :open="wholeOpen"
+        data-testid="chat-dialog-whole"
+        @toggle="wholeOpen = !wholeOpen"
+      >
+        <template #summary>
+          <UiText
+            size="xs"
+            tone="muted"
+          >
+            The whole command, {{ wholeCharCount }} characters
+          </UiText>
+        </template>
+        <Stack gap="1">
+          <UiCode
+            block
+            wrap
+            :copy="detail.command"
+            copy-label="Copy command"
+            max-height="260px"
+            data-testid="chat-dialog-detail"
+          >
+            {{ detail.command }}
+          </UiCode>
+          <UiText
+            v-if="detail.truncatedChars && detail.truncatedChars > 0"
+            size="xs"
+            tone="attention"
+            data-testid="chat-dialog-truncated"
+          >
+            The last {{ detail.truncatedChars.toLocaleString('en-US') }} characters are not here.
+          </UiText>
+          <UiText
+            size="xs"
+            tone="muted"
+            data-testid="chat-dialog-claude-says"
+          >
+            Claude Code says: {{ safetyNotice.raw }}
+          </UiText>
+        </Stack>
+      </UiDisclosure>
+    </template>
+
+    <template v-else>
+      <Row
+        v-if="dialog.header || dialog.step"
+        gap="2"
+        align="baseline"
+        wrap
+      >
+        <UiText
+          v-if="dialog.step"
+          size="sm"
+          tone="muted"
+        >
+          {{ dialog.kind === 'review' ? reviewHead : `Question ${ dialog.step.at } of ${ dialog.step.of }` }}
+        </UiText>
+        <UiText
+          v-if="dialog.header"
+          size="sm"
+          weight="semibold"
+        >
+          {{ dialog.header }}
+        </UiText>
+      </Row>
+
       <UiText
-        v-if="detail.scrolled"
-        size="xs"
+        v-if="dialog.warning"
+        as="p"
+        size="sm"
         tone="attention"
       >
-        Only the end of this is on the terminal's screen; open the terminal to read all of it.
+        {{ dialog.warning }}
       </UiText>
-    </Stack>
+
+      <!-- What a permission is about: the command, the change, the address - read from claude's own record. -->
+      <Stack
+        v-if="detail && (detail.command || detail.diff || detail.url || detail.path || detail.agent)"
+        gap="1"
+        data-testid="chat-dialog-detail"
+      >
+        <UiText
+          v-if="detail.agent"
+          size="xs"
+          tone="muted"
+        >
+          Asked by a subagent: {{ detail.agent }}
+        </UiText>
+        <UiText
+          v-if="detail.path"
+          size="sm"
+          mono
+        >
+          {{ detail.path }}
+        </UiText>
+        <UiLink
+          v-if="detail.url"
+          :href="detail.url"
+          external
+        >
+          {{ detail.url }}
+        </UiLink>
+        <UiCode
+          v-if="detail.command"
+          block
+          wrap
+          :copy="detail.command"
+          copy-label="Copy command"
+        >
+          {{ detail.command }}
+        </UiCode>
+        <UiCode
+          v-if="detail.diff"
+          block
+          wrap
+        >
+          {{ detail.diff }}
+        </UiCode>
+        <UiText
+          v-if="detail.description"
+          size="xs"
+          tone="muted"
+        >
+          {{ detail.description }}
+        </UiText>
+        <UiText
+          v-if="detail.scrolled"
+          size="xs"
+          tone="attention"
+        >
+          Only the end of this is on the terminal's screen; open the terminal to read all of it.
+        </UiText>
+      </Stack>
+    </template>
 
     <UiText
       v-if="dialog.type === 'plan' && dialog.detail && dialog.detail.scrolled"
@@ -386,14 +541,6 @@ async function signIn(): Promise<void> {
       tone="attention"
     >
       Only the end of the plan is on the terminal's screen; open the terminal to read all of it.
-    </UiText>
-    <UiText
-      v-if="dialog.warning"
-      as="p"
-      size="sm"
-      tone="attention"
-    >
-      {{ dialog.warning }}
     </UiText>
     <UiText
       v-if="dialog.countdown"
@@ -406,7 +553,7 @@ async function signIn(): Promise<void> {
     </UiText>
 
     <UiText
-      v-if="dialog.prompt && dialog.type === 'permission'"
+      v-if="dialog.prompt && dialog.type === 'permission' && !isSafetyCheck"
       size="sm"
       weight="semibold"
     >

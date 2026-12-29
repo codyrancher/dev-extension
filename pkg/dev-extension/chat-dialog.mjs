@@ -321,6 +321,9 @@ const TITLE_TOOL = [
   [/^Read file$/i, 'Read'], [/^(Edit|Create) notebook$/i, 'NotebookEdit'], [/^Use skill/i, 'Skill'], [/^Allow network request|^Network request/i, 'Network'],
 ];
 
+/** How claude's check for dangerous removals starts what it says, under the command and behind its border. */
+const SAFETY_SAYS = /^(?:│\s*)?(?:Dangerous \w+ operation |This shell -c script runs rm|This command passes a shell -c script|This command could not be checked|Claude Code can't be sure)/;
+
 /**
  * claude's own screen, read as the dialog it is, or null when it is showing the conversation.
  *
@@ -432,7 +435,9 @@ export function screenDialog(paneText, now = Date.now()) {
         titleAt = i;
       }
     }
-    const warnAt = head.findIndex((l, i) => i < at && /can't be sure|can't rule out|dangerous removal|^⚠/.test(l));
+    // Its own sentence comes after the command, so the last line that starts as one does: a command can have the words too.
+    const said = head.findLastIndex((l, i) => i < at && SAFETY_SAYS.test(l));
+    const warnAt = said >= 0 ? said : head.findIndex((l, i) => i < at && /can't be sure|can't rule out|dangerous removal|^⚠/.test(l));
     const safety = warnAt >= 0;
     const title = titleAt >= 0 ? head[titleAt] : (safety ? 'Bash command' : '');
     const tool = TITLE_TOOL.find(([re]) => re.test(title))?.[1] || '';
@@ -905,20 +910,273 @@ const QUESTION_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
 const MAX_DETAIL = 6000;
 const clip = (s, n = MAX_DETAIL) => (String(s || '').length > n ? `${ String(s).slice(0, n - 1) }…` : String(s || ''));
 
+/** Matches `rm` or `rmdir` as a command word, including `xargs rm` at the end of a line or before a shell operator. */
+const REMOVES = /(?<![\w-])rm(?:dir)?(?=\s|$|[;&|)])/;
+
+/** Prefix written by removal-asks.mjs when Workbench sends an unreadable removal back to Claude. */
+export const SENT_BACK_PREFIX = 'Workbench sent this command back without running it, and nobody was asked:';
+
+/** Whether a tool result is a command Workbench sent back to Claude to rewrite (Q92). */
+export function isSentBackResult(text) {
+  return String(text || '').trimStart().startsWith(SENT_BACK_PREFIX);
+}
+
 /**
- * A tool call as what a person approving it needs to read: the command, the change, the URL.
+ * Turn Claude Code's safety-check warning into the card's heading and plain-English attention sentence (Q91).
+ * Unknown safety checks keep their own sentence under "Allow this command?" so we never guess what Claude Code meant.
+ */
+export function removalNotice(warning) {
+  const raw = String(warning || '').replace(/^│\s*/gm, '').trim();
+
+  if (!raw) {
+    return null;
+  }
+  if (/possibly-empty variable path/i.test(raw)) {
+    const clause = /possibly-empty variable path:\s*([^\n(]+?)(?:\s+in\s+`|$)/i.exec(raw)?.[1] || '';
+    const vars = [...new Set([...clause.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/g)].map((m) => `$${ m[1] }`))];
+    const subject = vars.length === 1 ? vars[0]
+      : vars.length === 2 ? `${ vars[0] } or ${ vars[1] }`
+        : vars.length > 2 ? `${ vars.slice(0, -1).join(', ') } or ${ vars.at(-1) }` : '';
+
+    return {
+      isDelete: true,
+      heading:  'Allow this delete?',
+      sentence: subject ? `If ${ subject } is empty, this deletes the wrong files.` : 'Part of the path may be empty, and then this deletes the wrong files.',
+      raw,
+    };
+  }
+  if (/statically-unresolvable target|the output of a command substitution/i.test(raw)) {
+    return {
+      isDelete: true,
+      heading:  'Allow this delete?',
+      sentence: 'What this deletes is only known when it runs.',
+      raw,
+    };
+  }
+  if (/can't follow the directory changes/i.test(raw)) {
+    return {
+      isDelete: true,
+      heading:  'Allow this delete?',
+      sentence: "This changes folders first, so it can't be checked where it deletes.",
+      raw,
+    };
+  }
+  if (/shell -c script/i.test(raw)) {
+    return {
+      isDelete: true,
+      heading:  'Allow this delete?',
+      sentence: "This deletes from inside a script, which can't be checked.",
+      raw,
+    };
+  }
+  if (/could not be checked for dangerous rm operations|can't be sure it read this command/i.test(raw)) {
+    return {
+      isDelete: true,
+      heading:  'Allow this delete?',
+      sentence: "It can't be checked what this command deletes.",
+      raw,
+    };
+  }
+  const crit = /critical path:\s*([^\n(]+?)(?:\s+in\s+`|$)/i.exec(raw)?.[1]?.trim().replace(/^['"]|['"]$/g, '');
+
+  if (crit) {
+    return {
+      isDelete: true,
+      heading:  'Allow this delete?',
+      sentence: `This deletes ${ crit }, and much more than this chat needs it.`,
+      raw,
+    };
+  }
+  const workdir = /working directory or its ancestor:\s*([^\n(]+?)(?:\s+in\s+`|$)/i.exec(raw)?.[1]?.trim().replace(/^['"]|['"]$/g, '');
+
+  if (workdir) {
+    return {
+      isDelete: true,
+      heading:  'Allow this delete?',
+      sentence: `This deletes ${ workdir }, and this chat works in it.`,
+      raw,
+    };
+  }
+
+  return {
+    isDelete: false,
+    heading:  'Allow this command?',
+    sentence: raw,
+    raw,
+  };
+}
+
+/** Join shell lines ending with an unescaped backslash into single logical lines while keeping newlines for display. */
+function joinShellContinuations(text) {
+  const rawLines = String(text || '').split('\n');
+  const out = [];
+
+  for (let i = 0; i < rawLines.length; i++) {
+    let line = rawLines[i];
+
+    while (/(?:^|[^\\])(?:\\\\)*\\$/.test(line) && i + 1 < rawLines.length) {
+      i += 1;
+      line += `\n${ rawLines[i] }`;
+    }
+    out.push(line);
+  }
+
+  return out;
+}
+
+/**
+ * Extract one delete command from a logical line without ever cutting inside the delete itself (Q91 rule 3):
+ * at most 80 characters before `rm`, through the end of that shell command (`;`, `&&`, `||`, `|`, or line end).
+ */
+function extractDeleteCommand(line, named = '') {
+  const trimmed = String(line || '').trim();
+  let rmIdx = trimmed.search(REMOVES);
+
+  if (named && trimmed.includes(named)) {
+    const namedAt = trimmed.indexOf(named);
+    let best = -1;
+
+    for (const m of trimmed.matchAll(new RegExp(REMOVES.source, 'g'))) {
+      if (m.index <= namedAt) {
+        best = m.index;
+      }
+    }
+    if (best >= 0) {
+      rmIdx = best;
+    }
+  }
+  if (rmIdx < 0) {
+    return trimmed;
+  }
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  let cmdEnd = trimmed.length;
+
+  for (let j = rmIdx; j < trimmed.length; j++) {
+    const ch = trimmed[j];
+
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (!inSingle && ch === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (!inDouble && ch === '\'') {
+      inSingle = !inSingle;
+      continue;
+    }
+    if (!inSingle && ch === '"') {
+      inDouble = !inDouble;
+      continue;
+    }
+    if (!inSingle && !inDouble && (ch === ';' || ch === '|' || (ch === '&' && trimmed[j + 1] === '&'))) {
+      cmdEnd = j;
+      break;
+    }
+  }
+  const start = Math.max(0, rmIdx - 80);
+  const body = trimmed.slice(start, cmdEnd).trimEnd();
+  const hasBefore = start > 0;
+  const hasAfter = cmdEnd < trimmed.length;
+
+  return `${ hasBefore ? '…' : '' }${ body }${ hasAfter ? '…' : '' }`;
+}
+
+/**
+ * Extract the delete line(s) from a command for a safety-check card (Q91 rules 1-6).
+ * Returns `{ short, lines, more, none }`.
+ */
+export function removalExtract(command, warning) {
+  const raw = String(command || '');
+
+  if (!warning) {
+    return { short: false, lines: '', more: 0, none: false };
+  }
+  const rawLines = raw.split('\n');
+
+  if (rawLines.length <= 4 && raw.length <= 300) {
+    return { short: true, lines: '', more: 0, none: false };
+  }
+  const logical = joinShellContinuations(raw);
+  const removing = logical.filter((line) => REMOVES.test(line));
+
+  if (!removing.length) {
+    return { short: false, lines: '', more: 0, none: true };
+  }
+  const cleanWarn = String(warning || '').replace(/^│\s*/gm, '').trim();
+  const candidates = [
+    /`([^`]+)`/.exec(cleanWarn)?.[1],
+    /operation on '([^']+)'/.exec(cleanWarn)?.[1],
+    /(?:possibly-empty variable path|critical path|working directory or its ancestor|statically-unresolvable target):\s*([^\n(]+?)(?:\s+in\s+`|$)/i.exec(cleanWarn)?.[1]?.trim().replace(/^['"]|['"]$/g, ''),
+  ].filter(Boolean);
+
+  let matchedLine = '';
+  let matchedNamed = '';
+
+  for (const cand of candidates) {
+    const found = removing.find((one) => one.includes(cand));
+
+    if (found) {
+      matchedLine = found;
+      matchedNamed = cand;
+      break;
+    }
+  }
+  if (matchedLine) {
+    return { short: false, lines: extractDeleteCommand(matchedLine, matchedNamed), more: 0, none: false };
+  }
+  const shown = removing.slice(0, 3).map((one) => extractDeleteCommand(one));
+
+  return {
+    short: false,
+    lines: shown.join('\n'),
+    more:  Math.max(0, removing.length - 3),
+    none:  false,
+  };
+}
+
+/**
+ * The part of a long command that its warning is about, to be read without looking through all of it: the line with what
+ * the warning names, else up to three lines that remove something. '' when the command is short, or removes nothing.
+ */
+export function removalLine(command, warning) {
+  return removalExtract(command, warning).lines;
+}
+
+/**
+ * A tool call as what a person approving it needs to read: the command, the change, the URL. With the dialog's warning,
+ * a long command's removal too (removalExtract). Bash commands stay untruncated so the disclosure and Copy carry all of it (Q91 rule 7).
  *
  * @param {string} tool
  * @param {Record<string, any>} input
- * @returns {{ tool: string, command?: string, description?: string, path?: string, diff?: string, url?: string }}
+ * @param {string} [warning]
+ * @param {number} [truncatedChars]
+ * @returns {{ tool: string, command?: string, removal?: string, removalMore?: number, removalNone?: boolean, removalShort?: boolean, truncatedChars?: number, description?: string, path?: string, diff?: string, url?: string }}
  */
-export function permissionDetail(tool, input) {
+export function permissionDetail(tool, input, warning = '', truncatedChars = 0) {
   const i = input && typeof input === 'object' ? input : {};
   const lines = (s, sign) => String(s || '').split('\n').map((l) => `${ sign } ${ l }`).join('\n');
 
   switch (tool) {
-  case 'Bash':
-    return { tool, command: clip(i.command), description: clip(i.description, 300) };
+  case 'Bash': {
+    const rawCmd = String(i.command || '');
+    const extracted = warning ? removalExtract(rawCmd, warning) : null;
+
+    return {
+      tool,
+      // Safety-check cards carry the whole untruncated command (Q91 rule 7); regular Bash permissions stay bounded.
+      command:     warning ? rawCmd : clip(rawCmd),
+      description: clip(i.description, 300),
+      ...(extracted?.lines ? { removal: extracted.lines } : {}),
+      ...(extracted?.more ? { removalMore: extracted.more } : {}),
+      ...(extracted?.none ? { removalNone: true } : {}),
+      ...(extracted?.short ? { removalShort: true } : {}),
+      ...(truncatedChars > 0 ? { truncatedChars } : {}),
+    };
+  }
   case 'Edit':
     return { tool, path: String(i.file_path || ''), diff: clip(`${ lines(i.old_string, '-') }\n${ lines(i.new_string, '+') }`) };
   case 'MultiEdit':
@@ -953,9 +1211,10 @@ export function permissionDetail(tool, input) {
  * @param {object[]} entries
  * @param {object|null} hook
  * @param {string} [wanted] the tool the dialog's title names, '' when it names none
- * @returns {{ tool: string, command?: string, description?: string, path?: string, diff?: string, url?: string, agent?: string, id?: string } | null}
+ * @param {string} [warning] the dialog's, for the line of the command it is about
+ * @returns {{ tool: string, command?: string, removal?: string, removalMore?: number, removalNone?: boolean, removalShort?: boolean, truncatedChars?: number, description?: string, path?: string, diff?: string, url?: string, agent?: string, id?: string } | null}
  */
-export function pendingPermission(entries, hook, wanted = '') {
+export function pendingPermission(entries, hook, wanted = '', warning = '') {
   const asked = hook?.permission || (hook?.event === 'PermissionRequest' ? hook : null);
   const answered = new Set();
 
@@ -971,7 +1230,7 @@ export function pendingPermission(entries, hook, wanted = '') {
   // the next one.
   if (asked?.tool && !(asked.toolUseId && answered.has(asked.toolUseId)) && (!wanted || wanted === 'Network' || kindOf(asked.tool) === wanted)) {
     return {
-      ...permissionDetail(asked.tool, asked.input), id: String(asked.toolUseId || ''), agent: String(asked.agent || ''),
+      ...permissionDetail(asked.tool, asked.input, warning, Number(asked.truncatedChars || 0)), id: String(asked.toolUseId || ''), agent: String(asked.agent || ''),
     };
   }
   answered.clear();
@@ -1000,7 +1259,7 @@ export function pendingPermission(entries, hook, wanted = '') {
   const match = waiting.find((b) => wanted && kindOf(b.name) === wanted) || (waiting.length === 1 && waiting[0].name !== 'Agent' && (!wanted || wanted === 'Network') ? waiting[0] : null);
 
   if (match) {
-    return { ...permissionDetail(match.name, match.input), id: match.id };
+    return { ...permissionDetail(match.name, match.input, warning), id: match.id };
   }
   const agent = waiting.find((b) => b.name === 'Agent' || b.name === 'Task');
 
@@ -1204,7 +1463,7 @@ export function dialogFromState(state, paneText = '', picks = {}, more = {}) {
   const { blocking, ...dialog } = seen;
 
   if (dialog.type === 'permission') {
-    const detail = pendingPermission(more.entries || state?.entries || [], more.hook || null, dialog.detail?.tool || '');
+    const detail = pendingPermission(more.entries || state?.entries || [], more.hook || null, dialog.detail?.tool || '', dialog.warning);
 
     if (detail) {
       // The structured record wins; the screen's text stays for what it does not carry.

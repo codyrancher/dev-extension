@@ -34,6 +34,8 @@ export interface ChatToolCall {
   /** The tool's answer, once it has one. */
   result?: string;
   resultIsError?: boolean;
+  /** Command sent back to Claude to rewrite more clearly (Q92): muted, not an error. */
+  sentBack?: boolean;
   /** Images the tool returned (a screenshot read back, a Read of a png), as data URLs. */
   images?: string[];
 }

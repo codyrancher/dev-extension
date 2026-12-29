@@ -599,7 +599,7 @@ case "$VERB" in
           # CLI - Claude chosen, Antigravity started (2026-11-30). Its Antigravity state goes too,
           # or the chat draws the old model and takes the old turn as the new one's.
           tmux kill-session -t "=mc-$id" 2>/dev/null || true
-          rm -f "$(dirname "$SESSIONS")/.panes/$id" "$SESSIONS/$id.agy.json" "$SESSIONS/$id.agy-turn.json" 2>/dev/null || true
+          rm -f "$(dirname "$SESSIONS")/.panes/$id" "$SESSIONS/$id.agy.json" "$SESSIONS/$id.agy-turn.json" "$SESSIONS/$id.sent-back.json" 2>/dev/null || true
 
           printf '%s\n' "$id"
           exit 0

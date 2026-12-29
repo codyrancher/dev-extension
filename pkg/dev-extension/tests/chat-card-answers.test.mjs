@@ -11,6 +11,7 @@ import { JSDOM } from 'jsdom';
 import { parse, compileScript } from '@vue/compiler-sfc';
 
 import { ClaudeStreamAdapter } from '../seed/agent/claude-stream-adapter.mjs';
+import { removalExtract, removalNotice } from '../chat-dialog.mjs';
 import {
   read, makeRig, flush, socketOf, connected,
 } from './chat-p1-page-rig.mjs';
@@ -152,7 +153,8 @@ function chatQuestion() {
     '../../now':        { useNow: () => Vue.ref(0) },
     '../../connect':    { askState: { open: false }, askedByItself: new Set() },
     '../../agent-signin': { askAgentSignin: async() => {}, signinAsk: { open: false } },
-    '../../chat':       { renderMarkdown: (t) => `<p>${ t }</p>` },
+    '../../chat':            { renderMarkdown: (t) => `<p>${ t }</p>` },
+    '../../chat-dialog.mjs': { removalExtract, removalNotice },
   };
 
   // eslint-disable-next-line no-new-func

@@ -24,6 +24,7 @@ import {
 import {
   beyondTail, claudeHistory, claudeTranscriptPath, hydrateClaudeTurns, readTailLines, richerToolInput,
 } from './adapter-history.mjs';
+import { sendBack, sentBackWords, unreadRemoval } from './removal-asks.mjs';
 
 /*
  * A chat's subagent rows are made as the tmux road makes them (subagents.mjs, which the page and agents-api share): /seed
@@ -189,6 +190,8 @@ export class ClaudeStreamAdapter extends CliAdapter {
     // while its turn runs: said with its first message. One that does not is given the next only once its turn ends.
     this._saysTaken = false;
     this._takeTimer = null;
+    // The removals sent back to claude in this turn (removal-asks.mjs).
+    this._sentBack = null;
     // Its subagents, for state.subagents; and the clock their rows are read at.
     this._agents = newAgents();
     this._now = typeof opts.now === 'function' ? opts.now : Date.now;
@@ -256,8 +259,8 @@ export class ClaudeStreamAdapter extends CliAdapter {
     // The page is where claude's asks are answered, as the terminal is a pane's. With --print, claude (2.1.353) asks
     // only a host it is told of: this is how the Agent SDK's own transport says it is one. Without it, anything that
     // would ask is refused ("needs approval") and AskUserQuestion and ExitPlanMode are not offered at all. In bypass
-    // mode claude asks no permission, so this changes nothing there but its questions, which reach the page as the
-    // terminal's do.
+    // mode claude asks no permission but its safety checks', so this changes little there but its questions, which
+    // reach the page as the terminal's do.
     args.push('--permission-prompt-tool', 'stdio');
     if (merged.permissionPrompts) {
       args.push('--permission-prompts', String(merged.permissionPrompts));
@@ -699,6 +702,22 @@ export class ClaudeStreamAdapter extends CliAdapter {
     }
   }
 
+  /** A chat that skips permissions has claude write a removal again that Claude Code could not read, before the person is asked. */
+  _sendsBack(body) {
+    const mode = this.state.mode || (this.opts.dangerouslySkipPermissions ? 'bypassPermissions' : '');
+
+    if (mode !== 'bypassPermissions' || body.tool_name !== 'Bash' || !unreadRemoval(body.decision_reason_type, body.decision_reason)) {
+      return false;
+    }
+    const sent = sendBack(this._sentBack, {
+      turn: this._activeTurn?.turnId || '', agent: String(body.agent_id || ''), command: String(body.input?.command || ''),
+    });
+
+    this._sentBack = sent || this._sentBack;
+
+    return Boolean(sent);
+  }
+
   _handleControlRequest(msg) {
     const requestId = String(msg.request_id || msg.id || crypto.randomBytes(6).toString('hex'));
     const body = msg.request || {};
@@ -709,6 +728,11 @@ export class ClaudeStreamAdapter extends CliAdapter {
       if (!this._askForm({ requestId, asker: String(body.mcp_server_name || '') }, body.requested_schema, body.message, body.message)) {
         this._writeJson(this._reply({ requestId }, { action: 'decline' }));
       }
+
+      return;
+    }
+    if (this._sendsBack(body)) {
+      this._writeJson(this._reply({ requestId }, { behavior: 'deny', message: sentBackWords(body.decision_reason) }));
 
       return;
     }
@@ -733,6 +757,8 @@ export class ClaudeStreamAdapter extends CliAdapter {
       ]),
       questions,
       toolCall:  body.tool_name ? { toolCallId: body.tool_use_id || requestId, title: body.tool_name, rawInput: body.input ?? null } : null,
+      // Why claude asks, when it says: a safety check's is the card's warning, any other a note on it.
+      ...(body.decision_reason ? { [/^(?:safetyCheck|subcommandResults)$/.test(body.decision_reason_type) ? 'warning' : 'note']: String(body.decision_reason) } : {}),
       // A subagent's ask names it: its row is waiting on this.
       ...(body.agent_id ? { agentId: String(body.agent_id) } : {}),
       createdAt: Date.now(),

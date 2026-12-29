@@ -1777,7 +1777,7 @@ export function toolGroup(rows) {
   // A call its ended turn left without a result is not running, and is counted by how the turn ended (chat-interrupted.mjs, callEnded).
   const running = [...list].reverse().find((row) => row && row.result === undefined && !row.ended && !row.over) || null;
   const unfinished = list.filter((row) => row && row.result === undefined && row.ended);
-  const failed = list.filter((row) => row && (row.resultIsError || row.isError)).length;
+  const failed = list.filter((row) => row && !row.sentBack && (row.resultIsError || row.isError)).length;
   const images = list.flatMap((row) => (row && Array.isArray(row.images) ? row.images : []));
   const counts = new Map();
   let steps = false;

@@ -297,6 +297,36 @@ function agyTailSteps(file) {
 const rawEvent = payload.hook_event_name || payload.hookEventName || process.argv[2] || 'unknown';
 
 /*
+ * A terminal chat that skips permissions sends a removal Claude Code could not read back to claude, as a structured one
+ * does (removal-asks.mjs), before anything is said to be waiting. Its hook is not told the reason, so this goes by what it
+ * is told: a rule of the person's that asks comes without `permission_suggestions`, a safety check with none in it, and
+ * only a removal with something to expand, a cd, a script or a here-document in it can have been unread. Only a pane's
+ * own claude has MC_LOOP_PID: a structured chat's hooks fire too, and its adapter answers.
+ */
+if (rawEvent === 'PermissionRequest' && process.env.MC_LOOP_PID && payload.permission_mode === 'bypassPermissions' && payload.tool_name === 'Bash'
+  && Array.isArray(payload.permission_suggestions) && !payload.permission_suggestions.length) {
+  const command = String(payload.tool_input?.command || '');
+
+  if (/(?<![\w-])rm(?:dir)?\s/.test(command) && /[$`]|<<|\b(?:cd|pushd|popd)\b|\s-\w*c\s/.test(command)) {
+    try {
+      const { sendBack, sentBackWords } = await import('./removal-asks.mjs').catch(() => import('./agent/removal-asks.mjs'));
+      let kept = null;
+
+      try {
+        kept = JSON.parse(fs.readFileSync(path.join(DIR, `${ SESSION }.sent-back.json`), 'utf8'));
+      } catch { /* none yet */ }
+      const sent = sendBack(kept, { turn: String(payload.prompt_id || ''), agent: String(payload.agent_id || ''), command });
+
+      if (sent) {
+        keep('sent-back.json', sent);
+        fs.writeSync(1, JSON.stringify({ hookSpecificOutput: { hookEventName: rawEvent, decision: { behavior: 'deny', message: sentBackWords() } } }));
+        process.exit(0);
+      }
+    } catch { /* the person is asked, as before */ }
+  }
+}
+
+/*
  * agy's PreInvocation is not a prompt. It fires before every model call of a turn - a dozen in a turn
  * of a dozen steps - and was recorded as UserPromptSubmit every time: the turn's clock restarted at each
  * call, dev-api was rung for each, a message waiting in agy's queue was taken as delivered, and the
@@ -406,9 +436,12 @@ function boundedInput(input) {
 }
 
 if (!isAgyHook && mappedEvent === 'PermissionRequest' && payload.tool_name) {
+  const fullCmdLen = payload.tool_name === 'Bash' && typeof payload.tool_input?.command === 'string' ? payload.tool_input.command.length : 0;
+
   event.permission = {
     tool:      String(payload.tool_name),
     input:     boundedInput(payload.tool_input),
+    ...(fullCmdLen > PERMISSION_FIELD_MAX ? { truncatedChars: fullCmdLen - PERMISSION_FIELD_MAX } : {}),
     toolUseId: String(payload.tool_use_id || ''),
     agent:     String(payload.agent_type || payload.agent_id || ''),
     // Which subagent is asking, by the id its transcript is named for: the chat's subagent rows say
