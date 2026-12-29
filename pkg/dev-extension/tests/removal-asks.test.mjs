@@ -382,6 +382,91 @@ test('Q91: ChatQuestion renders safety-check elements in designer order, screen-
   assert.match(rowSrc, /const own = ref\(!!props\.toolIo && !props\.call\.sentBack\);/, 'sent-back row starts closed even when toolIo is on');
 });
 
+test('Q91: mounted ChatQuestion omits terminal prompt ("Do you want to proceed?") on a safety-check card and announces delete to screen readers', async() => {
+  const { createRequire } = await import('node:module');
+  const { JSDOM } = await import('jsdom');
+  const { compileScript } = await import('@vue/compiler-sfc');
+  const ts = createRequire(import.meta.url)('typescript');
+  const dom = new JSDOM('<!doctype html><html><body></body></html>');
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevEl = globalThis.Element;
+  const prevSvg = globalThis.SVGElement;
+
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  globalThis.Element = dom.window.Element;
+  globalThis.SVGElement = dom.window.SVGElement;
+  try {
+    const Vue = await import('vue');
+    const primitive = (name) => ({
+      name,
+      inheritAttrs: false,
+      setup(_, { attrs, slots }) {
+        return () => Vue.h('div', { ...attrs, 'data-ui': name }, [
+          ...(slots.summary ? slots.summary() : []),
+          ...(slots.default ? slots.default() : []),
+        ]);
+      },
+    });
+    const { descriptor } = parse(fs.readFileSync(path.join(PKG, 'components/chat/ChatQuestion.vue'), 'utf8'), { filename: 'ChatQuestion.vue', sourceMap: false });
+    const script = compileScript(descriptor, {
+      id: 'q91-prompt-guard', inlineTemplate: true, isProd: true, genDefaultAs: '_sfc_main',
+    });
+    let code = ts.transpileModule(`${ script.content }\nexport default _sfc_main;`, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+    }).outputText;
+
+    code = code.replace(/^import\s+([\s\S]*?)\s+from\s+["']([^"']+)["'];?$/gm, (_, what, from) => `const ${ what.replace(/\s+as\s+/g, ': ') } = __dep(${ JSON.stringify(from) });`)
+      .replace('export default _sfc_main;', 'return _sfc_main;');
+    const deps = {
+      vue:                     Vue,
+      '../../ui':              new Proxy({}, { get: (_, name) => primitive(String(name)) }),
+      '../../now':             { useNow: () => Vue.ref(0) },
+      '../../connect':         { askState: { open: false }, askedByItself: new Set() },
+      '../../agent-signin':    { askAgentSignin: async() => {}, signinAsk: { open: false } },
+      '../../chat':            { renderMarkdown: (t) => `<p>${ t }</p>` },
+      '../../chat-dialog.mjs': { removalExtract, removalNotice },
+    };
+    // eslint-disable-next-line no-new-func
+    const ChatQuestion = new Function('__dep', code)((from) => deps[from]);
+    const host = document.createElement('div');
+
+    document.body.appendChild(host);
+    const app = Vue.createApp({
+      render: () => Vue.h(ChatQuestion, {
+        agent:  'Claude',
+        dialog: {
+          id:      'perm-1',
+          kind:    'options',
+          type:    'permission',
+          header:  'Safety check',
+          prompt:  'Do you want to proceed?',
+          warning: VARIABLE,
+          url:     '',
+          detail:  permissionDetail('Bash', { command: 'rm -rf $OUT/*', description: 'Clean build output' }, VARIABLE),
+          options: [{ key: '1', label: 'Yes' }, { key: '2', label: 'No', action: 'deny', input: true }],
+        },
+      }),
+    });
+
+    app.mount(host);
+    const card = host.querySelector('[data-testid="chat-dialog"]');
+
+    assert.equal(card.getAttribute('aria-label'), 'Claude asks to delete files');
+    assert.ok(card.textContent.includes('Allow this delete?'));
+    assert.ok(card.textContent.includes('If $OUT is empty, this deletes the wrong files.'));
+    assert.equal(card.textContent.includes('Do you want to proceed?'), false, 'terminal prompt must not fall through into UiCode on safety-check card');
+    app.unmount();
+    host.remove();
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+    globalThis.Element = prevEl;
+    globalThis.SVGElement = prevSvg;
+  }
+});
+
 test('what a chat is told at its start says how to write a removal, its braces kept', () => {
   assert.match(renderSessionTemplate(fs.readFileSync(path.join(PKG, 'seed/agent/session-claude.md'), 'utf8')), /by its full path, or guard its variables \(`rm -f "\$\{DIR:\?\}"\/\*`\)/);
 });

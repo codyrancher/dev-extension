@@ -574,7 +574,7 @@ async function signIn(): Promise<void> {
       data-testid="chat-dialog-plan"
     />
     <UiCode
-      v-else-if="dialog.prompt"
+      v-else-if="dialog.prompt && !isSafetyCheck"
       block
       wrap
     >
