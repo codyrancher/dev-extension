@@ -242,8 +242,8 @@ test('N4: the button\'s menu always has Get a new link; Not now keeps the page; 
 
   assert.match(flow, /const keep = !ok && !attached && signinAsk\.step === 'url' && !!conversation;/);
   assert.match(flow, /const left = ok \|\| keep \? '' : conversation;/);
-  assert.match(flow, /if \(kept && !fresh && signinKeepable\(kept\)\) \{\n\s+const resumed = await signinResume\(io, kept\);/);
-  assert.match(flow, /await begin\(true\);\n\}/, 'Get a new link never reuses');
+  assert.match(flow, /if \(kept && !fresh && !force && signinKeepable\(kept\)\) \{\n\s+const resumed = await signinResume\(io, kept\);/);
+  assert.match(flow, /await begin\(true, force\);\n\}/, 'Get a new link never reuses');
   assert.match(flow, /signinAsk\.note = replaced \? SIGNIN_COPY\.replaced : '';/, 'a page that replaced a kept one says so');
   assert.match(flow, /if \(!ok && mine === run && signinAsk\.step === 'url' && conversation === id\) \{[\s\S]{0,400}signinAsk\.step = 'expired';/);
 });
