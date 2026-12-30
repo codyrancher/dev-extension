@@ -6,6 +6,7 @@
 // the page's own conversation (the page rig), so each step is a click on what the card draws, and what goes back is
 // checked through claude-stream-adapter.mjs to the input claude reads.
 import { test } from 'node:test';
+import * as chatDialog from '../chat-dialog.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -83,6 +84,7 @@ const ChatQuestion = (() => {
     '../../connect':      { askState: { open: false }, askedByItself: new Set() },
     '../../agent-signin': { askAgentSignin: async() => {}, signinAsk: { open: false } },
     '../../chat':         { renderMarkdown: (t) => `<p>${ t }</p>` },
+    '../../chat-dialog.mjs': chatDialog,
   };
 
   // eslint-disable-next-line no-new-func

@@ -4,6 +4,7 @@
 // what keeps claude planning. Each request is the one claude-stream-adapter.mjs makes of claude's can_use_tool, and
 // what the page sends goes back through the adapter to the control_response claude reads.
 import { test } from 'node:test';
+import * as chatDialog from '../chat-dialog.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { JSDOM } from 'jsdom';
@@ -362,6 +363,7 @@ const ChatQuestion = (() => {
     '../../now':        { useNow: () => Vue.ref(0) },
     '../../connect':    { askState: { open: false }, askedByItself: new Set() },
     '../../agent-signin': { askAgentSignin: async() => {}, signinAsk: { open: false } },
+    '../../chat-dialog.mjs': chatDialog,
   };
 
   // eslint-disable-next-line no-new-func
