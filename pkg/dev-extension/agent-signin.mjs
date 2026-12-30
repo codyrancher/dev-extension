@@ -330,13 +330,24 @@ export function signinScreen(screen) {
   return { step: '' };
 }
 
+/** Matches Claude Code signed-out / expired OAuth error text in chat messages or adapter errors. */
+export const SIGNIN_EXPIRED_RE = /Not logged in|Please run \/login|OAuth access token has expired|Re-authenticate to continue/i;
+
+/** Whether an error or message text says Claude Code is signed out or its OAuth token expired. */
+export function isAuthExpiredText(text) {
+  return SIGNIN_EXPIRED_RE.test(String(text || ''));
+}
+
 /**
  * Whether a chat's Claude Code is signed out (C8): its footer says "Not logged in", or the last thing the
- * conversation said is the CLI's own "Not logged in · Please run /login". Claude's only: agy says its own words.
+ * conversation said is the CLI's own signed-out / expired OAuth error (newer than `signedInAt` when given).
+ * Claude's only: agy says its own words.
  *
- * @param {{ cli?: string, screen?: string, messages?: object[] }} o
+ * @param {{ cli?: string, screen?: string, messages?: object[], signedInAt?: number }} o
  */
-export function chatSignedOut({ cli = 'claude', screen = '', messages = [] } = {}) {
+export function chatSignedOut({
+  cli = 'claude', screen = '', messages = [], signedInAt = 0,
+} = {}) {
   if (cli !== 'claude') {
     return false;
   }
@@ -344,9 +355,20 @@ export function chatSignedOut({ cli = 'claude', screen = '', messages = [] } = {
     return true;
   }
   const last = [...(messages || [])].reverse().find((m) => m && (m.role === 'assistant' || m.role === 'note' || m.role === 'user'));
-  const expired = /Not logged in|Please run \/login|OAuth access token has expired|Re-authenticate to continue/i;
 
-  return !!last && ((last.role === 'note' && last.tone === 'error') || last.role === 'assistant') && expired.test(String(last.text || ''));
+  if (!last || !((last.role === 'note' && last.tone === 'error') || last.role === 'assistant') || !SIGNIN_EXPIRED_RE.test(String(last.text || ''))) {
+    return false;
+  }
+  if (signedInAt > 0) {
+    const msgAt = Date.parse(String(last.at || last.timestamp || last.ts || ''));
+
+    // A 401 / signed-out message written before (or without a timestamp after) the person just signed in is stale.
+    if (!Number.isFinite(msgAt) || msgAt <= signedInAt) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 /** A pause the flow can be told to take; real time unless the io says otherwise. */

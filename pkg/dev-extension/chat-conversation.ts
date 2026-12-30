@@ -108,9 +108,9 @@ import { resolveAgentPodName } from './agent-now';
 import { currentOwner, DEV_API, devFetch } from './api';
 import { taskDone } from './task-done';
 import { connectionLooksSecret } from './connections.mjs';
-import { chatSignedOut } from './agent-signin.mjs';
+import { chatSignedOut, isAuthExpiredText } from './agent-signin.mjs';
 import { note as devNote } from './dev-log.mjs';
-import { askAgentSignin, signinAsk, SIGNIN_PREVIEW } from './agent-signin';
+import { agentSignedInAt, askAgentSignin, signinAsk, SIGNIN_PREVIEW } from './agent-signin';
 import { decisionOf, planKey } from './chat-ask-record.mjs';
 import {
   freshSteps, stepChoose, stepDialog, stepQuestions,
@@ -1227,7 +1227,14 @@ export function useConversation(source: () => ConversationSource) {
    * Claude Code says it is not signed in, in its footer or as the last thing the conversation said (C8): the chat
    * says so in those words, with Sign in, rather than whatever a send then failed with. `?signin-preview=chat` draws it.
    */
-  const signedOut = computed(() => (SIGNIN_PREVIEW === 'chat' && cli.value !== 'agy') || chatSignedOut({ cli: cliKnown.value ? cli.value : '', screen: paneText.value, messages: messages.value }));
+  const signedOut = computed(() => (SIGNIN_PREVIEW === 'chat' && cli.value !== 'agy') || chatSignedOut({ cli: cliKnown.value ? cli.value : '', screen: paneText.value, messages: messages.value, signedInAt: agentSignedInAt() }));
+
+  /** Clear any stale auth/401 error line above the composer as soon as the person finishes signing in. */
+  watch(() => agentSignedInAt(), (at) => {
+    if (at > 0 && isAuthExpiredText(error.value)) {
+      error.value = '';
+    }
+  });
 
   /**
    * When a live Claude chat transitions into `signedOut` (such as a 401 OAuth token expired error arriving),
@@ -5547,8 +5554,10 @@ export function useConversation(source: () => ConversationSource) {
       clearReconnecting();
     }
     noteAdapterWords(said.error);
-    if (state.value.error || (!canForceSend.value && !forcing.value)) {
-      error.value = state.value.error;
+    const staleAuthErr = typeof isAuthExpiredText === 'function' && typeof agentSignedInAt === 'function' && isAuthExpiredText(state.value.error) && agentSignedInAt() > 0 && !(typeof signedOut !== 'undefined' && signedOut.value);
+
+    if ((state.value.error && !staleAuthErr) || (!canForceSend.value && !forcing.value)) {
+      error.value = staleAuthErr ? '' : state.value.error;
     }
     sendHeld();
     if (warmWanted && (composerFocused || draft.value.trim())) {

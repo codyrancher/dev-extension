@@ -12,7 +12,7 @@
 // A sheet closed on its sign-in page keeps that sign-in waiting, for SIGNIN_KEEP_MS (2026-12-01b, N4): opened again from
 // any Sign in in this browser it shows the same page and says how old it is, so a code from a page opened earlier still
 // works, and its menu's Get a new link starts over. While it is open the sheet looks that the sign-in is still waiting.
-import { reactive } from 'vue';
+import { reactive, ref } from 'vue';
 import {
   SIGNIN_TITLE, SIGNIN_STEPS, SIGNIN_PREVIEW_URL, SIGNIN_PREVIEW_TOOLS, SIGNIN_COPY, SIGNIN_ALIVE_MS, SIGNIN_OLD_MS,
   signinNeeded, signinStart, signinSubmit, signinResume, signinAlive, signinKeptOf, signinKeepable,
@@ -55,8 +55,12 @@ let conversation = '';
 let run = 0;
 let alive: ReturnType<typeof setInterval> | null = null;
 
+const signedInAtRef = ref<number>(Number(readKept(SIGNED_KEY)) || 0);
+
 export function agentSignedInAt(): number {
-  return Number(readKept(SIGNED_KEY)) || 0;
+  const kept = Number(readKept(SIGNED_KEY)) || 0;
+
+  return Math.max(signedInAtRef.value, kept);
 }
 
 /**
@@ -157,7 +161,10 @@ function signedIn(step: 'done' | 'already'): void {
   signinAsk.step = step;
   signinAsk.busy = false;
   if (step === 'done') {
-    writeKept(SIGNED_KEY, String(Date.now()));
+    const at = Date.now();
+
+    writeKept(SIGNED_KEY, String(at));
+    signedInAtRef.value = at;
   }
   conversation = '';
   // The setup step, the inbox's item and Settings' row read the sign-in again at once.

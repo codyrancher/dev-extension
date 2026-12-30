@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   SIGNIN_COPY, SIGNIN_CHAT, SIGNIN_STEPS, SIGNIN_TITLE, SIGNIN_TRUST_MS, SIGNIN_SAY_MS,
-  agentSigninRow, signinScreen, signinNeeded, signinHealth, chatSignedOut, signinStart, signinSubmit,
+  agentSigninRow, isAuthExpiredText, signinScreen, signinNeeded, signinHealth, chatSignedOut, signinStart, signinSubmit,
 } from '../agent-signin.mjs';
 import { CONNECTIONS } from '../connections.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
@@ -410,4 +410,65 @@ test('chat-conversation.ts forces login on click and auto-opens forced sign-in o
     await Vue.nextTick();
     assert.deepEqual(g.calls, [], `does not trigger for ${ label }`);
   }
+});
+
+test('signing in immediately clears both signedOut and stale 401 error line, while a newer 401 after sign-in still shows signedOut', async() => {
+  const Vue = await import('vue');
+  const expiredText = 'Failed to authenticate. API Error: 401 OAuth access token has expired. Re-authenticate to continue.';
+  const T0 = Date.parse('2026-12-30T17:20:00.000Z');
+  const oldMsg = { role: 'assistant', text: expiredText, at: new Date(T0).toISOString() };
+  const newMsg = { role: 'assistant', text: expiredText, at: new Date(T0 + 60_000).toISOString() };
+  const noTsMsg = { role: 'assistant', text: expiredText };
+
+  // Pure chatSignedOut timestamp comparison.
+  assert.equal(chatSignedOut({ messages: [oldMsg], signedInAt: 0 }), true);
+  assert.equal(chatSignedOut({ messages: [oldMsg], signedInAt: T0 }), false, 'cleared when signedInAt === msgAt');
+  assert.equal(chatSignedOut({ messages: [oldMsg], signedInAt: T0 + 1000 }), false, 'cleared when signedInAt > msgAt');
+  assert.equal(chatSignedOut({ messages: [noTsMsg], signedInAt: T0 + 1000 }), false, 'cleared when pre-signin message has no timestamp');
+  assert.equal(chatSignedOut({ messages: [newMsg], signedInAt: T0 + 1000 }), true, 'newer 401 after sign-in still shows signedOut');
+
+  // agent-signin.ts exposes reactive signedInAtRef through agentSignedInAt().
+  const tsSrc = read('agent-signin.ts');
+
+  assert.match(tsSrc, /const signedInAtRef = ref<number>/);
+  assert.match(tsSrc, /signedInAtRef\.value = at;/);
+  assert.match(tsSrc, /Math\.max\(signedInAtRef\.value, kept\)/);
+
+  // Drive the real clear-on-signin watcher from chat-conversation.ts with Vue reactivity.
+  const convSrc = read('chat-conversation.ts');
+  const clearWatch = /watch\(\(\) => agentSignedInAt\(\), \(at\) => \{[\s\S]*?\n  \}\);/.exec(convSrc);
+
+  assert.ok(clearWatch, 'chat-conversation.ts watches agentSignedInAt() to clear stale auth error');
+  assert.match(convSrc, /signedInAt: agentSignedInAt\(\)/, 'signedOut passes reactive agentSignedInAt()');
+
+  const signedInAtRef = Vue.ref(0);
+  const agentSignedInAt = () => signedInAtRef.value;
+  const messages = Vue.ref([oldMsg]);
+  const error = Vue.ref(expiredText);
+  const signedOut = Vue.computed(() => chatSignedOut({ cli: 'claude', screen: '', messages: messages.value, signedInAt: agentSignedInAt() }));
+
+  // eslint-disable-next-line no-new-func
+  new Function('watch', 'agentSignedInAt', 'isAuthExpiredText', 'error', clearWatch[0])(
+    Vue.watch, agentSignedInAt, isAuthExpiredText, error,
+  );
+
+  assert.equal(signedOut.value, true);
+  assert.equal(error.value, expiredText);
+
+  // Sign-in completes: both lines clear immediately without needing another chat message.
+  signedInAtRef.value = T0 + 5_000;
+  await Vue.nextTick();
+  assert.equal(signedOut.value, false, 'signedOut clears immediately on sign-in');
+  assert.equal(error.value, '', 'stale 401 error line clears immediately on sign-in');
+
+  // Non-auth error is NOT cleared by a subsequent sign-in.
+  error.value = 'Network timeout';
+  signedInAtRef.value = T0 + 10_000;
+  await Vue.nextTick();
+  assert.equal(error.value, 'Network timeout', 'non-auth error stays');
+
+  // A brand-new 401 after sign-in still sets signedOut back to true.
+  messages.value = [...messages.value, newMsg];
+  await Vue.nextTick();
+  assert.equal(signedOut.value, true, 'newer 401 after sign-in re-triggers signedOut');
 });
