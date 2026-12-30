@@ -104,10 +104,13 @@ export default {
       }
     },
 
-    /** The one button: Sign in with the code, Start over after a refusal, Try again after a failure. */
+    /** The one button: Sign in with the code, Sign in again when already signed in, Start over after a refusal, Try again after a failure. */
     face() {
       if (this.agentLine?.action) {
         return { id: 'agent-start', label: this.agentLine.action.label };
+      }
+      if (this.step === 'already') {
+        return { id: 'force', label: this.copy.again };
       }
       if (this.step === 'refused') {
         return { id: 'over', label: 'Start over' };
@@ -127,7 +130,7 @@ export default {
     },
 
     disabled() {
-      if (this.face.id === 'over' || this.face.id === 'agent-start') {
+      if (this.face.id === 'over' || this.face.id === 'force' || this.face.id === 'agent-start') {
         return false;
       }
 
@@ -163,6 +166,12 @@ export default {
       if (id === 'over') {
         this.code = '';
         restartAgentSignin();
+
+        return;
+      }
+      if (id === 'force') {
+        this.code = '';
+        restartAgentSignin({ force: true });
 
         return;
       }
@@ -352,8 +361,8 @@ export default {
           :label="face.label"
           :face-disabled="disabled && step !== 'checking'"
           :busy="step === 'checking' || (face.id === 'agent-start' && !!agentNow.pressing)"
-          :done="step === 'done' || step === 'already'"
-          :done-label="step === 'already' ? 'Already signed in' : 'Signed in'"
+          :done="step === 'done'"
+          done-label="Signed in"
           :block="narrow"
           :more-label="`More for ${ copy.title }`"
           testid="agent-signin-face"

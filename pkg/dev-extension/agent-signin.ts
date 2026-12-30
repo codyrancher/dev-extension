@@ -150,7 +150,7 @@ function showLink(id: string, url: string, at: number): void {
   }, SIGNIN_ALIVE_MS);
 }
 
-/** Signed in: said for a moment on the sheet, then it closes and the action that asked carries on. */
+/** Signed in: `done` closes after a moment so the action that asked carries on; `already` stays open so "Sign in again" is reachable. */
 function signedIn(step: 'done' | 'already'): void {
   stopAlive();
   writeKept(KEPT_KEY, '');
@@ -162,6 +162,9 @@ function signedIn(step: 'done' | 'already'): void {
   conversation = '';
   // The setup step, the inbox's item and Settings' row read the sign-in again at once.
   import('./setup-status').then((m) => m.refreshSetupStatus(true)).catch(() => undefined);
+  if (step !== 'done') {
+    return;
+  }
   const mine = run;
 
   setTimeout(() => {
@@ -203,7 +206,7 @@ async function agentThere(io: Json, mine: number): Promise<boolean> {
  * Bring a sign-in page to the sheet: the kept one when it still waits (unless `fresh`, Get a new link), else the CLI's
  * sign-in started in a conversation of its own.
  */
-async function begin(fresh = false): Promise<void> {
+async function begin(fresh = false, force = false): Promise<void> {
   const mine = ++run;
 
   attached = null;
@@ -240,7 +243,7 @@ async function begin(fresh = false): Promise<void> {
     let replaced = false;
 
     writeKept(KEPT_KEY, '');
-    if (kept && !fresh && signinKeepable(kept)) {
+    if (kept && !fresh && !force && signinKeepable(kept)) {
       const resumed = await signinResume(io, kept);
 
       if (mine !== run) {
@@ -259,7 +262,7 @@ async function begin(fresh = false): Promise<void> {
       replaced = true;
     } else if (kept) {
       // Too old to show again, or a new link was asked for: it is ended, and the page that replaces it says so.
-      replaced = !fresh;
+      replaced = !fresh && !force;
       await io.end(kept.id).catch(() => undefined);
     }
     const left = readKept(LEFT_KEY);
@@ -269,7 +272,7 @@ async function begin(fresh = false): Promise<void> {
       await io.end(left).catch(() => undefined);
       writeKept(LEFT_KEY, '');
     }
-    const started = await signinStart(io);
+    const started = await signinStart(io, { force });
 
     if (mine !== run) {
       if (started.id) {
@@ -299,7 +302,7 @@ async function begin(fresh = false): Promise<void> {
  * it starts a sign-in of its own. Resolves true once signed in, false for Not now; false at once when no page that
  * draws the sheet is mounted (the drawer over a Rancher page), since nobody could answer it.
  */
-export function askAgentSignin(attach: SigninAttach | null = null): Promise<boolean> {
+export function askAgentSignin(attach: SigninAttach | null = null, { force = false }: { force?: boolean } = {}): Promise<boolean> {
   if (!askHosted()) {
     return Promise.resolve(false);
   }
@@ -330,7 +333,7 @@ export function askAgentSignin(attach: SigninAttach | null = null): Promise<bool
       signinAsk.error = '';
       signinAsk.busy = false;
     } else {
-      void begin();
+      void begin(false, force);
     }
   });
 }
@@ -382,8 +385,8 @@ export async function sendAgentSigninCode(code: string): Promise<void> {
   }
 }
 
-/** Start over (Get a new link): the sign-in so far is given up and a new one started, with a new page and a new code. */
-export async function restartAgentSignin(): Promise<void> {
+/** Start over (Get a new link, or Sign in again with `force`): the sign-in so far is given up and a new one started. */
+export async function restartAgentSignin({ force = false }: { force?: boolean } = {}): Promise<void> {
   if (signinAsk.preview) {
     return;
   }
@@ -395,7 +398,7 @@ export async function restartAgentSignin(): Promise<void> {
   if (left) {
     await (await pageIo()).end(left).catch(() => undefined);
   }
-  await begin(true);
+  await begin(true, force);
 }
 
 /**

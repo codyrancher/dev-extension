@@ -9,10 +9,11 @@ import { fileURLToPath } from 'node:url';
 
 import {
   SIGNIN_COPY, SIGNIN_CHAT, SIGNIN_STEPS, SIGNIN_TITLE, SIGNIN_TRUST_MS, SIGNIN_SAY_MS,
-  signinScreen, signinNeeded, signinHealth, chatSignedOut, signinStart, signinSubmit,
+  agentSigninRow, signinScreen, signinNeeded, signinHealth, chatSignedOut, signinStart, signinSubmit,
 } from '../agent-signin.mjs';
 import { CONNECTIONS } from '../connections.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
+import { compile } from './sfc-mount-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -274,4 +275,67 @@ test('the preview of the chat line, and the page writes the sheet makes are all 
   for (const [method, url] of [['POST', '/conversations'], ['POST', '/conversations/agent-41/type'], ['POST', '/conversations/agent-41/keys'], ['DELETE', '/conversations/agent-41']]) {
     assert.ok(uiAggDevApiAllowed(method, url), `${ method } ${ url }`);
   }
+});
+
+test('AC-1 to AC-5: forced re-authentication bypasses cached health and prompt, keeps already sheet open with Sign in again, detects expired OAuth, and adds Settings caret', async() => {
+  // AC-1: force: false still blocks on health: 'signed-in' and on a prompt screen.
+  const cachedHealth = fakeIo({ health: { cli: { claude: { state: 'signed-in' } } }, screens: [SIGNED_IN], afterLogin: [METHOD, PAGE] });
+
+  assert.deepEqual(await signinStart(cachedHealth), { step: 'already' });
+  assert.equal(cachedHealth.log.created, 0, 'force: false never creates a pane when health is signed-in');
+
+  // AC-1: force: true skips cached health, accepts prompt screen, types /login, picks method 1, and returns the URL.
+  const forced = fakeIo({ health: { cli: { claude: { state: 'signed-in' } } }, screens: [SIGNED_IN], afterLogin: [METHOD, PAGE] });
+
+  assert.deepEqual(await signinStart(forced, { force: true }), { step: 'url', id: 'agent-41', url: URL_FULL });
+  assert.equal(forced.log.created, 1, 'force: true creates a pane despite cached signed-in health');
+  assert.deepEqual(forced.log.typed, [['agent-41', '/login']], 'force: true types /login at a normal prompt');
+  assert.deepEqual(forced.log.keys, [['agent-41', ['1'], false]]);
+
+  // AC-2: agent-signin.ts does not auto-close on 'already', and threads { force } through begin, restartAgentSignin, askAgentSignin.
+  const tsSrc = read('agent-signin.ts');
+
+  assert.match(tsSrc, /function signedIn\(step: 'done' \| 'already'\): void \{[\s\S]*?if \(step !== 'done'\) \{\s*return;\s*\}\s*const mine = run;\s*setTimeout\(/);
+  assert.match(tsSrc, /const started = await signinStart\(io, \{ force \}\);/);
+  assert.match(tsSrc, /export async function restartAgentSignin\(\{ force = false \}: \{ force\?: boolean \} = \{\}\)/);
+  assert.match(tsSrc, /export function askAgentSignin\(attach: SigninAttach \| null = null, \{ force = false \}: \{ force\?: boolean \} = \{\}\)/);
+
+  // AC-3: AgentSignin.vue renders enabled "Sign in again" on step === 'already' and calls restartAgentSignin({ force: true }).
+  const restarts = [];
+  const names = [...read('components/AgentSignin.vue').matchAll(/^import ([\s\S]*?) from '[^']+';$/gm)].flatMap((m) => m[1].match(/\w+/g));
+  const Sheet = compile('components/AgentSignin.vue', {
+    ...Object.fromEntries(names.map((name) => [name, {}])),
+    NarrowMixin:        {},
+    SIGNIN_COPY,
+    agentStartView:     () => null,
+    restartAgentSignin: (opts) => restarts.push(opts),
+  });
+  const ctxAlready = {
+    agentLine: null, step: 'already', copy: SIGNIN_COPY, code: '',
+  };
+
+  ctxAlready.face = Sheet.computed.face.call(ctxAlready);
+  assert.deepEqual(ctxAlready.face, { id: 'force', label: 'Sign in again' });
+  assert.equal(Sheet.computed.disabled.call(ctxAlready), false, 'Sign in again button is enabled');
+  Sheet.methods.pick.call(ctxAlready, 'force');
+  assert.deepEqual(restarts, [{ force: true }]);
+
+  const sheetSrc = read('components/AgentSignin.vue');
+
+  assert.match(sheetSrc, /:done="step === 'done'"/);
+  assert.doesNotMatch(sheetSrc, /:done="step === 'done' \|\| step === 'already'"/);
+
+  // AC-4: chatSignedOut detects expired OAuth 401 on assistant and error note messages, but not on agy or normal replies.
+  const expiredErr = 'Failed to authenticate. API Error: 401 OAuth access token has expired. Re-authenticate to continue.';
+
+  assert.equal(chatSignedOut({ messages: [{ role: 'user', text: 'hi' }, { role: 'assistant', text: expiredErr }] }), true, 'assistant expired OAuth error');
+  assert.equal(chatSignedOut({ messages: [{ role: 'note', tone: 'error', text: expiredErr }] }), true, 'error note expired OAuth error');
+  assert.equal(chatSignedOut({ cli: 'agy', messages: [{ role: 'assistant', text: expiredErr }] }), false, 'agy unaffected');
+  assert.equal(chatSignedOut({ messages: [{ role: 'assistant', text: expiredErr }, { role: 'assistant', text: 'Back online.' }] }), false, 'cleared by newer reply');
+
+  // AC-5: agentSigninRow exposes Sign in again in the caret when signed-in.
+  const row = agentSigninRow({ cli: { claude: { state: 'signed-in', account: 'dev@example.com', plan: 'Max' } } });
+
+  assert.deepEqual(row.face, { id: 'open', label: 'Open the agent' });
+  assert.deepEqual(row.caret, [{ id: 'signin', label: 'Sign in again' }]);
 });

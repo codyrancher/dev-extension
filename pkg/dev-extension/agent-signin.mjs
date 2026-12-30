@@ -70,6 +70,7 @@ export const SIGNIN_COPY = {
   checking: 'Checking the code with Claude…',
   done:     'Signed in to Claude Code.',
   already:  'You\'re already signed in to Claude Code.',
+  again:    'Sign in again',
   refused:  'That code was not accepted. Codes work once: start over for a new sign-in page.',
   failed:   'The sign-in could not start.',
   newLink:  'Get a new link',
@@ -205,7 +206,12 @@ export function agentSigninRow(health, { cli = 'claude', signedInAt = 0, now = D
 
   if (claude.state === 'signed-in') {
     return {
-      ...base, statusText: 'Signed in', tone: 'done', line: [connectionAccountShown(claude.account), claude.plan].filter(Boolean), face: { id: 'open', label: 'Open the agent' },
+      ...base,
+      statusText: 'Signed in',
+      tone:       'done',
+      line:       [connectionAccountShown(claude.account), claude.plan].filter(Boolean),
+      face:       { id: 'open', label: 'Open the agent' },
+      caret:      [{ id: 'signin', label: SIGNIN_COPY.again }],
     };
   }
   if (claude.state === 'signed-out') {
@@ -338,8 +344,9 @@ export function chatSignedOut({ cli = 'claude', screen = '', messages = [] } = {
     return true;
   }
   const last = [...(messages || [])].reverse().find((m) => m && (m.role === 'assistant' || m.role === 'note' || m.role === 'user'));
+  const expired = /Not logged in|Please run \/login|OAuth access token has expired|Re-authenticate to continue/i;
 
-  return !!last && last.role === 'note' && last.tone === 'error' && /Not logged in|Please run \/login/i.test(String(last.text || ''));
+  return !!last && ((last.role === 'note' && last.tone === 'error') || last.role === 'assistant') && expired.test(String(last.text || ''));
 }
 
 /** A pause the flow can be told to take; real time unless the io says otherwise. */
@@ -437,12 +444,14 @@ async function paneStarted(io, id, until) {
  * `ready(id)` (its prompt is drawn), `screen(id)` (its text), `type(id, text)` (typed and entered: the pane-send word),
  * `keys(id, keys)`, `end(id)`, and `sleep`/`now` for tests.
  */
-export async function signinStart(io) {
-  // The guard, before anything is made: a CLI dev-api has seen signed in is never asked to sign in again.
-  const health = await io.health().catch(() => null);
+export async function signinStart(io, { force = false } = {}) {
+  // The guard, before anything is made: a CLI dev-api has seen signed in is skipped unless the person asked to sign in again.
+  if (!force) {
+    const health = await io.health().catch(() => null);
 
-  if (health?.cli?.claude?.state === 'signed-in') {
-    return { step: 'already' };
+    if (health?.cli?.claude?.state === 'signed-in') {
+      return { step: 'already' };
+    }
   }
   const until = clock(io) + SIGNIN_INSTALL_MS;
 
@@ -457,8 +466,9 @@ export async function signinStart(io) {
   try {
     await paneStarted(io, id, until);
     await io.ready(id).catch(() => false);
-    // What the CLI itself says. Only a claude that says it is not logged in is told /login.
-    const first = await lookFor(io, id, SIGNIN_SAY_MS, (s) => (['signed-out', 'method', 'url', 'done'].includes(s.step) ? s : null));
+    // What the CLI itself says. Only a claude that says it is not logged in is told /login, unless the person forced a re-login at a prompt.
+    const wanted = force ? ['signed-out', 'prompt', 'method', 'url', 'done'] : ['signed-out', 'method', 'url', 'done'];
+    const first = await lookFor(io, id, SIGNIN_SAY_MS, (s) => (wanted.includes(s.step) ? s : null));
 
     if (!first || first.step === 'done') {
       await io.end(id).catch(() => {});
@@ -468,7 +478,7 @@ export async function signinStart(io) {
     if (first.step === 'url') {
       return { step: 'url', id, url: first.url };
     }
-    if (first.step === 'signed-out') {
+    if (first.step === 'signed-out' || (force && first.step === 'prompt')) {
       const said = await io.type(id, '/login');
 
       // DIALOG is /login's own select coming up as it was entered; STUCK is a composer still redrawing.
