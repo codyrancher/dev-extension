@@ -96,7 +96,9 @@ export const currentOwner = () => 'u-fake';
 export const DEV_API = 'https://rancher.test/dev-api';
 export const devFetch = async () => ({ ok: false, status: 503, json: async () => ({}), text: async () => '' });
 export const taskDone = none;
+export const agentSignedInAt = () => 0;
 export const askAgentSignin = async () => ({});
+export const signinAsk = { open: false };
 export const SIGNIN_PREVIEW = '';
 `;
 

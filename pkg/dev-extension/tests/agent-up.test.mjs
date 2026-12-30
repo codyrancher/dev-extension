@@ -33,7 +33,7 @@ async function page(it) {
 
   dirs.push(dir);
   globalThis.agentUpWorld = Object.assign(it, { calls: [], back: 0 });
-  write('vue.mjs', 'export const reactive = (o) => o;\n');
+  write('vue.mjs', 'export const reactive = (o) => o; export const ref = (v) => ({ value: v });\n');
   write('api.mjs', `
 const it = globalThis.agentUpWorld;
 export const DEV_API = '';
@@ -208,6 +208,7 @@ async function sheet(it) {
   write('stubs.mjs', `
 const it = globalThis.signinWorld;
 export const reactive = (o) => o;
+export const ref = (v) => ({ value: v });
 export const agentNow = it.agentNow;
 export const DEV_API = '';
 export async function devFetch(url) { it.calls.push(url); return url === '/me/usage' ? { cli: { claude: { state: 'signed-out' } } } : {}; }
