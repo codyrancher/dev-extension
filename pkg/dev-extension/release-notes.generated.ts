@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1076",
+    "date": "2026-12-30",
+    "summary": "Unreadable delete commands are sent back to Claude to write more clearly instead of asking you to allow them, and delete prompts that still reach you explain what could go wrong."
+  },
+  {
     "version": "0.3.1075",
     "date": "2026-12-29",
     "summary": "Each pull request offers the same next step on its card, in its window and in its workspace. Pausing makes room at once. A chat started while your agent starts no longer fails."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1047",
     "date": "2026-12-22",
     "summary": "On a workspace's Conversation tab on desktop, the stage's action shows once, at the top: the copy under the conversation is gone. Phones keep their bottom bar."
-  },
-  {
-    "version": "0.3.1046",
-    "date": "2026-12-22",
-    "summary": "Antigravity chats get the same tools as Claude, starting with Figma, and every tool added later reaches every chat program automatically. A tool added by hand to one is shared with the others."
   }
 ];
 

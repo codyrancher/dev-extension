@@ -1,1 +1,1 @@
-0.3.1075	19c4e946b44b0aed	Each pull request offers the same next step on its card, in its window and in its workspace. Pausing makes room at once. A chat started while your agent starts no longer fails.
+0.3.1076	19c4e946b44b0aed	Unreadable delete commands are sent back to Claude to write more clearly instead of asking you to allow them, and delete prompts that still reach you explain what could go wrong.

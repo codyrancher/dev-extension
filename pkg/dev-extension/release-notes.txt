@@ -1,3 +1,4 @@
+0.3.1076 2026-12-30 Unreadable delete commands are sent back to Claude to write more clearly instead of asking you to allow them, and delete prompts that still reach you explain what could go wrong.
 0.3.1075 2026-12-29 Each pull request offers the same next step on its card, in its window and in its workspace. Pausing makes room at once. A chat started while your agent starts no longer fails.
 0.3.1074 2026-12-29 Your chats no longer wait behind background jobs. Squash and merge or merge, one button everywhere once approved. Antigravity's questions are cards. Paused workspaces stay paused.
 0.3.1073 2026-12-28 Setting Workbench up again after a removal that kept its folders works, and brings your notes and chats back. The first administrator's agent now opens only for an administrator.
