@@ -230,7 +230,7 @@ test('every "Sign in" for Claude Code opens the sheet, and every action that sta
   assert.match(inbox, /case 'signin': \{\n\s+await closeInbox\(\);\n[\s\S]*?if \(!\/Antigravity\/\.test\(String\(item\?\.title \|\| ''\)\)\) \{\n\s+return \(await import\('\.\/agent-signin'\)\)\.askAgentSignin\(\);/, 'the bell\'s item');
   assert.match(inbox, /if \(action\.service === 'agent'\) \{\n\s+return \(await import\('\.\/agent-signin'\)\)\.askAgentSignin\(\);/, 'an expired sign-in\'s item');
   assert.match(read('components/connect/ConnectionsSection.vue'), /if \(id === 'agent'\) \{\n[^\n]*\n\s+await askAgentSignin\(\);/, 'Settings → Connections');
-  assert.match(read('chat-conversation.ts'), /async function login\(\): Promise<void> \{\n\s+error\.value = '';\n\s+await askAgentSignin\(\)/, 'the chat\'s Sign in');
+  assert.match(read('chat-conversation.ts'), /async function login\(\): Promise<void> \{\n\s+error\.value = '';\n\s+await askAgentSignin\(null, \{ force: true \}\)/, 'the chat\'s Sign in');
   assert.match(read('components/chat/ChatQuestion.vue'), /await askAgentSignin\(\{/, 'a pane already at the sign-in prompt');
   // The actions that start an agent all pass through the gate with 'agent' (the tests of each pin their calls).
   for (const [file, needs] of [
@@ -338,4 +338,76 @@ test('AC-1 to AC-5: forced re-authentication bypasses cached health and prompt, 
 
   assert.deepEqual(row.face, { id: 'open', label: 'Open the agent' });
   assert.deepEqual(row.caret, [{ id: 'signin', label: 'Sign in again' }]);
+});
+
+test('chat-conversation.ts forces login on click and auto-opens forced sign-in once when a live chat flips to signedOut (401 OAuth expired)', async() => {
+  const Vue = await import('vue');
+  const src = read('chat-conversation.ts');
+
+  assert.match(src, /async function login\(\): Promise<void> \{\n\s+error\.value = '';\n\s+await askAgentSignin\(null, \{ force: true \}\)\.catch\(\(\) => false\);/);
+
+  // Extract the real watch(signedOut, ...) statement from chat-conversation.ts and drive it with Vue reactivity.
+  const watchMatch = /watch\(signedOut,\s*\(nowOut,\s*wasOut\)\s*=>\s*\{[\s\S]*?\n  \}\);/.exec(src);
+
+  assert.ok(watchMatch, 'chat-conversation.ts watches signedOut');
+  const runWatcher = ({
+    initialMessages = [], typedByVal = '', preview = '', sheetOpen = false, visited = true,
+  } = {}) => {
+    const calls = [];
+    const cli = Vue.ref('claude');
+    const cliKnown = Vue.ref(true);
+    const paneText = Vue.ref('');
+    const messages = Vue.ref(initialMessages);
+    const typedBy = Vue.ref(typedByVal);
+    const signinAsk = { open: sheetOpen };
+    const signedOut = Vue.computed(() => (preview === 'chat' && cli.value !== 'agy') || chatSignedOut({ cli: cliKnown.value ? cli.value : '', screen: paneText.value, messages: messages.value }));
+    const askAgentSignin = async(...args) => {
+      calls.push(args);
+
+      return true;
+    };
+    const pageVisit = () => ({ visited: () => visited });
+
+    // eslint-disable-next-line no-new-func
+    new Function('watch', 'signedOut', 'SIGNIN_PREVIEW', 'typedBy', 'signinAsk', 'pageVisit', 'askAgentSignin', watchMatch[0])(
+      Vue.watch, signedOut, preview, typedBy, signinAsk, pageVisit, askAgentSignin,
+    );
+
+    return { messages, calls, signinAsk };
+  };
+
+  const expiredMsg = { role: 'assistant', text: 'Failed to authenticate. API Error: 401 OAuth access token has expired. Re-authenticate to continue.' };
+
+  // Non-immediate: opening a historical chat that is already signed out does NOT pop the sheet on mount.
+  const hist = runWatcher({ initialMessages: [expiredMsg] });
+
+  await Vue.nextTick();
+  assert.deepEqual(hist.calls, [], 'does not trigger on initial mount for already-signed-out chat');
+
+  // Live 401 flip (false -> true) triggers askAgentSignin(null, { force: true }) once.
+  const live = runWatcher({ initialMessages: [{ role: 'user', text: 'hi' }] });
+
+  await Vue.nextTick();
+  assert.deepEqual(live.calls, []);
+  live.messages.value = [...live.messages.value, expiredMsg];
+  await Vue.nextTick();
+  assert.deepEqual(live.calls, [[null, { force: true }]], 'triggers forced sign-in once on false -> true');
+  // Staying signedOut on another update does not re-trigger.
+  live.messages.value = [...live.messages.value, { role: 'assistant', text: 'OAuth access token has expired' }];
+  await Vue.nextTick();
+  assert.equal(live.calls.length, 1, 'fires at most once per signedOut episode');
+
+  // Guarded when typedBy is set (another person's chat), in preview mode, when sheet is already open, or unvisited tab.
+  for (const [label, opts] of [
+    ['read-only / other person chat', { typedByVal: 'Alex' }],
+    ['signin preview', { preview: 'chat' }],
+    ['sheet already open', { sheetOpen: true }],
+    ['unvisited / automated tab', { visited: false }],
+  ]) {
+    const g = runWatcher({ initialMessages: [{ role: 'user', text: 'hi' }], ...opts });
+
+    g.messages.value = [...g.messages.value, expiredMsg];
+    await Vue.nextTick();
+    assert.deepEqual(g.calls, [], `does not trigger for ${ label }`);
+  }
 });

@@ -110,7 +110,7 @@ import { taskDone } from './task-done';
 import { connectionLooksSecret } from './connections.mjs';
 import { chatSignedOut } from './agent-signin.mjs';
 import { note as devNote } from './dev-log.mjs';
-import { askAgentSignin, SIGNIN_PREVIEW } from './agent-signin';
+import { askAgentSignin, signinAsk, SIGNIN_PREVIEW } from './agent-signin';
 import { decisionOf, planKey } from './chat-ask-record.mjs';
 import {
   freshSteps, stepChoose, stepDialog, stepQuestions,
@@ -1228,6 +1228,25 @@ export function useConversation(source: () => ConversationSource) {
    * says so in those words, with Sign in, rather than whatever a send then failed with. `?signin-preview=chat` draws it.
    */
   const signedOut = computed(() => (SIGNIN_PREVIEW === 'chat' && cli.value !== 'agy') || chatSignedOut({ cli: cliKnown.value ? cli.value : '', screen: paneText.value, messages: messages.value }));
+
+  /**
+   * When a live Claude chat transitions into `signedOut` (such as a 401 OAuth token expired error arriving),
+   * open the forced sign-in sheet once so the person can re-authenticate without hunting for the button.
+   * Non-immediate: skipped when already signed out on mount, in previews, on other people's chats, on
+   * hidden/unvisited tabs, or when the sign-in sheet is already open.
+   */
+  watch(signedOut, (nowOut, wasOut) => {
+    if (!nowOut || wasOut || SIGNIN_PREVIEW === 'chat' || typedBy.value || signinAsk?.open) {
+      return;
+    }
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return;
+    }
+    if (!pageVisit().visited()) {
+      return;
+    }
+    void askAgentSignin(null, { force: true }).catch(() => false);
+  });
 
   /**
    * When a subagent last wrote, said the way a turn's own stamp says it.
@@ -3320,7 +3339,7 @@ export function useConversation(source: () => ConversationSource) {
    */
   async function login(): Promise<void> {
     error.value = '';
-    await askAgentSignin().catch(() => false);
+    await askAgentSignin(null, { force: true }).catch(() => false);
   }
 
   /**
