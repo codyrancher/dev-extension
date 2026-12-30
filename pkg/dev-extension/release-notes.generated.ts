@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1077",
+    "date": "2026-12-30",
+    "summary": "Expired Claude sign-ins open a working Sign in again prompt and clear once signed in. Shared workspaces keep your home folder private, and failing personal tools explain why they stopped."
+  },
+  {
     "version": "0.3.1076",
     "date": "2026-12-30",
     "summary": "Unreadable delete commands are sent back to Claude to write more clearly instead of asking you to allow them, and delete prompts that still reach you explain what could go wrong."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1048",
     "date": "2026-12-22",
     "summary": "Read the discussion opens the pull request at the discussion, with its code and comment above it, even after the finding was posted or deleted. Bell actions lose their dark band."
-  },
-  {
-    "version": "0.3.1047",
-    "date": "2026-12-22",
-    "summary": "On a workspace's Conversation tab on desktop, the stage's action shows once, at the top: the copy under the conversation is gone. Phones keep their bottom bar."
   }
 ];
 

@@ -1,1 +1,1 @@
-0.3.1076	19c4e946b44b0aed	Unreadable delete commands are sent back to Claude to write more clearly instead of asking you to allow them, and delete prompts that still reach you explain what could go wrong.
+0.3.1077	19c4e946b44b0aed	Expired Claude sign-ins open a working Sign in again prompt and clear once signed in. Shared workspaces keep your home folder private, and failing personal tools explain why they stopped.
