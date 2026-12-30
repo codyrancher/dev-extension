@@ -18,7 +18,8 @@
 // and uid) restarts its pod, and the pod is where a conversation's commands run. So it waits until the workspace is
 // idle, at most TREE_LINKS_IDLE_MAX_MS, and never past two things that would break it: a tree whose dev-shell still
 // runs setpriv unconditionally (which fails once the pod is not root) waits for its seed layout to be run again, and
-// a pod waits for its new image to be on its node.
+// a pod waits for its new image to be on its node. A release changes every workspace's template at once, so no more than
+// TREE_LINKS_ROLLS of them restart at a time, and none while the machine is short of room (V108).
 //
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name starts with `treeLinks` or `TREE_LINKS_`.
 // The disk, the commands and the cluster are handed in.
@@ -33,6 +34,9 @@ export const TREE_LINKS_HASH = /^[0-9a-f]{12}$/;
 const TREE_LINKS_OWNER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 /** How long a pod waits for its workspace to be idle before it rolls anyway. */
 export const TREE_LINKS_IDLE_MAX_MS = 24 * 60 * 60_000;
+/** How many pods restart at a time, and how long one that does not come up is still counted. */
+export const TREE_LINKS_ROLLS = 2;
+export const TREE_LINKS_ROLL_MS = 10 * 60_000;
 
 /**
  * Where an owner's caches and templates are: `.shared` itself for the agent pod's person (`standing`, from the record
@@ -227,34 +231,92 @@ export function treeLinksFor({
   return { install, template, report: () => ({ ...counts }) };
 }
 
+/** Whether a Deployment has a pod to restart. */
+const treeLinksRuns = (deployment) => !!deployment && deployment.spec?.replicas !== 0;
+
+/** Whether a Deployment's pod is up from a template newer than `generation`, and the one before it is gone. */
+function treeLinksRolled({ metadata, spec, status = {} }, generation) {
+  const want = spec?.replicas ?? 1;
+
+  return metadata.generation > generation && status.observedGeneration === metadata.generation &&
+    status.availableReplicas >= want && status.replicas === status.updatedReplicas;
+}
+
 /**
- * The roll gate. Handed in: `idle(workspace)` (`{ idle, why }`: no conversation working on it, no dev-shell command in
+ * The roll gate, for the pod of a workspace (`<ws>`) and for that of a collaborator's commands there (`<ws>/<its
+ * Deployment>`). Handed in: `idle(workspace)` (`{ idle, why }`: no conversation working on it, no dev-shell command in
  * its pod), `devShell(workspace)` (the tree's bin/dev-shell, null when it has none), `relayout(workspace)` (the tree's
  * seed laid out again), `imageReady(workspace, image)` (whether the image is on its pod's node, pulling it there when
- * not) and `now()`.
+ * not), `deployment(workspace)` (its Deployment as it is, null when this cluster has none), `level(workspace)` (the
+ * guard's word for its node, `ok` when there is room) and `now()`.
  *
- * `check(workspace, podTemplate)` answers `{ roll: true }` or `{ roll: false, waiting, why }`, `waiting` being
+ * `check(workspace, podTemplate)` answers `{ roll: true }` or `{ roll: false, waiting, why }`, `waiting` being `room`,
  * `idle`, `dev-shell` or `image`. /system/health lists them. No page shows a workspace as waiting: the roll waits for
  * it to be idle, so there is nothing for its person to do (reviews/phase1-design.md, 3.5).
  */
 export function treeLinksGateFor({
-  idle, devShell, relayout, imageReady, now = () => Date.now(),
+  idle, devShell, relayout, imageReady, deployment = async() => null, level = () => 'ok', now = () => Date.now(),
 }) {
   const held = new Map();
   const laidOut = new Set();
+  /** The pods let go and not seen up again: by workspace, `{ at, generation }`, the generation its Deployment had then. */
+  const rolling = new Map();
+
+  /** Since when it waits. The wait for room is counted alone: it is no part of the day after which a busy one restarts. */
+  function sinceOf(workspace, room = false) {
+    const was = held.get(workspace);
+
+    return was && (was.waiting === 'room') === room ? was.since : now();
+  }
 
   function wait(workspace, waiting, why) {
-    const since = held.get(workspace)?.since ?? now();
-
     held.set(workspace, {
-      since, waiting, why, at: now(),
+      since: sinceOf(workspace, waiting === 'room'), waiting, why, at: now(),
     });
 
     return { roll: false, waiting, why };
   }
 
+  /** Forgets each pod that is up again, paused, gone or past its time, and `workspace`'s own, which is asked about anew. */
+  async function settle(workspace) {
+    for (const [name, { at, generation }] of rolling) {
+      const done = await deployment(name).then((is) => !treeLinksRuns(is) || treeLinksRolled(is, generation), () => false);
+
+      if (done || name === workspace || now() - at >= TREE_LINKS_ROLL_MS) {
+        rolling.delete(name);
+      }
+    }
+  }
+
+  /** Why no pod may restart now, '' when one may. */
+  function short(workspace) {
+    const said = level(workspace);
+
+    if (said !== 'ok') {
+      return `the machine is ${ said }`;
+    }
+
+    return rolling.size < TREE_LINKS_ROLLS ? '' : `${ [...rolling.keys()].join(' and ') } restart first`;
+  }
+
   async function check(workspace, podTemplate) {
-    const since = held.get(workspace)?.since ?? now();
+    const since = sinceOf(workspace);
+    let own;
+
+    try {
+      own = await deployment(workspace);
+    } catch (e) {
+      return wait(workspace, 'room', `could not tell: ${ e?.message || e }`);
+    }
+    // One that is paused, or on another cluster, starts nothing here: it takes no room.
+    const restarts = treeLinksRuns(own);
+
+    if (restarts) {
+      await settle(workspace);
+      if (short(workspace)) {
+        return wait(workspace, 'room', short(workspace));
+      }
+    }
     const quiet = await Promise.resolve(idle(workspace)).catch((e) => ({ idle: false, why: `could not tell: ${ e?.message || e }` }));
 
     if (!quiet?.idle && now() - since < TREE_LINKS_IDLE_MAX_MS) {
@@ -273,8 +335,15 @@ export function treeLinksGateFor({
     if (image && !(await Promise.resolve(imageReady(workspace, image)).catch(() => false))) {
       return wait(workspace, 'image', `waiting for ${ image } to be on its node`);
     }
+    // Asked again: another may have been let go while this one was looked at.
+    if (restarts && short(workspace)) {
+      return wait(workspace, 'room', short(workspace));
+    }
     held.delete(workspace);
     laidOut.delete(workspace);
+    if (restarts) {
+      rolling.set(workspace, { at: now(), generation: own.metadata.generation });
+    }
 
     return { roll: true };
   }

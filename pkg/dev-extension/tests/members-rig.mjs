@@ -51,7 +51,11 @@ export function apiserver() {
     if (kept.has(url)) {
       if (method !== 'GET') {
         it.writes.push(`${ method } ${ url }`);
-        kept[method === 'DELETE' ? 'delete' : 'set'](url, method === 'PATCH' ? { ...kept.get(url), spec: { ...kept.get(url).spec, ...asked.spec } } : asked);
+        const was = kept.get(url);
+
+        kept[method === 'DELETE' ? 'delete' : 'set'](url, method === 'PATCH' ? {
+          ...was, metadata: { ...was.metadata, annotations: { ...was.metadata.annotations, ...asked.metadata?.annotations } }, spec: { ...was.spec, ...asked.spec },
+        } : asked);
       }
 
       return asked || kept.get(url);
@@ -71,7 +75,7 @@ export function apiserver() {
   return it;
 }
 
-const NAMES = ['projectMembersState', 'projectMembersPlaceNew', 'projectMembersProjectMade', 'projectMembersSyncFresh', 'projectMembersSyncRun', 'workspaceConversationsEnd'];
+const NAMES = ['projectMembersState', 'projectMembersPlaceNew', 'projectMembersProjectMade', 'projectMembersSyncFresh', 'projectMembersSyncRun', 'projectMembersConversationsOf', 'workspaceConversationsEnd'];
 
 /** The part over `c` (`k8s`, `records`, `instances`, `spaces`, `isAdmin`, and `said` for what it logs), with `more` in its scope. */
 export function membersParts(c, more = {}) {
@@ -99,6 +103,9 @@ export function membersParts(c, more = {}) {
     projectMembersRolesTake,
     accessPeopleProjectMade,
     projectMembersSync:            async() => ({ revocations: [] }),
+    // Nothing runs in a pod here that a new template would have to wait for, and no tree is on a disk.
+    treeLinksGate:                 { check: async() => ({ roll: true }) },
+    WORKSPACES_ROOT:               '',
     kubeList:                      () => ({ items: [...c.spaces.values()].filter((ns) => ns.metadata.labels?.['dev.rancher.io/workspace']) }),
     toolNamespacesNow:             async() => [...c.spaces.values()].filter((ns) => ns.metadata.labels?.['dev.rancher.io/tool']),
     hubPublish:                    () => {},

@@ -10,6 +10,7 @@ export const openCapacity = {
   has:               () => false,
   health:            () => ({ state: 'ready', detail: '' }),
   inside:            async() => false,
+  judge:             () => ({ effective: 'ok', node: null }),
   keptAs:            () => '',
   leave:             async() => 0,
   lineOf:            () => null,

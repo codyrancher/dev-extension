@@ -9,6 +9,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { collabExecDeploymentName } from '../dev-api/collab-exec.mjs';
+import { WORKBENCH_COMMANDS_REFUSAL } from '../ui-aggregator-install.mjs';
+import { askCommands } from './admission-cel.mjs';
 import {
   INSTANCES, membersParts, owned, person, toolOf
 } from './members-rig.mjs';
@@ -58,7 +61,11 @@ function workbench({ instances = [], spaces = [], records = [] }) {
       return { items: [...shares].flatMap(([user, all]) => all.map((b) => ({ ...b, metadata: { ...b.metadata, namespace: `local-p-${ user }` }, projectName: `local:p-${ user }` }))) };
     }
     if (at.startsWith('/api/v1/namespaces/')) {
-      return c.spaces.get(at.split('/').pop());
+      const { metadata } = c.spaces.get(at.split('/').pop());
+
+      metadata.annotations = { ...metadata.annotations, ...JSON.parse(init.body || '{}').metadata?.annotations };
+
+      return { metadata };
     }
     if (method !== 'GET') {
       const [, ns, name = JSON.parse(init.body || '{}').metadata?.name] = /\/namespaces\/([^/]+)\/[^/]+(?:\/(.+))?$/.exec(at);
@@ -133,7 +140,7 @@ test('it goes with the workspace to whom it is handed, and with the owner\'s acc
   assert.deepEqual([c.runs('u-a'), c.runs('u-c'), c.runs('u-b')], [[], [], ['dev-lte-a', 'dev-lte-a-e2e', 'dev-lte-b']]);
   const { log, writes } = c.took();
 
-  assert.match(log[0], /^5 change\(s\) .*: 3 to take away$/);
+  assert.match(log[0], /^6 change\(s\) .*: 3 to take away$/);
   assert.deepEqual(writes.map(([method]) => method), ['DELETE', 'DELETE', 'DELETE', 'POST', 'POST'], 'whoever is to go goes first');
   // B's to the first person, whose agent needs nothing.
   c.instances = [owned('lte-a', B), owned('lte-b', ORIGINAL.owner)];
@@ -164,6 +171,55 @@ test('a viewer\'s agent runs nothing, a collaborator\'s nothing once they are on
   await c.projectMembersSyncRun();
   assert.deepEqual(c.took().writes, [['DELETE', 'dev-lte-a', 'dev-agent-exec-u-d']]);
   assert.deepEqual(c.runs('u-a'), ['dev-lte-a', 'dev-lte-a-e2e']);
+});
+
+/** Whether the apiserver lets `username` run a command in the pod of Deployment `name` in workspace `ws`, whatever their role: '' or why not. It cuts a pod's name before its last five letters at 58. */
+const refused = (c, ws, username, name, may = false) => askCommands({
+  object: {}, namespace: c.spaces.get(`dev-${ ws }`), may, request: { name: `${ `${ name }-7d9f4c5b8d-`.slice(0, 58) }x2xzq`, namespace: `dev-${ ws }`, userInfo: { username, groups: ['system:authenticated'] } },
+}).message;
+const agentOf = (user) => `system:serviceaccount:dev-u-${ user }:agent`;
+
+test('a collaborator runs commands in their own pod alone, which goes with their role: one still running in another would outlive it (V98)', async() => {
+  const c = three();
+  const pods = (ws = 'lte-a') => [`dev-${ ws }`, collabExecDeploymentName(ws, 'u-c'), collabExecDeploymentName(ws, 'u-d')];
+  const may = (ws, username, admin) => pods(ws).map((name) => !refused(c, ws, username, name, admin));
+
+  c.share('u-a', 'u-c');
+  c.share('u-a', 'u-d');
+  assert.deepEqual(may('lte-a', 'u-c'), [true, true, true], 'until it is said whose is whose, their role decides alone, as before this rule');
+  await c.projectMembersSyncRun();
+  for (const [user, where] of [['u-a', [true, true, true]], ['u-c', [false, true, false]], ['u-d', [false, false, true]], ['u-e', [false, false, false]]]) {
+    assert.deepEqual([may('lte-a', user), may('lte-a', agentOf(user))], [where, where], `${ user }, and their agent`);
+  }
+  assert.equal(refused(c, 'lte-a', 'u-c', 'dev-lte-a'), WORKBENCH_COMMANDS_REFUSAL);
+  assert.deepEqual([may('lte-a', 'u-admin', true), may('lte-a', 'system:serviceaccount:dev-system:dev-api')], [[true, true, true], [true, true, true]]);
+  assert.deepEqual(may('lte-a', 'system:serviceaccount:dev-u-u-c:default'), [false, false, false], 'no other account of theirs');
+  assert.deepEqual(c.spaces.get('dev-lte-b').metadata.annotations, undefined, 'one that is not shared says nothing');
+
+  // One of them goes, then the owner gives it to somebody who shares with nobody.
+  c.unshare('u-a');
+  c.share('u-a', 'u-d');
+  await c.projectMembersSyncRun();
+  assert.deepEqual([may('lte-a', 'u-c'), may('lte-a', 'u-d')], [[false, false, false], [false, false, true]]);
+  c.instances = [owned('lte-a', B)];
+  await c.projectMembersSyncRun();
+  assert.deepEqual([may('lte-a', 'u-b'), may('lte-a', 'u-a'), may('lte-a', 'u-d')], [[true, true, true], [false, false, false], [false, false, false]]);
+});
+
+test('a workspace\'s name confuses nobody\'s pod with another\'s, and a list that could not be read takes nobody out (V98)', async() => {
+  const long = `lte-${ 'x'.repeat(36) }`; // 40, the longest that dev-api takes.
+  const like = collabExecDeploymentName('lte-a', 'u-c');
+  const c = workbench({ records: [person('u-a')], instances: [long, like].map((n) => owned(n, A)), spaces: [long, like].map((n) => spaceOf(n)) });
+
+  c.share('u-a', 'u-c');
+  await c.projectMembersSyncRun();
+  for (const ws of [long, like]) {
+    assert.deepEqual([refused(c, ws, 'u-c', `dev-${ ws }`), refused(c, ws, 'u-c', collabExecDeploymentName(ws, 'u-c'))], [WORKBENCH_COMMANDS_REFUSAL, ''], ws);
+  }
+  c.projectMembersState.current = null;
+  c.unread = (at) => at.startsWith(PROJECTS);
+  await c.projectMembersSyncRun();
+  assert.equal(refused(c, long, 'u-c', collabExecDeploymentName(long, 'u-c')), '');
 });
 
 test('nobody is taken out while who has access can\'t be read', async() => {

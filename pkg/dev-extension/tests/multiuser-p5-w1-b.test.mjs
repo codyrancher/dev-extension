@@ -153,7 +153,7 @@ test('P5.1: S28 and S29 ValidatingAdmissionPolicy + Binding definitions and inst
   const access = workbenchAccessObjects();
   const policies = uiAggregatorAdmissionPolicies(access);
 
-  assert.equal(policies.length, 4);
+  assert.equal(policies.length, 6);
   assert.equal(access.workbenchRolesPolicy.metadata.name, WORKBENCH_ROLES_POLICY);
   assert.equal(access.workbenchRolesPolicy.metadata.name, 'workbench-roles.dev.rancher.io');
   assert.equal(access.workbenchRolesPolicy.spec.validations[0].message, WORKBENCH_ROLES_REFUSAL);
@@ -181,7 +181,7 @@ test('P5.1: S28 and S29 ValidatingAdmissionPolicy + Binding definitions and inst
   // installAccessObjects lists all cluster-scoped objects with namespace ''
   const items = installAccessObjects();
 
-  assert.equal(items.length, 8);
+  assert.equal(items.length, 10);
   assert.ok(items.every((o) => o.namespace === ''), 'all P5.1 access objects are cluster-scoped');
 });
 

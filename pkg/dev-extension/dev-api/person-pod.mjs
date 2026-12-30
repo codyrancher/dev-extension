@@ -104,16 +104,27 @@ export function personPodHash(text) {
   return ((h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0'));
 }
 
+/** A tree others own, in the list of those a pod mounts: `<ws>/.home`, where the pod has an empty folder instead of the owner's home. */
+const PERSON_POD_OTHERS = '/.home';
+export const personPodOthers = (workspace) => `${ workspace }${ PERSON_POD_OTHERS }`;
+const personPodTreeOf = (entry) => entry.replace(PERSON_POD_OTHERS, '');
+
 /**
  * Each tree by its own mount, `/workspaces/<ws>`, and the git store's objects once, read-only, as a tree's alternates
  * name them (lte.ts treeVolumes, with no caches). A volume name is `t-<ws>`: a workspace name fits a namespace
- * `dev-<ws>`, so this fits a volume name's 63.
+ * `dev-<ws>`, so this fits a volume name's 63. A pane here is uid 1000, as a tree's owner is, so no mode of a file
+ * could keep a collaborator's agent out of the owner's home: it is not in the pod at all (V108).
  */
 export function personPodTrees(trees, treesRoot) {
-  const names = [...new Set((trees || []).map(String).filter((t) => /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(t)))].sort();
-  const volumes = names.map((t) => ({ name: `t-${ t }`, hostPath: { path: `${ treesRoot }/${ t }`, type: 'Directory' } }));
-  const mounts = names.map((t) => ({ name: `t-${ t }`, mountPath: `${ PERSON_POD_MOUNTS.trees }/${ t }` }));
+  const names = [...new Set((trees || []).map(String).filter((t) => /^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\/\.home)?$/.test(t)))].sort();
+  const others = names.filter((entry) => entry.endsWith(PERSON_POD_OTHERS));
+  const volumes = names.map(personPodTreeOf).map((t) => ({ name: `t-${ t }`, hostPath: { path: `${ treesRoot }/${ t }`, type: 'Directory' } }));
+  const mounts = names.map(personPodTreeOf).map((t) => ({ name: `t-${ t }`, mountPath: `${ PERSON_POD_MOUNTS.trees }/${ t }` }));
 
+  if (others.length) {
+    volumes.push({ name: 'others-homes', emptyDir: {} });
+    mounts.push(...others.map((entry) => ({ name: 'others-homes', mountPath: `${ PERSON_POD_MOUNTS.trees }/${ entry }`, subPath: personPodTreeOf(entry) })));
+  }
   if (names.length) {
     volumes.push({ name: 'store-objects', hostPath: { path: `${ treesRoot }/${ PERSON_POD_STORE }`, type: 'Directory' } });
     mounts.push({ name: 'store-objects', mountPath: `${ PERSON_POD_MOUNTS.trees }/${ PERSON_POD_STORE }`, readOnly: true });
@@ -283,10 +294,11 @@ export function personPodObjects({
   return { namespace, objects: objects.map((o) => ({ ...o, name: o.body.metadata.name })) };
 }
 
-/** The trees a live Deployment's template mounts, as it says of itself. */
-export function personPodTreesOf(deployment) {
-  return String(deployment?.metadata?.annotations?.[PERSON_POD_ANNOTATIONS.trees] || '').split(',').filter(Boolean);
-}
+/** What a Deployment's template mounts, as it says of itself: a workspace's name, or personPodOthers of one. */
+const personPodMounted = (deployment) => String(deployment?.metadata?.annotations?.[PERSON_POD_ANNOTATIONS.trees] || '').split(',').filter(Boolean);
+
+/** The trees a live Deployment's template mounts. */
+export const personPodTreesOf = (deployment) => personPodMounted(deployment).map(personPodTreeOf);
 
 /**
  * Whether a person's pod is up: one of theirs runs, though agents-api may not answer in it yet. What dev-api execs into
@@ -427,11 +439,12 @@ export function personPodDrift(live, want) {
       body: false, add: [], removed: [], restarts: false, any: false,
     };
   }
-  const had = personPodTreesOf(live);
-  const wanted = personPodTreesOf(deployment);
+  const had = personPodMounted(live);
+  const wanted = personPodMounted(deployment);
   const body = live.metadata?.annotations?.[PERSON_POD_ANNOTATIONS.template] !== deployment.metadata.annotations[PERSON_POD_ANNOTATIONS.template];
-  const add = wanted.filter((t) => !had.includes(t));
-  const removed = had.filter((t) => !wanted.includes(t));
+  // One mounted with its owner's home, or without its own, is mounted again.
+  const add = wanted.filter((entry) => !had.includes(entry)).map(personPodTreeOf);
+  const removed = had.filter((entry) => !wanted.includes(entry)).map(personPodTreeOf);
 
   return {
     body, add, removed, restarts: body || add.length > 0, any: body || add.length > 0 || removed.length > 0,

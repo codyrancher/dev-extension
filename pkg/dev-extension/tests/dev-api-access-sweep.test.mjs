@@ -32,6 +32,7 @@ function rig({
   const deleted = [];
   const said = [];
   const removed = [];
+  const owners = [];
   const attributeOf = attribute || ((uid) => (uid === 'member' ? { GroupPrincipals: { github: { items: [{ metadata: { name: GROUP } }] }, local: {} } } : null));
   const reviewed = (spec) => ({ allowed: spec.resourceAttributes.resource === 'devapis' && spec.resourceAttributes.group === 'ui.example.internal' && (spec.groups || []).includes(GROUP) });
   const k8s = async(url, init = {}) => {
@@ -95,12 +96,14 @@ function rig({
     now,
   });
   const run = new Function('k8s', 'people', 'callerClass', 'workbenchUse', 'accessPeopleBindings', 'accessPeopleRevocationSweep', 'INSTANCES', 'LABEL_WORKSPACE', 'NAMESPACE',
-    'failure', 'console', `${ slice('accessPeopleInstances') } ${ slice('peopleRead') } ${ slice('accessPeopleSweepRun') } return accessPeopleSweepRun;`)(
+    'failure', 'console', 'projectMembersConversationsOf', 'accessPeopleTellOwners',
+    `${ slice('accessPeopleInstances') } ${ slice('peopleRead') } ${ slice('accessPeopleConversationsOf') } ${ slice('accessPeopleSweepRun') } return accessPeopleSweepRun;`)(
     k8s, { people: async() => (records ? ['direct', 'member', 'gone'].map((userId) => ({ userId, owner: `local---${ userId }`, state: 'active' })) : null) }, callerClass, workbenchUse,
-    accessPeopleBindings, accessPeopleRevocationSweep, '/apis/appsplus.io/v1alpha1/appinstances', 'dev.rancher.io/workspace', 'dev-system', (status, message) => Object.assign(new Error(message), { status }), { log: (line) => said.push(line) });
+    accessPeopleBindings, accessPeopleRevocationSweep, '/apis/appsplus.io/v1alpha1/appinstances', 'dev.rancher.io/workspace', 'dev-system', (status, message) => Object.assign(new Error(message), { status }), { log: (line) => said.push(line) },
+    async({ userId }) => [{ id: 'one', workspace: `lte-of-${ userId }` }], async(...told) => void owners.push(told));
 
   return {
-    run: () => run().catch((e) => ({ failed: e.message, revoked: [] })), said, callerClass, deleted, removed, k8s,
+    run: () => run().catch((e) => ({ failed: e.message, revoked: [] })), said, callerClass, deleted, removed, owners, k8s,
   };
 }
 
@@ -194,7 +197,7 @@ test('an administrator\'s no is not known without their groups, and a yes is a y
   assert.equal(await isAdmin('member'), false);
 });
 
-const PROJECT = { items: [{ metadata: { name: 'p-gone' }, status: { backingNamespace: 'local-p-gone' } }] };
+const PROJECT = { items: [{ metadata: { name: 'p-gone', labels: { 'dev.rancher.io/user': 'u-alex' } }, status: { backingNamespace: 'local-p-gone' } }] };
 const ROLES = { items: [['one', 'gone'], ['two', 'member']].map(([name, userName]) => ({ metadata: { name }, userName, roleTemplateName: 'workbench-collaborator' })) };
 
 for (const [what, over, said] of [
@@ -221,8 +224,11 @@ test('a role that is gone already, or a cluster without projects, is nothing lef
     await r.run();
     assert.deepEqual(r.removed, ['dev-u-gone']);
   }
-  const r = rig({ projects: () => PROJECT, roles: () => ROLES });
+  const r = rig({
+    projects: () => PROJECT, roles: () => ROLES, instances: () => ({ items: [{ metadata: { name: 'lte-of-gone', labels: { 'dev.rancher.io/owner': 'local---u-alex' } }, spec: {} }] }),
+  });
 
   await r.run();
   assert.deepEqual(r.deleted.slice(-1), ['one'], 'their own role alone');
+  assert.deepEqual(r.owners, [['gone', [{ ownerUserId: 'u-alex', ended: 1 }]]], 'and whose it was is told');
 });

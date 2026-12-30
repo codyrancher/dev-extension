@@ -16,7 +16,7 @@ import {
 import { PRIVATE_WORKSPACE_KIND, PRIVATE_WORKSPACE_HOOKS } from './private-workspaces.mjs';
 import { workspaceClassHere } from './workspace-class.mjs';
 import {
-  collabExecEnsure, collabExecRemove, collabExecWorkspaceImage, COLLAB_EXEC_KIND,
+  collabExecCloseHome, collabExecEnsure, collabExecLike, collabExecRemove, collabExecWho, COLLAB_EXEC_KIND, COLLAB_EXEC_WHO,
 } from './collab-exec.mjs';
 
 export const PROJECT_MEMBERS_SYNC_EVERY_MS = 60_000;
@@ -146,6 +146,7 @@ export function projectMembersRolesOver({
     name,
     kind,
     projectId,
+    ownerUserId,
     userId:  userName,
     own:     userName === ownerUserId,
     lost:    removed.has(userName) ? userName : ownerUserId,
@@ -538,7 +539,8 @@ const PROJECT_MEMBERS_RBAC = '/apis/rbac.authorization.k8s.io/v1';
  * Let the agents that run commands in a workspace into its namespaces, and nobody else's: its owner's, which without it
  * can't run one command there (V78), into the workspace's own and those of the tools commands are run in (`execTools`, by
  * kind), and each collaborator's into the workspace's own. In a project or not, and whoever the owner is, except the
- * person with the original agent, whose pod needs no leave.
+ * person with the original agent, whose pod needs no leave. On a shared workspace's namespace it says whose commands run in
+ * which pod (collabExecWho), by which the apiserver keeps a collaborator's out of the owner's (V98).
  *
  * Who was let in before stays while who the workspace is shared with can't be read, and nothing changes without the
  * records. As with projectMembersPlace, the count is said before the first write, one at a time, and the first refusal
@@ -573,9 +575,18 @@ export async function projectMembersExecPlace({
     const at = `${ PROJECT_MEMBERS_RBAC }/namespaces/${ ns }`;
     const entry = memberships.byOwner.get(owner);
     const shared = entry && entry.ownerState !== 'removed' && !tool && projectMembersIsSharedWorkspace(inst, owner);
-    const wanted = new Map([agents.get(owner), ...(shared ? entry.collaborators : [])].map((uid) => personPodExecBinding(ns, uid)).filter(Boolean).map((rb) => [rb.metadata.name, rb]));
+    const theirs = shared ? entry.collaborators : [];
+    const wanted = new Map([agents.get(owner), ...theirs].map((uid) => personPodExecBinding(ns, uid)).filter(Boolean).map((rb) => [rb.metadata.name, rb]));
     const right = new Set();
+    const said = namespace.metadata.annotations?.[COLLAB_EXEC_WHO] || '';
+    // Once shared it always says whose it is: another owner of it would be refused by the name of the one before.
+    const who = !tool && projectMembersKnown(memberships) && (said || theirs.length) ? collabExecWho(personIdOf(owner), theirs) : said;
 
+    if (who !== said) {
+      plan.push({
+        ns, name: 'the list of whose commands run where', url: `/api/v1/namespaces/${ ns }`, method: 'PATCH', body: { metadata: { annotations: { [COLLAB_EXEC_WHO]: who } } },
+      });
+    }
     for (const { metadata: { name }, roleRef, subjects } of held.filter((rb) => rb.metadata.namespace === ns)) {
       const want = wanted.get(name);
 
@@ -771,10 +782,10 @@ function projectMembersRoleIn(entry, uid) {
  * person's pod was) is seen through too. The original agent's pod is left out of that: its person works anywhere.
  *
  * `conversationsOf(person)` answers `[{ id, workspace }]`, or null while it can't be said; `endConversations(person, ids)`
- * `{ ended, why }`. Answers the `revocations` seen through now, and who is still `waiting`.
+ * `{ ended, why }`; `gate` says when a pod of theirs may be replaced (tree-links.mjs). Answers the `revocations` seen through now, and who is still `waiting`.
  */
 export async function projectMembersSync({
-  k8s, fs = null, path = null, memberships, prevMemberships = null, instances = [], records = [], displayNameOf = (u) => u, homeOf = () => '',
+  k8s, gate, fs = null, path = null, treesRoot = '', memberships, prevMemberships = null, instances = [], records = [], displayNameOf = (u) => u, homeOf = () => '',
   conversationsOf = async() => [], endConversations = async() => ({ ended: [], why: '' }), takeTrees = async() => {}, audit = () => {}, log = () => {},
   now = () => new Date().toISOString(), kept = { ending: new Map(), said: new Map() },
 }) {
@@ -793,14 +804,22 @@ export async function projectMembersSync({
     const entry = memberships.byOwner.get(projectMembersOwnerOf(inst));
 
     if (entry && entry.ownerState !== 'removed' && entry.collaborators.length && projectMembersIsSharedWorkspace(inst, entry.owner)) {
-      const image = await collabExecWorkspaceImage(k8s, name);
+      const like = collabExecLike(k8s, name);
+      let homes = true;
 
       for (const userId of entry.collaborators) {
-        const why = await collabExecEnsure({
-          k8s, workspace: name, userId, owner: entry.owner, image,
-        }).then(() => '', (e) => e?.message || String(e));
+        const { waits = true, why = '' } = await collabExecEnsure({
+          k8s, workspace: name, userId, owner: entry.owner, like, gate,
+        }).catch((e) => ({ why: e?.message || String(e) }));
 
+        homes = homes && !waits;
         trouble(`the pod ${ userId }'s commands run in for ${ name } could not be made`, why);
+      }
+      // Not while one of them still has the owner's home for its own: git there would stop trusting the checkout.
+      if (treesRoot && homes) {
+        trouble(`the owner's home in ${ name } could not be closed to its collaborators`, await collabExecCloseHome({
+          fs, path, root: treesRoot, workspace: name,
+        }).then(() => '', (e) => e?.message || String(e)));
       }
     }
   }

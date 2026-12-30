@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   treeLinksFor, treeLinksGateFor, treeLinksShared, treeLinksRoot, treeLinksDevShellReady, TREE_LINKS_CACHES, TREE_LINKS_IDLE_MAX_MS,
+  TREE_LINKS_ROLL_MS,
 } from '../dev-api/tree-links.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -184,5 +185,80 @@ test('dev-api serves the links to the workspace\'s own pod only, and lists the w
     assert.ok(line?.trimEnd().endsWith(", 'w:ws1'],"), route);
   }
   assert.ok(server.includes('    rolls:   treeLinksGate.report(),'));
-  assert.ok(server.includes("relayout:   (workspace) => workspacePrepare(workspace, true),"));
+  assert.ok(server.includes("relayout:   (at) => workspacePrepare(treeLinksAt(at).workspace, true),"));
+});
+
+/** A gate over Deployments: `up(ws)` is one whose pod came up from its new template; `at.level`, `at.t` and `at.busy` are the machine's, the clock's and the workspaces'. */
+function paced(names) {
+  const at = { level: 'ok', t: Date.UTC(2026, 11, 29), busy: false, asked: [] };
+  const deployments = new Map(names.map((name) => [name, { metadata: { generation: 1 }, spec: { replicas: 1 }, status: { observedGeneration: 1, replicas: 1, updatedReplicas: 1, availableReplicas: 1 } }]));
+  const gate = treeLinksGateFor({
+    idle: async(ws) => {
+      at.asked.push(ws);
+
+      return { idle: !at.busy };
+    },
+    devShell: () => null, relayout: async() => {}, imageReady: async() => true, deployment: async(ws) => deployments.get(ws) || null, level: () => at.level, now: () => at.t,
+  });
+  const check = async(ws) => (await gate.check(ws, { spec: { containers: [] } })).waiting || 'rolled';
+  const rolls = (ws, status) => deployments.set(ws, { metadata: { generation: 2 }, spec: { replicas: 1 }, status: { observedGeneration: 2, replicas: 1, updatedReplicas: 1, availableReplicas: 1, ...status } });
+
+  return { at, gate, check, deployments, rolls };
+}
+
+test('a release restarts two workspaces at a time: the next waits until one is up, or has had its time', async() => {
+  const { at, gate, check, rolls } = paced(['lte-a', 'lte-b', 'lte-c', 'lte-d', 'lte-e']);
+
+  // Asked about at once, as a setup's render and the check's may be.
+  assert.deepEqual((await Promise.all(['lte-a', 'lte-b', 'lte-c'].map(check))).sort(), ['rolled', 'rolled', 'room']);
+  assert.equal(await check('lte-c'), 'room', 'Fleet has not written either yet');
+  assert.equal(gate.report()['lte-c'].why, 'lte-a and lte-b restart first');
+  for (const [status, why] of [
+    [{ observedGeneration: 1 }, 'Kubernetes has not looked at the new template yet'], [{ updatedReplicas: 0 }, 'the pod before it still runs'], [{ availableReplicas: 0 }, 'the new one is not up yet'],
+  ]) {
+    rolls('lte-a', status);
+    assert.equal(await check('lte-c'), 'room', why);
+  }
+  rolls('lte-a');
+  assert.equal(await check('lte-c'), 'rolled');
+  assert.equal(await check('lte-d'), 'room');
+  at.t += TREE_LINKS_ROLL_MS;
+  assert.deepEqual([await check('lte-d'), await check('lte-e'), await check('lte-a')], ['rolled', 'rolled', 'room'], 'two that never came up hold nobody up for good');
+});
+
+test('no workspace restarts while the machine is short of room, and that wait is no part of a busy one\'s day', async() => {
+  const { at, check, deployments } = paced(['lte-a', 'lte-paused']);
+
+  deployments.get('lte-paused').spec.replicas = 0;
+  for (at.level of ['busy', 'full', 'not read yet']) {
+    assert.equal(await check('lte-a'), 'room', at.level);
+  }
+  assert.deepEqual(at.asked, [], 'nor is anything run in its pod to ask');
+  assert.deepEqual([await check('lte-paused'), await check('lte-elsewhere')], ['rolled', 'rolled'], 'neither starts a pod here');
+  at.t += TREE_LINKS_IDLE_MAX_MS;
+  Object.assign(at, { level: 'ok', busy: true });
+  assert.equal(await check('lte-a'), 'idle');
+  at.t += TREE_LINKS_IDLE_MAX_MS;
+  assert.equal(await check('lte-a'), 'rolled', 'a day of its own work later');
+});
+
+test('the gate asks the guard about the workspace\'s own node, and looks for commands in the very pod it would restart', async() => {
+  const ran = [];
+  const names = {
+    conversationDoc: async() => ({ items: {} }),
+    wsPodReady:      async(ws) => ({ namespace: `dev-${ ws }`, pod: 'own-1' }),
+    podExec:         async(namespace, pod) => ran.push(`${ namespace }/${ pod }`) && '1\n',
+    k8s:             async(url) => (url.startsWith('/api/v1/namespaces/dev-lte-a/pods?labelSelector=app%3Dlte-a-u-1') ? { items: [{ metadata: { name: 'theirs-1' }, status: { phase: 'Running' } }] } : url),
+    capacity:        { judge: (namespace) => ({ node: { name: 'n' }, effective: `level of ${ namespace }` }) },
+    treeLinksGateFor: (given) => given,
+    fs, path, workspacePrepare: null, treeLinksImageReady: null, WORKSPACES_ROOT: '/w',
+  };
+  const from = server.indexOf('function treeLinksAt(at)');
+  // eslint-disable-next-line no-new-func
+  const gate = new Function(...Object.keys(names), `${ server.slice(from, server.indexOf('\n});\n', server.indexOf('const treeLinksGate = ', from)) + 5) }return treeLinksGate;`)(...Object.values(names));
+
+  assert.deepEqual([(await gate.idle('lte-a')).idle, (await gate.idle('lte-a/lte-a-u-1')).idle], [false, false]);
+  assert.deepEqual(ran, ['dev-lte-a/own-1', 'dev-lte-a/theirs-1']);
+  assert.equal(gate.level('lte-a/lte-a-u-1'), 'level of dev-lte-a');
+  assert.deepEqual([await gate.deployment('lte-a'), await gate.deployment('lte-a/lte-a-u-1')], ['dev-lte-a', 'lte-a-u-1'].map((name) => `/apis/apps/v1/namespaces/dev-lte-a/deployments/${ name }`));
 });

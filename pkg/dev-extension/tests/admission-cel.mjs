@@ -9,6 +9,7 @@ function celToJs(expression) {
     .replace(/([\w.]+|'[^']*') in \[([^\]]*)\]/g, '[$2].includes($1)')
     .replace(/('[^']*') in (request\.userInfo\.groups)/g, '$2.includes($1)')
     .replace(/('[^']*') in ([\w.]+\.labels)/g, 'held($2, $1)')
+    .replace(/\)\.exists\((\w+), /g, ').some(($1) => ')
     .replace(/([\w.]+)\.exists\((\w+), /g, 'Object.keys($1).some(($2) => ')
     .replace(/\.contains\(/g, '.includes(');
 }
@@ -59,6 +60,9 @@ export function admissionAsked(policy, {
   return { allowed: !refused, message: refused?.message || '', asked };
 }
 
-export const { workbenchRolesPolicy, workbenchRolesBinding, workbenchNamespacesPolicy, workbenchNamespacesBinding } = workbenchAccessObjects();
+export const {
+  workbenchRolesPolicy, workbenchRolesBinding, workbenchNamespacesPolicy, workbenchNamespacesBinding, workbenchCommandsPolicy, workbenchCommandsBinding,
+} = workbenchAccessObjects();
 export const askRoles = (asked) => admissionAsked(workbenchRolesPolicy, asked);
 export const askNamespaces = (asked) => admissionAsked(workbenchNamespacesPolicy, asked);
+export const askCommands = (asked) => admissionAsked(workbenchCommandsPolicy, asked);

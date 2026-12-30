@@ -100,6 +100,8 @@ function rig({ state = '', put = () => {}, scale = () => ({ spec: { replicas: 0 
     migrationHash: (text) => text,
     accessPeopleGrantUser: async(o) => people.accessPeopleGrantUser(o),
     accessPeopleInstances: async() => [],
+    accessPeopleConversationsOf: async() => [],
+    accessPeopleTellOwners: async() => {},
     personMade:    async() => null,
     userIsAdmin:   async(uid) => uid === 'u-dana',
     meUsers:       { get: async() => [{ metadata: { name: 'u-dana' }, displayName: 'Dana Shah' }] },

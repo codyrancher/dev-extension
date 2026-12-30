@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { accessPeopleFilterRegistrar } from '../dev-api/access-people.mjs';
+import { collabExecScale } from '../dev-api/collab-exec.mjs';
 import { runStateOf, runStateWhat } from '../workspace-inventory.mjs';
 import { workspacePausedBy, workspacePausedMark, workspacePausedWords } from '../workspace-paused.mjs';
 import { startView } from '../workspace-start-view.mjs';
@@ -33,6 +34,7 @@ test('who paused it and why is read back while it stays paused, and of nobody el
 function devApi() {
   const at = { metadata: { annotations: {} }, spec: { replicas: 1 } };
   const writes = [];
+  const theirs = [];
   const slice = (name) => {
     const start = server.search(new RegExp(`^(async )?function ${ name }\\(`, 'm'));
 
@@ -43,7 +45,14 @@ function devApi() {
   const scope = {
     workspacePausedBy,
     workspacePausedMark,
+    collabExecScale,
     k8s: async(url, { method = 'GET', body } = {}) => {
+      if (url.includes('?labelSelector=')) {
+        return { items: [{ metadata: { name: 'lte-one-u-0a1b2c3d' } }] };
+      }
+      if (url.endsWith('-u-0a1b2c3d')) {
+        return void theirs.push(JSON.parse(body).spec.replicas);
+      }
       if (method === 'PATCH') {
         const { metadata, spec } = JSON.parse(body);
 
@@ -71,7 +80,7 @@ function devApi() {
   scope.api = new Function(...Object.keys(scope), `${ ['workspaceRunning', 'wsStartAsked', 'wsRunningAsked'].map(slice).join('\n') }
     return { wsStartAsked, wsRunningAsked };`)(...Object.values(scope));
 
-  return { ask: (body, who) => scope.api.wsRunningAsked('lte-one', body, who), said: () => workspacePausedBy(at), writes };
+  return { ask: (body, who) => scope.api.wsRunningAsked('lte-one', body, who), said: () => workspacePausedBy(at), writes, theirs };
 }
 
 for (const [how, body] of [['paused', { running: false, pause: true }], ['stopped by an older page', { running: false }]]) {
@@ -79,7 +88,7 @@ for (const [how, body] of [['paused', { running: false, pause: true }], ['stoppe
     const it = devApi();
 
     await it.ask(body, DANA);
-    assert.deepEqual([it.writes, it.said()], [[0], DANA]);
+    assert.deepEqual([it.writes, it.theirs, it.said()], [[0], [0], DANA], 'and the pod of a collaborator with it');
     assert.deepEqual(await it.ask({ running: true, room: 'open' }), { name: 'lte-one', running: false, pausedBy: DANA });
     assert.deepEqual(it.writes, [0]);
     await it.ask({ running: true, room: 'wait' });

@@ -25,6 +25,7 @@ import {
 } from '../dev-api/informer.mjs';
 import { terminalsToRepair, terminalRepairOutcome } from '../dev-api/workspace-setup.mjs';
 import { singleFlight } from '../dev-api/housekeeping.mjs';
+import { hooksValidateToolTooLong } from '../dev-api/hooks-validate.mjs';
 import { PERSON_POD_REASONS, personPodUnplaced } from '../dev-api/person-pod.mjs';
 import { treeVolumesBaselineFixes } from '../dev-api/tree-volumes.mjs';
 import { automationWriteNameOk } from '../dev-api/automation-writes.mjs';
@@ -925,7 +926,7 @@ test('podTool answers a tool that is not running from the copy, and asks the api
   assert.equal(calls.length, 2, 'just started: asked, whatever the copy says');
   // One that runs: why it does not answer yet, `noRoom` when the scheduler found no node with enough left, and
   // `problem` when waiting will not help.
-  const running = (pods, status = {}) => new Function('kube', 'k8s', 'toolNs', 'personPodUnplaced', 'PERSON_POD_REASONS', `
+  const running = (pods, status = {}, spec = undefined) => new Function('kube', 'k8s', 'toolNs', 'personPodUnplaced', 'PERSON_POD_REASONS', 'hooksValidateToolTooLong', `
     const TOOL_PORTS = {}, TOOL_SCHEMES = {}, TOOL_DRIVE_PORTS = {}, LEASE_ANNOTATION = 'lease', LEASE_MINUTES_ANNOTATION = 'minutes';
     const USER_TOOL_PORT_ANNOTATION = 'port', USER_TOOL_SCHEME_ANNOTATION = 'scheme', USER_TOOL_LABEL = 'user-tool', TOOL_EXEC_CONTAINERS = {};
     const userToolIsKind = () => false, userToolIsPersonalNamespace = () => false;
@@ -935,7 +936,7 @@ test('podTool answers a tool that is not running from the copy, and asks the api
     ${ fnOf(server, 'async function podTool(workspace, kind, fresh = false, nsOverride = \'\') {') }
     return podTool('a', 'storybook');
   `)(
-    { get: () => ({ metadata: {} }) }, async(p) => (p.endsWith('/pods') ? { items: [pods].flat().map((s) => ({ status: s })) } : { status }), (ws, kind) => `${ ws }-${ kind }`, personPodUnplaced, PERSON_POD_REASONS,
+    { get: () => ({ metadata: {} }) }, async(p) => (p.endsWith('/pods') ? { items: [pods].flat().map((s) => ({ spec, status: s })) } : { status }), (ws, kind) => `${ ws }-${ kind }`, personPodUnplaced, PERSON_POD_REASONS, hooksValidateToolTooLong,
   ).then(({ detail, noRoom, problem }) => [detail, noRoom, problem]);
   const refused = (message) => ({ phase: 'Pending', conditions: [{ type: 'PodScheduled', status: 'False', reason: 'Unschedulable', message }] });
   const cpu = refused('0/1 nodes are available: 1 Insufficient cpu.');
@@ -953,6 +954,13 @@ test('podTool answers a tool that is not running from the copy, and asks the api
   }
   assert.deepEqual(await running(waits('ImagePullBackOff', 'no such image')), ['ImagePullBackOff: no such image', undefined, 'Something it needs can\'t be downloaded.']);
   assert.deepEqual(await running(waits('CrashLoopBackOff')), ['CrashLoopBackOff: the container will not start', undefined, 'It keeps stopping as it starts.']);
+  // Why, where that is known: what it said last, a line of it, and a value it can't be started with (V111).
+  const stopped = (message) => ({ phase: 'Running', containerStatuses: [{ state: { waiting: { reason: 'CrashLoopBackOff', message: 'back-off' } }, lastState: { terminated: { exitCode: 1, message } } }] });
+
+  assert.deepEqual(await running(stopped('Starting\nError: no port\n')), ['CrashLoopBackOff: back-off', undefined, 'It keeps stopping as it starts. Its last line: “Error: no port”']);
+  assert.equal((await running(stopped('x'.repeat(900))))[2], `It keeps stopping as it starts. Its last line: “${ 'x'.repeat(199) }…”`);
+  assert.deepEqual(await running(stopped('exec node: argument list too long'), {}, { containers: [{ args: ['a'], env: [{ name: 'OF', valueFrom: {} }, { name: 'SCRIPT', value: 'x'.repeat(195_348) }] }] }),
+    ['CrashLoopBackOff: back-off', undefined, 'It can\'t start: “env.SCRIPT” is too long. Put its text under “files” and update it.']);
   assert.deepEqual(await running(waits('CreateContainerConfigError', 'secret "x" not found')), ['CreateContainerConfigError: secret "x" not found', undefined, 'Something it needs is missing.']);
   // The pod a full node turned out stays beside its replacement, and says nothing of it.
   assert.deepEqual(await running([{ phase: 'Failed' }, cpu]), ['waiting for room on the node', true, undefined]);

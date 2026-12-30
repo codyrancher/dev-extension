@@ -107,6 +107,12 @@ export const WORKBENCH_ELSEWHERE_REFUSAL = 'A Workbench role can only be given i
 /** S29 ValidatingAdmissionPolicy name and refusal wording. */
 export const WORKBENCH_NAMESPACES_POLICY = 'workbench-namespaces.dev.rancher.io';
 export const WORKBENCH_NAMESPACES_REFUSAL = 'Only Workbench or an administrator can create or change dev-* or dev.rancher.io/* namespaces.';
+/** The policy on commands in a workspace's pods, and its refusal, which `kubectl exec` prints (V98). */
+export const WORKBENCH_COMMANDS_POLICY = 'workbench-commands.dev.rancher.io';
+export const WORKBENCH_COMMANDS_REFUSAL = 'Only the workspace\'s owner can run commands in this pod. Yours run in a pod of your own: use dev-shell in a terminal, or reload the page in Workbench. If this comes again, wait a minute and try once more.';
+/** On a shared workspace's namespace: its owner's user id, then `<hash>=<user id>` of each collaborator (dev-api/collab-exec.mjs writes it). */
+export const WORKBENCH_COMMANDS_WHO = 'dev.rancher.io/commands';
+
 /** Refused to everybody, so that dev-api, which may make the others, can see by dry run that the policy holds (dev-api/policy-check.mjs). */
 export const WORKBENCH_CHECK_NAMESPACE = 'dev--policy-check';
 
@@ -395,19 +401,27 @@ function workbenchRoleTemplate(name, displayName, description, rules) {
  * from a ConfigMap: the apiserver stops its watch of those with the last policy that uses one and, up to Kubernetes 1.37,
  * never starts it again, so a second setup's policies went by the first one's administrators and projects (V70).
  */
-function workbenchPolicy(name, { apiGroups, apiVersions, operations, resources }, variables, ...validations) {
+function workbenchPolicy(name, {
+  apiGroups, apiVersions, operations, resources, namespaceSelector,
+}, variables, ...validations) {
   return {
     apiVersion: 'admissionregistration.k8s.io/v1',
     kind:       'ValidatingAdmissionPolicy',
     metadata:   { name, labels: UI_AGG_LABELS },
     spec:       {
       failurePolicy:    'Fail',
-      matchConstraints: { resourceRules: [{ apiGroups, apiVersions, operations, resources }] },
+      matchConstraints: { resourceRules: [{ apiGroups, apiVersions, operations, resources }], ...(namespaceSelector ? { namespaceSelector } : {}) },
       variables,
       validations,
     },
   };
 }
+
+/** Whoever Workbench's policies let do anything: dev-api, Fleet, and an administrator, who is asked of the apiserver as dev-api asks it (caller-class.mjs). */
+const WORKBENCH_ALLOWED_ACTOR = [
+  { name: 'actor', expression: 'request.userInfo.username' },
+  { name: 'isAllowedActor', expression: "variables.actor in ['system:serviceaccount:dev-system:dev-api', 'system:serviceaccount:cattle-fleet-system:fleet-agent', 'system:serviceaccount:cattle-fleet-local-system:fleet-agent'] || ('system:masters' in request.userInfo.groups) || authorizer.group('*').resource('*').check('*').allowed()" },
+];
 
 function workbenchPolicyBinding(name) {
   return {
@@ -477,7 +491,6 @@ export function workbenchAccessObjects() {
       message:    WORKBENCH_ELSEWHERE_REFUSAL,
     }),
     workbenchRolesBinding:     workbenchPolicyBinding(WORKBENCH_ROLES_POLICY),
-    // An administrator is whoever may do everything, asked of the apiserver as dev-api asks it (caller-class.mjs).
     workbenchNamespacesPolicy: workbenchPolicy(WORKBENCH_NAMESPACES_POLICY, {
       apiGroups: [''], apiVersions: ['v1'], operations: ['CREATE', 'UPDATE'], resources: ['namespaces'],
     }, [
@@ -485,13 +498,27 @@ export function workbenchAccessObjects() {
       { name: 'hasDevLabel', expression: "has(object.metadata.labels) && object.metadata.labels.exists(k, k.startsWith('dev.rancher.io/'))" },
       { name: 'hasDevAnnotation', expression: "has(object.metadata.annotations) && object.metadata.annotations.exists(k, k.startsWith('dev.rancher.io/'))" },
       { name: 'isWorkbenchNs', expression: 'variables.isDevName || variables.hasDevLabel || variables.hasDevAnnotation' },
-      { name: 'actor', expression: 'request.userInfo.username' },
-      { name: 'isAllowedActor', expression: "variables.actor in ['system:serviceaccount:dev-system:dev-api', 'system:serviceaccount:cattle-fleet-system:fleet-agent', 'system:serviceaccount:cattle-fleet-local-system:fleet-agent'] || ('system:masters' in request.userInfo.groups) || authorizer.group('*').resource('*').check('*').allowed()" },
+      ...WORKBENCH_ALLOWED_ACTOR,
     ], {
       expression: `!variables.isWorkbenchNs || (variables.isAllowedActor && object.metadata.name != '${ WORKBENCH_CHECK_NAMESPACE }')`,
       message:    WORKBENCH_NAMESPACES_REFUSAL,
     }),
     workbenchNamespacesBinding: workbenchPolicyBinding(WORKBENCH_NAMESPACES_POLICY),
+    // A role is asked for when a command starts, and one that runs outlives it (V98): a collaborator's run in their own
+    // pod alone, which goes with the role. By name, since a policy sees no more of the pod.
+    workbenchCommandsPolicy:    workbenchPolicy(WORKBENCH_COMMANDS_POLICY, {
+      apiGroups: [''], apiVersions: ['v1'], operations: ['CONNECT'], resources: ['pods/exec', 'pods/attach', 'pods/portforward'], namespaceSelector: { matchExpressions: [{ key: 'dev.rancher.io/workspace', operator: 'Exists' }] },
+    }, [
+      { name: 'who', expression: `has(namespaceObject.metadata.annotations) && '${ WORKBENCH_COMMANDS_WHO }' in namespaceObject.metadata.annotations ? namespaceObject.metadata.annotations['${ WORKBENCH_COMMANDS_WHO }'] : ''` },
+      ...WORKBENCH_ALLOWED_ACTOR,
+      // Somebody's agent acts as them.
+      { name: 'person', expression: "variables.actor.startsWith('system:serviceaccount:dev-u-') && variables.actor.endsWith(':agent') ? variables.actor.replace('system:serviceaccount:dev-u-', '').replace(':agent', '') : variables.actor" },
+      { name: 'isTheirOwn', expression: "!request.name.startsWith(request.namespace + '-') && variables.who.split(' ').exists(one, one.endsWith('=' + variables.person) && request.name.contains('-u-' + one.split('=')[0] + '-'))" },
+    ], {
+      expression: "variables.who == '' || variables.who.split(' ')[0] == variables.person || variables.isTheirOwn || variables.isAllowedActor",
+      message:    WORKBENCH_COMMANDS_REFUSAL,
+    }),
+    workbenchCommandsBinding: workbenchPolicyBinding(WORKBENCH_COMMANDS_POLICY),
   };
 }
 
@@ -508,7 +535,7 @@ export function uiAggregatorRoleTemplates(objects = workbenchAccessObjects()) {
 }
 
 /**
- * Installer hook: the S28 and S29 ValidatingAdmissionPolicy and Binding objects to ensure on local (P5.1).
+ * Installer hook: the ValidatingAdmissionPolicy and Binding objects to ensure on local (P5.1).
  * @returns {{ type: string, owned: 'admissionPolicy' | 'admissionBinding', body: any }[]}
  */
 export function uiAggregatorAdmissionPolicies(objects = workbenchAccessObjects()) {
@@ -517,5 +544,7 @@ export function uiAggregatorAdmissionPolicies(objects = workbenchAccessObjects()
     { type: 'admissionregistration.k8s.io.validatingadmissionpolicybindings', owned: 'admissionBinding', body: objects.workbenchRolesBinding },
     { type: 'admissionregistration.k8s.io.validatingadmissionpolicies', owned: 'admissionPolicy', body: objects.workbenchNamespacesPolicy },
     { type: 'admissionregistration.k8s.io.validatingadmissionpolicybindings', owned: 'admissionBinding', body: objects.workbenchNamespacesBinding },
+    { type: 'admissionregistration.k8s.io.validatingadmissionpolicies', owned: 'admissionPolicy', body: objects.workbenchCommandsPolicy },
+    { type: 'admissionregistration.k8s.io.validatingadmissionpolicybindings', owned: 'admissionBinding', body: objects.workbenchCommandsBinding },
   ];
 }

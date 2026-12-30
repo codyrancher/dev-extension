@@ -404,12 +404,16 @@ async function accessPeoplePatchRecord(k8s, userId, fields, tries = 3) {
  * S18 revocation: scale down a revoked user's agent, browser, and workspace Deployments to 0, and take away their
  * `workbench-user` CRB, Workbench's roles in everybody's project and their agent's leave in others' workspaces, without
  * touching any tree data or PVCs. Given access again, they have none of what others shared with them.
- * `unfinished` names what could not be done: until it is empty the person is not recorded as removed.
+ * `unfinished` names what could not be done: until it is empty the person is not recorded as removed. `workedFor` is whose
+ * collaborator they were until now, `[{ ownerUserId, ended }]` with how many of their conversations ended there.
  */
 export async function accessPeopleRevokeWorkloads({
-  k8s, userId, instances = async() => [], clusterName = PERSON_PROJECT_CLUSTER,
+  k8s, userId, instances = async() => [], conversationsOf = async() => [], clusterName = PERSON_PROJECT_CLUSTER,
 }) {
   const uid = String(userId || '').trim();
+  const workedFor = [];
+  // Read before their pod stops, which is what ends them.
+  const running = await conversationsOf(uid).catch(() => null) || [];
   const owner = personIdCanonical(uid);
   const userNs = personIdNamespace(uid);
   const scaledDown = [];
@@ -477,6 +481,11 @@ export async function accessPeopleRevokeWorkloads({
     })) {
       if (await projectMembersRoleTake(k8s, role).catch(failed(`${ role.userId === uid ? 'their' : `${ role.userId }'s` } role in project ${ projectId }`))) {
         removedBindings.push(`ProjectRoleTemplateBinding/${ backingNamespace }/${ role.name }`);
+        if (role.userId === uid && role.kind === 'collaborator' && role.ownerUserId) {
+          const theirs = (allInstances || []).filter((inst) => inst.metadata.labels?.['dev.rancher.io/owner'] === personIdCanonical(role.ownerUserId)).map((inst) => inst.metadata.name);
+
+          workedFor.push({ ownerUserId: role.ownerUserId, ended: running.filter((c) => theirs.includes(c.workspace)).length });
+        }
       }
     }
   }
@@ -493,13 +502,31 @@ export async function accessPeopleRevokeWorkloads({
   }
 
   return {
-    userId: uid, scaledDown, removedBindings, unfinished,
+    userId: uid, scaledDown, removedBindings, unfinished, workedFor,
+  };
+}
+
+/** What an owner's bell says of `member`, a collaborator of theirs who lost their access to Workbench (Q82). */
+export function accessPeopleLostNotice({
+  member, name, ownerUserId, ended, at = new Date().toISOString(),
+}) {
+  const gone = `${ name } no longer has access to Workbench`;
+
+  return {
+    id:    `access-lost-${ member }-${ Date.parse(at) }`,
+    kind:  'access-lost',
+    member,
+    owner: personIdCanonical(ownerUserId),
+    at,
+    text:  ended ? `${ gone }. Their ${ ended === 1 ? 'conversation' : `${ ended } conversations` } in your workspaces ended, and what they changed there stays.`
+      : `${ gone }, so they are no longer in your workspaces.`,
   };
 }
 
 /** Remove a user's direct Workbench access (`DELETE /access/users/:id`) with self-lockout / last-admin protection. */
 export async function accessPeopleRevokeUser({
-  k8s, userId, actorUserId = '', actorName = '', reason = '', isAdmin = async() => false, adminCount = async() => 1, instances = async() => [],
+  k8s, userId, actorUserId = '', actorName = '', reason = '', isAdmin = async() => false, adminCount = async() => 1, instances = async() => [], conversationsOf,
+  tellOwners = async() => {},
 }) {
   const uid = String(userId || '').trim();
 
@@ -516,7 +543,12 @@ export async function accessPeopleRevokeUser({
       ? 'Cannot remove the last administrator\'s Workbench access.'
       : 'Administrators always have Workbench access and cannot be removed here.');
   }
-  const { unfinished, ...result } = await accessPeopleRevokeWorkloads({ k8s, userId: uid, instances });
+  const { unfinished, workedFor, ...result } = await accessPeopleRevokeWorkloads({
+    k8s, userId: uid, instances, conversationsOf,
+  });
+
+  // Also of a removal that has to be finished: these roles are gone, and the next try finds none to tell of.
+  await tellOwners(uid, workedFor.filter(({ ownerUserId }) => ownerUserId !== String(actorUserId)));
   // Who and why also of one still to finish: the sweep may be what finishes it, and it knows neither.
   const said = {
     removedBy: String(actorUserId), removedByName: String(actorName), removedReason: String(reason).trim(), ...(unfinished.length ? {} : { state: 'removed', removedAt: new Date().toISOString() }),
@@ -738,7 +770,7 @@ export async function accessPeopleRemoveOldCopy({ k8s, userId, kind }) {
  * answers false. Null, or a failure, is what could not be told.
  */
 export async function accessPeopleRevocationSweep({
-  k8s, records = [], hasAccess = async() => true, instances = async() => [], log = () => {},
+  k8s, records = [], hasAccess = async() => true, instances = async() => [], conversationsOf, tellOwners = async() => {}, log = () => {},
 }) {
   const revoked = [];
   const untold = [];
@@ -757,7 +789,9 @@ export async function accessPeopleRevocationSweep({
       untold.push(...(allowed === null ? [uid] : []));
       continue;
     }
-    const res = await accessPeopleRevokeWorkloads({ k8s, userId: uid, instances });
+    const res = await accessPeopleRevokeWorkloads({
+      k8s, userId: uid, instances, conversationsOf,
+    });
 
     // Recorded last, and only once all of it is stopped: the next sweep looks at active people alone.
     if (rec.state === 'active' && !res.unfinished.length) {
@@ -770,6 +804,10 @@ export async function accessPeopleRevocationSweep({
     }
   }
 
+  // Last, when it is known who of the owners lost theirs in the same sweep: those are told nothing.
+  for (const { userId, workedFor } of revoked) {
+    await tellOwners(userId, workedFor.filter(({ ownerUserId }) => !revoked.some((r) => r.userId === ownerUserId)));
+  }
   if (untold.length) {
     log(`whether ${ untold.join(', ') } may still use Workbench could not be told, so they keep what they have until the next look`);
   }

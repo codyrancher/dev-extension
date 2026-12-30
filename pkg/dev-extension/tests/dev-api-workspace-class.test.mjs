@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import { workspaceClassHere, WORKSPACE_CLASS_LABEL, WORKSPACE_CLASS_PREVIEW_APP } from '../dev-api/workspace-class.mjs';
 import { networkPolicyLoopFor } from '../dev-api/network-policy-loop.mjs';
+import { personPodOthers } from '../dev-api/person-pod.mjs';
 import { projectMembersSharedTreesFor, projectMembersResolveBindings } from '../dev-api/project-members.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -134,11 +135,12 @@ test('a person\'s pod mounts, and a project\'s members share, only workspaces of
     workspaceClassHere,
     projectMembersSharedTreesFor,
     projectMembersNow:   async() => memberships,
+    personPodOthers,
   };
   const keys = Object.keys(stubs);
   // eslint-disable-next-line no-new-func
   const personPodTreesFor = new Function(...keys, `${ code }\nreturn personPodTreesFor;`)(...keys.map((k) => stubs[k]));
 
   assert.deepEqual(await personPodTreesFor({ owner: OWNER, names: [OWNER], userId: 'u-fakea' }), ['issue-1', 'lte-one'], 'the owner\'s');
-  assert.deepEqual(await personPodTreesFor({ owner: 'local---u-fakeb', names: ['local---u-fakeb'], userId: 'u-fakeb' }), ['issue-1', 'lte-one'], 'a collaborator\'s, shared');
+  assert.deepEqual(await personPodTreesFor({ owner: 'local---u-fakeb', names: ['local---u-fakeb'], userId: 'u-fakeb' }), ['issue-1', 'lte-one'].map(personPodOthers), 'a collaborator\'s, shared, without the owner\'s home (V108)');
 });

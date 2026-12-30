@@ -59,7 +59,10 @@ test('the root workspace boot ends in the reaper too, inside the half it runs as
 });
 
 test('a collaborator\'s exec pod keeps its umask and ends in the reaper', () => {
-  assert.deepEqual(collabCommand(), ['/bin/sh', '-c', `umask 002; ${ WORKSPACE_REAPER }`]);
+  const [sh, flag, script] = collabCommand();
+
+  assert.deepEqual([sh, flag], ['/bin/sh', '-c']);
+  assert.ok(script.startsWith('umask 002; ') && script.endsWith(`; ${ WORKSPACE_REAPER }`), script);
 });
 
 test('the reaper nests in a single-quoted sh -c: no quote, $, backtick or backslash, and nothing Apps Plus substitutes', () => {

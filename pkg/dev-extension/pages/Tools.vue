@@ -797,6 +797,16 @@ export default {
       if (inst.ready) {
         return { label: 'Running', tone: 'done' };
       }
+      if (inst.noRoom) {
+        return {
+          label: 'Waiting for room', tone: 'waiting', lineState: 'waiting', why: 'There is no room for it right now. It starts by itself when there is.',
+        };
+      }
+      if (inst.problem) {
+        return {
+          label: 'Failing', tone: 'error', lineState: 'error', why: toolComing(inst),
+        };
+      }
 
       return { label: 'Starting', tone: 'muted' };
     },
@@ -834,6 +844,12 @@ export default {
         const busyKey = `me/${ this.userToolKind(hook) }`;
 
         if (inst) {
+          if (!inst.ready && !inst.removing && !inst.noRoom && inst.problem) {
+            return String(inst.problem).startsWith('It keeps stopping')
+              ? { id: 'logs', label: 'Logs', disabled: false }
+              : { id: 'edit', label: 'Edit', disabled: false };
+          }
+
           return { id: 'stop', label: 'Stop', disabled: this.busy === busyKey || Boolean(inst.removing) };
         }
 
@@ -852,23 +868,26 @@ export default {
           { id: 'edit', label: 'Edit' },
         ];
       }
-      if (face.id === 'edit') {
+      const blocked = hook.adminDisabled
+        || Boolean(this.hooksState.adminOffBy)
+        || !this.userToolsAccess.allowed
+        || (hook.image && !checkToolImageAllowed(hook.image, this.allowedUserToolImages).allowed);
+
+      if (blocked && face.id === 'edit') {
         return [{ id: 'edit', label: 'Edit' }];
       }
-      if (this.isPersonalTool(hook) && face.id === 'stop') {
+      if (this.isPersonalTool(hook) && this.personalToolInstance(hook) && ['stop', 'logs', 'edit'].includes(face.id)) {
         const inst = this.personalToolInstance(hook);
-        const opts = [{ id: 'stop', label: 'Stop' }];
-
-        if (inst?.ready && toolHref(inst)) {
-          opts.push({ id: 'open', label: 'Open' });
-        }
-        opts.push(
+        const all = [
+          { id: 'stop', label: 'Stop' },
+          ...(inst?.ready && toolHref(inst) ? [{ id: 'open', label: 'Open' }] : []),
           { id: 'logs', label: 'Logs' },
           { id: 'edit', label: 'Edit' },
           { id: 'turn-off', label: 'Turn off' },
-        );
+        ];
+        const primary = all.find((o) => o.id === face.id);
 
-        return opts;
+        return primary ? [primary, ...all.filter((o) => o.id !== face.id)] : all;
       }
 
       return [
@@ -1894,6 +1913,14 @@ export default {
             >
               {{ hook.what }}
             </UiText>
+
+            <UiStatusLine
+              v-if="personalToolRuntimeBadge(hook)?.why"
+              :state="personalToolRuntimeBadge(hook).lineState || 'error'"
+              :data-testid="`dev-tools-trouble-${ hook.id }`"
+            >
+              {{ personalToolRuntimeBadge(hook).why }}
+            </UiStatusLine>
 
             <UiStatusLine
               v-if="latestAdminStopFor(hook)"

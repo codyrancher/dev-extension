@@ -2,6 +2,7 @@
 //
 // Inlined into dev-api/server.mjs by scripts/gen-dev-api.mjs, so every top-level identifier starts
 // with `userTool` or `USER_TOOL_`.
+import cryptoUserTool from 'node:crypto';
 import { DEV_SETTINGS_HOOKS_TOOLS_IMAGES_DEFAULT, DEV_SETTINGS_HOOKS_TOOLS_LIMITS_DEFAULT } from '../dev-settings.mjs';
 import { personIdNamespace, personIdValid } from '../person-id.mjs';
 import { HOOKS_VALIDATE_TOOL_NAME_RE, hooksValidateImageAllowed } from './hooks-validate.mjs';
@@ -19,6 +20,10 @@ export const USER_TOOL_PORT_ANNOTATION = 'dev.rancher.io/tool-port';
 export const USER_TOOL_SCHEME_ANNOTATION = 'dev.rancher.io/tool-scheme';
 export const USER_TOOL_LABEL_ANNOTATION = 'dev.rancher.io/tool-label';
 export const USER_TOOL_SCRATCH_LIMIT = '10Gi';
+/** A tool's `files`: the ConfigMap they are in (and its volume's name), where they are mounted, and what tells a pod of the ones it has. */
+export const USER_TOOL_FILES = 'files';
+export const USER_TOOL_FILES_PATH = '/files';
+export const USER_TOOL_FILES_ANNOTATION = 'dev.rancher.io/tool-files';
 /**
  * A personal tool's data disk (hooks-validate.mjs HOOKS_VALIDATE_TOOL_DATA_SIZE): its claim's name, where it is mounted,
  * and its folder in its person's home on the node, `users/<uid>/tool-data/<kind>`.
@@ -368,6 +373,16 @@ async function userToolDataVolumeGone(k8s, pvName, sleep) {
   throw Object.assign(new Error('The disk this tool had is still being removed. Start it again in a minute.'), { status: 409 });
 }
 
+/** The ConfigMap of a tool's `files`, mounted read-only at `/files`; null when it has none. */
+export function userToolFiles({ kind, spec, namespace }) {
+  return Object.keys(spec?.files || {}).length ? {
+    apiVersion: 'v1',
+    kind:       'ConfigMap',
+    metadata:   { name: USER_TOOL_FILES, namespace, labels: { app: namespace, 'dev.rancher.io/tool': kind, [USER_TOOL_LABEL]: 'true', 'app.kubernetes.io/managed-by': 'dev-api' } },
+    data:       spec.files,
+  } : null;
+}
+
 /** Build the restricted Deployment manifest for a user tool (`T-3`: non-root, drop ALL, RuntimeDefault, zero hostPath). */
 export function userToolDeployment({
   workspace = '', kind, spec, owner, ownerUid, scope = '', namespace: nsOverride = '',
@@ -396,6 +411,12 @@ export function userToolDeployment({
     volumes.push({ name: 'data', persistentVolumeClaim: { claimName: USER_TOOL_DATA_CLAIM } });
     volumeMounts.push({ name: 'data', mountPath: USER_TOOL_DATA_PATH });
   }
+  const files = userToolFiles({ kind, spec, namespace });
+
+  if (files) {
+    volumes.push({ name: USER_TOOL_FILES, configMap: { name: USER_TOOL_FILES } });
+    volumeMounts.push({ name: USER_TOOL_FILES, mountPath: USER_TOOL_FILES_PATH, readOnly: true });
+  }
   const env = Object.entries(spec?.env || {}).map(([name, value]) => ({ name, value: String(value) }));
   const scheme = String(spec?.scheme || 'http').toUpperCase();
   const scopeLabels = effectiveScope === 'personal'
@@ -407,6 +428,8 @@ export function userToolDeployment({
     ...(Array.isArray(spec?.command) && spec.command.length ? { command: spec.command.map(String) } : {}),
     ...(Array.isArray(spec?.args) && spec.args.length ? { args: spec.args.map(String) } : {}),
     ...(env.length ? { env } : {}),
+    // The end of its log is then in the pod's own state, where podTrouble reads why it keeps stopping.
+    terminationMessagePolicy: 'FallbackToLogsOnError',
     resources: {
       requests: { cpu, memory },
       limits:   { cpu, memory },
@@ -460,6 +483,8 @@ export function userToolDeployment({
             [USER_TOOL_OWNER_UID_LABEL]: String(ownerUid || ''),
             [USER_TOOL_LABEL]:           'true',
           },
+          // A program reads its script as it starts, so an Update that changed only a file has to make a new pod.
+          ...(files ? { annotations: { [USER_TOOL_FILES_ANNOTATION]: cryptoUserTool.createHash('sha256').update(JSON.stringify(files.data)).digest('hex').slice(0, 16) } } : {}),
         },
         spec: {
           automountServiceAccountToken: false,
@@ -520,7 +545,7 @@ export function userToolService({
   };
 }
 
-async function userToolUpsert(client, collectionPath, itemPath, object) {
+async function userToolUpsert(client, collectionPath, itemPath, object, method = 'PATCH') {
   try {
     return await client(collectionPath, { method: 'POST', body: JSON.stringify(object) });
   } catch (e) {
@@ -528,7 +553,7 @@ async function userToolUpsert(client, collectionPath, itemPath, object) {
       throw e;
     }
 
-    return client(itemPath, { method: 'PATCH', body: JSON.stringify(object) });
+    return client(itemPath, { method, body: JSON.stringify(object) });
   }
 }
 
@@ -606,6 +631,14 @@ export async function userToolApply({
     }
   }
 
+  const files = userToolFiles({ kind, spec, namespace });
+
+  if (files) {
+    const at = `/api/v1/namespaces/${ namespace }/configmaps`;
+
+    // Replaced, not patched: a merge would keep a file the definition no longer has.
+    await userToolUpsert(asUser, at, `${ at }/${ USER_TOOL_FILES }`, files, 'PUT');
+  }
   await userToolUpsert(
     asUser,
     `/apis/apps/v1/namespaces/${ namespace }/deployments`,

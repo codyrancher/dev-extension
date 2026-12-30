@@ -30,7 +30,7 @@ export const HOOKS_VALIDATE_INJECT_CONTEXT = Object.freeze(['auto', 'manual']);
 export const HOOKS_VALIDATE_TOOL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,19}$/;
 const HOOKS_VALIDATE_TOOL_KEYS = new Set([
   'kind', 'apiVersion', 'name', 'label', 'what', 'scope', 'image', 'command', 'args',
-  'env', 'port', 'scheme', 'mounts', 'resources', 'lease', 'ready', 'dataSize', 'fsGroup',
+  'env', 'port', 'scheme', 'mounts', 'resources', 'lease', 'ready', 'dataSize', 'fsGroup', 'files',
 ]);
 const HOOKS_VALIDATE_TOOL_SCOPES = new Set(['workspace', 'personal']);
 const HOOKS_VALIDATE_TOOL_MOUNTS = new Set(['scratch', 'workspace', 'data']);
@@ -46,6 +46,10 @@ export const HOOKS_VALIDATE_TOOL_DATA_SIZE = Object.freeze({ default: '1Gi', max
 export const HOOKS_VALIDATE_TOOL_FS_GROUP_DEFAULT = 1000;
 const HOOKS_VALIDATE_TOOL_FS_GROUP_MAX = 2147483647;
 const HOOKS_VALIDATE_TOOL_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** A file's name is a key of the ConfigMap the files are in, which can be neither `.` nor begin with `..`. */
+const HOOKS_VALIDATE_TOOL_FILE_RE = /^(?!\.$|\.\.)[A-Za-z0-9._-]{1,253}$/;
+/** The most Linux takes in one argument or one `NAME=value` of a program it starts, in bytes, with the zero that ends it. */
+const HOOKS_VALIDATE_TOOL_VALUE_MAX = 128 * 1024;
 export const HOOKS_VALIDATE_TOOL_DEFAULT_IMAGES = Object.freeze(['quay.io', 'ghcr.io', 'docker.io/library']);
 const HOOKS_VALIDATE_TOOL_DEFAULT_LIMITS = Object.freeze({
   cpu: 2, memory: '4Gi', maxRunning: 2, maxLeaseHours: 8,
@@ -514,6 +518,20 @@ function hooksValidateSplitFlow(inner) {
   return parts;
 }
 
+/**
+ * The text of a YAML `|` block that begins at `lines[from]`, under a key indented by `indent`: its lines as they stand,
+ * without the first one's indent and the empty ones at its end. `lines` is how many it takes, `bad` the place in it
+ * (from 1) of the first line indented less than its first, which YAML refuses.
+ */
+function hooksValidateYamlBlock(lines, from, indent) {
+  const indentOf = (line) => (line.trim() ? line.length - line.trimStart().length : Infinity);
+  const end = lines.findIndex((line, i) => i >= from && indentOf(line) <= indent);
+  const block = lines.slice(from, end === -1 ? lines.length : end);
+  const own = indentOf(block.find((line) => line.trim()) || '');
+
+  return { lines: block.length, text: block.map((line) => line.slice(own)).join('\n').replace(/\n+$/, ''), bad: block.findIndex((line) => indentOf(line) < own) + 1 };
+}
+
 function hooksValidateParseFlowArray(raw) {
   const s = String(raw ?? '').trim();
 
@@ -558,6 +576,29 @@ function hooksValidateParseFlowMap(raw) {
   }
 
   return { ok: true, map, error: '' };
+}
+
+/**
+ * What of a container is too long for Linux to start it with, as `{ field, error }`: such a tool is saved, and then ends
+ * at every start with "argument list too long". `env` is a pod's list of `{ name, value }`.
+ */
+export function hooksValidateToolTooLong({ command, args, env } = {}) {
+  const items = (key, list) => (list || []).map((value, i) => ({ field: key, said: `Item ${ i + 1 } of "${ key }"`, value, around: 1 }));
+
+  return [
+    ...items('command', command),
+    ...items('args', args),
+    ...(env || []).map(({ name, value }) => ({ field: `env.${ name }`, said: `Field "env.${ name }"`, value, around: name.length + 2 })),
+  ].flatMap(({ field, said, value, around }) => {
+    const bytes = Buffer.byteLength(String(value ?? ''));
+    const most = HOOKS_VALIDATE_TOOL_VALUE_MAX - around;
+
+    return bytes > most ? [{
+      field,
+      error: `${ said } is too long: ${ bytes.toLocaleString('en-US') } bytes, and the most is ${ most.toLocaleString('en-US') }. Put the text under "files" instead.`,
+      card:  `It can't start: “${ field }” is too long. Put its text under “files” and update it.`,
+    }] : [];
+  });
 }
 
 /**
@@ -628,7 +669,7 @@ export function hooksValidateToolYaml(source, {
             doc[key] = arr;
           }
         }
-      } else if (key === 'env' || key === 'resources') {
+      } else if (key === 'env' || key === 'resources' || key === 'files') {
         if (!rest) {
           doc[key] = {};
           activeKey = key;
@@ -668,7 +709,7 @@ export function hooksValidateToolYaml(source, {
         continue;
       }
       doc[activeKey].push(hooksValidateParseYamlScalar(itemRaw));
-    } else if (activeKey === 'env' || activeKey === 'resources') {
+    } else if (activeKey === 'env' || activeKey === 'resources' || activeKey === 'files') {
       if (activeIndent && indent > activeIndent) {
         addErr(activeKey, `Line ${ lineNo }: nested objects under "${ activeKey }" (such as secret/valueFrom) are not allowed.`);
         continue;
@@ -685,6 +726,16 @@ export function hooksValidateToolYaml(source, {
       const subKey = kv[1];
       const subRest = kv[2].trim();
 
+      if (activeKey === 'files' && /^\|-?$/.test(subRest)) {
+        const block = hooksValidateYamlBlock(lines, idx + 1, indent);
+
+        idx += block.lines;
+        doc.files[subKey] = subRest === '|' && block.text ? `${ block.text }\n` : block.text;
+        if (block.bad) {
+          addErr(`files.${ subKey }`, `Line ${ lineNo + block.bad }: the text of "files.${ subKey }" is indented less than its first line.`);
+        }
+        continue;
+      }
       if (subRest.startsWith('{') || subRest.startsWith('[')) {
         addErr(`${ activeKey }.${ subKey }`, `Line ${ lineNo }: "${ activeKey }.${ subKey }" must be a literal scalar value.`);
         continue;
@@ -749,6 +800,17 @@ export function hooksValidateToolYaml(source, {
         env[k] = String(v ?? '');
       }
     }
+  }
+  for (const { field, error } of hooksValidateToolTooLong({ command, args, env: Object.entries(env).map(([envName, value]) => ({ name: envName, value })) })) {
+    addErr(field, error);
+  }
+  const files = {};
+
+  for (const [file, text] of Object.entries(doc.files || {})) {
+    if (!HOOKS_VALIDATE_TOOL_FILE_RE.test(file)) {
+      addErr(`files.${ file }`, `Field "files.${ file }" is not a file name: letters, digits, dots, dashes and underscores, not beginning with two dots.`);
+    }
+    files[file] = String(text);
   }
   const port = Number(doc.port);
 
@@ -851,6 +913,7 @@ export function hooksValidateToolYaml(source, {
       command,
       args,
       env,
+      files,
       port:       Number.isInteger(port) ? port : 0,
       scheme,
       mounts,

@@ -10,6 +10,7 @@
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with
 // `collabExec` or `COLLAB_EXEC_`.
 import { personIdValid } from '../person-id.mjs';
+import { credentialGitconfig, CREDENTIAL_HELPER_NAME } from '../workspace-credential.mjs';
 import { WORKSPACE_IMAGE_BASE, WORKSPACE_IMAGE_RELEASED } from '../workspace-image.mjs';
 import { WORKSPACE_REAPER } from '../workspace-reaper.mjs';
 import { treeVolumesPodSpec } from './tree-volumes.mjs';
@@ -53,6 +54,14 @@ export function collabExecHash(userId) {
   return collabExecHashInt(uid).toString(16).padStart(8, '0');
 }
 
+/** On a shared workspace's namespace, for the admission policy on commands (ui-aggregator-install.mjs): whose commands run in which pod (V98). */
+export const COLLAB_EXEC_WHO = 'dev.rancher.io/commands';
+
+/** What it says there: the owner, whose are all of them, then each collaborator by the hash in their own pod's name. */
+export function collabExecWho(ownerUserId, collaborators) {
+  return !ownerUserId ? '' : [ownerUserId, ...collaborators.map((uid) => `${ collabExecHash(uid) }=${ uid }`).sort()].join(' ');
+}
+
 /** Deterministic non-1000 UID in `10000..59999` for a collaborator (`S20` two people). */
 export function collabExecUid(userId) {
   const uid = String(userId || '').trim();
@@ -79,11 +88,23 @@ export function collabExecDeploymentName(workspace, userId) {
 }
 
 /**
+ * What a collaborator's home starts with, in `at`, the workspace's tree: the git settings and the tools that setup and
+ * the seed lay in the owner's (workspace-provision.mjs). The checkout is the owner's, so git has to be told it is safe.
+ */
+export function collabExecHomeScript(at) {
+  const config = `[safe]\n\tdirectory = *\n[core]\n\thooksPath = ${ at }/.githooks\n${ credentialGitconfig(`${ at }/bin/${ CREDENTIAL_HELPER_NAME }`) }`;
+
+  return `mkdir -p ${ at }/.home/.local && ln -sfn ${ at }/bin ${ at }/.home/.local/bin; [ -e ${ at }/.home/.gitconfig ] || printf %s '${ config }' > ${ at }/.home/.gitconfig`;
+}
+
+/**
  * Build a per-collaborator exec Deployment manifest (`<ws>-u-<hash>`) in `dev-<ws>`:
  * - deterministic non-1000 UID (`10000..59999`), `runAsGroup: 1000`, `fsGroup: 1000`
  * - `automountServiceAccountToken: false` (`S31`)
  * - `baseline` PSS compliant (`runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ['ALL']`, zero `hostPath`)
  * - mounts the workspace tree PVC (`ws-tree-<ws>`) and read-only caches/store + `/seed` terminal scripts
+ * - has a home of its own over the tree's `.home`, where `dev-shell` gives every command its HOME: the owner's cannot be
+ *   read, written or moved from this pod, whatever its modes (V108)
  */
 export function collabExecDeployment({
   workspace,
@@ -99,6 +120,7 @@ export function collabExecDeployment({
   const name = collabExecDeploymentName(ws, uidStr);
   const uid = collabExecUid(uidStr);
   const { volumes, mounts } = treeVolumesPodSpec(ws, { caches: true, objects: true, store: false });
+  const at = `/workspaces/${ ws }`;
   const labels = {
     app:                          name,
     'app.kubernetes.io/part-of':  'dev-extension',
@@ -142,8 +164,8 @@ export function collabExecDeployment({
           containers: [{
             name:            COLLAB_EXEC_CONTAINER,
             image:           String(image || COLLAB_EXEC_IMAGE),
-            command:         ['/bin/sh', '-c', `umask 002; ${ WORKSPACE_REAPER }`],
-            workingDir:      `/workspaces/${ ws }`,
+            command:         ['/bin/sh', '-c', `umask 002; ${ collabExecHomeScript(at) }; ${ WORKSPACE_REAPER }`],
+            workingDir:      at,
             securityContext: {
               runAsNonRoot:             true,
               runAsUser:                uid,
@@ -152,19 +174,21 @@ export function collabExecDeployment({
               capabilities:             { drop: ['ALL'] },
             },
             env: [
-              { name: 'HOME', value: '/tmp' },
+              { name: 'HOME', value: `${ at }/.home` },
               { name: 'UMASK', value: '002' },
               { name: 'DEV_ACTOR_UID', value: String(uid) },
               { name: 'DEV_ACTOR_USER', value: uidStr },
             ],
             volumeMounts: [
               ...mounts,
+              { name: 'home', mountPath: `${ at }/.home` },
               { name: 'terminal', mountPath: '/seed', readOnly: true },
               { name: 'ext-api-token', mountPath: '/var/run/secrets/external-services-api', readOnly: true },
             ],
           }],
           volumes: [
             ...volumes,
+            { name: 'home', emptyDir: {} },
             { name: 'terminal', configMap: { name: COLLAB_EXEC_TERMINAL_MAP, defaultMode: 0o755, optional: true } },
             {
               name:      'ext-api-token',
@@ -185,22 +209,37 @@ export function collabExecDeployment({
   };
 }
 
-/** Read the `workspace` container image from `deploy/dev-<ws>`, falling back to `COLLAB_EXEC_IMAGE`. */
-export async function collabExecWorkspaceImage(k8s, workspace, namespace = `dev-${ workspace }`) {
+/**
+ * What a collaborator's pod has from `deploy/dev-<ws>`: its `workspace` container's image, `COLLAB_EXEC_IMAGE` when there is
+ * none, and `replicas`, 0 while the workspace is paused.
+ */
+export async function collabExecLike(k8s, workspace, namespace = `dev-${ workspace }`) {
   const ns = String(namespace || `dev-${ workspace }`).trim();
-  const dep = await k8s(`/apis/apps/v1/namespaces/${ ns }/deployments/${ ns }`).catch(() => null);
+  const dep = await k8s(`/apis/apps/v1/namespaces/${ ns }/deployments/${ ns }`).catch((e) => (collabExecIsStatus(e, 404) ? null : Promise.reject(e)));
   const containers = dep?.spec?.template?.spec?.containers || [];
   const wsContainer = containers.find((c) => c?.name === COLLAB_EXEC_CONTAINER) || containers[0];
   const img = String(wsContainer?.image || '').trim();
 
-  return img || COLLAB_EXEC_IMAGE;
+  return { image: img || COLLAB_EXEC_IMAGE, replicas: dep?.spec?.replicas === 0 ? 0 : 1 };
 }
 
-/** Ensure `<ws>-u-<hash>` Deployment exists in `dev-<ws>` with desired replicas (idempotent, 409-safe). */
+/** Pause the pods of a workspace's collaborators with it, or start them, at once: the members' sync would within a minute. */
+export async function collabExecScale(k8s, workspace, replicas) {
+  const at = `/apis/apps/v1/namespaces/dev-${ workspace }/deployments`;
+  const { items } = await k8s(`${ at }?labelSelector=${ encodeURIComponent(`dev.rancher.io/kind=${ COLLAB_EXEC_KIND }`) }`);
+
+  await Promise.all(items.map(({ metadata: { name } }) => k8s(`${ at }/${ name }`, { method: 'PATCH', body: JSON.stringify({ spec: { replicas } }) })));
+}
+
+/**
+ * Ensure `<ws>-u-<hash>` Deployment exists in `dev-<ws>`, running and paused with the workspace (`like`, when it was read
+ * already; idempotent, 409-safe). A pod that runs is replaced only as `gate` lets it (tree-links.mjs), as the workspace's
+ * own is. Without one, as when a command is about to start in it, it is left for the next look, and `waits` says so.
+ */
 export async function collabExecEnsure({
-  k8s, workspace, namespace = `dev-${ workspace }`, userId, owner = '', image = '', replicas = 1,
+  k8s, workspace, namespace = `dev-${ workspace }`, userId, owner = '', like = null, gate = null,
 }) {
-  const resolvedImage = String(image || '').trim() || await collabExecWorkspaceImage(k8s, workspace, namespace);
+  const { image: resolvedImage, replicas } = await (like || collabExecLike(k8s, workspace, namespace));
   const body = collabExecDeployment({
     workspace, namespace, userId, owner, image: resolvedImage, replicas,
   });
@@ -208,12 +247,15 @@ export async function collabExecEnsure({
   const name = body.metadata.name;
   const url = `/apis/apps/v1/namespaces/${ ns }/deployments/${ name }`;
   const existing = await k8s(url).catch((e) => (collabExecIsStatus(e, 404) ? null : Promise.reject(e)));
+  let waits = false;
 
   if (!existing?.metadata?.name) {
     try {
       await k8s(`/apis/apps/v1/namespaces/${ ns }/deployments`, { method: 'POST', body: JSON.stringify(body) });
 
-      return { name, namespace: ns, uid: collabExecUid(userId), created: true };
+      return {
+        name, namespace: ns, uid: collabExecUid(userId), created: true, waits,
+      };
     } catch (e) {
       if (!collabExecIsStatus(e, 409)) {
         throw e;
@@ -222,26 +264,52 @@ export async function collabExecEnsure({
   } else {
     const curSpec = existing.spec?.template?.spec;
     const curC = curSpec?.containers?.[0];
-    const hasExtToken = (curSpec?.volumes || []).some((v) => v?.name === 'ext-api-token');
+    const has = (name) => (curSpec?.volumes || []).some((v) => v?.name === name);
     const needsTemplate = curC?.name !== COLLAB_EXEC_CONTAINER ||
-      (resolvedImage && curC?.image !== resolvedImage) ||
+      curC?.image !== resolvedImage ||
       curSpec?.serviceAccountName !== COLLAB_EXEC_WS_SA ||
-      !hasExtToken;
+      !has('ext-api-token') || !has('home');
+    const roll = needsTemplate && (existing.spec?.replicas === 0 || !!(await gate?.check(`${ workspace }/${ name }`, body.spec.template))?.roll);
 
-    if (Number(existing.spec?.replicas ?? 1) !== Number(body.spec.replicas) || needsTemplate) {
+    waits = needsTemplate && !roll;
+    if (Number(existing.spec?.replicas ?? 1) !== Number(body.spec.replicas) || roll) {
       await k8s(url, {
         method: 'PATCH',
         body:   JSON.stringify({
           spec: {
             replicas: body.spec.replicas,
-            ...(needsTemplate ? { template: body.spec.template } : {}),
+            ...(roll ? { template: body.spec.template } : {}),
           },
         }),
       });
     }
   }
 
-  return { name, namespace: ns, uid: collabExecUid(userId), created: false };
+  return {
+    name, namespace: ns, uid: collabExecUid(userId), created: false, waits,
+  };
+}
+
+/**
+ * Close the owner's home in a tree under `root` to everybody else, and the token an older setup wrote beside it. The
+ * workspace's pod opens the whole tree to the group when it starts (lte.ts, treeOwnerScript), so this looks each time.
+ * A closed folder closes what is in it, so no tree is walked. No link is followed and no pipe waited for: a collaborator
+ * may write in the folder these two are in.
+ */
+export async function collabExecCloseHome({ fs, path, root, workspace }) {
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+
+  for (const [name, mode] of [['.home', 0o700], ['.git-credentials', 0o600]]) {
+    const file = await fs.promises.open(path.join(root, workspace, name), O_RDONLY | O_NOFOLLOW | O_NONBLOCK).catch((e) => (e?.code === 'ENOENT' ? null : Promise.reject(e)));
+
+    try {
+      if (file && (await file.stat()).mode & 0o077) {
+        await file.chmod(mode);
+      }
+    } finally {
+      await file?.close();
+    }
+  }
 }
 
 /** Delete `<ws>-u-<hash>` Deployment in `dev-<ws>` (404-safe). */

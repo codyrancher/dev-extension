@@ -10,15 +10,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { accessPeopleGrantUser, accessPeopleRevokeUser } from '../dev-api/access-people.mjs';
+import {
+  accessPeopleGrantUser, accessPeopleLostNotice, accessPeopleRevocationSweep, accessPeopleRevokeUser,
+} from '../dev-api/access-people.mjs';
 import { collabExecDeployment, collabExecDeploymentName } from '../dev-api/collab-exec.mjs';
 import { personPodExecBinding, personPodExecRole, PERSON_POD_ANNOTATIONS } from '../dev-api/person-pod.mjs';
 import { personRecordBody, personRecordNewPlaces } from '../dev-api/person-record.mjs';
 import {
-  projectMembersBellText, projectMembersSync, PROJECT_MEMBERS_BELL_FILE, PROJECT_MEMBERS_ENDED_FILE,
+  projectMembersBellText, projectMembersSync, projectMembersWriteBellItem, PROJECT_MEMBERS_BELL_FILE, PROJECT_MEMBERS_ENDED_FILE,
 } from '../dev-api/project-members.mjs';
 import {
-  agentPods, apiserver, INSTANCES, membersParts, owned, person,
+  agentPods, apiserver, INSTANCES, membersParts, owned, person, sliced,
 } from './members-rig.mjs';
 
 const RANCHER = '/apis/management.cattle.io/v3';
@@ -35,7 +37,7 @@ function workbench(t, { people = [person('u-a'), person('u-b'), person('u-c')], 
   const pods = agentPods({ owners });
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'role-taken-'));
   const c = {
-    ...api, api, pods, said: [], failed: [], took: [], isAdmin: async() => true, records: people, instances: workspaces.map(([name, owner]) => owned(name, owner)),
+    ...api, api, pods, home, said: [], failed: [], took: [], isAdmin: async() => true, records: people, instances: workspaces.map(([name, owner]) => owned(name, owner)),
   };
   const put = (at, body) => api.kept.set(at, body);
 
@@ -50,6 +52,7 @@ function workbench(t, { people = [person('u-a'), person('u-b'), person('u-c')], 
     put(`${ APPS }/namespaces/dev-u-${ userId }/deployments/agent`, { metadata: { name: 'agent' }, spec: { replicas: 1 } });
   }
   for (const [name] of workspaces) {
+    put(`/api/v1/namespaces/dev-${ name }`, { metadata: { name: `dev-${ name }`, labels: { 'dev.rancher.io/workspace': name } } });
     put(`${ APPS }/namespaces/dev-${ name }/deployments/dev-${ name }`, { metadata: { name: `dev-${ name }`, namespace: `dev-${ name }`, labels: {} }, spec: { replicas: 1, template: { spec: { containers: [{ name: 'workspace', image: 'fake/ws:1' }] } } } });
   }
   const rolesAt = (owner) => `${ RANCHER }/namespaces/local-p-${ owner }/projectroletemplatebindings`;
@@ -82,7 +85,7 @@ function workbench(t, { people = [person('u-a'), person('u-b'), person('u-c')], 
 
   c.acting = (who) => Object.assign(scope, { acting: who });
   // The instances, records and lists are read as they are now, not as they were.
-  Object.defineProperties(scope, { records: { get: () => c.records }, instances: { get: () => c.instances }, spaces: { get: () => new Map(c.instances.map(({ metadata: { name } }) => [`dev-${ name }`, { metadata: { name: `dev-${ name }`, labels: { 'dev.rancher.io/workspace': name } } }])) } });
+  Object.defineProperties(scope, { records: { get: () => c.records }, instances: { get: () => c.instances }, spaces: { get: () => new Map(c.instances.map(({ metadata: { name } }) => [`dev-${ name }`, api.kept.get(`/api/v1/namespaces/dev-${ name }`)])) } });
   const { agentsListHeard, listingPodOf, personPodDown, conversationEnd, conversationDoc, listingTick, personPodNamespace, agentsListingInWorkspaces } = pods;
 
   c.start = () => Object.assign(c, membersParts(scope, {
@@ -103,7 +106,18 @@ function workbench(t, { people = [person('u-a'), person('u-b'), person('u-c')], 
   c.start();
   fs.mkdirSync(path.join(home, 'u-b'));
   c.lines = (re) => log.filter((l) => re.test(l));
-  c.remove = (userId) => accessPeopleRevokeUser({ k8s: api.k8s, userId, instances: async() => c.instances }).then(() => c.set({ ...c.records.find((r) => r.userId === userId), state: 'removed' }));
+  // What server.mjs gives a removal and the sweep, over the lists as they are.
+  const leaving = new Function('peopleRead', 'projectMembersConversationsOf', 'meNameOf', 'projectMembersWriteBellItem', 'accessPeopleLostNotice', 'fs', 'path', 'PERSON_RECORD_MOUNTS', 'console', // eslint-disable-line no-new-func
+    `${ sliced('accessPeopleConversationsOf', 'accessPeopleTellOwners') } return { conversationsOf: accessPeopleConversationsOf, tellOwners: accessPeopleTellOwners };`)(
+    // A pod that is stopped has ended what ran in it.
+    async() => c.records, async(who) => (api.kept.get(`${ APPS }/namespaces/dev-u-${ who.userId }/deployments/agent`).spec.replicas ? c.projectMembersConversationsOf(who) : []), async(uid) => `${ uid.slice(2).toUpperCase() } Park`, projectMembersWriteBellItem, accessPeopleLostNotice, fs, path, { users: home }, { error: (line) => c.failed.push(line) });
+
+  c.sweep = (...gone) => accessPeopleRevocationSweep({
+    k8s: api.k8s, records: c.records, hasAccess: async(uid) => !gone.includes(uid), instances: async() => c.instances, ...leaving,
+  });
+  c.remove = (userId, actorUserId = '') => accessPeopleRevokeUser({
+    k8s: api.k8s, userId, actorUserId, instances: async() => c.instances, ...leaving,
+  }).then(() => c.set({ ...c.records.find((r) => r.userId === userId), state: 'removed' }));
 
   return c;
 }
@@ -196,6 +210,26 @@ test('a pod that is stopped runs nothing: its list, which nobody can hear, is no
   assert.equal(projectMembersBellText({ kind: 'removed', ownerName: 'A', endedCount: 1 }), 'You\'re no longer in A\'s workspaces. Your conversation in them ended; you keep the transcript.');
 });
 
+test('the pod a collaborator\'s commands run in is paused and started with the workspace, and stays as it is while that can\'t be read', async(t) => {
+  const c = await shared(t);
+  const at = (ws) => `${ APPS }/namespaces/dev-${ ws }/deployments`;
+  const runs = () => ['lte-a', 'lte-c'].map((ws) => c.api.kept.get(`${ at(ws) }/${ collabExecDeploymentName(ws, 'u-b') }`).spec.replicas);
+  const own = c.api.kept.get(`${ at('lte-a') }/dev-lte-a`);
+  const paused = (replicas) => c.api.kept.set(`${ at('lte-a') }/dev-lte-a`, { ...own, spec: { ...own.spec, replicas } });
+
+  assert.deepEqual(runs(), [1, 1]);
+  paused(0);
+  await c.projectMembersSyncRun();
+  assert.deepEqual(runs(), [0, 1], 'and no other workspace\'s');
+  c.api.refuse = (method, url) => (url.endsWith('/dev-lte-a') ? 504 : 0);
+  await c.projectMembersSyncRun();
+  assert.deepEqual(runs(), [0, 1]);
+  c.api.refuse = () => 0;
+  paused(1);
+  await c.projectMembersSyncRun();
+  assert.deepEqual(runs(), [1, 1]);
+});
+
 test('a way in for commands that could not be taken is tried again, and one in a workspace that has another owner since goes too', async(t) => {
   const c = await shared(t);
   const pod = collabExecDeploymentName('lte-a', 'u-b');
@@ -238,6 +272,55 @@ test('access removed takes their roles in everybody\'s project and their agent\'
   assert.deepEqual([c.api.writes.filter((w) => w.startsWith('DELETE')), c.bell('u-b')], [[], []]);
 });
 
+test('whoever they worked for is told that they lost access, once, with how many conversations ended there (Q82)', async(t) => {
+  const c = await shared(t);
+  const words = (who) => c.told(who).map((b) => b[3]);
+
+  c.share('u-a', 'u-c', 'workbench-viewer');
+  c.api.refuse = (method, at) => (method === 'DELETE' && /dev-lte-c\/rolebindings/.test(at) ? 500 : 0);
+  await assert.rejects(c.remove('u-b'), /Remove them again to finish\.$/);
+  c.api.refuse = () => 0;
+  await c.remove('u-b');
+  await c.sweep();
+  await c.projectMembersSyncRun();
+  assert.deepEqual([words('u-a'), words('u-c'), words('u-b')], [
+    ['B Park no longer has access to Workbench. Their 2 conversations in your workspaces ended, and what they changed there stays.'],
+    ['B Park no longer has access to Workbench. Their conversation in your workspaces ended, and what they changed there stays.'], [],
+  ]);
+  const [item] = JSON.parse(fs.readFileSync(path.join(c.home, 'u-a', PROJECT_MEMBERS_BELL_FILE), 'utf8'));
+
+  assert.deepEqual([item.kind, item.member, item.owner], ['access-lost', 'u-b', A], 'the page keeps one for each member');
+});
+
+test('nobody is told of a viewer, of what they took away themselves, or of anything when they lost their own access too (Q82)', async(t) => {
+  const c = await shared(t);
+
+  c.share('u-a', 'u-c', 'workbench-viewer');
+  await c.sweep('u-c');
+  assert.deepEqual([c.bell('u-a'), c.bell('u-b')], [[], []], 'a viewer did no work there');
+  await c.remove('u-b', 'u-a');
+  assert.deepEqual(c.bell('u-a'), [], 'who did it knows');
+
+  // An owner goes before B in the one sweep and after B in the other.
+  for (const [gone, stays] of [['u-a', 'u-c'], ['u-c', 'u-a']]) {
+    const both = await shared(t);
+
+    both.pods.hear(B, []);
+    await both.sweep('u-b', gone);
+    assert.deepEqual(both.bell(gone), [], gone);
+    assert.deepEqual(both.told(stays).map((b) => b[3]), ['B Park no longer has access to Workbench, so they are no longer in your workspaces.']);
+  }
+});
+
+test('a bell that cannot be written keeps nobody\'s access', async(t) => {
+  const c = await shared(t);
+
+  fs.writeFileSync(path.join(c.home, 'u-a'), 'no folder');
+  await c.remove('u-b');
+  assert.deepEqual([c.roles('u-a'), c.failed.length, c.told('u-c').length], [[], 1, 1]);
+  assert.match(c.failed[0], /u-a could not be told that u-b lost access/);
+});
+
 test('one whose list, or whose project, could not be read is not taken for nothing', async(t) => {
   for (const [unread, named] of [
     ['/namespaces/local/projects', 'their roles in people\'s projects'], ['local-p-u-a/projectroletemplatebindings', 'the roles in project p-u-a'],
@@ -259,6 +342,7 @@ test('an owner without access has viewers alone: who worked for them has that ro
   c.api.refuse = () => 0;
   await c.remove('u-a');
   assert.deepEqual(c.roles('u-a'), ['u-b workbench-viewer', 'u-c project-member'], 'a role given by hand in Rancher stays');
+  assert.deepEqual(c.bell('u-a'), [], 'an owner is no collaborator of their own');
   await c.projectMembersSyncRun();
   assert.deepEqual(c.pods.ended.map(([, id]) => id), ['p-lte-a-1', 'p-lte-a-2']);
   assert.deepEqual([c.bell('u-b'), c.in('lte-a')], [[['owner-removed', A, 2]], []]);

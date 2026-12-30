@@ -162,7 +162,7 @@ import { policyCheckFor } from './policy-check.mjs';
 import {
   ACCESS_PEOPLE_REVOKE_EVERY_MS, accessPeopleBindings, accessPeopleGroupsIn, accessPeopleList, accessPeopleGrantUser, accessPeopleRevokeUser,
   accessPeopleGrantGroup, accessPeopleRevokeGroup, accessPeopleSetGroup, accessPeopleClearGroup, accessPeopleProjectMade,
-  accessPeopleStopAgent, accessPeopleRemoveData, accessPeopleRemoveOldCopy, accessPeopleRevocationSweep,
+  accessPeopleStopAgent, accessPeopleRemoveData, accessPeopleRemoveOldCopy, accessPeopleRevocationSweep, accessPeopleLostNotice,
   accessPeopleSearchRancherUsers, accessPeopleSearchRancherGroups, accessPeopleCheck,
   accessPeopleOwnerDisplayNames, accessPeopleResolveOwnerDisplayName,
   accessPeopleRestoreUser, accessPeopleFilterRegistrar,
@@ -185,7 +185,7 @@ import {
   tokenEndsFor, tokenEndsClaude, tokenEndsCopiesFollow, tokenEndsCopiesOf, TOKEN_ENDS_MAP, TOKEN_ENDS_KEY, TOKEN_ENDS_TICK_MS,
 } from './token-ends.mjs';
 import {
-  personPodObjects, personPodActions, personPodState, personPodUnplaced, personPodUp, personPodBusy, personPodIdle, personPodRestart, personPodNamespace, personPodTreesOf,
+  personPodObjects, personPodActions, personPodState, personPodUnplaced, personPodUp, personPodBusy, personPodIdle, personPodRestart, personPodNamespace, personPodOthers, personPodTreesOf,
   personPodWaitingParse, personPodWaitingBody, personPodWaitingAdd, personPodWaitingDrop, personPodWaitingDue, personPodWaits,
   PERSON_POD_NAME, PERSON_POD_ANNOTATIONS, PERSON_POD_REASONS, PERSON_POD_WAITING, PERSON_POD_KIND,
 } from './person-pod.mjs';
@@ -199,13 +199,13 @@ import {
 } from './browser-relay.mjs';
 import {
   PROJECT_MEMBERS_SYNC_EVERY_MS, projectMembersLoadAll, projectMembersCallerRole, projectMembersExecPlace, projectMembersPlace, projectMembersSharedTreesFor,
-  projectMembersCallerId, projectMembersLost, projectMembersRolesTake, projectMembersSync,
+  projectMembersCallerId, projectMembersLost, projectMembersRolesTake, projectMembersSync, projectMembersWriteBellItem,
 } from './project-members.mjs';
 import {
   membersListForOwner, membersSearchUsers, membersRecordNotify, membersReadSeen, membersMarkSeen, membersReadBell, membersMarkBellRead, membersReadEnded, membersCloseEnded,
 } from './members.mjs';
 import {
-  collabExecEnsure, collabExecPodFor, collabExecReconcileStaleEditBindings,
+  collabExecEnsure, collabExecPodFor, collabExecReconcileStaleEditBindings, collabExecScale,
 } from './collab-exec.mjs';
 import { vpnAllowLoopFor, VPN_ALLOW_EVERY_MS } from './vpn-allow.mjs';
 import { CAPACITY_READ_MS, CAPACITY_TICK_MS } from './capacity.mjs';
@@ -225,7 +225,7 @@ import {
 import {
   hooksStoreCreate, hooksStoreRequireAdmin, hooksStoreRequireCaller,
 } from './hooks-store.mjs';
-import { hooksValidateToolYaml } from './hooks-validate.mjs';
+import { hooksValidateToolTooLong, hooksValidateToolYaml } from './hooks-validate.mjs';
 import {
   USER_TOOL_LABEL,
   USER_TOOL_LABEL_ANNOTATION,
@@ -1357,7 +1357,7 @@ async function personPodTreesFor(person) {
   const own = (instances.items || []).filter((i) => workspaceClassHere(i) && names.has(String(i.metadata?.labels?.['dev.rancher.io/owner'] || ''))).map((i) => i.metadata.name);
   const shared = projectMembersSharedTreesFor({ userId: person.userId, memberships: await projectMembersNow(), instances: instances.items || [] });
 
-  return [...new Set([...own, ...shared])].sort();
+  return [...own, ...shared.filter((name) => !own.includes(name)).map(personPodOthers)].sort();
 }
 
 /** The trees `person`'s pod mounts, by its live Deployment, that they may not work in any more. */
@@ -5797,10 +5797,19 @@ function podTrouble(pod, deployment) {
   if (unplaced) {
     return unplaced.room ? { detail: 'waiting for room on the node', noRoom: true } : { detail: `cannot be placed: ${ unplaced.message }`, problem: 'This Rancher refused to run it.' };
   }
-  const waiting = (pod.status?.containerStatuses || []).map((c) => c.state?.waiting).find((w) => PERSON_POD_REASONS[w?.reason]);
+  const failing = (pod.status?.containerStatuses || []).find((c) => PERSON_POD_REASONS[c.state?.waiting?.reason]);
 
-  if (waiting) {
-    return { detail: `${ waiting.reason }: ${ waiting.message || 'the container will not start' }`, problem: TOOL_PROBLEMS[PERSON_POD_REASONS[waiting.reason]] };
+  if (failing) {
+    const { reason, message } = failing.state.waiting;
+    // A tool saved before its values were measured, and the last line a tool of a person's own wrote before it stopped.
+    const [tooLong] = (pod.spec?.containers || []).flatMap((c) => hooksValidateToolTooLong(c));
+    const rawSaid = String(failing.lastState?.terminated?.message || '').trim().split('\n').pop().trim();
+    const said = rawSaid.length > 200 ? `${ rawSaid.slice(0, 199) }…` : rawSaid;
+
+    return {
+      detail:  `${ reason }: ${ message || 'the container will not start' }`,
+      problem: tooLong?.card || `${ TOOL_PROBLEMS[PERSON_POD_REASONS[reason]] }${ said ? ` Its last line: “${ said }”` : '' }`,
+    };
   }
 
   return { detail: pod.status?.phase === 'Running' ? 'starting up' : 'starting' };
@@ -10795,14 +10804,23 @@ async function treeLinksImageReady(workspace, image) {
   return false;
 }
 
-/** Whether nothing works in a workspace: no conversation open on it, and no command exec-ed into its pod. The roll gate's and the relink's. */
-async function treeLinksIdle(workspace) {
+/** What the roll gate asks about: a workspace's own pod (`<ws>`), or a collaborator's in it (`<ws>/<its Deployment>`, collab-exec.mjs). */
+function treeLinksAt(at) {
+  const [workspace, name = `dev-${ workspace }`] = at.split('/');
+
+  return { workspace, name, namespace: `dev-${ workspace }` };
+}
+
+/** Whether nothing works in a workspace: no conversation open on it, and no command exec-ed into the pod `at` names. The roll gate's and the relink's. */
+async function treeLinksIdle(at) {
+  const { workspace, name, namespace } = treeLinksAt(at);
   const working = Object.values((await conversationDoc())?.items || {}).filter((row) => row?.workspace === workspace && row.alive && !row.resting);
 
   if (working.length) {
     return { idle: false, why: `${ working.length } conversation${ working.length === 1 ? '' : 's' } open on it` };
   }
-  const target = await wsPodReady(workspace, () => {}, 0, { wake: false }).catch(() => null);
+  const theirs = name !== namespace && (await k8s(`/api/v1/namespaces/${ namespace }/pods?labelSelector=app%3D${ name }`)).items.find((p) => p.status?.phase === 'Running' && !p.metadata.deletionTimestamp);
+  const target = name === namespace ? await wsPodReady(workspace, () => {}, 0, { wake: false }).catch(() => null) : theirs && { namespace, pod: theirs.metadata.name };
   // Every command exec-ed into the pod is a child of nothing there; PID 1 and this probe are two of them.
   const said = target ? String(await podExec(target.namespace, target.pod, 'workspace', ['/bin/sh', '-c', 'n=0; for s in /proc/[0-9]*/status; do grep -q "^PPid:[[:space:]]*0$" "$s" 2>/dev/null && n=$((n+1)); done; echo $((n-2))'])) : '0';
   const busy = Number(said.trim().split('\n').pop()) || 0;
@@ -10812,15 +10830,26 @@ async function treeLinksIdle(workspace) {
 
 const treeLinksGate = treeLinksGateFor({
   idle:       treeLinksIdle,
-  devShell: (workspace) => {
+  devShell: (at) => {
     try {
-      return fs.readFileSync(path.join(WORKSPACES_ROOT, workspace, 'bin', 'dev-shell'), { encoding: 'utf8', flag: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW });
+      return fs.readFileSync(path.join(WORKSPACES_ROOT, treeLinksAt(at).workspace, 'bin', 'dev-shell'), { encoding: 'utf8', flag: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW });
     } catch (e) {
       return e?.code === 'ENOENT' ? null : '';
     }
   },
-  relayout:   (workspace) => workspacePrepare(workspace, true),
-  imageReady: treeLinksImageReady,
+  relayout:   (at) => workspacePrepare(treeLinksAt(at).workspace, true),
+  imageReady: (at, image) => treeLinksImageReady(treeLinksAt(at).workspace, image),
+  deployment: (at) => {
+    const { name, namespace } = treeLinksAt(at);
+
+    return k8s(`/apis/apps/v1/namespaces/${ namespace }/deployments/${ name }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+  },
+  // The guard says there is room while it has read nothing, which is how it begins after an update.
+  level: (at) => {
+    const { node, effective } = capacity.judge(treeLinksAt(at).namespace);
+
+    return node || process.uptime() > 300 ? effective : 'not read yet';
+  },
 });
 
 /*
@@ -22114,6 +22143,7 @@ async function workspaceRunning(name, running, pausedBy = null) {
     await wsFinishNamespace(name, '', () => {}).catch((e) => console.error(`[dev-api] workspace ${ name }: its objects could not be written on start:`, e.message || e));
   }
   await k8s(url, { method: 'PATCH', body: JSON.stringify({ metadata: workspacePausedMark(running ? null : pausedBy), spec: { replicas: running ? 1 : 0 } }) });
+  await collabExecScale(k8s, name, running ? 1 : 0).catch((e) => console.error(`[dev-api] workspace ${ name }: its collaborators' pods wait for the next look:`, e.message || e));
   workspaceMoved(name);
   kickStatusTick();
 
@@ -22483,8 +22513,38 @@ async function accessPeopleRevokeUserNow(userId, body, req) {
 
       return n;
     },
-    instances:   accessPeopleInstances,
+    instances:       accessPeopleInstances,
+    conversationsOf: accessPeopleConversationsOf,
+    tellOwners:      accessPeopleTellOwners,
   }));
+}
+
+/** What `userId` runs in workspaces while they still have access, as the members' sync hears it. */
+async function accessPeopleConversationsOf(userId) {
+  return projectMembersConversationsOf((await peopleRead()).find((r) => r.userId === userId));
+}
+
+/**
+ * Tell each owner of `workedFor` in their bell that `member`, a collaborator of theirs, lost access to Workbench. It is done
+ * by then, so a notice that cannot be written is only logged.
+ */
+async function accessPeopleTellOwners(member, workedFor) {
+  const name = await meNameOf(member);
+
+  for (const { ownerUserId, ended } of workedFor) {
+    try {
+      projectMembersWriteBellItem({
+        fs,
+        path,
+        homeDir: `${ PERSON_RECORD_MOUNTS.users }/${ ownerUserId }`,
+        item:    accessPeopleLostNotice({
+          member, name, ownerUserId, ended,
+        }),
+      });
+    } catch (e) {
+      console.error(`[dev-api] ${ ownerUserId } could not be told that ${ member } lost access: ${ e?.message || e }`);
+    }
+  }
 }
 
 async function accessPeopleSearchUsersNow(url) {
@@ -22534,7 +22594,9 @@ async function accessPeopleSweepRun() {
       // Shut out only by two answers of no: what could not be told is not one.
       return admin || user || (admin === false && user === false ? false : null);
     },
-    log: (line) => console.log(`[dev-api] access-revoke: ${ line }`),
+    conversationsOf: accessPeopleConversationsOf,
+    tellOwners:      accessPeopleTellOwners,
+    log:             (line) => console.log(`[dev-api] access-revoke: ${ line }`),
   });
 }
 
@@ -22703,8 +22765,10 @@ const projectMembersSyncRun = singleFlight(async() => {
 
   return projectMembersSync({
     k8s,
+    gate:             treeLinksGate,
     fs,
     path,
+    treesRoot:        WORKSPACES_ROOT,
     memberships,
     prevMemberships,
     instances,

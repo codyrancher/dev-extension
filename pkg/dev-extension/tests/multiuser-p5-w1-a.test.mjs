@@ -12,6 +12,7 @@ import {
   personProjectBackingNamespace, personProjectDisplayName, personProjectIsExcludedNamespace, personProjectAssertUnprojected,
   personProjectBody, personProjectEnsure, personProjectsMark, PERSON_PROJECT_OWNER_LABEL,
 } from '../dev-api/person-project.mjs';
+import { COLLAB_EXEC_WHO } from '../dev-api/collab-exec.mjs';
 import {
   TREE_VOLUMES_STORAGE_CLASS,
   treeVolumesObjects, treeVolumesPodSpec, treeVolumesNamespacePatch, treeVolumesEnsure, treeVolumesDelete,
@@ -23,11 +24,11 @@ import {
   routeGuardMode, routeGuardWorkspaceMode, routeGuardFor,
 } from '../dev-api/route-guard.mjs';
 import {
-  WORKBENCH_ELSEWHERE_REFUSAL, WORKBENCH_NAMESPACES_POLICY, WORKBENCH_NAMESPACES_REFUSAL, WORKBENCH_PROJECT_OWNER, WORKBENCH_ROLES_POLICY, WORKBENCH_ROLES_REFUSAL,
+  WORKBENCH_COMMANDS_POLICY, WORKBENCH_COMMANDS_REFUSAL, WORKBENCH_COMMANDS_WHO, WORKBENCH_ELSEWHERE_REFUSAL, WORKBENCH_NAMESPACES_POLICY, WORKBENCH_NAMESPACES_REFUSAL, WORKBENCH_PROJECT_OWNER, WORKBENCH_ROLES_POLICY, WORKBENCH_ROLES_REFUSAL,
   workbenchAccessObjects,
 } from '../ui-aggregator-install.mjs';
 import {
-  askNamespaces, askRoles, workbenchNamespacesBinding, workbenchNamespacesPolicy, workbenchRolesBinding, workbenchRolesPolicy,
+  askNamespaces, askRoles, workbenchCommandsBinding, workbenchCommandsPolicy, workbenchNamespacesBinding, workbenchNamespacesPolicy, workbenchRolesBinding, workbenchRolesPolicy,
 } from './admission-cel.mjs';
 import { devApiAsSent } from './dev-api-shipped.mjs';
 
@@ -54,6 +55,7 @@ test('P5.1 S28, S29: the manifests, which take nothing from a ConfigMap (V70)', 
   for (const [policy, binding, name, message, operations] of [
     [workbenchRolesPolicy, workbenchRolesBinding, WORKBENCH_ROLES_POLICY, 'This is a Workbench project, so it shares only through Workbench roles. Choose Workbench viewer or Workbench collaborator.', ['CREATE']],
     [workbenchNamespacesPolicy, workbenchNamespacesBinding, WORKBENCH_NAMESPACES_POLICY, WORKBENCH_NAMESPACES_REFUSAL, ['CREATE', 'UPDATE']],
+    [workbenchCommandsPolicy, workbenchCommandsBinding, WORKBENCH_COMMANDS_POLICY, WORKBENCH_COMMANDS_REFUSAL, ['CONNECT']],
   ]) {
     assert.deepEqual([policy.apiVersion, policy.kind, policy.metadata.name], ['admissionregistration.k8s.io/v1', 'ValidatingAdmissionPolicy', name]);
     assert.equal(policy.spec.validations[0].message, message);
@@ -65,7 +67,7 @@ test('P5.1 S28, S29: the manifests, which take nothing from a ConfigMap (V70)', 
     assert.doesNotMatch(JSON.stringify(policy.spec), /params/);
   }
   assert.equal(WORKBENCH_ROLES_POLICY, 'workbench-roles.dev.rancher.io');
-  assert.equal(WORKBENCH_PROJECT_OWNER, PERSON_PROJECT_OWNER_LABEL, 'the label dev-api writes is the one the policy reads');
+  assert.deepEqual([WORKBENCH_PROJECT_OWNER, WORKBENCH_COMMANDS_WHO], [PERSON_PROJECT_OWNER_LABEL, COLLAB_EXEC_WHO], 'what dev-api writes is what the policies read');
 });
 
 test('P5.1 S28: a Workbench project is shared through Workbench roles only, whoever asks', () => {

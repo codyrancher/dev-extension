@@ -17,7 +17,7 @@ import { personCanLoseAccess } from '../components/settings/person-access.mjs';
 import { installCreates } from '../install-objects.mjs';
 import {
   WORKBENCH_USER, WORKBENCH_OWNER_ROLE, WORKBENCH_COLLABORATOR_ROLE, WORKBENCH_VIEWER_ROLE,
-  WORKBENCH_ROLES_POLICY, WORKBENCH_NAMESPACES_POLICY, UI_AGG_AGGREGATE_LABEL,
+  WORKBENCH_ROLES_POLICY, WORKBENCH_NAMESPACES_POLICY, WORKBENCH_COMMANDS_POLICY, UI_AGG_AGGREGATE_LABEL,
   workbenchAccessObjects,
 } from '../ui-aggregator-install.mjs';
 import { variantFile, load, K } from './livedev-installers.mjs';
@@ -222,7 +222,7 @@ test('N=54 Blocker 1: ensureUiAggregatorApi wires P5.1 access objects (workbench
   assert.match(putWrite, /"resourceVersion":"42"/, 'PUT carries live resourceVersion');
   assert.equal(updated.state.get(stalePath).displayName, 'Workbench viewer');
 
-  for (const name of [WORKBENCH_ROLES_POLICY, WORKBENCH_NAMESPACES_POLICY]) {
+  for (const name of [WORKBENCH_ROLES_POLICY, WORKBENCH_NAMESPACES_POLICY, WORKBENCH_COMMANDS_POLICY]) {
     const policy = state.get(`${ K }/v1/admissionregistration.k8s.io.validatingadmissionpolicies/${ name }`);
     const binding = state.get(`${ K }/v1/admissionregistration.k8s.io.validatingadmissionpolicybindings/${ name }`);
 
