@@ -6,7 +6,7 @@ import {
 } from '../fs-listing.mjs';
 import PodFileViewer from './PodFileViewer';
 import {
-  Box, Row, Stack, UiBadge, UiButton, UiChip, UiIcon, UiIconButton, UiTable, UiText,
+  Box, Row, Stack, UiBadge, UiBreadcrumbs, UiButton, UiIcon, UiIconButton, UiTable, UiText,
 } from '../ui';
 
 const FS_HEADERS = [
@@ -49,7 +49,7 @@ export default {
   name: 'FileExplorer',
 
   components: {
-    Box, PodFileViewer, Row, Stack, UiBadge, UiButton, UiChip, UiIcon, UiIconButton, UiTable, UiText,
+    Box, PodFileViewer, Row, Stack, UiBadge, UiBreadcrumbs, UiButton, UiIcon, UiIconButton, UiTable, UiText,
   },
 
   data() {
@@ -74,6 +74,10 @@ export default {
   computed: {
     crumbs() {
       return crumbs(this.path);
+    },
+
+    crumbItems() {
+      return this.crumbs.map((c) => ({ label: c.name, value: c.path }));
     },
 
     headers() {
@@ -250,36 +254,11 @@ export default {
         @click="read"
       />
 
-      <Box
-        as="nav"
-        aria-label="Path"
-      >
-        <Row
-          gap="1"
-          align="center"
-          wrap
-        >
-          <template
-            v-for="(crumb, i) in crumbs"
-            :key="crumb.path"
-          >
-            <UiText
-              v-if="i"
-              mono
-              tone="muted"
-            >
-              /
-            </UiText>
-            <UiChip
-              :selected="crumb.path === path"
-              size="xs"
-              @click="go(crumb.path)"
-            >
-              {{ crumb.name }}
-            </UiChip>
-          </template>
-        </Row>
-      </Box>
+      <UiBreadcrumbs
+        :items="crumbItems"
+        mono
+        @select="go"
+      />
     </Row>
 
     <Box

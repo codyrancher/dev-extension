@@ -20,8 +20,8 @@ const UiTable = { props: ['rows'], render() { return h('ul', this.rows.map((row)
 function explorer(devApi, admin = true) {
   let viewer = null;
   const PodFileViewer = { inheritAttrs: false, render() { viewer = this.$attrs; return null; } };
-  const stubs = Object.fromEntries(['Box', 'Row', 'Stack', 'UiBadge', 'UiIcon', 'UiText'].map((name) => [name, stub(name)]));
-  const buttons = Object.fromEntries(['UiButton', 'UiChip', 'UiIconButton'].map((name) => [name, stub(name, { tag: 'button' })]));
+  const stubs = Object.fromEntries(['Box', 'Row', 'Stack', 'UiBadge', 'UiBreadcrumbs', 'UiIcon', 'UiText'].map((name) => [name, stub(name)]));
+  const buttons = Object.fromEntries(['UiButton', 'UiIconButton'].map((name) => [name, stub(name, { tag: 'button' })]));
   const FileExplorer = compile('components/FileExplorer.vue', {
     ...listing, ...stubs, ...buttons, UiTable, PodFileViewer, devApi, installState: { admin },
   });

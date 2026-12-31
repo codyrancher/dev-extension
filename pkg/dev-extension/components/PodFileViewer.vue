@@ -7,7 +7,7 @@ import {
   childPath, crumbs, humanSize, navBack, navCanBack, navCanForward, navCurrent, navForward, navInit, navNormalize, navPush, navReplace, podFileIcon, podFileKind, siblingCycle,
 } from '../pod-file-nav.mjs';
 import {
-  Box, Divider, Row, Stack, UiButton, UiChip, UiCode, UiEmptyState, UiFrame, UiIcon, UiIconButton, UiImage, UiLoading, UiMedia, UiModal, UiRichText, UiRowTable, UiText, UiZoomStage,
+  Box, Divider, Row, Stack, UiBreadcrumbs, UiButton, UiCode, UiEmptyState, UiFrame, UiIcon, UiIconButton, UiImage, UiLoading, UiMedia, UiModal, UiRichText, UiRowTable, UiText, UiZoomStage,
 } from '../ui';
 import VideoPlayer from './VideoPlayer.vue';
 
@@ -33,7 +33,7 @@ export default {
   name: 'PodFileViewer',
 
   components: {
-    Box, Divider, Row, Stack, UiButton, UiChip, UiCode, UiEmptyState, UiFrame, UiIcon, UiIconButton, UiImage, UiLoading, UiMedia, UiModal, UiRichText, UiRowTable, UiText, VideoPlayer, UiZoomStage,
+    Box, Divider, Row, Stack, UiBreadcrumbs, UiButton, UiCode, UiEmptyState, UiFrame, UiIcon, UiIconButton, UiImage, UiLoading, UiMedia, UiModal, UiRichText, UiRowTable, UiText, VideoPlayer, UiZoomStage,
   },
 
   props: {
@@ -84,6 +84,10 @@ export default {
 
     pathCrumbs() {
       return crumbs(this.normCurrent);
+    },
+
+    crumbItems() {
+      return this.pathCrumbs.map((c) => ({ label: c.name, value: c.path }));
     },
 
     canBack() {
@@ -570,38 +574,15 @@ export default {
           </Row>
 
           <Box
-            as="nav"
-            aria-label="Path"
             fill
             min-width="160px"
           >
-            <Row
-              gap="1"
-              align="center"
-              wrap
+            <UiBreadcrumbs
+              :items="crumbItems"
+              mono
               data-testid="pod-file-crumbs"
-            >
-              <template
-                v-for="(crumb, i) in pathCrumbs"
-                :key="crumb.path"
-              >
-                <UiText
-                  v-if="i"
-                  mono
-                  size="xs"
-                  tone="muted"
-                >
-                  /
-                </UiText>
-                <UiChip
-                  size="xs"
-                  :selected="crumb.path === normCurrent"
-                  @click="go(crumb.path)"
-                >
-                  {{ crumb.name }}
-                </UiChip>
-              </template>
-            </Row>
+              @select="go"
+            />
           </Box>
 
           <Row

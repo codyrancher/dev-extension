@@ -676,6 +676,12 @@
       "purpose": "Inline SVG mark for Tools (currentColor, inherits icon size)",
       "props": [],
       "replaces": ["svg (tools mark)"]
+    },
+    "UiBreadcrumbs": {
+      "source": "ui/base/UiBreadcrumbs.vue",
+      "purpose": "Semantic path/location breadcrumb trail (`<nav>` + `<ol>`) with borderless ancestor buttons, muted `/` separators (no double slash after root `/`), and non-button `aria-current=\"page\"` leaf",
+      "props": ["items", "label", "mono"],
+      "replaces": ["nav.breadcrumbs", "ol.breadcrumbs"]
     }
   }
 }

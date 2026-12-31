@@ -72,6 +72,7 @@ export { default as UiGanttMark } from './UiGanttMark.vue';
 export { default as UiGanttKey } from './UiGanttKey.vue';
 export { default as UiMonthGrid } from './UiMonthGrid.vue';
 export { default as UiRowTable } from './UiRowTable.vue';
+export { default as UiBreadcrumbs } from './UiBreadcrumbs.vue';
 export { default as AutomationMark } from './AutomationMark.vue';
 export { default as ChatMark } from './ChatMark.vue';
 export { default as ClaudeLogo } from './ClaudeLogo.vue';
