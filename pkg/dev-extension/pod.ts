@@ -8,6 +8,7 @@
 import { CHANNEL } from './channel';
 import { devFetch } from './api';
 import { forgetPod } from './pod-memo.mjs';
+import { FIND_FORMAT, isWalkable, parseListing } from './fs-listing.mjs';
 
 /** The cluster the agent pod is in, which is this Rancher's own. */
 const EXT_CLUSTER = 'local';
@@ -309,6 +310,33 @@ export async function listPodDir(target: PodTarget, path: string): Promise<{ nam
     .filter((line) => !!line && line !== './' && line !== '../')
     .map((line) => ({ name: line.replace(/\/$/, ''), dir: line.endsWith('/') }))
     .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1));
+}
+
+export interface PodDirEntry {
+  name: string;
+  dir: boolean;
+  size?: number;
+  mtime?: number;
+}
+
+/**
+ * One directory with file sizes and mtimes, directories first then natural name order.
+ * Falls back to `listPodDir` in minimal containers where GNU `find -printf` is unavailable.
+ */
+export async function listPodDirDetailed(target: PodTarget, path: string): Promise<PodDirEntry[]> {
+  const quoted = shellQuote(path);
+  const out = await inPod(target, `find -H ${ quoted } -mindepth 1 -maxdepth 1 -printf '${ FIND_FORMAT }' 2>/dev/null || echo __NO_FIND_PRINTF__`);
+
+  if (out.includes('__NO_FIND_PRINTF__')) {
+    return listPodDir(target, path);
+  }
+
+  return parseListing(out).entries.map((entry) => ({
+    name:  entry.name,
+    dir:   isWalkable(entry),
+    size:  entry.size,
+    mtime: entry.mtime,
+  }));
 }
 
 /** A file's bytes, base64 as they come off the exec, for an <img src> or a decode to text. */

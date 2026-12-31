@@ -1,10 +1,13 @@
 <script>
-import { statPodPath, listPodDir, readPodFileBase64 } from '../pod';
+import { statPodPath, listPodDirDetailed, readPodFileBase64 } from '../pod';
 import { renderMarkdown } from '../chat';
 import { highlight, languageFor, looksLikeDiff } from '../highlight';
 import { readLook, writeLook } from '../look';
 import {
-  Box, Row, Stack, UiButton, UiCode, UiFrame, UiImage, UiMedia, UiModal, UiRichText, UiText, UiZoomStage,
+  childPath, crumbs, humanSize, navBack, navCanBack, navCanForward, navCurrent, navForward, navInit, navNormalize, navPush, navReplace, podFileIcon, podFileKind, siblingCycle,
+} from '../pod-file-nav.mjs';
+import {
+  Box, Divider, Row, Stack, UiButton, UiChip, UiCode, UiEmptyState, UiFrame, UiIcon, UiIconButton, UiImage, UiLoading, UiMedia, UiModal, UiRichText, UiRowTable, UiText, UiZoomStage,
 } from '../ui';
 import VideoPlayer from './VideoPlayer.vue';
 
@@ -23,14 +26,14 @@ const MIME = {
 /**
  * A file, or a directory, from inside the pod the terminal is attached to.
  *
- * Opened by clicking a path the session printed. A directory lists and can be walked, which is
- * what makes a printed output directory worth clicking at all.
+ * Opened by clicking a path the session printed. A directory lists and can be walked, with
+ * in-viewer Back/Forward history (including Mouse 4/5) and Previous/Next sibling file cycling.
  */
 export default {
   name: 'PodFileViewer',
 
   components: {
-    Box, Row, Stack, UiButton, UiCode, UiFrame, UiImage, UiMedia, UiModal, UiRichText, UiText, VideoPlayer, UiZoomStage,
+    Box, Divider, Row, Stack, UiButton, UiChip, UiCode, UiEmptyState, UiFrame, UiIcon, UiIconButton, UiImage, UiLoading, UiMedia, UiModal, UiRichText, UiRowTable, UiText, VideoPlayer, UiZoomStage,
   },
 
   props: {
@@ -46,8 +49,10 @@ export default {
   emits: ['close'],
 
   data() {
+    const initial = navNormalize(this.path) || this.path;
+
     return {
-      current: this.path, kind: '', size: 0, entries: [], text: '', dataUrl: '',
+      nav: navInit(initial), current: initial, kind: '', size: 0, entries: [], text: '', dataUrl: '',
       /** The file as read, base64: what Download saves, byte for byte, whatever the view made of it. */
       base64: '',
       loading: true, error: '',
@@ -60,13 +65,33 @@ export default {
       // How far in an image is, as UiZoomStage reports it: the whole reason to open a screenshot
       // from a terminal is to read the small print in one corner of it.
       scale: 1,
+      /** Cached directory listings keyed by normalized path so Prev/Next works without re-listing. */
+      dirCache: {},
+      dirLoading: {},
+      alive: true,
     };
   },
 
   computed: {
+    normCurrent() {
+      return navNormalize(this.current) || '/';
+    },
+
     /** The file's own name, which is what identifies it when there is no room for the path. */
     baseName() {
-      return String(this.current || '').split('/').filter(Boolean).pop() || this.current;
+      return String(this.normCurrent || '').split('/').filter(Boolean).pop() || this.normCurrent;
+    },
+
+    pathCrumbs() {
+      return crumbs(this.normCurrent);
+    },
+
+    canBack() {
+      return navCanBack(this.nav);
+    },
+
+    canForward() {
+      return navCanForward(this.nav);
     },
 
     target() {
@@ -123,6 +148,32 @@ export default {
 
       return at > 0 ? trimmed.slice(0, at) : at === 0 ? '/' : '';
     },
+
+    siblings() {
+      if (this.kind !== 'file' || !this.parent) {
+        return {
+          index: -1, total: 0, prev: null, next: null,
+        };
+      }
+
+      const cached = this.dirCache[navNormalize(this.parent)];
+
+      if (!cached) {
+        return {
+          index: -1, total: 0, prev: null, next: null,
+        };
+      }
+
+      return siblingCycle(cached, this.normCurrent, { wrap: true });
+    },
+
+    entryRows() {
+      return this.entries.map((entry) => ({
+        ...entry,
+        key:  entry.name,
+        kind: podFileKind(entry.name, entry.dir),
+      }));
+    },
   },
 
   watch: {
@@ -134,17 +185,60 @@ export default {
     },
   },
 
+  mounted() {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('mousedown', this.onMouseNav, { capture: true });
+      window.addEventListener('mouseup', this.onMouseNav, { capture: true });
+      window.addEventListener('auxclick', this.onMouseNav, { capture: true });
+      window.addEventListener('keydown', this.onKeyNav, { capture: true });
+    }
+  },
+
   beforeUnmount() {
+    this.alive = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('mousedown', this.onMouseNav, { capture: true });
+      window.removeEventListener('mouseup', this.onMouseNav, { capture: true });
+      window.removeEventListener('auxclick', this.onMouseNav, { capture: true });
+      window.removeEventListener('keydown', this.onKeyNav, { capture: true });
+    }
     this.reads++;
     this.revokeBlob();
   },
 
   methods: {
+    humanSize,
+    podFileIcon,
+
     revokeBlob() {
       if (this.blobUrl) {
         URL.revokeObjectURL(this.blobUrl);
         this.blobUrl = '';
       }
+    },
+
+    ensureParentCached(dir) {
+      const norm = navNormalize(dir);
+
+      if (!norm || this.dirCache[norm] || this.dirLoading[norm]) {
+        return;
+      }
+      this.dirLoading = { ...this.dirLoading, [norm]: true };
+      Promise.resolve(listPodDirDetailed(this.target, norm))
+        .then((entries) => {
+          if (this.alive && Array.isArray(entries)) {
+            this.dirCache = { ...this.dirCache, [norm]: entries };
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (this.dirLoading[norm]) {
+            const next = { ...this.dirLoading };
+
+            delete next[norm];
+            this.dirLoading = next;
+          }
+        });
     },
 
     async load() {
@@ -154,6 +248,7 @@ export default {
       this.loading = true;
       this.error = '';
       this.entries = [];
+      this.scale = 1;
       this.text = '';
       this.dataUrl = '';
       this.base64 = '';
@@ -170,12 +265,16 @@ export default {
         if (stat.kind === 'none') {
           this.error = 'not readable from this pod';
         } else if (stat.kind === 'dir') {
-          const entries = await listPodDir(this.target, this.current);
+          const entries = await listPodDirDetailed(this.target, this.current);
 
           if (mine === this.reads) {
             this.entries = entries;
+            this.dirCache = { ...this.dirCache, [navNormalize(this.current)]: entries };
           }
         } else {
+          if (this.parent) {
+            this.ensureParentCached(this.parent);
+          }
           const base64 = await readPodFileBase64(this.target, this.current);
 
           if (mine !== this.reads) {
@@ -212,8 +311,106 @@ export default {
       }
     },
 
+    go(path) {
+      const next = navNormalize(path);
+
+      if (!next || next === this.normCurrent) {
+        return;
+      }
+      this.nav = navPush(this.nav, next);
+      this.current = navCurrent(this.nav);
+    },
+
+    goBack() {
+      if (!navCanBack(this.nav)) {
+        return;
+      }
+      this.nav = navBack(this.nav);
+      this.current = navCurrent(this.nav);
+    },
+
+    goForward() {
+      if (!navCanForward(this.nav)) {
+        return;
+      }
+      this.nav = navForward(this.nav);
+      this.current = navCurrent(this.nav);
+    },
+
+    goUp() {
+      if (this.parent) {
+        this.go(this.parent);
+      }
+    },
+
+    stepSibling(delta) {
+      if (this.kind !== 'file') {
+        return;
+      }
+      const next = delta < 0 ? this.siblings.prev : this.siblings.next;
+
+      if (!next) {
+        return;
+      }
+      // Replace the active history entry so Back / Mouse 4 returns straight to the directory.
+      this.nav = navReplace(this.nav, next);
+      this.current = navCurrent(this.nav);
+    },
+
     open(entry) {
-      this.current = `${ this.current.replace(/\/+$/, '') }/${ entry.name }`;
+      if (!entry || !entry.name) {
+        return;
+      }
+      this.go(childPath(this.normCurrent, entry.name));
+    },
+
+    onMouseNav(event) {
+      if (!event || (event.button !== 3 && event.button !== 4)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.type === 'mouseup') {
+        if (event.button === 3) {
+          this.goBack();
+        } else {
+          this.goForward();
+        }
+      }
+    },
+
+    onKeyNav(event) {
+      if (!event || event.defaultPrevented) {
+        return;
+      }
+      const tag = event.target?.tagName?.toLowerCase?.() || '';
+
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || event.target?.isContentEditable) {
+        return;
+      }
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        if (event.key === 'ArrowLeft') {
+          event.preventDefault();
+          this.goBack();
+        } else if (event.key === 'ArrowRight') {
+          event.preventDefault();
+          this.goForward();
+        }
+
+        return;
+      }
+      if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && this.kind === 'file' && this.siblings.total > 1) {
+        if (tag === 'video' || tag === 'audio') {
+          return;
+        }
+        if (event.key === 'ArrowLeft') {
+          event.preventDefault();
+          this.stepSibling(-1);
+        } else if (event.key === 'ArrowRight') {
+          event.preventDefault();
+          this.stepSibling(1);
+        }
+      }
     },
 
     /**
@@ -250,42 +447,44 @@ export default {
 <template>
   <UiModal
     size="large"
-    :title="current"
+    fill
+    :padded="false"
+    head-controls
+    :title="baseName"
+    testid="pod-file-viewer"
     @close="$emit('close')"
   >
     <template #title>
-      <Row
-        gap="2"
-        align="center"
+      <UiText
+        size="lg"
+        weight="semibold"
+        truncate
       >
-        <UiButton
-          v-if="parent"
-          variant="tertiary"
-          size="small"
-          left-icon="icon-chevron-left"
-          @click="current = parent"
-        >
-          Up
-        </UiButton>
-        <UiCode :title="current">{{ current }}</UiCode>
-      </Row>
+        {{ baseName }}
+      </UiText>
     </template>
     <template #head>
       <Row
         gap="2"
         align="center"
       >
-        <UiText
+        <Box
           v-if="isImage"
-          size="xs"
-          tone="muted"
+          only="wide"
         >
-          scroll to zoom &middot; drag to pan &middot; double-click to zoom or fit
-        </UiText>
+          <UiText
+            size="xs"
+            tone="muted"
+          >
+            scroll to zoom &middot; drag to pan &middot; double-click to zoom or fit
+          </UiText>
+        </Box>
         <UiText
           v-if="isImage"
           size="xs"
           tone="muted"
+          tabular
+          nowrap
         >
           {{ Math.round(scale * 100) }}%
         </UiText>
@@ -320,96 +519,274 @@ export default {
       </Row>
     </template>
 
-    <Box
-      pad="3"
+    <Stack
+      gap="0"
       fill
-      scroll="both"
     >
-      <UiText
-        v-if="loading"
-        as="div"
-        tone="muted"
-      >
-        Loading&hellip;
-      </UiText>
-      <UiText
-        v-else-if="error"
-        as="div"
-        tone="error"
-      >
-        {{ error }}
-      </UiText>
-
-      <Stack
-        v-else-if="kind === 'dir'"
-        gap="1"
+      <Box
+        compact
+        pad="2"
+        pad-inline="3"
+        tone="raised"
       >
         <Row
-          v-for="entry in entries"
-          :key="entry.name"
+          gap="2"
           align="center"
+          wrap
         >
-          <UiButton
-            variant="link"
-            size="small"
-            :left-icon="entry.dir ? 'icon-folder' : 'icon-file'"
-            @click="open(entry)"
+          <Row
+            gap="1"
+            align="center"
+            role="group"
+            aria-label="History"
           >
-            {{ entry.name }}
-          </UiButton>
-        </Row>
-        <UiText
-          v-if="!entries.length"
-          tone="muted"
-        >
-          empty
-        </UiText>
-      </Stack>
+            <UiIconButton
+              icon="icon-chevron-left"
+              size="bar"
+              aria-label="Back"
+              hint="Back (Mouse 4 / Alt+Left)"
+              :disabled="!canBack"
+              data-testid="pod-file-back"
+              @click="goBack"
+            />
+            <UiIconButton
+              icon="icon-chevron-right"
+              size="bar"
+              aria-label="Forward"
+              hint="Forward (Mouse 5 / Alt+Right)"
+              :disabled="!canForward"
+              data-testid="pod-file-forward"
+              @click="goForward"
+            />
+            <UiIconButton
+              icon="icon-chevron-up"
+              size="bar"
+              aria-label="Up one directory"
+              hint="Up one directory"
+              :disabled="!parent"
+              data-testid="pod-file-up"
+              @click="goUp"
+            />
+          </Row>
 
-      <!-- Keyed by the file, so each one opens fitted. See UiZoomStage. -->
-      <UiZoomStage
-        v-else-if="isImage"
-        :key="current"
-        @zoom="scale = $event"
-      >
-        <UiImage
-          :src="dataUrl"
-          :alt="baseName"
-          draggable="false"
-        />
-      </UiZoomStage>
-      <!-- The one player, as everywhere a recording plays. See VideoPlayer. -->
-      <VideoPlayer
-        v-else-if="isVideo"
-        :src="dataUrl"
-      />
-      <UiMedia
-        v-else-if="isAudio"
-        kind="audio"
-        :src="dataUrl"
-        controls
-      />
-      <UiFrame
-        v-else-if="isPdf"
-        :src="dataUrl"
-        :title="baseName"
+          <Box
+            as="nav"
+            aria-label="Path"
+            fill
+            min-width="160px"
+          >
+            <Row
+              gap="1"
+              align="center"
+              wrap
+              data-testid="pod-file-crumbs"
+            >
+              <template
+                v-for="(crumb, i) in pathCrumbs"
+                :key="crumb.path"
+              >
+                <UiText
+                  v-if="i"
+                  mono
+                  size="xs"
+                  tone="muted"
+                >
+                  /
+                </UiText>
+                <UiChip
+                  size="xs"
+                  :selected="crumb.path === normCurrent"
+                  @click="go(crumb.path)"
+                >
+                  {{ crumb.name }}
+                </UiChip>
+              </template>
+            </Row>
+          </Box>
+
+          <Row
+            v-if="kind === 'file' && siblings.total > 1"
+            gap="1"
+            align="center"
+            role="group"
+            aria-label="Files in this folder"
+          >
+            <UiButton
+              variant="tertiary"
+              size="small"
+              reach
+              left-icon="icon-chevron-left"
+              aria-label="Previous file"
+              data-testid="pod-file-prev"
+              @click="stepSibling(-1)"
+            >
+              Prev
+            </UiButton>
+            <UiText
+              size="xs"
+              tone="muted"
+              tabular
+              nowrap
+              data-testid="pod-file-pos"
+            >
+              {{ siblings.index + 1 }} of {{ siblings.total }}
+            </UiText>
+            <UiButton
+              variant="tertiary"
+              size="small"
+              reach
+              right-icon="icon-chevron-right"
+              aria-label="Next file"
+              data-testid="pod-file-next"
+              @click="stepSibling(1)"
+            >
+              Next
+            </UiButton>
+          </Row>
+        </Row>
+      </Box>
+
+      <Divider />
+
+      <Box
+        pad="3"
         fill
-      />
-      <UiRichText
-        v-else-if="mode === 'rendered' && isMarkdown"
-        :html="rendered"
-      />
-      <UiRichText
-        v-else-if="mode === 'rendered' && language"
-        :html="rendered"
-        mono
-      />
-      <UiCode
-        v-else
-        block
+        scroll="both"
       >
-        {{ text }}
-      </UiCode>
-    </Box>
+        <UiLoading
+          v-if="loading"
+          inline
+          label="Loading…"
+        />
+        <UiEmptyState
+          v-else-if="error"
+          state="error"
+          :description="error"
+          fill
+        />
+
+        <Stack
+          v-else-if="kind === 'dir'"
+          gap="2"
+          fill
+        >
+          <Row
+            v-if="entries.length"
+            justify="between"
+            align="center"
+          >
+            <UiText
+              size="xs"
+              tone="muted"
+              tabular
+              data-testid="pod-file-count"
+            >
+              {{ entries.length }} {{ entries.length === 1 ? 'item' : 'items' }}
+            </UiText>
+          </Row>
+          <UiRowTable
+            v-if="entries.length"
+            :columns="['minmax(0, 1fr)', 'auto']"
+            :rows="entryRows"
+            label="Directory contents"
+            press
+            @press="open"
+          >
+            <template #cell="{ row, col }">
+              <Row
+                v-if="col === 0"
+                gap="2"
+                align="center"
+              >
+                <UiIcon
+                  :name="podFileIcon(row.kind)"
+                  size="sm"
+                  :tone="row.dir ? 'accent' : 'muted'"
+                />
+                <UiButton
+                  variant="link"
+                  size="small"
+                  flush
+                  @click="open(row)"
+                >
+                  <UiText
+                    mono
+                    size="sm"
+                  >
+                    {{ row.name }}
+                  </UiText>
+                </UiButton>
+              </Row>
+              <Row
+                v-else
+                justify="end"
+              >
+                <UiText
+                  v-if="!row.dir && Number.isFinite(row.size)"
+                  size="xs"
+                  tone="muted"
+                  mono
+                  tabular
+                  nowrap
+                >
+                  {{ humanSize(row.size) }}
+                </UiText>
+              </Row>
+            </template>
+          </UiRowTable>
+          <UiEmptyState
+            v-else
+            icon="icon-folder"
+            description="This folder is empty."
+            fill
+          />
+        </Stack>
+
+        <!-- Keyed by the file, so each one opens fitted. See UiZoomStage. -->
+        <UiZoomStage
+          v-else-if="isImage"
+          :key="current"
+          @zoom="scale = $event"
+        >
+          <UiImage
+            :src="dataUrl"
+            :alt="baseName"
+            draggable="false"
+          />
+        </UiZoomStage>
+        <!-- The one player, as everywhere a recording plays. See VideoPlayer. -->
+        <VideoPlayer
+          v-else-if="isVideo"
+          :src="dataUrl"
+        />
+        <UiMedia
+          v-else-if="isAudio"
+          kind="audio"
+          :src="dataUrl"
+          controls
+        />
+        <UiFrame
+          v-else-if="isPdf"
+          :src="dataUrl"
+          :title="baseName"
+          fill
+        />
+        <UiRichText
+          v-else-if="mode === 'rendered' && isMarkdown"
+          :html="rendered"
+        />
+        <UiRichText
+          v-else-if="mode === 'rendered' && language"
+          :html="rendered"
+          mono
+        />
+        <UiCode
+          v-else
+          block
+        >
+          {{ text }}
+        </UiCode>
+      </Box>
+    </Stack>
   </UiModal>
 </template>
