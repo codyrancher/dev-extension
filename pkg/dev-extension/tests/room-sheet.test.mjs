@@ -575,7 +575,7 @@ test('a chat\'s tab is marked while its agent waits for room, and not once that 
   const stop = module.watchRoom();
 
   module.push({ level: 'full', line: [{ id: 'q-w', kind: 'agent', wake: true, conversation: 'p-lte-a-2', place: 2 }], ended: [] });
-  assert.deepEqual([tab('idle'), tab('working')], [['waiting', 'Claude · Waiting for room, 2nd in line'], ['working']]);
+  assert.deepEqual([tab('idle'), tab('working')], [['Waiting for room, 2nd in line'], ['working']]);
   module.push({ level: 'full', line: [], ended: [] });
   assert.deepEqual(tab('idle'), ['idle']);
   stop();

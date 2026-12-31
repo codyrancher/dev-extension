@@ -287,6 +287,7 @@ function sessionLineOfPage() {
 test('B-16: a title set through the API lists with no tab after it, whether or not a pane ever ran', async() => {
   const sessionLine = sessionLineOfPage();
   const fresh = await post('/conversations/new', { title: 'FAKE cold title', adapter: 'stream-json' });
+  const bare = await post('/conversations/new', { title: 'FAKE bare title' });
   const ran = await post('/conversations/new', { title: 'FAKE warm title' });
 
   // The pane's record, whose sixth line is the CLI it ran (sessions.sh `cli_of`).
@@ -295,11 +296,13 @@ test('B-16: a title set through the API lists with no tab after it, whether or n
   const lines = String(listed.text).split('\n').filter(Boolean);
   const line = (id) => lines.find((l) => l.startsWith(`${ id }\t`));
 
-  assert.equal(line(fresh.body.id), `${ fresh.body.id }\tFAKE cold title\t`, 'sessions.sh: no CLI recorded is an empty third field');
-  assert.deepEqual(sessionLine(line(fresh.body.id)), { id: fresh.body.id, title: 'FAKE cold title', cli: '' });
+  assert.equal(line(fresh.body.id), `${ fresh.body.id }\tFAKE cold title\tclaude`, 'sessions.sh: stream-json adapter infers claude');
+  assert.deepEqual(sessionLine(line(fresh.body.id)), { id: fresh.body.id, title: 'FAKE cold title', cli: 'claude' });
+  assert.equal(line(bare.body.id), `${ bare.body.id }\tFAKE bare title\t`, 'sessions.sh: no CLI or adapter recorded is an empty third field');
+  assert.deepEqual(sessionLine(line(bare.body.id)), { id: bare.body.id, title: 'FAKE bare title', cli: '' });
   assert.deepEqual(sessionLine(line(ran.body.id)), { id: ran.body.id, title: 'FAKE warm title', cli: 'agy' });
   assert.deepEqual(sessionLine('agent-9\tFAKE older seed'), { id: 'agent-9', title: 'FAKE older seed', cli: '' }, 'two fields');
-  // Mutation: take the empty third field back into the title - "FAKE cold title\t", as the drawer's tab said.
+  // Mutation: take the empty third field back into the title - "FAKE bare title\t", as the drawer's tab said.
 });
 
 test('a structured chat\'s first frame says what agents-api does even when it is an error', async() => {

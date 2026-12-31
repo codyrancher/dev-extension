@@ -209,14 +209,14 @@ test('agent-now.ts: one reader of GET /me/agent, read again only while the state
 
 // ── Review 2 and 3.3: the tab's waiting disc and the Workspaces row ─────────────────────────────────────────────────
 
-test('review section 2: a conversation tab\'s `waiting` is a still disc in the waiting token, "agent waits for a restart"', () => {
+test('review section 2: a conversation tab\'s `waiting` keeps CliMark with waiting status when CLI is known, and still disc fallback when unknown', () => {
   const status = read('workspace-status.ts');
   const tab = code(read('components/tabbed/ConversationTab.vue'));
 
   assert.match(status, /export type AgentState = 'working' \| 'input' \| 'idle' \| 'finished' \| 'waiting' \| 'none';/);
   assert.match(status, /waiting: {2}'agent waits for a restart',/);
   assert.match(tab, /waiting: {2}'waiting',/);
-  assert.match(tab, /<CliMark\n\s+v-if="mark && shown !== 'waiting'"/, 'the disc, not the mark, while it waits');
+  assert.match(tab, /<CliMark\n\s+v-if="mark"\n\s+:mark="mark"\n\s+:size="13"\n\s+:status="shown && shown !== 'none' \? label : ''"/, 'CliMark stays visible while waiting, announcing the waiting label');
   assert.match(tab, /:pulse="shown === 'working'"/, 'still');
   assert.match(tab, /:title="mark \? `\$\{ mark\.label \} · \$\{ label \}` : label"/, '"Claude · agent waits for a restart"');
 });

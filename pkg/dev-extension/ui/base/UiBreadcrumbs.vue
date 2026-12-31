@@ -56,9 +56,9 @@ export default {
         >/</span>
         <button
           v-if="index < items.length - 1"
+          v-clean-tooltip="item.label"
           type="button"
           class="ui-breadcrumbs__btn"
-          :title="item.label"
           :aria-label="item.label === '/' ? 'Root directory' : undefined"
           @click="$emit('select', item.value)"
         >
@@ -66,9 +66,9 @@ export default {
         </button>
         <span
           v-else
+          v-clean-tooltip="item.label"
           class="ui-breadcrumbs__current"
           aria-current="page"
-          :title="item.label"
         >{{ item.label }}</span>
       </li>
     </ol>

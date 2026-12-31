@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1078",
+    "date": "2026-12-31",
+    "summary": "File viewer adds folder browsing, Back/Forward, and cleaner breadcrumbs. Conversation tabs show Claude and Antigravity logos, workspaces restore your last tab, and Next Up menus are simpler."
+  },
+  {
     "version": "0.3.1077",
     "date": "2026-12-30",
     "summary": "Expired Claude sign-ins open a working Sign in again prompt and clear once signed in. Shared workspaces keep your home folder private, and failing personal tools explain why they stopped."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1049",
     "date": "2026-12-22",
     "summary": "A new finding that reuses an old number no longer reopens the old finding's discussion. Icon button tooltips wait for the mouse to move, so one no longer pops up under a still pointer."
-  },
-  {
-    "version": "0.3.1048",
-    "date": "2026-12-22",
-    "summary": "Read the discussion opens the pull request at the discussion, with its code and comment above it, even after the finding was posted or deleted. Bell actions lose their dark band."
   }
 ];
 

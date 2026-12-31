@@ -18,6 +18,7 @@ async function loadPodModule({ channel = 'release', devFetch }) {
     './channel':        { CHANNEL: channel },
     './api':            { devFetch },
     './pod-memo.mjs':   { forgetPod: () => {} },
+    './fs-listing.mjs': { FIND_FORMAT: '', isWalkable: () => false, parseListing: () => ({ entries: [] }) },
   };
   const key = `__podPolicyStubs_${ ++loads }`;
 

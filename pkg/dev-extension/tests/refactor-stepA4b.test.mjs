@@ -1156,7 +1156,7 @@ const ALLOWED = {
   // Not yet given a step: the file viewer's listings and reads (also the
   // chat's thumbnails), and the tools in a workspace's own pod. And an image pasted into a terminal
   // on a pod that is not the agent pod.
-  'pod.ts ':                    { writeImageToPod: ['inPod'], statPodPath: ['inPod'], listPodDir: ['inPod'], readPodFileBase64: ['inPod'] },
+  'pod.ts ':                    { writeImageToPod: ['inPod'], statPodPath: ['inPod'], listPodDir: ['inPod'], listPodDirDetailed: ['inPod'], readPodFileBase64: ['inPod'] },
   'workspace-tools.ts':         { ran: ['podExecDetail'] },
   // Step 11: the node's housekeeping a tab does when dev-api is not doing it. The artifacts kept on a
   // delete that nothing called any more (removeWorkspaceTree, captureWorkspaceArtifacts) went in step 21.

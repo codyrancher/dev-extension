@@ -716,7 +716,7 @@ test('the sidebar and the rail take the document, nothing stops a workspace auto
   const agent = read('agent.ts');
 
   assert.match(fnOf(agent, 'export async function agentSessions('), /conversationStatesById\(\)\.catch\(\(\) => null\)/);
-  assert.match(fnOf(agent, 'export async function agentSessions('), /return states \? \{ \.\.\.session, state: states\.get\(session\.id\) \|\| 'none' as AgentActivity \} : session;/);
+  assert.match(fnOf(agent, 'export async function agentSessions('), /return states \? \{ \.\.\.session, cli, state: states\.get\(session\.id\) \|\| 'none' as AgentActivity \} : \(cli \? \{ \.\.\.session, cli \} : session\);/);
   assert.match(read('components/AgentPanel.vue'), /state: now\.state \?\? session\.state/);
   assert.match(read('components/GlobalConversations.vue'), /state: at\.state \?\? s\.state/);
   // The public API's two state reads are the document, and say when they cannot.
