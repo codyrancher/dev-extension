@@ -91,14 +91,14 @@ test('the caret (nextup-workspace-modal.md §2.3): putting it off, then leaving;
   assert.deepEqual(red.groups.map((g) => g.map((m) => m.label)), [
     ['Open workspace'],
     ['Snooze 1 hour', 'Snooze 4 hours', 'Snooze until tomorrow 9:00', 'Snooze a week', 'Done'],
-    ['Open on GitHub', 'Go to the workspace page'],
+    ['Open on GitHub'],
   ]);
   assert.deepEqual(red.menu, red.groups.flat());
   // The screenshot's agent card: its report, then the same caret as any card.
   const agent = nextUpRowActions(stopped(SAID), now);
 
   assert.equal(agent.primary.label, 'Review the agent\'s report');
-  assert.deepEqual(agent.groups.map((g) => g.map((m) => m.label)), [['Open workspace'], ['Snooze 1 hour', 'Snooze 4 hours', 'Snooze until tomorrow 9:00', 'Snooze a week', 'Done'], ['Go to the workspace page']]);
+  assert.deepEqual(agent.groups.map((g) => g.map((m) => m.label)), [['Open workspace'], ['Snooze 1 hour', 'Snooze 4 hours', 'Snooze until tomorrow 9:00', 'Snooze a week', 'Done']]);
   for (const task of Object.keys(TASKS)) {
     const { primary, menu, groups } = nextUpRowActions({ task, key: task, workspace: 'lte-issue-1', url: 'https://github.com/x', number: 1, data: {} }, now);
 

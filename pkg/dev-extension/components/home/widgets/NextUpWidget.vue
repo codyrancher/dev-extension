@@ -9,7 +9,7 @@
 // (nextup-cards-v3.md §1), whose face does one of five things (nextup-workspace-modal.md §2): opens the card's
 // workspace in a modal at the item that needs the person, starts the work and then opens it, opens a pull
 // request's view when there is no workspace, opens the agent drawer, or acts in place (Done, Pick one). Only the
-// caret's last item, "Go to the workspace page", leaves My Work. Nothing writes, starts or marks without a press
+// Nothing leaves My Work unless the person explicitly opens the full page from the modal. Nothing writes, starts or marks without a press
 // (home/next-up-run.ts): opening, refreshing and reading only read.
 import { defineAsyncComponent, reactive } from 'vue';
 import { meNow } from '../../../api';
@@ -1572,7 +1572,7 @@ export default {
 
     /**
      * The caret's rows as the phone's sheet has them (nextup-workspace-modal.md §2.3): Look first where there is one,
-     * "Snooze…" with its lengths inside it, Done, Open on GitHub, and "Go to the workspace page"; the sheet adds Cancel.
+     * "Snooze…" with its lengths inside it, Done, and Open on GitHub; the sheet adds Cancel.
      * Open workspace is above them all, as the action button's leading row (leadOf).
      */
     sheetItems(item) {
@@ -1585,11 +1585,12 @@ export default {
       const snoozes = menu.filter(snoozing);
       // Each row as a sentence starts: "Pick or name a reason…", "Until tomorrow 9:00", "A week".
       const short = snoozeWords;
+      const opens = steps ? menu.filter((m) => ['workspace', 'leave'].includes(m.group)).map(row) : [];
 
       return [
         // Open workspace is the action button's leading row (leadOf), above its actions, on the sheet as in the menu.
         // Under a pull request's own steps it comes after them, with the other ways to open the work.
-        ...(steps ? [...menu.filter((m) => ['workspace', 'leave'].includes(m.group)).map(row), { id: 'divider-later', divider: true }] : []),
+        ...(steps && opens.length ? [...opens, { id: 'divider-later', divider: true }] : []),
         ...menu.filter((m) => m.group === 'look').map(row),
         // One length is a row of its own ("Snooze 1 hour"); several open in place under "Snooze…".
         ...(snoozes.length === 1 ? [{ ...row(snoozes[0]), icon: 'icon-pause' }] : []),
@@ -2425,8 +2426,6 @@ export default {
         await this.mark(item, { done: true });
       } else if (m.id === 'url' && item.url) {
         window.open(item.url, '_blank', 'noopener');
-      } else if (m.id === 'go-workspace' && item.workspace) {
-        this.$router.push(workspaceRoute(item.workspace, m.link?.open ? m.link : undefined));
       }
     },
 

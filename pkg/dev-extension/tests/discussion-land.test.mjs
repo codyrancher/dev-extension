@@ -141,8 +141,9 @@ test('the person\'s card: Read the discussion on a finding opens the pull reques
   assert.deepEqual(linkOf(workspaceLinkOf(item)), { modal: 'pr', prFocus: `discussion:19@${ CONV }` });
   assert.equal(focusTab('discussion:19'), 'conversation');
   assert.equal(faceDoes(item), 'opens its workspace at the discussion, in the pull request');
-  // "Go to the workspace page" carries the same place.
-  assert.deepEqual(nextUpRowActions(item).menu.find((m) => m.id === 'go-workspace').link, { open: 'pr', focus: `discussion:19@${ CONV }` });
+  // The face lands on the discussion; no duplicate "Go to the workspace page" row in the menu.
+  assert.deepEqual(nextUpRowActions(item).primary.link, { open: 'pr', focus: `discussion:19@${ CONV }` });
+  assert.equal(nextUpRowActions(item).menu.find((m) => m.id === 'go-workspace'), undefined);
   // The view finds its place: the finding, not yet posted.
   assert.equal(discussionSpot('19', { local, cards }), 'l:19');
   // An agent asking in it lands there too.

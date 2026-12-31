@@ -28,7 +28,7 @@ test('every conversation card has Open workspace first when it has one, the four
   const by = Object.fromEntries(items.map((i) => [i.conversation, i]));
 
   for (const id of ['stopped', 'asking', 'stuck']) {
-    assert.deepEqual(labels(by[id]), [['Open workspace'], CARET, ['Open on GitHub', 'Go to the workspace page']], id);
+    assert.deepEqual(labels(by[id]), [['Open workspace'], CARET, ['Open on GitHub']], id);
   }
   assert.deepEqual(labels(by.drawer), [CARET, ['Open in the agent drawer']], 'the drawer conversation\'s equivalent');
   const discussions = { 'rancher/dashboard#5:11': { session: 's1' }, 'rancher/dashboard#6:12': { session: 's2' } };
@@ -38,7 +38,7 @@ test('every conversation card has Open workspace first when it has one, the four
   ], { discussions, seenSince: NOW - 3600_000 });
 
   for (const card of cards) {
-    assert.deepEqual(labels(card), [['Open workspace'], CARET, ['Open on GitHub', 'Go to the workspace page']], card.task);
+    assert.deepEqual(labels(card), [['Open workspace'], CARET, ['Open on GitHub']], card.task);
   }
   const widget = read('components/home/widgets/NextUpWidget.vue');
 
@@ -238,7 +238,7 @@ test('a finished turn alone (Claude Code\'s idle_prompt) is never Reply: it is t
   assert.equal(nextUpRowActions(report).primary.label, 'Review the agent\'s report', 'it hands work over: "left for you"');
   assert.equal(nextUpRowActions({ ...report, data: { ...report.data, said: 'I ran the tests. All pass.' } }).primary.label, 'View the agent\'s report');
   assert.match(prepLineOf(report).text, /^I opened draft PR rancher\/dashboard#19929/, 'the agent\'s words');
-  assert.deepEqual(labels(report), [['Open workspace'], CARET, ['Go to the workspace page']], 'the full caret');
+  assert.deepEqual(labels(report), [['Open workspace'], CARET], 'the full caret');
   assert.deepEqual(task({ ...base, question: { tool: 'AskUserQuestion' } }), ['agent-question']);
   assert.deepEqual(task({ ...base, state: 'input' }), ['agent-permission']);
   assert.deepEqual(task({ ...base, question: { tool: 'ExitPlanMode' } }), ['agent-plan']);

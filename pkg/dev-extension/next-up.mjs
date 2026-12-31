@@ -141,7 +141,7 @@ export function discussionLinkOf(item) {
 /**
  * Where a card's face lands in its workspace (nextup-workspace-modal.md §3.2): `{ open, focus }`, the shape
  * workspaceRoute and the workspace modal take (workspace-link.mjs). One vocabulary for the page and the modal:
- * "Go to the workspace page" carries the same link. `started` is a start's result, whose conversation it opens.
+ * `started` is a start's result, whose conversation it opens.
  */
 export function workspaceLinkOf(item, started = null) {
   const discussion = item?.data?.discussion;
@@ -2075,9 +2075,6 @@ export function nextUpRowActions(item, now = new Date()) {
     [
       // Not when the face is the same link. A docs card that starts its docs keeps its issue here, in its own words.
       ...(item.url && rule !== 'place' ? [{ id: 'url', label: item.task === 'docs-not-started' ? 'Open the issue' : item.origin === 'bug' ? 'Open in Jira' : 'Open on GitHub', external: true }] : []),
-      ...(item.workspace ? [{
-        id: 'go-workspace', label: 'Go to the workspace page', leaves: true, link,
-      }] : []),
       // A drawer conversation's equivalent: the drawer, at it. A machine chat's is its face, so it has none here.
       ...(!item.workspace && item.conversation && rule !== 'machine-workspace' ? [{ id: 'open-drawer', label: 'Open in the agent drawer' }] : []),
     ].map((row) => ({ ...row, group: 'leave' })),

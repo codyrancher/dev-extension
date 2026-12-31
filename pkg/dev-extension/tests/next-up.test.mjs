@@ -399,17 +399,17 @@ test('agents, in group 1 and in group 6, offer the same Snooze lengths and Done 
 
 // ── Actions and decision sources (criteria 17, 21, 43, 56, 58) ──
 
-test('every task\'s face has a rule and a link, and nothing but "Go to the workspace page" leaves My Work', () => {
+test('every task\'s face has a rule and a link, and no menu item leaves My Work or duplicates Open workspace', () => {
   for (const task of allTasks()) {
     const { primary, menu } = nextUpRowActions(item(task, { workspace: 'lte-issue-1', url: 'https://github.com/x', conversation: task.startsWith('agent') ? 'c' : undefined }));
     const leaving = [primary, ...menu].filter((a) => a.leaves);
 
     assert.ok(['workspace', 'start', 'pr', 'drawer', 'place', 'delete', 'merge'].includes(primary.rule), `${ task }: ${ primary.rule }`);
     assert.ok(primary.link && primary.link.open, `${ task } has a link`);
+    assert.deepEqual(leaving, [], `${ task }: no menu item leaves My Work`);
+    assert.ok(!menu.some((a) => a.id === 'go-workspace' || a.label === 'Go to the workspace page'), `${ task }: no duplicate Go to the workspace page`);
     if (task !== 'pick-up') {
-      assert.deepEqual(leaving.map((a) => a.label), ['Go to the workspace page'], task);
-      assert.equal(menu[menu.length - 1].label, 'Go to the workspace page');
-      assert.deepEqual(menu[menu.length - 1].link, primary.link, `${ task }: the page opens where the face lands`);
+      assert.ok(menu.some((a) => a.id === 'open-workspace'), `${ task }: offers Open workspace`);
     }
     assert.ok([primary, ...menu].filter((a) => a.id === 'url').every((a) => a.external));
   }
