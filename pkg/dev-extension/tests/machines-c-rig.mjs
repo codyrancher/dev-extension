@@ -429,6 +429,8 @@ export function machinePage({
     BLANK_CLUSTER:                 '_',
     DEV_PRODUCT:                   'dev',
     WORKSPACES_ROUTE:              'dev-c-cluster-workspaces',
+    readKept:                      () => '',
+    writeKept:                     () => {},
   };
   const Page = compile('pages/MachineWorkspace.vue', deps);
   const holder = Vue.ref(null);

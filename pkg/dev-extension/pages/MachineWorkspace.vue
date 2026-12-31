@@ -46,6 +46,7 @@ import {
   machineWorkspaceChats,
 } from '../machine-workspace-page.mjs';
 import { BLANK_CLUSTER, DEV_PRODUCT, WORKSPACES_ROUTE } from '../config/constants';
+import { readKept, writeKept } from '../page-memory.mjs';
 
 // How often the page reads its workspace again when dev-api's socket is not pushing it, for tabs opened, renamed or
 // closed in another browser (T6): the hub's own cadence for the path, which pushes it at once on any machine write.
@@ -236,6 +237,8 @@ export default {
     name() {
       this.doc = null;
       this.loaded = false;
+      this.focused = '';
+      this.shown = this.name ? readKept(`machine-tab.${ this.name }`) : '';
       this.read();
       this.watchDoc();
     },
@@ -245,9 +248,13 @@ export default {
         this.focused = this.focus;
         this.open(this.focus);
       } else if (!list.some((t) => t.key === this.shown)) {
-        // The shown tab was closed, here or in another browser: the one that took its place, as a browser's tabs do.
+        // The shown tab was closed, here or in another browser: the one that took its place, as a browser's tabs do;
+        // on initial load, restore the last-focused tab for this workspace if it still exists.
+        const kept = this.name ? readKept(`machine-tab.${ this.name }`) : '';
         const at = (old || []).findIndex((t) => t.key === this.shown);
-        const next = at >= 0 ? list[Math.min(at, list.length - 1)] : list[0];
+        const next = at >= 0
+          ? list[Math.min(at, list.length - 1)]
+          : (list.find((t) => t.key === kept) || list[0]);
 
         this.shown = next ? next.key : '';
       }
@@ -257,6 +264,9 @@ export default {
     },
 
     shown(key) {
+      if (key && this.name) {
+        writeKept(`machine-tab.${ this.name }`, key);
+      }
       this.see(key);
     },
 
@@ -270,6 +280,7 @@ export default {
     this.moves = new Map();
     // Not reactive either: the machine state this page last asked the list to catch up with (listBehind).
     this.listAsked = '';
+    this.shown = this.name ? readKept(`machine-tab.${ this.name }`) : '';
     this.read();
   },
 

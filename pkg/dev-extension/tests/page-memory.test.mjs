@@ -126,7 +126,9 @@ test('what was open comes back: the phone\'s list and its conversation, a worksp
   const rail = read('components/WorkspaceRail.vue');
 
   assert.match(rail, /writeKept\(`conversation\.\$\{ this\.workspace\.name \}`, id\);/);
-  assert.match(rail, /this\.currentConversation = this\.conversations\.some\(\(c\) => c\.id === kept\) \? kept : own\[own\.length - 1\]\?\.id \|\| '';/);
+  assert.match(rail, /liveShown: this\.workspace\?\.name \? readKept\(`conversation\.\$\{ this\.workspace\.name \}`\) : '',/);
+  assert.match(rail, /this\.liveShown = hasOpen\(kept\) \? kept : open\[open\.length - 1\]\?\.id \|\| '';/);
+  assert.match(rail, /this\.currentConversation = hasOpen\(kept\) \? kept : \(hasOpen\(this\.liveShown\) \? this\.liveShown : own\[own\.length - 1\]\?\.id \|\| ''\);/);
   assert.match(rail, /const open = sheet && this\.narrow && !this\.phoneChat && this\.railConversations\.find\(\(c\) => c\.id === sheet\);/);
   // Its dialog going (back, ×, Escape: ConversationModal's one way out) forgets it.
   assert.match(rail, /closePhoneChat\(\) \{\n\s+this\.phoneChat = '';\n\s+writeKept\(`phone-chat\.\$\{ this\.workspace\.name \}`, '', 'session'\);/);

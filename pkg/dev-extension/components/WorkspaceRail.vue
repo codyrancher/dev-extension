@@ -458,8 +458,8 @@ export default {
        * the action bar shows it at every stage, for a fix and for a review both.
        */
       live:     {},
-      /** Which live conversation the panel is showing, when more than one is running. */
-      liveShown: '',
+      /** Which live conversation the panel is showing, restored per workspace from browser storage. */
+      liveShown: this.workspace?.name ? readKept(`conversation.${ this.workspace.name }`) : '',
       /** This workspace's tabs in the order they were dragged into, in this browser (tab-order.mjs). */
       tabOrder:  readTabOrder(`rail:${ this.workspace?.name || '' }`),
       /** Which conversation is being brought back up right now, by id, so its button can wait. */
@@ -1688,6 +1688,12 @@ export default {
     /** The window on a discussion: what it is about is read for its top (loadWindowAnchor). */
     windowDiscussion() {
       this.loadWindowAnchor();
+    },
+
+    /** Reset and restore the remembered conversation tab if this rail instance switches workspaces. */
+    'workspace.name'(name) {
+      this.liveShown = name ? readKept(`conversation.${ name }`) : '';
+      this.currentConversation = '';
     },
 
     /** The conversation picked, kept for this workspace in this browser, so a reload comes back to it. */
@@ -3853,7 +3859,12 @@ export default {
         this.closedMarks = { ...before, [conversation.id]: at };
         await patchPrefs([{ op: 'set', path: `closedConversations.${ conversation.id }`, value: at }]);
         if (this.liveShown === conversation.id) {
-          this.liveShown = '';
+          const next = this.railConversations[this.railConversations.length - 1]?.id || '';
+
+          this.liveShown = next;
+          if (next) {
+            this.currentConversation = next;
+          }
         }
         await this.refreshLive();
       } catch (e) {
@@ -4120,12 +4131,17 @@ export default {
        * poll, to a thread about one line of one file - which is where `say` then sent the next
        * thing any button asked for. See `mine`.
        */
+      const open = this.railConversations;
+      const kept = this.workspace?.name ? readKept(`conversation.${ this.workspace.name }`) : '';
+      const hasOpen = (id) => !!id && open.some((c) => c.id === id);
+
+      if (!hasOpen(this.liveShown) && !this.linkWant) {
+        this.liveShown = hasOpen(kept) ? kept : open[open.length - 1]?.id || '';
+      }
       if (!this.conversations.some((c) => c.id === this.currentConversation)) {
-        // The one picked before the page was loaded again, while it is still there (page-memory.mjs).
-        const kept = readKept(`conversation.${ this.workspace.name }`);
         const own = this.mine(this.conversations);
 
-        this.currentConversation = this.conversations.some((c) => c.id === kept) ? kept : own[own.length - 1]?.id || '';
+        this.currentConversation = hasOpen(kept) ? kept : (hasOpen(this.liveShown) ? this.liveShown : own[own.length - 1]?.id || '');
       }
       // On a phone, the conversation that was open over the page before a reload, opened again.
       if (!this.phoneRestored) {
