@@ -168,17 +168,16 @@ test('the catalog documents UiBadge\'s `as`', () => {
   assert.match(entry.purpose, /its `title` on the button/);
 });
 
-test('a card\'s workspace badge is a button that opens its workspace, and "No workspace yet" stays words', () => {
+test('a card\'s #link slot shows only live status (making / active agent), with no standalone folder badge or "No workspace yet"', () => {
   const widget = read('components/home/widgets/NextUpWidget.vue');
-  const start = widget.indexOf('data-testid="next-up-workspace"');
-  const caption = widget.slice(start, widget.indexOf('No workspace yet', start));
+  const start = widget.indexOf('v-if="makingOf(item) || workspaceCaptionOf(item).agent"\n                        #link');
+  const caption = start >= 0 ? widget.slice(start, widget.indexOf('</UiDecisionStack>', start)) : '';
 
-  // While Open workspace makes one, the line says so instead (open-workspace-brief review round 1), then the badge.
+  assert.match(caption, /^v-if="makingOf\(item\) \|\| workspaceCaptionOf\(item\)\.agent"\n\s+#link\n\s+>\n\s+<Row\n\s+gap="1"\n\s+align="center"\n\s+data-testid="next-up-workspace"\n\s+>/);
   assert.match(caption, /<template v-if="makingOf\(item\)">[\s\S]*?role="status"\n\s+aria-busy="true"\n\s+data-testid="next-up-workspace-making"\n\s+>\n\s+Making \{\{ makingOf\(item\) \}\}…/);
-  assert.match(caption, /<UiBadge\n\s+v-else-if="workspaceCaptionOf\(item\)\.name"\n\s+as="button"\n\s+tone="accent"\n\s+size="xs"\n\s+:aria-label="`Open the workspace \$\{ workspaceCaptionOf\(item\)\.name \}`"\n\s+:title="`Open \$\{ workspaceCaptionOf\(item\)\.name \}`"\n\s+data-testid="next-up-workspace-open"\n\s+@click="openCardWorkspace\(item\)"\n\s+>/);
-  // With none, the folder and the words, and nothing to press.
-  assert.match(caption, /<template v-else>\n\s+<UiIcon\n\s+name="icon-folder"\n\s+size="xs"\n\s+tone="muted"\n\s+\/>\n\s+<UiText\n\s+size="xs"\n\s+tone="muted"\n\s+>\n\s+$/);
-  assert.equal((caption.match(/@click/g) || []).length, 1, 'the badge is the caption\'s one control');
+  assert.match(caption, /\{\{ makingOf\(item\) \? '· ' : '' \}\}\{\{ workspaceCaptionOf\(item\)\.agent \}\}/);
+  assert.doesNotMatch(caption, /next-up-workspace-open/, 'standalone folder chip moved into dropdown');
+  assert.doesNotMatch(caption, /No workspace yet/, 'no redundant caption under split button');
 });
 
 /** A method of NextUpWidget, as a function over a `this` of the test's own; `globals` are the module names it reads. */
@@ -227,56 +226,40 @@ function pressed(fn, item, face, args = [], started = {}) {
   return Promise.resolve(fn.call(self, item, ...args, { open: () => calls.push(['tab']) })).then(() => calls);
 }
 
-test('the badge does what Open it does: the face\'s landing, and an agent report\'s read mark, with focus back on the badge', async() => {
-  const badge = method('openCardWorkspace(item)');
-  const openIt = method('async runPrimary(item, primary)');
+test('openCardWorkspace opens the workspace directly with link: null (no PR modal) and returns focus to the split button', async() => {
+  const openWs = method('openCardWorkspace(item)');
   const item = { key: 'k1', workspace: 'lte-pr-1216', conversation: 'c1' };
+  const prLink = { open: 'pr', focus: 'checks' };
   const findings = { open: 'review', tab: 'findings' };
 
-  for (const face of [
-    { rule: 'workspace', link: findings, views: true }, // an agent's report: read when opened
-    { rule: 'workspace', link: findings },
-    { rule: 'workspace', link: null },
-  ]) {
-    const viaBadge = await pressed(badge, item, face);
-    const viaOpenIt = await pressed(openIt, item, face, [face]);
-
-    assert.deepEqual(viaBadge.map((c) => c.slice(0, 4)), viaOpenIt.map((c) => c.slice(0, 4)), JSON.stringify(face));
-    assert.equal(viaBadge.at(-1)[4], 'next-up-workspace-open', 'focus back on the badge');
-  }
-  assert.deepEqual(await pressed(badge, item, { rule: 'workspace', link: findings, views: true }), [['viewed', 'k1'], ['workspace', 'k1', 'lte-pr-1216', findings, 'next-up-workspace-open']]);
-  // A face that starts something: the badge starts nothing, it opens the workspace where that face would land.
-  assert.deepEqual(await pressed(badge, item, { rule: 'start', link: findings, starts: true }), [['workspace', 'k1', 'lte-pr-1216', findings, 'next-up-workspace-open']]);
+  assert.deepEqual(await pressed(openWs, item, { rule: 'workspace', link: findings, views: true }), [['viewed', 'k1'], ['workspace', 'k1', 'lte-pr-1216', null, 'next-up-primary']]);
+  assert.deepEqual(await pressed(openWs, item, { rule: 'workspace', link: prLink }), [['workspace', 'k1', 'lte-pr-1216', null, 'next-up-primary']]);
+  // A face that starts something or opens a PR: Open workspace starts nothing and passes null (never primary.link).
+  assert.deepEqual(await pressed(openWs, item, { rule: 'start', link: prLink, starts: true }), [['workspace', 'k1', 'lte-pr-1216', null, 'next-up-primary']]);
 });
 
-test('on a card started here, the badge goes where Open it goes: the conversation that start began', async() => {
-  const badge = method('openCardWorkspace(item)');
+test('on a card started here, openCardWorkspace goes to the conversation that start began, with focus back on the split button', async() => {
+  const openWs = method('openCardWorkspace(item)');
   const openIt = method('async runPrimary(item, primary)');
   const item = { key: 'k1', workspace: 'lte-pr-1216', task: 'review-findings' };
   // The started face (actionsOf), and what the start left: the workspace it ran in and the conversation it began.
   const face = { id: 'open-started', label: 'Open it', opens: true };
   const started = { k1: { workspace: 'lte-pr-1216-fix', conversation: 'c9' } };
   const conversation = { open: 'conversation', focus: 'c9' };
-  const viaBadge = await pressed(badge, item, face, [], started);
+  const viaOpenWs = await pressed(openWs, item, face, [], started);
   const viaOpenIt = await pressed(openIt, item, face, [face], started);
 
   assert.deepEqual(viaOpenIt, [['workspace', 'k1', 'lte-pr-1216-fix', conversation, '']]);
-  assert.deepEqual(viaBadge, [['workspace', 'k1', 'lte-pr-1216-fix', conversation, 'next-up-workspace-open']], 'not the card\'s workspace at its findings');
-  // Nothing on record (Open it opens nothing then): neither does the badge.
-  assert.deepEqual(await pressed(badge, item, face, [], {}), []);
+  assert.deepEqual(viaOpenWs, [['workspace', 'k1', 'lte-pr-1216-fix', conversation, 'next-up-primary']], 'not the card\'s workspace at its findings');
+  // Nothing on record (Open it opens nothing then): neither does openCardWorkspace.
+  assert.deepEqual(await pressed(openWs, item, face, [], {}), []);
   assert.deepEqual(await pressed(openIt, item, face, [face], {}), []);
 });
 
-test('the badge says one name: the one it shows is its accessible name\'s and its title\'s', () => {
+test('NextUpWidget has no standalone next-up-workspace-open badge anywhere', () => {
   const widget = read('components/home/widgets/NextUpWidget.vue');
-  const start = widget.indexOf('data-testid="next-up-workspace-open"');
-  const open = widget.lastIndexOf('<UiBadge', start);
-  const tag = widget.slice(open, widget.indexOf('</UiBadge>', start));
 
-  assert.match(tag, /:aria-label="`Open the workspace \$\{ workspaceCaptionOf\(item\)\.name \}`"/);
-  assert.match(tag, /:title="`Open \$\{ workspaceCaptionOf\(item\)\.name \}`"/);
-  assert.match(tag, /\n\s+\{\{ workspaceCaptionOf\(item\)\.name \}\}\n/);
-  assert.doesNotMatch(tag, /item\.workspace/);
+  assert.doesNotMatch(widget, /next-up-workspace-open/);
 });
 
 test('the badge opens in the modal Open it uses, and focus comes back to the badge', () => {

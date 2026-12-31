@@ -2065,7 +2065,7 @@ export function nextUpRowActions(item, now = new Date()) {
   const lookFirst = rule === 'start' && !item.workspace && pr && !/^(issue|bug|alert):/.test(String(item.subject || ''));
   const groups = [
     (openWorkspace ? [{
-      id: 'open-workspace', label: 'Open workspace', ...(item.workspace ? { workspace: item.workspace, link } : { makes: true, description: 'None yet: makes one, starts no agent' }),
+      id: 'open-workspace', label: 'Open workspace', ...(item.workspace ? { workspace: item.workspace, description: String(item.workspace).replace(/^lte-/, '') } : { makes: true, description: 'None yet: makes one, starts no agent' }),
     }] : []).map((row) => ({ ...row, group: 'workspace' })),
     (lookFirst ? [{ id: 'look-first', label: 'Look first', pr }] : []).map((row) => ({ ...row, group: 'look' })),
     [

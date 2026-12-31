@@ -72,7 +72,7 @@ test('not on a Dependabot bump with no workspace, nor where nothing could be mad
   }
 });
 
-test('with a workspace it opens that one, where the badge lands, also where the face opens it too (always there)', () => {
+test('with a workspace it opens that one directly with its name as description and no PR link', () => {
   for (const task of ['review-asked', 'review-unstarted', 'issue-not-started', 'issue-in-progress', 'merge', 'pr-red', 'changes-requested', 'review-findings', 'pr-ongoing', 'stalled', 'agent-question']) {
     const item = card(task, { workspace: 'lte-pr-8', conversation: 'c', data: { pending: 1 } });
     const { primary } = nextUpRowActions(item, now);
@@ -80,9 +80,9 @@ test('with a workspace it opens that one, where the badge lands, also where the 
 
     assert.ok(row, `${ task } (${ primary.rule }) offers it`);
     assert.equal(row.workspace, 'lte-pr-8', task);
-    assert.deepEqual(row.link, primary.link, `${ task }: where the face and the badge land`);
+    assert.equal(row.link, undefined, `${ task }: opens the workspace directly without a PR link`);
     assert.equal(row.makes, undefined, task);
-    assert.equal(row.description, undefined, `${ task }: no second line, it makes nothing`);
+    assert.equal(row.description, 'pr-8', `${ task }: shows the workspace name (without lte-) as description`);
   }
   assert.equal(faceRuleOf(card('changes-requested', { workspace: 'lte-pr-8' })), 'workspace', 'the face opens the same workspace, and the row stays');
 });
@@ -519,21 +519,21 @@ test('a press makes it with the face still, the line under it saying so, a secon
   assert.deepEqual(opened, [[item]]);
 });
 
-test('the badge\'s press, and Open workspace\'s, give focus back to the badge when the modal closes', () => {
+test('Open workspace opens the workspace directly without a PR modal and returns focus to the split button', () => {
   const widget = read('components/home/widgets/NextUpWidget.vue');
 
-  assert.match(widget, /return this\.openWorkspace\(item, this\.workspaceNameOf\(item\), primary\.link, 'next-up-workspace-open'\);/);
+  assert.match(widget, /return this\.openWorkspace\(item, this\.workspaceNameOf\(item\), null, 'next-up-primary'\);/);
   assert.doesNotMatch(widget, /openCardWorkspace\(item, /, 'never another focus target');
 });
 
-test('once made this visit, the row opens that workspace with no second line', () => {
+test('once made this visit, the row opens that workspace with its name as description', () => {
   const item = card('merge', { key: 'k' });
 
   assert.deepEqual(actionsOf.call(board(), item).menu[0], {
     id: 'open-workspace', label: 'Open workspace', makes: true, description: MAKES, group: 'workspace',
   });
   assert.deepEqual(actionsOf.call(board({ k: 'lte-stock-pages-own' }), item).menu[0], {
-    id: 'open-workspace', label: 'Open workspace', group: 'workspace', workspace: 'lte-stock-pages-own',
+    id: 'open-workspace', label: 'Open workspace', group: 'workspace', workspace: 'lte-stock-pages-own', description: 'stock-pages-own',
   });
 });
 
@@ -544,8 +544,12 @@ test('the row that would make a workspace is first but not where the menu\'s foc
   assert.deepEqual(lead({}, card('merge', { key: 'k' })), [{
     id: 'm0', label: 'Open workspace', description: MAKES, noFirstFocus: true, testid: 'next-up-menu-open-workspace',
   }]);
-  assert.deepEqual(lead({}, card('merge', { key: 'k', workspace: 'lte-a' })), [{ id: 'm0', label: 'Open workspace', testid: 'next-up-menu-open-workspace' }]);
-  assert.deepEqual(lead({ k: 'lte-a' }, card('merge', { key: 'k' })), [{ id: 'm0', label: 'Open workspace', testid: 'next-up-menu-open-workspace' }], 'made: it only opens');
+  assert.deepEqual(lead({}, card('merge', { key: 'k', workspace: 'lte-a' })), [{
+    id: 'm0', label: 'Open workspace', description: 'a', testid: 'next-up-menu-open-workspace',
+  }]);
+  assert.deepEqual(lead({ k: 'lte-a' }, card('merge', { key: 'k' })), [{
+    id: 'm0', label: 'Open workspace', description: 'a', testid: 'next-up-menu-open-workspace',
+  }], 'made: it only opens');
   // The two menus take first focus past such a row, on the desktop and on the phone's sheet.
   const menu = read('components/ui/SMenu.vue');
   const sheet = read('ui/base/UiActionSheet.vue');

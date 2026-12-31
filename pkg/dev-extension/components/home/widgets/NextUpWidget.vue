@@ -2096,7 +2096,7 @@ export default {
       };
     },
 
-    /** A card whose workspace Open workspace made this visit: its Open workspace row opens that one, with no second line. */
+    /** A card whose workspace Open workspace made this visit: its Open workspace row opens that one with its name. */
     withMade(actions, item) {
       const made = !item.workspace && this.made[item.key];
 
@@ -2104,7 +2104,7 @@ export default {
         return actions;
       }
       const opens = (m) => (m.id === 'open-workspace' ? {
-        id: m.id, label: m.label, group: m.group, workspace: made,
+        id: m.id, label: m.label, group: m.group, workspace: made, description: String(made).replace(/^lte-/, ''),
       } : m);
 
       return { ...actions, menu: actions.menu.map(opens), groups: actions.groups.map((g) => g.map(opens)) };
@@ -2917,23 +2917,20 @@ export default {
     },
 
     /**
-     * The workspace badge under a card's button does what Open it does (the person, 2026-12-04): the card's workspace
-     * in the modal, where the face lands (its findings, its conversation), with the read mark an agent's report gets
-     * when opened, and once the card was started here, the conversation that start began; focus back on the badge
-     * when it closes, since the badge is what was pressed. Open workspace in the caret opens it the same way, focus
-     * back on the badge too: it names the workspace, where the face may be a start one Enter away (review round 1).
+     * Open workspace from the card's caret menu: opens the card's workspace directly in the modal without the
+     * pull request view (`link: null`), returning focus to the split button when the modal closes.
      */
     openCardWorkspace(item) {
       const primary = this.primaryOf(item);
 
       if (primary.id === 'open-started') {
-        return this.openStarted(item, 'next-up-workspace-open');
+        return this.openStarted(item, 'next-up-primary');
       }
       if (primary.views) {
         this.viewed(item);
       }
 
-      return this.openWorkspace(item, this.workspaceNameOf(item), primary.link, 'next-up-workspace-open');
+      return this.openWorkspace(item, this.workspaceNameOf(item), null, 'next-up-primary');
     },
 
     /** A pull request with no workspace: the workspace page's own PR view, in the same modal (§2.1 rule 3). */
@@ -4010,20 +4007,16 @@ export default {
                           </template>
                         </template>
                       </ActionButton>
-                      <!--
-                        Its workspace, right under the button that opens it (the person, 2026-12-01): the sidebar's folder and
-                        the workspace's name, with what its agent is doing while it is busy; or "No workspace yet".
-                      -->
-                      <template #link>
+                      <!-- Live workspace status only: making a workspace, or an active agent. Open workspace lives in the caret menu. -->
+                      <template
+                        v-if="makingOf(item) || workspaceCaptionOf(item).agent"
+                        #link
+                      >
                         <Row
                           gap="1"
                           align="center"
                           data-testid="next-up-workspace"
                         >
-                          <!--
-                            One there: an accent badge with its name, so a card with one stands out, which opens it in the
-                            modal Open it uses (the person, 2026-12-04); none: quiet words.
-                          -->
                           <!-- Open workspace making one: said here, where it will be, and not on the face (review round 1). -->
                           <template v-if="makingOf(item)">
                             <UiIcon
@@ -4041,42 +4034,12 @@ export default {
                               Making {{ makingOf(item) }}…
                             </UiText>
                           </template>
-                          <UiBadge
-                            v-else-if="workspaceCaptionOf(item).name"
-                            as="button"
-                            tone="accent"
-                            size="xs"
-                            :aria-label="`Open the workspace ${ workspaceCaptionOf(item).name }`"
-                            :title="`Open ${ workspaceCaptionOf(item).name }`"
-                            data-testid="next-up-workspace-open"
-                            @click="openCardWorkspace(item)"
-                          >
-                            <UiIcon
-                              name="icon-folder"
-                              size="xs"
-                              tone="accent"
-                            />
-                            {{ workspaceCaptionOf(item).name }}
-                          </UiBadge>
-                          <template v-else>
-                            <UiIcon
-                              name="icon-folder"
-                              size="xs"
-                              tone="muted"
-                            />
-                            <UiText
-                              size="xs"
-                              tone="muted"
-                            >
-                              No workspace yet
-                            </UiText>
-                          </template>
                           <UiText
                             v-if="workspaceCaptionOf(item).agent"
                             size="xs"
                             :tone="['asking', 'waiting'].includes(workspaceCaptionOf(item).tone) ? workspaceCaptionOf(item).tone : 'working'"
                           >
-                            · {{ workspaceCaptionOf(item).agent }}
+                            {{ makingOf(item) ? '· ' : '' }}{{ workspaceCaptionOf(item).agent }}
                           </UiText>
                         </Row>
                       </template>
