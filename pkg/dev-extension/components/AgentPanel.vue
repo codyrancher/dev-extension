@@ -69,7 +69,7 @@ import {
 import { workspaceRoute } from '../home/run-action';
 import { machineConversationRoute } from '../machines-api';
 import {
-  createConversation, onConversations, heardConversations, sendToPane, whileHeld,
+  createConversation, onConversations, heardConversations, conversationsHeard, conversationClisIn, sendToPane, whileHeld,
 } from '../conversations';
 import { updateWords } from '../chat-state.mjs';
 import { assistantLive, workbenchSnapshot, rememberAsk } from '../assistant';
@@ -188,6 +188,8 @@ export default {
       choosing:   false,
       /** A start held for running replies: when it goes, beside the dialog's Start (UP-4). */
       startHeld:  '',
+      /** CLI lookup from /conversations so structured chats show their logo even when /sessions omits it. */
+      convClis:   {},
       /** The Feed list, open from the button on the Assistant's tab (AssistantFeedSources). */
       feedSourcesOpen: false,
       /** The tabs in the order they were dragged into, in this browser (tab-order.mjs). */
@@ -916,6 +918,7 @@ export default {
       this.statesTimer = setInterval(() => this.pollStates(), STATES_POLL_MS);
       this.stopEnded = onConversations((answer) => {
         this.ended = endedConversations(answer);
+        this.convClis = Object.fromEntries(conversationClisIn(answer) || []);
       });
     },
 
@@ -1392,6 +1395,10 @@ export default {
       return this.sessions.find((entry) => entry.id === id) || null;
     },
 
+    cliOf(s) {
+      return s?.cli || this.convClis[s?.id] || conversationClisIn(conversationsHeard?.answer)?.get?.(s?.id) || '';
+    },
+
     /** What the strip's "{n} more" menu says of a tab out of view (tab-scroll.mjs moreTabs). */
     tabFacts(name) {
       if (name === ASSISTANT_TAB) {
@@ -1399,7 +1406,7 @@ export default {
       }
       const s = this.byId(name);
 
-      return s ? { title: s.title, mark: cliMark(s.cli || ''), asking: s.state === 'input' } : null;
+      return s ? { title: s.title, mark: cliMark(this.cliOf(s)), asking: s.state === 'input' } : null;
     },
 
     /** The strip dragged into a new order: drawn in it, and kept in this browser. */
@@ -1501,7 +1508,7 @@ export default {
           v-else-if="byId(tab.name)"
           :conversation="byId(tab.name)"
           :agent="byId(tab.name).state || 'none'"
-          :cli="byId(tab.name).cli || ''"
+          :cli="cliOf(byId(tab.name))"
           :active="tab.active"
           :busy="forking === tab.name"
           :actions="['fork']"

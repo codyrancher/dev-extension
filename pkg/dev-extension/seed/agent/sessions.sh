@@ -259,9 +259,28 @@ ai_title_of() {
 # `tr -cd` rather than a quoted read, because this goes into a tab-separated line: whatever is
 # on that line of the file, the field stays one word of lowercase letters or nothing.
 cli_of() {
-  [ -f "$PANES/$1" ] || return 0
+  found=''
 
-  sed -n 6p "$PANES/$1" 2>/dev/null | tr -cd 'a-z' | cut -c1-16
+  if [ -f "$PANES/$1" ]; then
+    found=$(sed -n 6p "$PANES/$1" 2>/dev/null | tr -cd 'a-z' | cut -c1-16)
+  fi
+
+  if [ -z "$found" ] && [ -f "$SESSIONS/$1.launch" ]; then
+    found=$(head -n 1 "$SESSIONS/$1.launch" 2>/dev/null | tr -cd 'a-z' | cut -c1-16)
+    case "$found" in
+      claude|agy) ;;
+      *) found='' ;;
+    esac
+  fi
+
+  if [ -z "$found" ] && [ -f "$SESSIONS/$1.adapter" ]; then
+    case "$(head -n 1 "$SESSIONS/$1.adapter" 2>/dev/null | tr -cd 'a-z-')" in
+      acp) found='agy' ;;
+      stream-json) found='claude' ;;
+    esac
+  fi
+
+  [ -n "$found" ] && printf '%s\n' "$found" || true
 }
 
 title_of() {

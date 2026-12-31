@@ -28,7 +28,7 @@ import { NODE_AGENT, NODE_ROOT, NODE_WORKSPACES } from './node-folders.mjs';
 // one copy of the rules (agent-activity.mjs); nothing in the browser runs them any more. And how a
 // conversation is changed, which is dev-api's since step A4b: see `conversationApi` there.
 import {
-  conversationStatesById, conversationApi, conversationPath, createConversation,
+  conversationStatesById, conversationClisIn, conversationsHeard, heardConversations, conversationApi, conversationPath, createConversation,
 } from './conversations';
 // What an id is made of, and how to take one apart. Every shape question about an id is asked
 // there rather than spelled as a regex here, because the same question is asked in four other
@@ -606,14 +606,16 @@ export async function agentSessions(): Promise<AgentSession[]> {
     sessionList(),
     conversationStatesById().catch(() => null),
   ]);
+  const clis = conversationsHeard.answer ? conversationClisIn(conversationsHeard.answer) : null;
 
   return listing.split('\n')
     .map((line) => line.replace(/\r$/, ''))
     .filter(Boolean)
     .map((line) => {
       const session = sessionLine(line);
+      const cli = session.cli || clis?.get(session.id) || '';
 
-      return states ? { ...session, state: states.get(session.id) || 'none' as AgentActivity } : session;
+      return states ? { ...session, cli, state: states.get(session.id) || 'none' as AgentActivity } : (cli ? { ...session, cli } : session);
     })
     // The drawer's, which is `agent-<n>` and now also `agent_<where>-<n>` for one started from
     // somewhere in particular. The ordinal is still the last thing in either, which is what the
@@ -807,12 +809,21 @@ export function isProjectSession(project: string, id: string): boolean {
 /** One project's conversations, oldest first. Throws when the list cannot be read: see sessionList. */
 export async function projectSessions(project: string): Promise<AgentSession[]> {
   const name = assertProject(project);
-  const listing = await sessionList(name);
+  const [listing, answer] = await Promise.all([
+    sessionList(name),
+    conversationsHeard.answer ? Promise.resolve(conversationsHeard.answer) : heardConversations().catch(() => null),
+  ]);
+  const clis = answer ? conversationClisIn(answer, name) : null;
 
   return listing.split('\n')
     .map((line) => line.replace(/\r$/, ''))
     .filter(Boolean)
-    .map(sessionLine)
+    .map((line) => {
+      const session = sessionLine(line);
+      const cli = session.cli || clis?.get(session.id) || '';
+
+      return cli ? { ...session, cli } : session;
+    })
     .filter((session) => isProjectSession(name, session.id))
     .sort((a, b) => conversationOrdinal(a.id) - conversationOrdinal(b.id));
 }

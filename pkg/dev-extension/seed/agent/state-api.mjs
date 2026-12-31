@@ -522,10 +522,15 @@ async function listedHere([, script, ...args]) {
       return code === 0 ? out : '';
     },
     async who(id) {
-      const [manual, prompted, pane, transcript] = await Promise.all([`${ SESSIONS_DIR }/${ id }/.title`, `${ SESSIONS_DIR }/${ id }/.prompt-title`, `${ PANES_DIR }/${ id }`, `${ SESSIONS_DIR }/${ id }.id`].map(readSmall));
+      const [manual, prompted, pane, transcript, launch, adapter] = await Promise.all([
+        `${ SESSIONS_DIR }/${ id }/.title`, `${ SESSIONS_DIR }/${ id }/.prompt-title`, `${ PANES_DIR }/${ id }`, `${ SESSIONS_DIR }/${ id }.id`, `${ SESSIONS_DIR }/${ id }.launch`, `${ SESSIONS_DIR }/${ id }.adapter`,
+      ].map(readSmall));
       const ai = reads.cleanTitle(manual) ? '' : await aiTitleOf(reads, `${ PROJECTS_DIR }/${ `${ AGENT_ROOT }/conversations`.replace(/\//g, '-') }/${ transcript.trim() }.jsonl`, Date.now() + WAIT_MS);
+      const launchCli = String(launch || '').split('\n')[0].replace(/[^a-z]/g, '').slice(0, 16);
+      const adapterName = String(adapter || '').split('\n')[0].replace(/[^a-z-]/g, '');
+      const cli = reads.cliOf(pane) || (launchCli === 'claude' || launchCli === 'agy' ? launchCli : '') || (adapterName === 'acp' ? 'agy' : adapterName === 'stream-json' ? 'claude' : '');
 
-      return { title: reads.titleOf(id, manual, ai || prompted), cli: reads.cliOf(pane) };
+      return { title: reads.titleOf(id, manual, ai || prompted), cli };
     },
   }));
   const out = await sessionLists?.(...args);

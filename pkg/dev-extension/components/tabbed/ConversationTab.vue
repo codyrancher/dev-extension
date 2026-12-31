@@ -272,10 +272,10 @@ export default {
         CLI has run yet, which has no mark.
       -->
       <CliMark
-        v-if="mark && shown !== 'waiting'"
+        v-if="mark"
         :mark="mark"
         :size="13"
-        :status="agent && agent !== 'none' ? label : ''"
+        :status="shown && shown !== 'none' ? label : ''"
       />
       <UiDot
         v-else-if="shown && shown !== 'none'"

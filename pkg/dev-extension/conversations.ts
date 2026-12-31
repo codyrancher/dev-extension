@@ -673,6 +673,45 @@ export function agentStatesIn(answer: Json, workspace = ''): Map<string, AgentAc
 }
 
 /**
+ * Which CLI a conversation row in `/conversations` belongs to (`'claude'`, `'agy'`, or `''`).
+ * Checks `cli`, `launch.cli`, then `adapter` (`acp` -> `'agy'`, `stream-json` -> `'claude'`).
+ */
+export function conversationCliOf(row: any): string {
+  const direct = String(row?.cli || row?.launch?.cli || '').trim().toLowerCase();
+
+  if (direct) {
+    return direct;
+  }
+  const adapter = String(row?.adapter || '').trim().toLowerCase();
+
+  if (adapter === 'acp') {
+    return 'agy';
+  }
+  if (adapter === 'stream-json') {
+    return 'claude';
+  }
+
+  return '';
+}
+
+/** What CLI each conversation in a `/conversations` document uses, by id. */
+export function conversationClisIn(answer: Json, workspace = ''): Map<string, string> {
+  const out = new Map<string, string>();
+
+  for (const c of (answer?.conversations || []) as Json[]) {
+    if (!workspace || c?.workspace === workspace) {
+      const cli = conversationCliOf(c);
+
+      if (cli && c?.id) {
+        out.set(String(c.id), cli);
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
  * What each conversation is doing, by id, as dev-api's document says (`agentStatesIn`). `null`
  * when dev-api has never answered this tab: not known, which a caller says - or keeps what it had -
  * rather than drawing every agent as stopped.

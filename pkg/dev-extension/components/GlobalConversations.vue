@@ -19,7 +19,7 @@
 // (multi-user phase 3, design review 4.2), and a conversation opened while it is not up shows that in its body.
 import { installState } from '../install-state';
 import {
-  Box, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
+  Box, CliMark, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
 } from '../ui';
 import SetupAction from './setup/SetupAction.vue';
 import AgentStateBody from './agent/AgentStateBody.vue';
@@ -31,7 +31,8 @@ import { agentStartView, agentStartBody, AGENT_LIST_UNREAD } from '../agent-star
 import { note as devNote } from '../dev-log.mjs';
 import PodTerminal from './PodTerminal';
 import ConversationModal from './ConversationModal.vue';
-import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
+import { CLI_CHOICES, NEW_CONVERSATION_CHOICES, cliMark } from '../agent-clis.mjs';
+import { agentLabel } from '../workspace-status';
 import NewConversationModal from './NewConversationModal.vue';
 import { focusConversation } from '../chat-focus';
 import { readPrefs } from '../prefs';
@@ -39,7 +40,7 @@ import {
   agentSessions, panelSessions, startAgentSession, renameAgentSession, endAgentSession, forkAgentSession,
 } from '../agent';
 import { conversationLabel } from '../conversation-id.mjs';
-import { onConversations, whileHeld } from '../conversations';
+import { onConversations, conversationsHeard, conversationClisIn, whileHeld } from '../conversations';
 import { endedConversations } from '../conversation-ended.mjs';
 import { updateWords } from '../chat-state.mjs';
 import { ensureAgentCredential } from '../credential';
@@ -63,7 +64,7 @@ export default {
   name: 'GlobalConversations',
 
   components: {
-    AgentStateBody, Box, ConversationModal, EndedConversations, NewConversationModal, PodTerminal, Row, SetupAction, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
+    AgentStateBody, Box, CliMark, ConversationModal, EndedConversations, NewConversationModal, PodTerminal, Row, SetupAction, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
   },
 
   props: {
@@ -99,6 +100,8 @@ export default {
       starting:   false,
       /** A start held for running replies: when it goes, beside the dialog's Start (UP-4). */
       startHeld:  '',
+      /** CLI lookup from /conversations so structured chats show their logo even when /sessions omits it. */
+      convClis:   {},
       /** The conversation being forked, by id, while its copy is being made. */
       forking:    '',
       /** The conversation being renamed in its row, and the text so far. */
@@ -199,6 +202,7 @@ export default {
     agentWake().catch(() => undefined);
     this.stopEnded = onConversations((answer) => {
       this.ended = endedConversations(answer);
+      this.convClis = Object.fromEntries(conversationClisIn(answer) || []);
     });
     this.refresh();
     this.timer = setInterval(() => this.pollStates(), STATES_POLL_MS);
@@ -531,6 +535,13 @@ export default {
       return 'muted';
     },
 
+    cliMark,
+    agentLabel,
+
+    cliOf(s) {
+      return s?.cli || this.convClis[s?.id] || conversationClisIn(conversationsHeard?.answer)?.get?.(s?.id) || '';
+    },
+
     async saveRename(session) {
       const title = this.draft.trim();
 
@@ -670,7 +681,16 @@ export default {
               align="center"
               fill
             >
-              <UiDot :tone="stateTone(s.state)" />
+              <CliMark
+                v-if="cliMark(cliOf(s))"
+                :mark="cliMark(cliOf(s))"
+                :size="13"
+                :status="s.state && s.state !== 'none' ? agentLabel(s.state) : ''"
+              />
+              <UiDot
+                v-else
+                :tone="stateTone(s.state)"
+              />
               <UiText truncate>
                 {{ s.title || 'Conversation' }}
               </UiText>

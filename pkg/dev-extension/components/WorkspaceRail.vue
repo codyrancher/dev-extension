@@ -85,7 +85,7 @@ import { closingRefs } from '../linked-refs.mjs';
 import { markPrReady } from '../mark-ready'; // Mark ready, shared with My Work (2026-11-27)
 import {
   listConversations, startPaneDetached, workspaceAgentStates, renameConversation, forkConversation, createConversation, onConversations,
-  restConversation, conversationsHeard, whileHeld, agentOriginal, agentReady,
+  restConversation, conversationsHeard, conversationCliOf, conversationClisIn, whileHeld, agentOriginal, agentReady,
 } from '../conversations';
 import { updateWords } from '../chat-state.mjs';
 import { firstWaitsWords, keepsFirstMessage, setupNeedsWords } from '../setup-stage.mjs';
@@ -149,7 +149,7 @@ import {
 // which is not something a media query can express.
 import { NarrowMixin } from '../design/narrow';
 import {
-  Box, Card, Grid, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiCode, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiResultLine, UiRichText, UiSkeleton, UiSpinner, UiText, Divider,
+  Box, Card, CliMark, Grid, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiCode, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiResultLine, UiRichText, UiSkeleton, UiSpinner, UiText, Divider,
 } from '../ui';
 
 const STATUS_MS = 15000;
@@ -215,7 +215,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    Box, Card, Grid, Row, Spacer, Stack, StickyBar, Divider, UiBadge, UiButton, UiChip, UiCode, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiResultLine, UiRichText, UiSkeleton, UiSpinner, UiText, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, AgentStateBody, ConversationModal, ConversationAskChips, ConversationViewSwitch, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, ArtifactViewer, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, DiscussionContext, WorkspaceSetupStage, TitleWords, TrustSheet,
+    Box, Card, CliMark, Grid, Row, Spacer, Stack, StickyBar, Divider, UiBadge, UiButton, UiChip, UiCode, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiResultLine, UiRichText, UiSkeleton, UiSpinner, UiText, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, AgentStateBody, ConversationModal, ConversationAskChips, ConversationViewSwitch, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, ArtifactViewer, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, DiscussionContext, WorkspaceSetupStage, TitleWords, TrustSheet,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -3599,13 +3599,19 @@ export default {
       return this.railConversations.find((c) => c.id === name) || null;
     },
 
+    cliMark,
+
+    cliOf(c) {
+      return c?.cli || conversationCliOf(this.convRows[c?.id]) || conversationClisIn(conversationsHeard?.answer, this.workspace?.name || '')?.get?.(c?.id) || '';
+    },
+
     /** What the strip's "{n} more" menu says of a tab out of view. Someone else's conversation asks this person nothing. */
     tabFacts(name) {
       const c = this.byTab(name);
       const mine = !!c && !this.isViewer && !c.readOnly;
 
       return c ? {
-        title: c.title, mark: cliMark(c.cli || ''), asking: mine && this.unread[name] === 'question', unread: mine && this.unread[name] === 'results',
+        title: c.title, mark: cliMark(this.cliOf(c)), asking: mine && this.unread[name] === 'question', unread: mine && this.unread[name] === 'results',
       } : null;
     },
 
@@ -5002,6 +5008,12 @@ export default {
               align="center"
               fill
             >
+              <CliMark
+                v-if="cliMark(cliOf(c))"
+                :mark="cliMark(cliOf(c))"
+                :size="13"
+                untitled
+              />
               <UiText truncate>
                 {{ c.title || 'Conversation' }}
               </UiText>
@@ -5188,6 +5200,7 @@ export default {
               v-if="byTab(tab.name)"
               :conversation="byTab(tab.name)"
               :agent="byTab(tab.name).agent"
+              :cli="cliOf(byTab(tab.name))"
               :unread="unread[tab.name] || ''"
               :active="tab.active"
               :busy="forking === tab.name || stopping === tab.name"
