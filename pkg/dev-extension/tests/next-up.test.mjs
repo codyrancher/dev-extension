@@ -408,11 +408,15 @@ test('every task\'s face has a rule and a link, and no menu item leaves My Work 
     assert.ok(primary.link && primary.link.open, `${ task } has a link`);
     assert.deepEqual(leaving, [], `${ task }: no menu item leaves My Work`);
     assert.ok(!menu.some((a) => a.id === 'go-workspace' || a.label === 'Go to the workspace page'), `${ task }: no duplicate Go to the workspace page`);
+    assert.ok(!menu.some((a) => a.label === 'Open on GitHub'), `${ task }: no Open on GitHub in caret menu`);
     if (task !== 'pick-up') {
       assert.ok(menu.some((a) => a.id === 'open-workspace'), `${ task }: offers Open workspace`);
     }
     assert.ok([primary, ...menu].filter((a) => a.id === 'url').every((a) => a.external));
   }
+  // Non-GitHub external links stay in the caret: Jira bugs and docs-not-started issues.
+  assert.ok(nextUpRowActions(item('jira-bug', { origin: 'bug', url: 'https://jira.example/browse/SURE-1' })).menu.some((a) => a.id === 'url' && a.label === 'Open in Jira'));
+  assert.ok(nextUpRowActions(item('docs-not-started', { url: 'https://github.com/x/issues/1', data: { docsRepo: 'x/docs' } })).menu.some((a) => a.id === 'url' && a.label === 'Open the issue'));
 });
 
 test('a start is one press behind the gate: each rule-2 face is a start in row-actions.mjs', () => {

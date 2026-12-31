@@ -16,7 +16,7 @@ const CARET = ['Snooze 1 hour', 'Snooze 4 hours', 'Snooze until tomorrow 9:00', 
 
 // ── Conversation cards: the same caret as every card ──
 
-test('every conversation card has Open workspace first when it has one, the four Snooze lengths and Done, Open on GitHub with a PR, then its workspace or the drawer', () => {
+test('every conversation card has Open workspace first when it has one, the four Snooze lengths and Done, or the drawer', () => {
   const statuses = { 'lte-issue-1': { pr: 19929, links: [{ label: 'PR #19929', url: 'https://github.com/rancher/dashboard/pull/19929' }] } };
   const rows = [
     { id: 'stopped', workspace: 'lte-issue-1', state: 'idle', notification: 'idle_prompt', alive: true, changedAt: t(10), said: 'Done.' },
@@ -28,7 +28,7 @@ test('every conversation card has Open workspace first when it has one, the four
   const by = Object.fromEntries(items.map((i) => [i.conversation, i]));
 
   for (const id of ['stopped', 'asking', 'stuck']) {
-    assert.deepEqual(labels(by[id]), [['Open workspace'], CARET, ['Open on GitHub']], id);
+    assert.deepEqual(labels(by[id]), [['Open workspace'], CARET], id);
   }
   assert.deepEqual(labels(by.drawer), [CARET, ['Open in the agent drawer']], 'the drawer conversation\'s equivalent');
   const discussions = { 'rancher/dashboard#5:11': { session: 's1' }, 'rancher/dashboard#6:12': { session: 's2' } };
@@ -38,7 +38,7 @@ test('every conversation card has Open workspace first when it has one, the four
   ], { discussions, seenSince: NOW - 3600_000 });
 
   for (const card of cards) {
-    assert.deepEqual(labels(card), [['Open workspace'], CARET, ['Open on GitHub']], card.task);
+    assert.deepEqual(labels(card), [['Open workspace'], CARET], card.task);
   }
   const widget = read('components/home/widgets/NextUpWidget.vue');
 

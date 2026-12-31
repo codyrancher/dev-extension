@@ -1572,7 +1572,7 @@ export default {
 
     /**
      * The caret's rows as the phone's sheet has them (nextup-workspace-modal.md §2.3): Look first where there is one,
-     * "Snooze…" with its lengths inside it, Done, and Open on GitHub; the sheet adds Cancel.
+     * "Snooze…" with its lengths inside it, Done, and any non-GitHub external link (Jira / docs issue); the sheet adds Cancel.
      * Open workspace is above them all, as the action button's leading row (leadOf).
      */
     sheetItems(item) {

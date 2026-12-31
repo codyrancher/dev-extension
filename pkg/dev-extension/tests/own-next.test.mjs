@@ -412,7 +412,7 @@ for (const [name, over, face, rows] of REVIEWS) {
     // Nothing waits on the person: no card, or the agent's own.
     if (face) {
       says(card.button, elsewhere, `the card (${ card.item.task })`);
-      assert.equal(card.actions.menu.some((m) => m.id === 'url' && m.label === 'Open on GitHub'), true, 'its way to GitHub, whatever its workspace says of links');
+      assert.equal(card.actions.menu.some((m) => m.label === 'Open on GitHub'), false, 'card already links to GitHub; no Open on GitHub in caret');
     } else {
       assert.ok(!card || !REVIEW_PR_TASKS.includes(card.item.task), `${ card?.item.task }: ${ JSON.stringify(drawn(card?.button || { items: [] })) }`);
     }

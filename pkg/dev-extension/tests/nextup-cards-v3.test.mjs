@@ -91,7 +91,6 @@ test('the caret (nextup-workspace-modal.md §2.3): putting it off, then leaving;
   assert.deepEqual(red.groups.map((g) => g.map((m) => m.label)), [
     ['Open workspace'],
     ['Snooze 1 hour', 'Snooze 4 hours', 'Snooze until tomorrow 9:00', 'Snooze a week', 'Done'],
-    ['Open on GitHub'],
   ]);
   assert.deepEqual(red.menu, red.groups.flat());
   // The screenshot's agent card: its report, then the same caret as any card.
@@ -287,7 +286,7 @@ test('unread conversations: one card per workspace, "Answer the agent\'s questio
   });
   assert.equal(prepLineOf(done).text, 'Done. Nothing else to change.');
   assert.equal(done.url, 'https://github.com/rancher/dashboard/pull/6');
-  assert.ok(nextUpRowActions(done).menu.some((m) => m.label === 'Open on GitHub'), 'its PR on GitHub, from the caret');
+  assert.ok(!nextUpRowActions(done).menu.some((m) => m.label === 'Open on GitHub'), 'card already links to GitHub; no duplicate caret item');
   assert.ok(nextUpRowActions(ask).menu.some((m) => m.id === 'done'), 'Done on a question: handled as of now, back on a new one');
   // A discussion is never an agent card of its own as well, and a conversation an agent card shows is not repeated.
   assert.deepEqual(agentItems(conversations, { discussions, now }), []);

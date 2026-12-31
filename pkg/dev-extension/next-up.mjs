@@ -2073,8 +2073,8 @@ export function nextUpRowActions(item, now = new Date()) {
       { id: 'done', label: 'Done' },
     ].map((row) => ({ ...row, group: 'later' })),
     [
-      // Not when the face is the same link. A docs card that starts its docs keeps its issue here, in its own words.
-      ...(item.url && rule !== 'place' ? [{ id: 'url', label: item.task === 'docs-not-started' ? 'Open the issue' : item.origin === 'bug' ? 'Open in Jira' : 'Open on GitHub', external: true }] : []),
+      // Cards already carry clickable GitHub links; keep external URL rows only for Jira bugs and docs-not-started issues.
+      ...(item.url && rule !== 'place' && (item.task === 'docs-not-started' || item.origin === 'bug') ? [{ id: 'url', label: item.task === 'docs-not-started' ? 'Open the issue' : 'Open in Jira', external: true }] : []),
       // A drawer conversation's equivalent: the drawer, at it. A machine chat's is its face, so it has none here.
       ...(!item.workspace && item.conversation && rule !== 'machine-workspace' ? [{ id: 'open-drawer', label: 'Open in the agent drawer' }] : []),
     ].map((row) => ({ ...row, group: 'leave' })),
