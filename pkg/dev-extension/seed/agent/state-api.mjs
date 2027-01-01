@@ -4506,9 +4506,10 @@ async function buildStructuredAttachOpts(id, opts = {}) {
 
   const env = {
     ...process.env,
-    HOME:       home,
-    PATH:       `${ home }/.local/bin:${ process.env.PATH || '/usr/local/bin:/usr/bin:/bin' }`,
-    MC_SESSION: id,
+    HOME:           home,
+    PATH:           `${ home }/.local/bin:${ process.env.PATH || '/usr/local/bin:/usr/bin:/bin' }`,
+    MC_SESSION:     id,
+    MC_SESSION_CLI: effectiveCli,
   };
 
   delete env.KUBERNETES_SERVICE_HOST;

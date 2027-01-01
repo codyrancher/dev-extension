@@ -111,6 +111,47 @@ function keep(name, value) {
   fs.renameSync(`${ file }.${ process.pid }`, file);
 }
 
+/** Which CLI owns this session (`'claude'`, `'agy'`, or `''`), from env, `.launch`, or `.adapter`. */
+function sessionCliOf(dir, session, env = process.env) {
+  const fromEnv = String(env.MC_SESSION_CLI || '').trim().toLowerCase();
+
+  if (fromEnv === 'claude' || fromEnv === 'agy') {
+    return fromEnv;
+  }
+  if (!session) {
+    return '';
+  }
+  try {
+    const first = fs.readFileSync(path.join(dir, `${ session }.launch`), 'utf8').split('\n')[0].trim().toLowerCase();
+
+    if (first === 'claude' || first === 'agy') {
+      return first;
+    }
+  } catch { /* no .launch */ }
+  try {
+    const adapter = fs.readFileSync(path.join(dir, `${ session }.adapter`), 'utf8').split('\n')[0].trim().toLowerCase();
+
+    if (adapter === 'acp') {
+      return 'agy';
+    }
+    if (adapter === 'stream-json') {
+      return 'claude';
+    }
+  } catch { /* no .adapter */ }
+
+  return '';
+}
+
+const ownerCli = sessionCliOf(DIR, SESSION);
+const hookCli = process.argv[2] === 'status' ? 'claude' : (process.argv[2] === 'title' || isAgyHook ? 'agy' : 'claude');
+
+if (ownerCli && ownerCli !== hookCli) {
+  if (isAgyHook && process.argv[2] !== 'title') {
+    process.stdout.write('{}\n');
+  }
+  process.exit(0);
+}
+
 if (process.argv[2] !== 'title' && !isAgyHook && isNestedClaudeHook()) {
   process.exit(0);
 }
@@ -520,9 +561,15 @@ try {
   // when two appear or none does, and a pane without the file resumes by `--continue`'s guess.
   // Every SessionStart - a start, a resume, a /clear - names the current one.
   if (event.event === 'SessionStart' && event.sessionId) {
-    try {
-      fs.writeFileSync(path.join(DIR, `${ SESSION }.id`), `${ event.sessionId }\n`);
-    } catch { /* the loop's own watcher is the fallback */ }
+    // Structured adapters (`acp` / `stream-json`) own `<SESSION>.id` directly via protocol events;
+    // only legacy tmux sessions (no `.adapter` file) record `.id` from hooks.
+    const structured = fs.existsSync(path.join(DIR, `${ SESSION }.adapter`));
+
+    if (!structured) {
+      try {
+        fs.writeFileSync(path.join(DIR, `${ SESSION }.id`), `${ event.sessionId }\n`);
+      } catch { /* the loop's own watcher is the fallback */ }
+    }
   }
   // For Antigravity (`agy`) hooks, estimate the session's USD cost from the transcript's token counts
   // on PostInvocation / Stop and write the same `<pane>.cost.json` file Claude's status line writes.
