@@ -19,7 +19,7 @@ import { identityQuoted } from '../workspace-identity.mjs';
 
 const UI = [
   'Box', 'Page', 'Row', 'Spacer', 'Stack', 'UiActionSheet', 'UiBanner', 'UiChip', 'UiDialog', 'UiDot', 'UiEmptyState', 'UiHeading',
-  'UiInput', 'UiLink', 'UiLinkAction', 'UiSkeleton', 'UiTabBar', 'UiText',
+  'UiIcon', 'UiInput', 'UiLink', 'UiLinkAction', 'UiSkeleton', 'UiTabBar', 'UiText',
 ];
 
 /** A table as it draws: each row's cells, by its key. */
@@ -35,7 +35,7 @@ const UiSplitButton = {
   props: ['options', 'menu', 'testid', 'label'],
   emits: ['pick'],
   render() {
-    return Vue.h('div', { 'data-testid': this.testid, 'data-label': this.label }, [...this.options, ...(this.menu || []).filter((m) => m.label)].map((m) => Vue.h('button', { 'data-id': m.id, onClick: () => this.$emit('pick', m.id) }, m.label)));
+    return Vue.h('div', { 'data-testid': this.testid, 'data-label': this.label }, [...this.options, ...(this.menu || []).filter((m) => m.label)].map((m) => Vue.h('button', { 'data-id': m.id, 'data-icon': m.icon || '', onClick: () => this.$emit('pick', m.id) }, m.label)));
   },
 };
 

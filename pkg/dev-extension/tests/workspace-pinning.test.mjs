@@ -55,7 +55,7 @@ test('AC-2: partitionPinned pulls matching rows into Pinned ordered by inventory
   assert.equal(none.rest.length, 4);
 });
 
-test('AC-2 & AC-3: WorkspacesPage pins/unpins via desktop button and caret menu, groups Pinned above Needs you, and keeps mobile uncluttered', async(t) => {
+test('AC-2 & AC-3: WorkspacesPage pins/unpins via caret menu with icon-pin, shows icon-pin on Pinned group header, and has no standalone row pin button', async(t) => {
   const patches = [];
   const kept = new Map();
   const ws = (name, title) => ({ name, title, state: 'running', createdAt: '2027-01-01T00:00:00Z' });
@@ -78,34 +78,38 @@ test('AC-2 & AC-3: WorkspacesPage pins/unpins via desktop button and caret menu,
   t.after(() => shown.unmount());
   await flush();
 
-  // Initially no Pinned group.
+  // Initially no Pinned group, and no standalone row pin button beside Open.
   assert.equal(shown.host.querySelector('[data-testid="dev-workspaces-group-pinned"]'), null);
+  assert.equal(shown.host.querySelector('[data-testid="dev-workspaces-pin-lte-alpha"]'), null, 'no standalone pin button beside Open');
 
-  // Desktop pin button sits in the row and starts unpinned.
-  const pinAlpha = shown.host.querySelector('[data-testid="dev-workspaces-pin-lte-alpha"]');
+  // Caret menu offers Pin to top with icon-pin.
+  const alphaPin = shown.host.querySelector('[data-testid="dev-workspaces-actions-lte-alpha"] button[data-id="pin"]');
 
-  assert.ok(pinAlpha, 'desktop pin UiIconButton rendered');
-  assert.equal(pinAlpha.getAttribute('aria-pressed'), 'false');
-  assert.equal(pinAlpha.getAttribute('aria-label'), 'Pin Alpha');
+  assert.ok(alphaPin, 'unpinned row caret offers Pin to top');
+  assert.equal(alphaPin.getAttribute('data-icon'), 'icon-pin', 'Pin to top carries icon-pin');
 
-  // Clicking pin moves Alpha into Pinned group at index 0, updates aria-pressed, writes local fallback + patchPrefs.
-  click(pinAlpha);
+  // Clicking Pin to top moves Alpha into Pinned group at index 0 with accent icon-pin header, writes local fallback + patchPrefs.
+  click(alphaPin);
   await flush();
 
   const pinnedGroup = shown.host.querySelector('[data-testid="dev-workspaces-group-pinned"]');
 
   assert.ok(pinnedGroup, 'Pinned group rendered after pinning');
+  const headerIcon = pinnedGroup.querySelector('[data-stub="UiIcon"][name="icon-pin"]');
+
+  assert.ok(headerIcon, 'Pinned group header renders accent icon-pin');
+  assert.equal(headerIcon.getAttribute('tone'), 'accent');
   assert.ok(pinnedGroup.querySelector('[data-row="lte-alpha"]'), 'Alpha is in Pinned group');
   assert.equal(shown.host.querySelectorAll('[data-row="lte-alpha"]').length, 1, 'Alpha appears once (removed from regular group)');
-  assert.equal(shown.host.querySelector('[data-testid="dev-workspaces-pin-lte-alpha"]').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(patches[0], [{ op: 'add', path: 'pinnedWorkspaces', value: 'lte-alpha' }]);
   assert.deepEqual(JSON.parse(kept.get('pinned-workspaces')), ['lte-alpha']);
 
-  // Caret menu now offers Unpin for Alpha and Pin to top for Beta.
+  // Caret menu now offers Unpin with icon-pin for Alpha and Pin to top for Beta.
   const alphaUnpin = shown.host.querySelector('[data-testid="dev-workspaces-actions-lte-alpha"] button[data-id="unpin"]');
   const betaPin = shown.host.querySelector('[data-testid="dev-workspaces-actions-lte-beta"] button[data-id="pin"]');
 
   assert.ok(alphaUnpin, 'pinned row caret offers Unpin');
+  assert.equal(alphaUnpin.getAttribute('data-icon'), 'icon-pin', 'Unpin carries icon-pin');
   assert.ok(betaPin, 'unpinned row caret offers Pin to top');
 
   // Clicking Unpin in caret returns Alpha to its normal group and hides Pinned group.
@@ -114,13 +118,13 @@ test('AC-2 & AC-3: WorkspacesPage pins/unpins via desktop button and caret menu,
   assert.equal(shown.host.querySelector('[data-testid="dev-workspaces-group-pinned"]'), null);
   assert.deepEqual(patches[1], [{ op: 'remove', path: 'pinnedWorkspaces', value: 'lte-alpha' }]);
 
-  // Mobile (narrow): no extra UiIconButton beside the full-width split button; caret menu still has Pin to top.
+  // Mobile (narrow): single full-width split button with Pin to top in action sheet.
   const mobile = mounted(page({ list: [ws('lte-alpha', 'Alpha')], narrow: true }).Page);
 
   t.after(() => mobile.unmount());
   await flush();
-  assert.equal(mobile.host.querySelector('[data-testid="dev-workspaces-pin-lte-alpha"]'), null, 'mobile row has no separate icon button');
-  assert.ok(mobile.host.querySelector('[data-testid="dev-workspaces-actions-lte-alpha"] button[data-id="pin"]'), 'mobile sheet offers Pin to top');
+  assert.equal(mobile.host.querySelector('[data-testid="dev-workspaces-pin-lte-alpha"]'), null);
+  assert.equal(mobile.host.querySelector('[data-testid="dev-workspaces-actions-lte-alpha"] button[data-id="pin"]')?.getAttribute('data-icon'), 'icon-pin');
 });
 
 test('AC-4: WorkspacesWidget sorts pinned workspaces above unpinned and shows icon-pin', () => {

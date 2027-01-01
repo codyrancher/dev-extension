@@ -12,7 +12,7 @@
 // (designs/capacity) is in a group of its own, and `?room-preview=line-13` draws thirteen that are not there.
 import {
   Page, Row, Spacer, Stack, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading,
-  UiIconButton, UiLink, UiLinkAction, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText,
+  UiIcon, UiLink, UiLinkAction, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText,
 } from '../ui';
 import ask from '../components/ask';
 import RoomAction from '../components/room/RoomAction.vue';
@@ -129,7 +129,7 @@ function rowButton(actions, opens = true, pinned = false) {
     return null;
   }
   const cleaned = rest.filter((row, i) => i || !row.divider);
-  const pinRow = { id: pinned ? 'unpin' : 'pin', label: pinned ? 'Unpin' : 'Pin to top' };
+  const pinRow = { id: pinned ? 'unpin' : 'pin', label: pinned ? 'Unpin' : 'Pin to top', icon: 'icon-pin' };
 
   return {
     options: [{ id: face.id, label: face.face }],
@@ -144,7 +144,7 @@ export default {
 
   components: {
     MembersSheet, OpenFolderSheet, Page, RoomAction, Row, Spacer, Stack, TitleWords, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading,
-    UiIconButton, UiLink, UiLinkAction, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText, WorkspacesFilterBar,
+    UiIcon, UiLink, UiLinkAction, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText, WorkspacesFilterBar,
   },
 
   mixins: [ask, NarrowMixin],
@@ -1145,8 +1145,14 @@ export default {
         >
           <Row
             gap="2"
-            align="baseline"
+            align="center"
           >
+            <UiIcon
+              v-if="group.id === 'pinned'"
+              name="icon-pin"
+              size="sm"
+              tone="accent"
+            />
             <UiHeading
               :level="2"
               tone="muted"
@@ -1403,46 +1409,28 @@ export default {
                 {{ row.cost }}
               </UiText>
 
-              <Row
-                v-else
-                gap="1"
-                align="center"
-                justify="end"
+              <RoomAction
+                v-else-if="waits(row)"
+                :line="row.line"
+                @done="read"
+                @failed="error = $event"
+              />
+              <UiSplitButton
+                v-else-if="row.button"
+                :variant="row.button.variant"
+                small
+                :options="row.button.options"
+                :menu="row.button.menu"
+                :label="`${ row.button.verb } ${ row.title }`"
+                :more-label="`More for ${ quoted(row.title) }`"
+                :menu-title="row.title"
+                :busy="!!busy[row.name]"
+                :pulse="row.fresh"
+                :testid="`dev-workspaces-actions-${ row.key }`"
+                @pick="(id) => pick(row, id)"
               >
-                <UiIconButton
-                  icon="icon-pin"
-                  size="sm"
-                  :tone="row.pinned ? 'accent' : 'muted'"
-                  :active="row.pinned"
-                  :aria-pressed="String(!!row.pinned)"
-                  :aria-label="row.pinned ? `Unpin ${ row.title }` : `Pin ${ row.title }`"
-                  :hint="row.pinned ? 'Unpin' : 'Pin to top'"
-                  :data-testid="`dev-workspaces-pin-${ row.key }`"
-                  @click.stop="togglePin(row)"
-                />
-                <RoomAction
-                  v-if="waits(row)"
-                  :line="row.line"
-                  @done="read"
-                  @failed="error = $event"
-                />
-                <UiSplitButton
-                  v-else-if="row.button"
-                  :variant="row.button.variant"
-                  small
-                  :options="row.button.options"
-                  :menu="row.button.menu"
-                  :label="`${ row.button.verb } ${ row.title }`"
-                  :more-label="`More for ${ quoted(row.title) }`"
-                  :menu-title="row.title"
-                  :busy="!!busy[row.name]"
-                  :pulse="row.fresh"
-                  :testid="`dev-workspaces-actions-${ row.key }`"
-                  @pick="(id) => pick(row, id)"
-                >
-                  {{ row.button.options[0].label }}
-                </UiSplitButton>
-              </Row>
+                {{ row.button.options[0].label }}
+              </UiSplitButton>
             </template>
           </UiRowTable>
           <Row v-if="drawn(group).length < group.rows.length">
