@@ -4,7 +4,8 @@
 import {
   Row, UiIcon, UiText, UiLink, UiNoticeRow, UiItemCard, UiSplitButton,
 } from '../../../ui';
-import { readKept } from '../../../page-memory.mjs';
+import { readKept, writeKept } from '../../../page-memory.mjs';
+import { onPrefs, readPrefs } from '../../../prefs';
 import { emptySentence, workspaceItemName } from '../../../first-run-copy.mjs';
 import WorkList from '../WorkList.vue';
 import { home } from '../../../home/home-data';
@@ -12,6 +13,24 @@ import { workspaceRoute } from '../../../home/run-action';
 import { knownStatus, statusLine } from '../../../workspace-status';
 import { listSharedWorkspaces, markWorkspaceSeen } from '../../../api';
 import { agoWords as ago } from '../../../time-format.mjs';
+
+const PINNED_KEY = 'pinned-workspaces';
+
+function readLocalPins() {
+  try {
+    const parsed = JSON.parse(readKept(PINNED_KEY) || '[]');
+
+    return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalPins(list) {
+  try {
+    writeKept(PINNED_KEY, JSON.stringify(list));
+  } catch { /* ignore */ }
+}
 
 export default {
   name: 'HomeWorkspacesWidget',
@@ -31,6 +50,8 @@ export default {
     return {
       sharedWorkspaces: [],
       sharedLoaded:     false,
+      pinned:           readLocalPins(),
+      serverPins:       false,
     };
   },
 
@@ -39,17 +60,14 @@ export default {
       return this.widget.config;
     },
 
+    homePrefs() {
+      return home.prefs;
+    },
+
     /** Pinned workspaces first, then most recently opened (own + shared workspaces mixed by last seen, then newest). */
     rows() {
       const seen = home.prefs?.seen || {};
-      let localPins = [];
-
-      try {
-        const parsed = JSON.parse(readKept('pinned-workspaces') || '[]');
-
-        localPins = Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string') : [];
-      } catch { /* ignore */ }
-      const pinnedSet = new Set(Array.isArray(home.prefs?.pinnedWorkspaces) ? home.prefs.pinnedWorkspaces : localPins);
+      const pinnedSet = new Set(this.pinned);
       const ownNames = new Set((home.workspaces || []).map((w) => w.name));
       const own = (home.workspaces || []).map((w) => ({
         ...w,
@@ -97,6 +115,10 @@ export default {
   },
 
   watch: {
+    homePrefs(prefs) {
+      this.applyPrefsPins(prefs);
+    },
+
     count: {
       immediate: true,
       handler(count) {
@@ -108,6 +130,19 @@ export default {
   },
 
   mounted() {
+    this.applyPrefsPins(home.prefs);
+    this.stopPrefs = onPrefs((prefs) => this.applyPrefsPins(prefs));
+    readPrefs().then((prefs) => this.applyPrefsPins(prefs)).catch(() => {});
+    this.onStorage = (ev) => {
+      if (!ev || !ev.key || ev.key.includes(PINNED_KEY)) {
+        if (!this.serverPins) {
+          this.pinned = readLocalPins();
+        }
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('storage', this.onStorage);
+    }
     listSharedWorkspaces().then((list) => {
       this.sharedWorkspaces = Array.isArray(list) ? list : [];
     }).catch(() => {
@@ -117,7 +152,28 @@ export default {
     });
   },
 
+  beforeUnmount() {
+    this.stopPrefs?.();
+    if (typeof window !== 'undefined' && this.onStorage) {
+      window.removeEventListener('storage', this.onStorage);
+    }
+  },
+
   methods: {
+    applyPrefsPins(prefs) {
+      if (!Array.isArray(prefs?.pinnedWorkspaces)) {
+        return;
+      }
+      if (prefs.pinnedWorkspaces.length > 0) {
+        this.serverPins = true;
+        this.pinned = [...prefs.pinnedWorkspaces];
+        writeLocalPins(this.pinned);
+      } else if (this.serverPins) {
+        this.pinned = [];
+        writeLocalPins([]);
+      }
+    },
+
     route(name) {
       return workspaceRoute(name);
     },

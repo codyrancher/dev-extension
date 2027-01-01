@@ -187,6 +187,10 @@ export default {
       lineAll:      false,
       /** Pinned workspace keys (`<name>` or `machine:<name>`), synced via prefs with localStorage fallback. */
       pinned:       readLocalPins(),
+      /** Server has confirmed it stores pinnedWorkspaces; stops older dev-api [] rollbacks from wiping local pins. */
+      serverPins:   false,
+      /** Sequence number for in-flight togglePin calls so an older rejection never clobbers a newer click. */
+      pinSeq:       0,
     };
   },
 
@@ -433,18 +437,8 @@ export default {
     this.stopHeard = onConversations((answer) => {
       this.heard = answer;
     });
-    this.stopPrefs = onPrefs((prefs) => {
-      if (Array.isArray(prefs?.pinnedWorkspaces)) {
-        this.pinned = prefs.pinnedWorkspaces;
-        writeLocalPins(this.pinned);
-      }
-    });
-    readPrefs().then((prefs) => {
-      if (Array.isArray(prefs?.pinnedWorkspaces)) {
-        this.pinned = prefs.pinnedWorkspaces;
-        writeLocalPins(this.pinned);
-      }
-    }).catch(() => {});
+    this.stopPrefs = onPrefs((prefs) => this.applyPrefsPins(prefs));
+    readPrefs().then((prefs) => this.applyPrefsPins(prefs)).catch(() => {});
     loadSeen().then(() => {
       this.seenLoaded = true;
     });
@@ -808,6 +802,20 @@ export default {
       this.search = '';
     },
 
+    applyPrefsPins(prefs) {
+      if (!Array.isArray(prefs?.pinnedWorkspaces)) {
+        return;
+      }
+      if (prefs.pinnedWorkspaces.length > 0) {
+        this.serverPins = true;
+        this.pinned = [...prefs.pinnedWorkspaces];
+        writeLocalPins(this.pinned);
+      } else if (this.serverPins) {
+        this.pinned = [];
+        writeLocalPins([]);
+      }
+    },
+
     togglePin(row) {
       const key = row?.key || row?.name;
 
@@ -816,10 +824,20 @@ export default {
       }
       const was = this.pinnedSet.has(key);
       const next = was ? this.pinned.filter((k) => k !== key) : [...this.pinned, key];
+      const seq = ++this.pinSeq;
 
       this.pinned = next;
       writeLocalPins(next);
-      patchPrefs([{ op: was ? 'remove' : 'add', path: 'pinnedWorkspaces', value: key }]).catch(() => {});
+      patchPrefs([{ op: was ? 'remove' : 'add', path: 'pinnedWorkspaces', value: key }])
+        .then(() => {
+          this.serverPins = true;
+        })
+        .catch(() => {
+          if (this.pinSeq === seq) {
+            this.pinned = next;
+            writeLocalPins(next);
+          }
+        });
     },
 
     pick(row, id) {

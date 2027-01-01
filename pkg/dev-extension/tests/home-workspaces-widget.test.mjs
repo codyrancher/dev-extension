@@ -22,9 +22,13 @@ function widgetRig() {
     },
   };
   const Widget = compile('components/home/widgets/WorkspacesWidget.vue', {
-    ...Object.fromEntries(['UiText', 'UiLink', 'UiNoticeRow', 'UiItemCard', 'UiSplitButton'].map((name) => [name, stub(name)])),
+    ...Object.fromEntries(['Row', 'UiIcon', 'UiText', 'UiLink', 'UiNoticeRow', 'UiItemCard', 'UiSplitButton'].map((name) => [name, stub(name)])),
     WorkList,
     home,
+    readKept:             () => '',
+    writeKept:            () => {},
+    onPrefs:              () => () => {},
+    readPrefs:            async() => ({}),
     emptySentence:        () => '',
     workspaceItemName:    (w) => w.name,
     workspaceRoute:       () => null,

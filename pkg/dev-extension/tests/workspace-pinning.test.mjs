@@ -132,4 +132,121 @@ test('AC-4: WorkspacesWidget sorts pinned workspaces above unpinned and shows ic
 
   assert.match(widget, /Number\(b\.pinned\) - Number\(a\.pinned\) \|\| b\.openedAt - a\.openedAt/);
   assert.match(widget, /<UiIcon\n\s+v-if="row\.pinned"\n\s+name="icon-pin"\n\s+size="xs"\n\s+tone="accent"\n\s+label="Pinned"\n\s+\/>/);
+  assert.match(widget, /serverPins:\s*false/);
+  assert.match(widget, /else if \(this\.serverPins\)/);
+});
+
+test('multi-pin survives older dev-api 400 rollback and reload with empty pinnedWorkspaces', async(t) => {
+  const kept = new Map();
+  let prefsCb = null;
+  const ws = (name, title) => ({ name, title, state: 'running', createdAt: '2027-01-01T00:00:00Z' });
+  const list = [ws('lte-one', 'One'), ws('lte-two', 'Two'), ws('lte-three', 'Three')];
+
+  const makePage = () => page({
+    list,
+    over: {
+      readPrefs: async() => ({ pinnedWorkspaces: [] }),
+      onPrefs:   (cb) => {
+        prefsCb = cb;
+
+        return () => {
+          prefsCb = null;
+        };
+      },
+      // Older dev-api rejects pinnedWorkspaces with 400 and rolls back via onPrefs({ pinnedWorkspaces: [] }).
+      patchPrefs: async() => {
+        prefsCb?.({ pinnedWorkspaces: [] });
+        throw new Error('400 unknown field pinnedWorkspaces');
+      },
+      readKept:  (k) => kept.get(k) || '',
+      writeKept: (k, v) => kept.set(k, v),
+    },
+  });
+
+  const shown = mounted(makePage().Page);
+
+  t.after(() => shown.unmount());
+  await flush();
+
+  // Pin 3 workspaces in sequence despite 400 + rollback on every call.
+  for (const name of ['lte-one', 'lte-two', 'lte-three']) {
+    const btn = shown.host.querySelector(`[data-testid="dev-workspaces-actions-${ name }"] button[data-id="pin"]`);
+
+    assert.ok(btn, `${ name } offers Pin to top`);
+    click(btn);
+    await flush();
+  }
+
+  const pinnedRows = () => [...shown.host.querySelectorAll('[data-testid="dev-workspaces-group-pinned"] [data-row]')].map((el) => el.getAttribute('data-row'));
+
+  assert.deepEqual(pinnedRows().sort(), ['lte-one', 'lte-three', 'lte-two'], 'all 3 workspaces stay in Pinned');
+  assert.deepEqual(JSON.parse(kept.get('pinned-workspaces')), ['lte-one', 'lte-two', 'lte-three'], 'localStorage keeps all 3');
+
+  // Unpin workspace 2 -> [lte-one, lte-three] remain pinned.
+  const unpinTwo = shown.host.querySelector('[data-testid="dev-workspaces-actions-lte-two"] button[data-id="unpin"]');
+
+  assert.ok(unpinTwo, 'lte-two offers Unpin');
+  click(unpinTwo);
+  await flush();
+  assert.deepEqual(pinnedRows().sort(), ['lte-one', 'lte-three'], 'unpinning lte-two leaves lte-one and lte-three');
+  assert.deepEqual(JSON.parse(kept.get('pinned-workspaces')), ['lte-one', 'lte-three']);
+
+  // Reloading the page when readPrefs() still returns { pinnedWorkspaces: [] } preserves [lte-one, lte-three] from localStorage.
+  const reloaded = mounted(makePage().Page);
+
+  t.after(() => reloaded.unmount());
+  await flush();
+  const reloadedPinned = [...reloaded.host.querySelectorAll('[data-testid="dev-workspaces-group-pinned"] [data-row]')].map((el) => el.getAttribute('data-row'));
+
+  assert.deepEqual(reloadedPinned.sort(), ['lte-one', 'lte-three'], 'reload preserves localStorage pins when server returns []');
+});
+
+test('when server supports pinnedWorkspaces, unpinning the last workspace syncs [] cleanly', async(t) => {
+  const kept = new Map();
+  let prefsCb = null;
+  let stored = [];
+  const ws = (name, title) => ({ name, title, state: 'running', createdAt: '2027-01-01T00:00:00Z' });
+  const { Page } = page({
+    list: [ws('lte-alpha', 'Alpha')],
+    over: {
+      readPrefs: async() => ({ pinnedWorkspaces: [...stored] }),
+      onPrefs:   (cb) => {
+        prefsCb = cb;
+
+        return () => {
+          prefsCb = null;
+        };
+      },
+      patchPrefs: async(ops) => {
+        for (const op of ops) {
+          if (op.op === 'add' && !stored.includes(op.value)) {
+            stored.push(op.value);
+          } else if (op.op === 'remove') {
+            stored = stored.filter((v) => v !== op.value);
+          }
+        }
+        prefsCb?.({ pinnedWorkspaces: [...stored] });
+
+        return { pinnedWorkspaces: [...stored] };
+      },
+      readKept:  (k) => kept.get(k) || '',
+      writeKept: (k, v) => kept.set(k, v),
+    },
+  });
+
+  const shown = mounted(Page);
+
+  t.after(() => shown.unmount());
+  await flush();
+
+  // Pin Alpha -> server accepts and confirms support.
+  click(shown.host.querySelector('[data-testid="dev-workspaces-actions-lte-alpha"] button[data-id="pin"]'));
+  await flush();
+  assert.ok(shown.host.querySelector('[data-testid="dev-workspaces-group-pinned"] [data-row="lte-alpha"]'));
+
+  // Server pushes [] (e.g. unpinned from another tab) -> syncs [] because serverPins is true.
+  prefsCb({ pinnedWorkspaces: [] });
+  await flush();
+  assert.equal(shown.host.querySelector('[data-testid="dev-workspaces-group-pinned"]'), null, 'server [] clears pins once server support is confirmed');
+  assert.deepEqual(JSON.parse(kept.get('pinned-workspaces')), []);
 });
