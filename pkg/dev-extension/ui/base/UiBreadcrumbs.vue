@@ -27,10 +27,35 @@ export default {
 
   emits: ['select'],
 
+  computed: {
+    itemsKey() {
+      return (this.items || []).map((i) => i?.value || '').join('\n');
+    },
+  },
+
+  watch: {
+    itemsKey() {
+      this.$nextTick(() => this.scrollToEnd());
+    },
+  },
+
+  mounted() {
+    this.$nextTick(() => this.scrollToEnd());
+  },
+
   methods: {
     /** Suppress the `/` separator immediately after a leading root `'/'` segment to avoid `//`. */
     showSeparator(index) {
       return index > 0 && !(index === 1 && this.items[0]?.label === '/');
+    },
+
+    /** On narrow screens where the path scrolls horizontally, land on the rightmost (current) segment. */
+    scrollToEnd() {
+      const el = this.$refs.list;
+
+      if (el && typeof el.scrollWidth === 'number' && el.scrollWidth > el.clientWidth) {
+        el.scrollLeft = el.scrollWidth;
+      }
     },
   },
 };
@@ -43,7 +68,10 @@ export default {
     :class="{ 'ui-breadcrumbs--mono': mono }"
     :aria-label="label"
   >
-    <ol class="ui-breadcrumbs__list">
+    <ol
+      ref="list"
+      class="ui-breadcrumbs__list"
+    >
       <li
         v-for="(item, index) in items"
         :key="item.value"
@@ -169,19 +197,40 @@ export default {
 }
 
 @media (max-width: 760px) {
+  .ui-breadcrumbs {
+    width:    100%;
+    overflow: hidden;
+  }
+
   .ui-breadcrumbs__list {
-    row-gap: 0;
+    flex-wrap:                  nowrap;
+    overflow-x:                 auto;
+    overflow-y:                 hidden;
+    scrollbar-width:            none;
+    -webkit-overflow-scrolling: touch;
+    row-gap:                    0;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  }
+
+  .ui-breadcrumbs__item {
+    flex: 0 0 auto;
   }
 
   .ui-breadcrumbs__btn {
-    min-height: 40px;
-    min-width:  32px;
-    padding:    var(--dev-space-2);
-    max-width:  100%;
+    min-height: 32px;
+    min-width:  28px;
+    padding:    var(--dev-space-1) var(--dev-space-2);
+    max-width:  none;
   }
 
   .ui-breadcrumbs__current {
-    max-width: 100%;
+    min-height:  32px;
+    display:     inline-flex;
+    align-items: center;
+    max-width:   none;
   }
 }
 </style>

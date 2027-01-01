@@ -3,6 +3,7 @@ import { statPodPath, listPodDirDetailed, readPodFileBase64 } from '../pod';
 import { renderMarkdown } from '../chat';
 import { highlight, languageFor, looksLikeDiff } from '../highlight';
 import { readLook, writeLook } from '../look';
+import { NarrowMixin } from '../design/narrow';
 import {
   childPath, crumbs, humanSize, navBack, navCanBack, navCanForward, navCurrent, navForward, navInit, navNormalize, navPush, navReplace, podFileIcon, podFileKind, siblingCycle,
 } from '../pod-file-nav.mjs';
@@ -31,6 +32,8 @@ const MIME = {
  */
 export default {
   name: 'PodFileViewer',
+
+  mixins: [NarrowMixin],
 
   components: {
     Box, Divider, Row, Stack, UiBreadcrumbs, UiButton, UiCode, UiEmptyState, UiFrame, UiIcon, UiIconButton, UiImage, UiLoading, UiMedia, UiModal, UiRichText, UiRowTable, UiText, VideoPlayer, UiZoomStage,
@@ -533,7 +536,101 @@ export default {
         pad-inline="3"
         tone="raised"
       >
+        <Stack
+          v-if="narrow"
+          gap="1"
+        >
+          <Row
+            gap="2"
+            align="center"
+            justify="between"
+          >
+            <Row
+              gap="1"
+              align="center"
+              role="group"
+              aria-label="History"
+            >
+              <UiIconButton
+                icon="icon-chevron-left"
+                size="bar"
+                aria-label="Back"
+                hint="Back (Mouse 4 / Alt+Left)"
+                :disabled="!canBack"
+                data-testid="pod-file-back"
+                @click="goBack"
+              />
+              <UiIconButton
+                icon="icon-chevron-right"
+                size="bar"
+                aria-label="Forward"
+                hint="Forward (Mouse 5 / Alt+Right)"
+                :disabled="!canForward"
+                data-testid="pod-file-forward"
+                @click="goForward"
+              />
+              <UiIconButton
+                icon="icon-chevron-up"
+                size="bar"
+                aria-label="Up one directory"
+                hint="Up one directory"
+                :disabled="!parent"
+                data-testid="pod-file-up"
+                @click="goUp"
+              />
+            </Row>
+
+            <Row
+              v-if="kind === 'file' && siblings.total > 1"
+              gap="1"
+              align="center"
+              role="group"
+              aria-label="Files in this folder"
+            >
+              <UiButton
+                variant="tertiary"
+                size="small"
+                reach
+                left-icon="icon-chevron-left"
+                aria-label="Previous file"
+                data-testid="pod-file-prev"
+                @click="stepSibling(-1)"
+              >
+                Prev
+              </UiButton>
+              <UiText
+                size="xs"
+                tone="muted"
+                tabular
+                nowrap
+                data-testid="pod-file-pos"
+              >
+                {{ siblings.index + 1 }} of {{ siblings.total }}
+              </UiText>
+              <UiButton
+                variant="tertiary"
+                size="small"
+                reach
+                right-icon="icon-chevron-right"
+                aria-label="Next file"
+                data-testid="pod-file-next"
+                @click="stepSibling(1)"
+              >
+                Next
+              </UiButton>
+            </Row>
+          </Row>
+
+          <UiBreadcrumbs
+            :items="crumbItems"
+            mono
+            data-testid="pod-file-crumbs"
+            @select="go"
+          />
+        </Stack>
+
         <Row
+          v-else
           gap="2"
           align="center"
           wrap
@@ -684,19 +781,26 @@ export default {
                   size="sm"
                   :tone="row.dir ? 'accent' : 'muted'"
                 />
-                <UiButton
-                  variant="link"
-                  size="small"
-                  flush
-                  @click="open(row)"
+                <Box
+                  fill
+                  min-width="0"
                 >
-                  <UiText
-                    mono
-                    size="sm"
+                  <UiButton
+                    variant="link"
+                    size="small"
+                    flush
+                    @click="open(row)"
                   >
-                    {{ row.name }}
-                  </UiText>
-                </UiButton>
+                    <UiText
+                      mono
+                      size="sm"
+                      truncate
+                      :title="row.name"
+                    >
+                      {{ row.name }}
+                    </UiText>
+                  </UiButton>
+                </Box>
               </Row>
               <Row
                 v-else

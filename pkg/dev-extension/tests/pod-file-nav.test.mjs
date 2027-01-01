@@ -143,4 +143,7 @@ test('PodFileViewer uses only HOST_ICONS, UiRowTable, breadcrumbs, navReplace, a
   assert.match(viewerSource, /data-testid="pod-file-pos"/);
   assert.match(viewerSource, /navReplace\(this\.nav, next\)/);
   assert.match(viewerSource, /removeEventListener\('mouseup', this\.onMouseNav, \{ capture: true \}\)/);
+  assert.match(viewerSource, /mixins:\s*\[NarrowMixin\]/);
+  assert.match(viewerSource, /<Stack\n\s+v-if="narrow"\n\s+gap="1"\n\s+>\n\s+<Row\n\s+gap="2"\n\s+align="center"\n\s+justify="between"\n\s+>/);
+  assert.match(viewerSource, /<Box\n\s+fill\n\s+min-width="0"\n\s+>[\s\S]*?<UiText\n\s+mono\n\s+size="sm"\n\s+truncate\n\s+:title="row\.name"\n\s+>/);
 });

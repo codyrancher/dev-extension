@@ -17,13 +17,14 @@ const DISK = {
 /** Rancher's table as the explorer uses it: one name cell a row. */
 const UiTable = { props: ['rows'], render() { return h('ul', this.rows.map((row) => h('li', this.$slots['cell:name']({ row })))); } };
 
-function explorer(devApi, admin = true) {
+function explorer(devApi, admin = true, narrow = false) {
   let viewer = null;
   const PodFileViewer = { inheritAttrs: false, render() { viewer = this.$attrs; return null; } };
   const stubs = Object.fromEntries(['Box', 'Row', 'Stack', 'UiBadge', 'UiBreadcrumbs', 'UiIcon', 'UiText'].map((name) => [name, stub(name)]));
   const buttons = Object.fromEntries(['UiButton', 'UiIconButton'].map((name) => [name, stub(name, { tag: 'button' })]));
+  const NarrowMixin = { data: () => ({ narrow }) };
   const FileExplorer = compile('components/FileExplorer.vue', {
-    ...listing, ...stubs, ...buttons, UiTable, PodFileViewer, devApi, installState: { admin },
+    ...listing, ...stubs, ...buttons, NarrowMixin, UiTable, PodFileViewer, devApi, installState: { admin },
   });
   const page = mount(() => h(FileExplorer));
 

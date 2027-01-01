@@ -108,3 +108,45 @@ test('AC-4 & AC-5: PodFileViewer and FileExplorer wire UiBreadcrumbs and drop Ui
   assert.equal(catalog.base.UiBreadcrumbs.source, 'ui/base/UiBreadcrumbs.vue');
   assert.deepEqual(catalog.base.UiBreadcrumbs.props, ['items', 'label', 'mono']);
 });
+
+test('mobile (<= 760px) uses single-line horizontal scroll and auto-scrolls to the rightmost leaf', async(t) => {
+  const src = read('ui/base/UiBreadcrumbs.vue');
+  const mobile = src.slice(src.indexOf('@media (max-width: 760px)'));
+
+  assert.match(mobile, /flex-wrap:\s+nowrap;/);
+  assert.match(mobile, /overflow-x:\s+auto;/);
+  assert.match(mobile, /scrollbar-width:\s+none;/);
+  assert.match(mobile, /flex:\s+0 0 auto;/);
+  assert.match(mobile, /min-height:\s+32px;/);
+
+  const items = Vue.ref(toItems('/workspaces/lte-bob/artifacts/demo/images/01.jpg'));
+  const holder = Vue.ref(null);
+  const view = mount(() => h(UiBreadcrumbs, { items: items.value, mono: true, ref: holder }));
+
+  t.after(() => view.unmount());
+
+  const ol = view.host.querySelector('ol.ui-breadcrumbs__list');
+
+  assert.ok(ol);
+  Object.defineProperty(ol, 'clientWidth', { configurable: true, value: 320 });
+  Object.defineProperty(ol, 'scrollWidth', { configurable: true, value: 640 });
+  ol.scrollLeft = 0;
+
+  // Triggering a path change auto-scrolls to the right end on nextTick.
+  items.value = toItems('/workspaces/lte-bob/artifacts/demo/images/02.jpg');
+  await Vue.nextTick();
+  await Vue.nextTick();
+  assert.equal(ol.scrollLeft, 640, 'auto-scrolls to the current leaf when overflowing');
+
+  // When content fits (scrollWidth <= clientWidth), scrollLeft is untouched.
+  Object.defineProperty(ol, 'scrollWidth', { configurable: true, value: 200 });
+  ol.scrollLeft = 0;
+  holder.value.scrollToEnd();
+  assert.equal(ol.scrollLeft, 0);
+
+  // FileExplorer splits toolbar into two rows on narrow viewports via NarrowMixin.
+  const explorer = read('components/FileExplorer.vue');
+
+  assert.match(explorer, /mixins:\s*\[NarrowMixin\]/);
+  assert.match(explorer, /<Stack\n\s+v-if="narrow"\n\s+gap="1"\n\s+>/);
+});

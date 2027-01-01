@@ -1,6 +1,7 @@
 <script>
 import { devApi } from '../http';
 import { installState } from '../install-state';
+import { NarrowMixin } from '../design/narrow';
 import {
   isWalkable, shared, childPath, parentPath, crumbs, humanSize,
 } from '../fs-listing.mjs';
@@ -47,6 +48,8 @@ const FS_HEADERS = [
  */
 export default {
   name: 'FileExplorer',
+
+  mixins: [NarrowMixin],
 
   components: {
     Box, PodFileViewer, Row, Stack, UiBadge, UiBreadcrumbs, UiButton, UiIcon, UiIconButton, UiTable, UiText,
@@ -228,7 +231,45 @@ export default {
     gap="2"
     fill
   >
+    <Stack
+      v-if="narrow"
+      gap="1"
+    >
+      <Row
+        gap="2"
+        align="center"
+      >
+        <UiIconButton
+          icon="icon-chevron-left"
+          size="sm"
+          aria-label="Back"
+          :disabled="!history.length"
+          @click="back"
+        />
+        <UiIconButton
+          icon="icon-chevron-up"
+          size="sm"
+          aria-label="Up one directory"
+          :disabled="path === '/'"
+          @click="up"
+        />
+        <UiIconButton
+          icon="icon-refresh"
+          size="sm"
+          aria-label="Read this directory again"
+          @click="read"
+        />
+      </Row>
+
+      <UiBreadcrumbs
+        :items="crumbItems"
+        mono
+        @select="go"
+      />
+    </Stack>
+
     <Row
+      v-else
       gap="2"
       align="center"
       wrap
