@@ -75,6 +75,8 @@ export const PREFS_PATCH_FIELDS = {
   chatAdapter:      'value',
   // The tours the person has played (tour-play.ts), by id: What's new says New until its tour is one of them.
   playedTours:      'list',
+  // Workspaces pinned to the top of the Workspaces page and My Work widget, by row key (`<name>` or `machine:<name>`).
+  pinnedWorkspaces: 'list',
 };
 
 /** The values a `value` field may be set to, where it is a choice rather than any string (a typo is refused, not kept). */

@@ -2,8 +2,9 @@
 // Recent workspaces: the ones you were last in, most recent first, one press away. What Dev opening
 // straight into your last workspace used to give, kept on the page that Dev opens on now.
 import {
-  UiText, UiLink, UiNoticeRow, UiItemCard, UiSplitButton,
+  Row, UiIcon, UiText, UiLink, UiNoticeRow, UiItemCard, UiSplitButton,
 } from '../../../ui';
+import { readKept } from '../../../page-memory.mjs';
 import { emptySentence, workspaceItemName } from '../../../first-run-copy.mjs';
 import WorkList from '../WorkList.vue';
 import { home } from '../../../home/home-data';
@@ -16,7 +17,7 @@ export default {
   name: 'HomeWorkspacesWidget',
 
   components: {
-    UiText, UiLink, UiNoticeRow, UiItemCard, UiSplitButton, WorkList,
+    Row, UiIcon, UiText, UiLink, UiNoticeRow, UiItemCard, UiSplitButton, WorkList,
   },
 
   props: {
@@ -38,13 +39,22 @@ export default {
       return this.widget.config;
     },
 
-    /** Most recently opened first (own + shared workspaces mixed by last seen, then newest). */
+    /** Pinned workspaces first, then most recently opened (own + shared workspaces mixed by last seen, then newest). */
     rows() {
       const seen = home.prefs?.seen || {};
+      let localPins = [];
+
+      try {
+        const parsed = JSON.parse(readKept('pinned-workspaces') || '[]');
+
+        localPins = Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string') : [];
+      } catch { /* ignore */ }
+      const pinnedSet = new Set(Array.isArray(home.prefs?.pinnedWorkspaces) ? home.prefs.pinnedWorkspaces : localPins);
       const ownNames = new Set((home.workspaces || []).map((w) => w.name));
       const own = (home.workspaces || []).map((w) => ({
         ...w,
         key:          w.name,
+        pinned:       pinnedSet.has(w.name),
         openedAt:     seen[w.name] || 0,
         label:        workspaceItemName(w),
         shared:       false,
@@ -58,6 +68,7 @@ export default {
           return {
             ...w,
             key:          w.name,
+            pinned:       pinnedSet.has(w.name),
             openedAt:     seen[w.name] || 0,
             label:        workspaceItemName(w),
             shared:       true,
@@ -67,7 +78,7 @@ export default {
 
       return [...own, ...shared]
         .filter((w) => this.config.includeStopped || w.state !== 'stopped')
-        .sort((a, b) => b.openedAt - a.openedAt || String(b.createdAt).localeCompare(String(a.createdAt)));
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.openedAt - a.openedAt || String(b.createdAt).localeCompare(String(a.createdAt)));
     },
 
     /** Until both lists are read: what one holds is drawn meanwhile, and nothing is said to be empty. */
@@ -146,12 +157,24 @@ export default {
       -->
       <UiItemCard tone="working">
         <template #title>
-          <UiLink
-            :to="route(row.name)"
-            :aria-describedby="`workspace-facts-${ row.name }`"
+          <Row
+            gap="1"
+            align="center"
           >
-            {{ row.label }}
-          </UiLink>
+            <UiIcon
+              v-if="row.pinned"
+              name="icon-pin"
+              size="xs"
+              tone="accent"
+              label="Pinned"
+            />
+            <UiLink
+              :to="route(row.name)"
+              :aria-describedby="`workspace-facts-${ row.name }`"
+            >
+              {{ row.label }}
+            </UiLink>
+          </Row>
           <!-- At rest only the title and the action (2026-11-27); the facts are the title's description. -->
           <UiText
             :id="`workspace-facts-${ row.name }`"

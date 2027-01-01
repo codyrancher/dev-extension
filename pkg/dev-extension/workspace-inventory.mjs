@@ -84,6 +84,33 @@ export const INVENTORY_GROUPS = [
   { id: 'rest', label: 'Nothing waiting' },
 ];
 
+/** The pinned group, shown at index 0 above attention/owner groups whenever >= 1 shown row is pinned. */
+export const PINNED_GROUP = { id: 'pinned', label: 'Pinned' };
+
+/**
+ * Partition `rows` into pinned (sorted by `inventoryOrder`) and unpinned rows, matching by `row.key`
+ * (or `row.name`). Deleted/missing keys in `pinnedKeys` are ignored cleanly.
+ */
+export function partitionPinned(rows, pinnedKeys) {
+  const set = pinnedKeys instanceof Set ? pinnedKeys : new Set(Array.isArray(pinnedKeys) ? pinnedKeys : []);
+
+  if (!set.size) {
+    return { pinned: [], rest: rows };
+  }
+  const pinned = [];
+  const rest = [];
+
+  for (const row of rows) {
+    if (set.has(row.key || row.name)) {
+      pinned.push(row);
+    } else {
+      rest.push(row);
+    }
+  }
+
+  return { pinned: pinned.sort(inventoryOrder), rest };
+}
+
 /**
  * Which group a workspace is drawn in. The nav's rank decides what needs the person (an agent asking, or a stage
  * that is theirs to move on) and what is someone else's turn; an agent at work comes between the two, because work

@@ -12,7 +12,7 @@
 // (designs/capacity) is in a group of its own, and `?room-preview=line-13` draws thirteen that are not there.
 import {
   Page, Row, Spacer, Stack, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading,
-  UiLink, UiLinkAction, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText,
+  UiIconButton, UiLink, UiLinkAction, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText,
 } from '../ui';
 import ask from '../components/ask';
 import RoomAction from '../components/room/RoomAction.vue';
@@ -56,9 +56,11 @@ import { roleOf } from '../workspace-roles.mjs';
 import { ago } from '../chat-state.mjs';
 import { FIRST_RUN_EMPTY } from '../first-run-copy.mjs';
 import {
-  INVENTORY_GROUPS, RUN_STATES, wordsAfterStage, isWorkspaceRow, inventoryGroup, runStateOf, runStateWhat,
+  INVENTORY_GROUPS, PINNED_GROUP, RUN_STATES, wordsAfterStage, isWorkspaceRow, inventoryGroup, partitionPinned, runStateOf, runStateWhat,
   lastMovedAt, workRefs, inventoryOrder, inventoryActions, deleteQuestion, runSummary, machineWorkspaceRows,
 } from '../workspace-inventory.mjs';
+import { readPrefs, onPrefs, patchPrefs } from '../prefs';
+import { readKept, writeKept } from '../page-memory.mjs';
 import { questionCheckingHolds } from '../workspace-holds.mjs';
 import { parseWorkspaceFilter, workspaceFilterMatches, workspaceRepoOf } from '../workspace-filter.mjs';
 import { attentionRank } from '../stage-derive.mjs';
@@ -98,19 +100,43 @@ const PREVIEW = typeof window === 'undefined' ? '' : (new URLSearchParams(window
  */
 const SETTLE_WAIT_MS = 4000;
 
+const PINNED_STORAGE_KEY = 'pinned-workspaces';
+
+function readLocalPins() {
+  try {
+    const parsed = JSON.parse(readKept(PINNED_STORAGE_KEY) || '[]');
+
+    return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalPins(list) {
+  try {
+    writeKept(PINNED_STORAGE_KEY, JSON.stringify(list));
+  } catch { /* private window */ }
+}
+
 /**
  * A row's split button: Open, and `actions` behind its caret. On a row the viewer cannot open, the first of `actions` is
- * its face instead, and there is no button when there is none.
+ * its face instead, and there is no button when there is none. `Pin to top` / `Unpin` is placed first in `menu`.
  */
-function rowButton(actions, opens = true) {
+function rowButton(actions, opens = true, pinned = false) {
   const [face, ...rest] = opens ? [{ id: 'open', face: 'Open' }, ...actions] : actions;
 
-  return face ? {
+  if (!face) {
+    return null;
+  }
+  const cleaned = rest.filter((row, i) => i || !row.divider);
+  const pinRow = { id: pinned ? 'unpin' : 'pin', label: pinned ? 'Unpin' : 'Pin to top' };
+
+  return {
     options: [{ id: face.id, label: face.face }],
     verb:    face.face.replace('…', ''),
     variant: face.danger ? 'danger' : 'secondary',
-    menu:    rest.filter((row, i) => i || !row.divider),
-  } : null;
+    menu:    cleaned.length ? [pinRow, { id: 'pin-divider', divider: true }, ...cleaned] : [pinRow],
+  };
 }
 
 export default {
@@ -118,7 +144,7 @@ export default {
 
   components: {
     MembersSheet, OpenFolderSheet, Page, RoomAction, Row, Spacer, Stack, TitleWords, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading,
-    UiLink, UiLinkAction, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText, WorkspacesFilterBar,
+    UiIconButton, UiLink, UiLinkAction, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText, WorkspacesFilterBar,
   },
 
   mixins: [ask, NarrowMixin],
@@ -159,6 +185,8 @@ export default {
       machineRemoving: {},
       /** Every waiting workspace is drawn on a phone, not only the first few. */
       lineAll:      false,
+      /** Pinned workspace keys (`<name>` or `machine:<name>`), synced via prefs with localStorage fallback. */
+      pinned:       readLocalPins(),
     };
   },
 
@@ -232,18 +260,27 @@ export default {
       })) : [];
     },
 
+    pinnedSet() {
+      return new Set(this.pinned);
+    },
+
     /** The machine workspaces, in Mine only: no one else's machine is on this page (R1); grouped by their chats (C11). */
     machineRows() {
-      return machineWorkspaceRows(this.machines, { removing: this.machineRemoving, conversations: this.conversations || [] }).map((row) => ({
-        ...row,
-        opens:   true,
-        button:  rowButton(row.actions),
-        signal:  this.agentSignal(row.agent),
-        moved:   row.movedAt ? ago(new Date(Math.min(row.movedAt, this.now)).toISOString()) : '',
-        movedOn: row.movedAt ? new Date(row.movedAt).toLocaleString() : '',
-        // At the chat that asks, as a pod workspace's row lands on a waiting one.
-        to:      machineConversationRoute(row.asking) || machineWorkspacePath(row.name),
-      }));
+      return machineWorkspaceRows(this.machines, { removing: this.machineRemoving, conversations: this.conversations || [] }).map((row) => {
+        const pinned = this.pinnedSet.has(row.key);
+
+        return {
+          ...row,
+          pinned,
+          opens:   true,
+          button:  rowButton(row.actions, true, pinned),
+          signal:  this.agentSignal(row.agent),
+          moved:   row.movedAt ? ago(new Date(Math.min(row.movedAt, this.now)).toISOString()) : '',
+          movedOn: row.movedAt ? new Date(row.movedAt).toLocaleString() : '',
+          // At the chat that asks, as a pod workspace's row lands on a waiting one.
+          to:      machineConversationRoute(row.asking) || machineWorkspacePath(row.name),
+        };
+      });
     },
 
     /**
@@ -305,15 +342,16 @@ export default {
       return this.rows.filter((row) => workspaceFilterMatches(row, this.parsedFilter, { scope: this.scope }));
     },
 
-    /** The groups that have rows: attention groups in Mine, owner groups in Shared with me and All. */
+    /** The groups that have rows: Pinned first when non-empty, then attention groups in Mine or owner groups in Shared/All. */
     groups() {
-      if (this.scope === 'shared' || (this.isAdmin && this.scope === 'all')) {
-        return this.ownerGroups();
-      }
+      const { pinned, rest } = partitionPinned(this.shown, this.pinnedSet);
+      const base = (this.scope === 'shared' || (this.isAdmin && this.scope === 'all'))
+        ? this.ownerGroups(rest)
+        : INVENTORY_GROUPS
+          .map((group) => ({ ...group, rows: rest.filter((row) => row.group === group.id).sort(group.id === 'in-line' ? (a, b) => a.line.place - b.line.place : inventoryOrder) }))
+          .filter((group) => group.rows.length);
 
-      return INVENTORY_GROUPS
-        .map((group) => ({ ...group, rows: this.shown.filter((row) => row.group === group.id).sort(group.id === 'in-line' ? (a, b) => a.line.place - b.line.place : inventoryOrder) }))
-        .filter((group) => group.rows.length);
+      return pinned.length ? [{ ...PINNED_GROUP, rows: pinned }, ...base] : base;
     },
 
     /** Make room, over what waits in line: every row there has only the way out of it. */
@@ -395,6 +433,18 @@ export default {
     this.stopHeard = onConversations((answer) => {
       this.heard = answer;
     });
+    this.stopPrefs = onPrefs((prefs) => {
+      if (Array.isArray(prefs?.pinnedWorkspaces)) {
+        this.pinned = prefs.pinnedWorkspaces;
+        writeLocalPins(this.pinned);
+      }
+    });
+    readPrefs().then((prefs) => {
+      if (Array.isArray(prefs?.pinnedWorkspaces)) {
+        this.pinned = prefs.pinnedWorkspaces;
+        writeLocalPins(this.pinned);
+      }
+    }).catch(() => {});
     loadSeen().then(() => {
       this.seenLoaded = true;
     });
@@ -420,6 +470,7 @@ export default {
     clearTimeout(this.settleTimer);
     this.stopRoom?.();
     this.stopHeard?.();
+    this.stopPrefs?.();
     this.stopRegistrar?.();
     this.stopScope?.();
     this.stopMachines?.();
@@ -600,10 +651,10 @@ export default {
     },
 
     /** The rows on show under who owns them, the person's own first; what they are to the person where the scope is shared. */
-    ownerGroups() {
+    ownerGroups(source = this.shown) {
       const groups = new Map();
 
-      for (const row of this.shown) {
+      for (const row of source) {
         const id = row.isMine ? '__you__' : String(row.workspace.owner || row.ownerName);
 
         if (!groups.has(id)) {
@@ -691,9 +742,12 @@ export default {
         actions = actions.filter((action) => action.danger);
       }
 
+      const pinned = this.pinnedSet.has(name);
+
       return {
         key:          name,
         name,
+        pinned,
         workspace,
         status,
         title,
@@ -726,7 +780,7 @@ export default {
         cost:         cost?.known && !line ? `$${ cost.usd.toFixed(2) }` : '',
         opens,
         still:        !opens,
-        button:       rowButton(actions, opens),
+        button:       rowButton(actions, opens, pinned),
         // A conversation that waits for the agent's restart: Open lands on its tab (design review of phase 3, 3.3).
         to:           {
           name: WORKSPACE_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: name }, ...(run.waiting ? { query: { open: 'conversation', focus: run.waiting } } : {}),
@@ -754,7 +808,24 @@ export default {
       this.search = '';
     },
 
+    togglePin(row) {
+      const key = row?.key || row?.name;
+
+      if (!key) {
+        return;
+      }
+      const was = this.pinnedSet.has(key);
+      const next = was ? this.pinned.filter((k) => k !== key) : [...this.pinned, key];
+
+      this.pinned = next;
+      writeLocalPins(next);
+      patchPrefs([{ op: was ? 'remove' : 'add', path: 'pinnedWorkspaces', value: key }]).catch(() => {});
+    },
+
     pick(row, id) {
+      if (id === 'pin' || id === 'unpin') {
+        return this.togglePin(row);
+      }
       if (id === 'open') {
         return this.open(row);
       }
@@ -1332,28 +1403,46 @@ export default {
                 {{ row.cost }}
               </UiText>
 
-              <RoomAction
-                v-else-if="waits(row)"
-                :line="row.line"
-                @done="read"
-                @failed="error = $event"
-              />
-              <UiSplitButton
-                v-else-if="row.button"
-                :variant="row.button.variant"
-                small
-                :options="row.button.options"
-                :menu="row.button.menu"
-                :label="`${ row.button.verb } ${ row.title }`"
-                :more-label="`More for ${ quoted(row.title) }`"
-                :menu-title="row.title"
-                :busy="!!busy[row.name]"
-                :pulse="row.fresh"
-                :testid="`dev-workspaces-actions-${ row.key }`"
-                @pick="(id) => pick(row, id)"
+              <Row
+                v-else
+                gap="1"
+                align="center"
+                justify="end"
               >
-                {{ row.button.options[0].label }}
-              </UiSplitButton>
+                <UiIconButton
+                  icon="icon-pin"
+                  size="sm"
+                  :tone="row.pinned ? 'accent' : 'muted'"
+                  :active="row.pinned"
+                  :aria-pressed="String(!!row.pinned)"
+                  :aria-label="row.pinned ? `Unpin ${ row.title }` : `Pin ${ row.title }`"
+                  :hint="row.pinned ? 'Unpin' : 'Pin to top'"
+                  :data-testid="`dev-workspaces-pin-${ row.key }`"
+                  @click.stop="togglePin(row)"
+                />
+                <RoomAction
+                  v-if="waits(row)"
+                  :line="row.line"
+                  @done="read"
+                  @failed="error = $event"
+                />
+                <UiSplitButton
+                  v-else-if="row.button"
+                  :variant="row.button.variant"
+                  small
+                  :options="row.button.options"
+                  :menu="row.button.menu"
+                  :label="`${ row.button.verb } ${ row.title }`"
+                  :more-label="`More for ${ quoted(row.title) }`"
+                  :menu-title="row.title"
+                  :busy="!!busy[row.name]"
+                  :pulse="row.fresh"
+                  :testid="`dev-workspaces-actions-${ row.key }`"
+                  @pick="(id) => pick(row, id)"
+                >
+                  {{ row.button.options[0].label }}
+                </UiSplitButton>
+              </Row>
             </template>
           </UiRowTable>
           <Row v-if="drawn(group).length < group.rows.length">

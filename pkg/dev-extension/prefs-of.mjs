@@ -102,5 +102,10 @@ export function prefsFromStored(input) {
   if (!['structured', 'tmux'].includes(stored.chatAdapter)) {
     delete out.chatAdapter;
   }
+  if (Array.isArray(stored.pinnedWorkspaces)) {
+    out.pinnedWorkspaces = prefsOfStrings(stored.pinnedWorkspaces);
+  } else {
+    delete out.pinnedWorkspaces;
+  }
   return out;
 }

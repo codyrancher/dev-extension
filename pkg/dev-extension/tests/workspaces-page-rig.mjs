@@ -50,6 +50,12 @@ export function page({ start, list = [], all = null, shared = [], me = null, fre
     ...Object.fromEntries(UI.map((name) => [name, stub(name, { slots: name === 'Page' ? ['actions'] : [] })])),
     Page:               stub('Page', { slots: ['actions'] }),
     UiButton:           stub('UiButton', { tag: 'button' }),
+    UiIconButton:       stub('UiIconButton', { tag: 'button' }),
+    readPrefs:          async() => ({}),
+    onPrefs:            () => () => {},
+    patchPrefs:         async() => ({}),
+    readKept:           () => '',
+    writeKept:          () => {},
     ask:                { data: () => ({ asking: null }), methods: { askQuestion: async() => false, askText: async(question) => {
       calls.asked = question;
 
