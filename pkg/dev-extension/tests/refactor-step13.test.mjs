@@ -746,7 +746,7 @@ test('every page site that writes the preferences makes one patchPrefs per save,
       /patchPrefs\(unmarked\.ops\)\.catch\(\(\) => undefined\);/,
     ],
     'pages/WorkspacesPage.vue': [
-      /patchPrefs\(\[\{ op: was \? 'remove' : 'add', path: 'pinnedWorkspaces', value: key \}\]\)\.catch\(\(\) => \{\}\);/,
+      /patchPrefs\(\[\{ op: was \? 'remove' : 'add', path: 'pinnedWorkspaces', value: key \}\]\)/,
     ],
     'ranchers.ts': [/export async function setDefaultRancher\(url: string\): Promise<void> \{\n\s+await patchPrefs\(\[\{ op: 'set', path: 'defaultRancher', value: url\.replace\(\/\\\/\$\/, ''\) \}\]\);\n\}/],
     'pages/Settings.vue': [

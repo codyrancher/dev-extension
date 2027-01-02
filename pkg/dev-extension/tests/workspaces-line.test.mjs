@@ -55,7 +55,7 @@ test('one taken out before it was made says so, with nothing to start or pause',
 
   assert.equal(it.group(), null);
   assert.equal(row.querySelector('[data-testid="dev-workspaces-run-lte-a"]').textContent.trim(), 'Not made');
-  assert.deepEqual([...row.querySelectorAll('button')].map((b) => b.dataset.id), ['open', 'delete']);
+  assert.deepEqual([...row.querySelectorAll('button')].map((b) => b.dataset.id), ['open', 'pin', 'delete']);
 });
 
 test('on a phone three of them, and a press for the rest', async(t) => {

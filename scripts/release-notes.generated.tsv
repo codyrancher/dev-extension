@@ -1,1 +1,1 @@
-0.3.1078	19c4e946b44b0aed	File viewer adds folder browsing, Back/Forward, and cleaner breadcrumbs. Conversation tabs show Claude and Antigravity logos, workspaces restore your last tab, and Next Up menus are simpler.
+0.3.1079	19c4e946b44b0aed	Keep favorite workspaces at the top of Workspaces and My Work across devices. The file explorer fits mobile screens cleanly, and nested agent runs no longer overwrite a chat's saved session.

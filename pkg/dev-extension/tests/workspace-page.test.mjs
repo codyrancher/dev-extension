@@ -78,7 +78,7 @@ test('the Workspaces page is an inventory of its own: grouped by what needs you,
   assert.doesNotMatch(page, /<DevSidebar/, 'not the nav drawn on a page');
   assert.doesNotMatch(sidebar, /'page'|pageEmpty|this\.chores/, 'the sidebar has no page mode left');
   // Groups in the order of what needs the person, each a table of aligned rows that open on a press.
-  assert.match(page, /INVENTORY_GROUPS\n\s+\.map\(\(group\) => \(\{ \.\.\.group, rows: this\.shown\.filter\(\(row\) => row\.group === group\.id\)\.sort\(group\.id === 'in-line' \? \(a, b\) => a\.line\.place - b\.line\.place : inventoryOrder\) \}\)\)/);
+  assert.match(page, /INVENTORY_GROUPS\n\s+\.map\(\(group\) => \(\{ \.\.\.group, rows: rest\.filter\(\(row\) => row\.group === group\.id\)\.sort\(group\.id === 'in-line' \? \(a, b\) => a\.line\.place - b\.line\.place : inventoryOrder\) \}\)\)/);
   assert.match(page, /<UiRowTable\n\s+:columns="columns"\n\s+:head="i === 0 \? head : \[\]"\n\s+:rows="drawn\(group\)"\n\s+:label="group\.label"\n\s+press\n\s+@press="open"/);
   assert.match(page, /return this\.narrow \? \[\] : \['Workspace', 'Stage', 'State', 'Last moved', this\.scope === 'shared' \? 'Your cost' : 'Cost', ''\];/);
   // Stage and the nav's tones, read from the one store; an agent only when it is working or asking.

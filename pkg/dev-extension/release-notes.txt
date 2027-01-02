@@ -1,3 +1,4 @@
+0.3.1079 2027-01-02 Keep favorite workspaces at the top of Workspaces and My Work across devices. The file explorer fits mobile screens cleanly, and nested agent runs no longer overwrite a chat's saved session.
 0.3.1078 2026-12-31 File viewer adds folder browsing, Back/Forward, and cleaner breadcrumbs. Conversation tabs show Claude and Antigravity logos, workspaces restore your last tab, and Next Up menus are simpler.
 0.3.1077 2026-12-30 Expired Claude sign-ins open a working Sign in again prompt and clear once signed in. Shared workspaces keep your home folder private, and failing personal tools explain why they stopped.
 0.3.1076 2026-12-30 Unreadable delete commands are sent back to Claude to write more clearly instead of asking you to allow them, and delete prompts that still reach you explain what could go wrong.

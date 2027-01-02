@@ -1532,10 +1532,15 @@ function workspacesPage({ start = null, answer = true, removedAnswer = { removed
     watched: {}, stops: [], prompts: [], nudged: [], asked: [], removed: [], pushed: [], notices: [],
   };
   const deps = {
-    ...Object.fromEntries(['Box', 'Row', 'Spacer', 'Stack', 'UiBanner', 'UiChip', 'UiDialog', 'UiDot', 'UiEmptyState', 'UiHeading', 'UiInput', 'UiLink', 'UiRowTable', 'UiSkeleton', 'UiTabBar', 'UiText', 'TitleWords'].map((n) => [n, stub(n)])),
+    ...Object.fromEntries(['Box', 'Row', 'Spacer', 'Stack', 'UiBanner', 'UiChip', 'UiDialog', 'UiDot', 'UiEmptyState', 'UiHeading', 'UiIcon', 'UiInput', 'UiLink', 'UiRowTable', 'UiSkeleton', 'UiTabBar', 'UiText', 'TitleWords'].map((n) => [n, stub(n)])),
     Page:                 stub('Page', { slots: ['actions'] }),
     UiButton:             stub('UiButton', { tag: 'button' }),
     UiSplitButton:        SplitButton,
+    readPrefs:            async() => ({}),
+    onPrefs:              () => () => {},
+    patchPrefs:           async() => ({}),
+    readKept:             () => '',
+    writeKept:            () => {},
     ask:                  {
       data:    () => ({ asking: null }),
       methods: {

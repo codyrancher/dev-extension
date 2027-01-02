@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1079",
+    "date": "2027-01-02",
+    "summary": "Keep favorite workspaces at the top of Workspaces and My Work across devices. The file explorer fits mobile screens cleanly, and nested agent runs no longer overwrite a chat's saved session."
+  },
+  {
     "version": "0.3.1078",
     "date": "2026-12-31",
     "summary": "File viewer adds folder browsing, Back/Forward, and cleaner breadcrumbs. Conversation tabs show Claude and Antigravity logos, workspaces restore your last tab, and Next Up menus are simpler."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1050",
     "date": "2026-12-23",
     "summary": "Next up lists your own work, including Code-stage workspaces and draft pull requests, before Dependabot bumps and advisories. Reviews for others stay first."
-  },
-  {
-    "version": "0.3.1049",
-    "date": "2026-12-22",
-    "summary": "A new finding that reuses an old number no longer reopens the old finding's discussion. Icon button tooltips wait for the mouse to move, so one no longer pops up under a still pointer."
   }
 ];
 

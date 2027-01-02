@@ -31,7 +31,7 @@ function page({ scope, isAdmin = true, lists }) {
     identityQuoted,
     inventoryOrder:       (a, b) => a.name.localeCompare(b.name),
   };
-  const heads = ['take(rows)', 'dropDeleted(list, rows)', 'async read()', 'async readScope()', 'async readAll()', 'async readShared()', 'async run(row, action, said = (why) => `${ identityQuoted(row.title) }: ${ why }`)', 'async adminAct(row, actionId)', 'ownerGroups()'];
+  const heads = ['take(rows)', 'dropDeleted(list, rows)', 'async read()', 'async readScope()', 'async readAll()', 'async readShared()', 'async run(row, action, said = (why) => `${ identityQuoted(row.title) }: ${ why }`)', 'async adminAct(row, actionId)', 'ownerGroups(source = this.shown)'];
   const methods = new Function(...Object.keys(deps), `return {\n${ heads.map(method).join('') }};`)(...Object.values(deps));
 
   return {

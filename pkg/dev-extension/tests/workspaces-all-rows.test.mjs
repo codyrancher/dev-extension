@@ -31,9 +31,9 @@ test('no Open on a row the viewer cannot open: Pause while it runs, Start while 
   for (const narrow of [false, true]) {
     const it = await shown(t, [theirs('lte-up'), theirs('lte-off', { state: 'stopped', replicas: 0, ready: 0 })], { narrow });
 
-    assert.deepEqual(it.buttons('lte-up'), ['Pause…', 'Delete the workspace…']);
-    assert.deepEqual(it.buttons('lte-off'), ['Start…', 'Delete the workspace…']);
-    assert.deepEqual(it.view.rows.find((row) => row.name === 'lte-up').button.menu.map((item) => item.id), ['admin-delete'], 'and no line above it');
+    assert.deepEqual(it.buttons('lte-up'), ['Pause…', 'Pin to top', 'Delete the workspace…']);
+    assert.deepEqual(it.buttons('lte-off'), ['Start…', 'Pin to top', 'Delete the workspace…']);
+    assert.deepEqual(it.view.rows.find((row) => row.name === 'lte-up').button.menu.map((item) => item.id), ['pin', 'pin-divider', 'admin-delete'], 'pin first, divider, then delete');
     assert.equal(it.row('lte-up').querySelector('[data-label]').dataset.label, 'Pause Work on lte-up');
     // Its name and the row around it lead nowhere either.
     assert.equal(it.row('lte-up').querySelector('[data-stub="UiLink"]'), null);
@@ -63,7 +63,7 @@ test('the button asks why, as its row in the caret did', async(t) => {
 test('one that is shared with the administrator opens from All too', async(t) => {
   const it = await shown(t, [theirs('lte-up')], { shared: [theirs('lte-up', { shareRole: 'viewer' })] });
 
-  assert.deepEqual(it.buttons('lte-up'), ['Open', 'Pause the workspace…', 'Delete the workspace…']);
+  assert.deepEqual(it.buttons('lte-up'), ['Open', 'Pin to top', 'Pause the workspace…', 'Delete the workspace…']);
 });
 
 test('no button that does nothing: one never made has only Delete, and one that goes, or whose owner left, has none', async(t) => {
@@ -71,7 +71,7 @@ test('no button that does nothing: one never made has only Delete, and one that 
     theirs('lte-unmade', { state: 'creating', takenOut: true }), theirs('lte-going'), theirs('lte-left', { owner: 'u-kai', ownerDisplayName: 'Kai Ito', ownerRemoved: true }),
   ]);
 
-  assert.deepEqual(it.buttons('lte-unmade'), ['Delete…']);
+  assert.deepEqual(it.buttons('lte-unmade'), ['Delete…', 'Pin to top']);
   assert.equal(it.row('lte-unmade').querySelector('[data-label]').getAttribute('variant'), 'danger');
   assert.deepEqual(it.buttons('lte-left'), []);
   it.view.deleting = { 'lte-going': 'all' };
@@ -91,7 +91,7 @@ test('a machine\'s workspace opens as ever, its Remove behind the caret', async(
   it.view.scope = 'mine';
   it.view.machines = [{ id: 'm-1', name: 'home', user: 'dev', state: 'connected', workspaces: [{ name: 'site', folder: '/home/dev/site' }] }];
   await flush();
-  assert.deepEqual(it.buttons('machine:site'), ['Open', 'Remove the workspace…']);
+  assert.deepEqual(it.buttons('machine:site'), ['Open', 'Pin to top', 'Remove the workspace…']);
   click(it.row('machine:site').querySelector('button'));
   assert.deepEqual(it.pushed(), ['/dev/c/_/machine-workspaces/site']);
 });
