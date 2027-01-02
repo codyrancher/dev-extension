@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   SIGNIN_COPY, SIGNIN_CHAT, SIGNIN_STEPS, SIGNIN_TITLE, SIGNIN_TRUST_MS, SIGNIN_SAY_MS,
-  agentSigninRow, isAuthExpiredText, signinScreen, signinNeeded, signinHealth, chatSignedOut, signinStart, signinSubmit,
+  agentSigninRow, isAuthExpiredText, signinCopy, signinScreen, signinNeeded, signinHealth, chatSignedOut, signinStart, signinSubmit,
 } from '../agent-signin.mjs';
 import { CONNECTIONS } from '../connections.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
@@ -116,7 +116,7 @@ test('the gate asks only for Claude Code read signed out, and not again just aft
   assert.equal(signinNeeded({ cli: { claude: { state: 'signed-in' } } }, { now }), false);
   assert.equal(signinNeeded({ cli: { claude: { state: 'unknown' } } }, { now }), false, 'a guess never stops an action');
   assert.equal(signinNeeded(null, { now }), false);
-  assert.equal(signinNeeded(out, { cli: 'agy', now }), false, 'Antigravity is not this sheet\'s');
+  assert.equal(signinNeeded(out, { cli: 'agy', now }), false, 'Antigravity is asked about its own sign-in (agy-signin.test.mjs)');
   assert.equal(signinNeeded(out, { signedInAt: now - 60_000, now }), false, 'signed in here a minute ago');
   assert.equal(signinNeeded(out, { signedInAt: now - SIGNIN_TRUST_MS, now }), true, 'past the five-minute read');
 
@@ -213,7 +213,7 @@ test('the sheet: what it is and what it is for, the CLI\'s page, a masked box, o
   const page = read('agent-signin.ts');
 
   assert.match(page, /new URLSearchParams\(window\.location\.search\)\.get\('signin-preview'\)/, 'a preview of each step, for captures');
-  assert.match(page, /title: SIGNIN_TITLE, cli: 'claude', by: 'panel', start: false,/, 'its own conversation, its pane started on its own (lap 6, T1), listed in the drawer while it lives (U1\'s dry run)');
+  assert.match(page, /title: cli === 'agy' \? SIGNIN_TITLE_AGY : SIGNIN_TITLE, cli, by: 'panel', start: false,/, 'its own conversation, its pane started on its own (lap 6, T1), listed in the drawer while it lives (U1\'s dry run)');
   assert.match(page, /if \(!askHosted\(\)\) \{\n\s+return Promise\.resolve\(false\);/, 'nobody to ask, nothing started');
   assert.equal(SIGNIN_TITLE, 'Claude Code sign-in');
 });
@@ -222,15 +222,15 @@ test('every "Sign in" for Claude Code opens the sheet, and every action that sta
   const gate = read('setup-status.ts');
 
   assert.match(gate, /if \(need === 'agent'\) \{\n\s+if \(!await requireAgentSignin\(sources\.health, ctx\.cli \|\| await newCliNow\(\)\)\) \{\n\s+return false;/);
-  assert.match(gate, /agent: +\(\) => askAgentSignin\(\),/, 'the setup step\'s own start');
-  assert.match(gate, /health: +signinHealth\(sources\.health, \{ signedInAt: agentSignedInAt\(\) \}\),/);
+  assert.match(gate, /agent: +\(\) => askAgentSignin\(null, \{ cli: sources\.prefs\?\.cli \|\| 'claude' \}\),/, 'the setup step\'s own start');
+  assert.match(gate, /health: +signinHealth\(sources\.health, \{ signedInAt: agentSignedInAt\(\), agySignedInAt: agentSignedInAt\('agy'\) \}\),/);
 
   const inbox = read('inbox.ts');
 
-  assert.match(inbox, /case 'signin': \{\n\s+await closeInbox\(\);\n[\s\S]*?if \(!\/Antigravity\/\.test\(String\(item\?\.title \|\| ''\)\)\) \{\n\s+return \(await import\('\.\/agent-signin'\)\)\.askAgentSignin\(\);/, 'the bell\'s item');
+  assert.match(inbox, /case 'signin': \{\n\s+await closeInbox\(\);\n\n\s+return \(await import\('\.\/agent-signin'\)\)\.askAgentSignin\(null, \{ cli: \/Antigravity\/\.test\(String\(item\?\.title \|\| ''\)\) \? 'agy' : 'claude' \}\);/, 'the bell\'s item');
   assert.match(inbox, /if \(action\.service === 'agent'\) \{\n\s+return \(await import\('\.\/agent-signin'\)\)\.askAgentSignin\(\);/, 'an expired sign-in\'s item');
   assert.match(read('components/connect/ConnectionsSection.vue'), /if \(id === 'agent'\) \{\n[^\n]*\n\s+await askAgentSignin\(\);/, 'Settings → Connections');
-  assert.match(read('chat-conversation.ts'), /async function login\(\): Promise<void> \{\n\s+error\.value = '';\n\s+await askAgentSignin\(null, \{ force: true \}\)/, 'the chat\'s Sign in');
+  assert.match(read('chat-conversation.ts'), /async function login\(\): Promise<void> \{\n\s+error\.value = '';\n\s+await askAgentSignin\(null, \{ force: true, cli: cli\.value \}\)/, 'the chat\'s Sign in');
   assert.match(read('components/chat/ChatQuestion.vue'), /await askAgentSignin\(\{/, 'a pane already at the sign-in prompt');
   // The actions that start an agent all pass through the gate with 'agent' (the tests of each pin their calls).
   for (const [file, needs] of [
@@ -246,7 +246,7 @@ test('every "Sign in" for Claude Code opens the sheet, and every action that sta
 test('the chat says Claude Code is not signed in, in those words, with Sign in (C8)', () => {
   assert.equal(chatSignedOut({ screen: SIGNED_OUT }), true, 'the footer');
   assert.equal(chatSignedOut({ screen: SIGNED_IN }), false);
-  assert.equal(chatSignedOut({ cli: 'agy', screen: SIGNED_OUT }), false, 'Antigravity says its own');
+  assert.equal(chatSignedOut({ cli: 'agy', screen: SIGNED_OUT }), false, 'not by Claude\'s words (agy-signin.test.mjs)');
   const said = [{ role: 'user', text: 'Fix it' }, { role: 'note', tone: 'error', text: 'Not logged in · Please run /login' }];
 
   assert.equal(chatSignedOut({ messages: said }), true, 'the CLI\'s own error, last');
@@ -271,7 +271,7 @@ test('the chat says Claude Code is not signed in, in those words, with Sign in (
 });
 
 test('the preview of the chat line, and the page writes the sheet makes are all ones the aggregator already forwards', () => {
-  assert.match(read('chat-conversation.ts'), /const signedOut = computed\(\(\) => \(SIGNIN_PREVIEW === 'chat' && cli\.value !== 'agy'\) \|\| chatSignedOut\(/);
+  assert.match(read('chat-conversation.ts'), /const signedOut = computed\(\(\) => SIGNIN_PREVIEW === 'chat' \|\| chatSignedOut\(/);
   for (const [method, url] of [['POST', '/conversations'], ['POST', '/conversations/agent-41/type'], ['POST', '/conversations/agent-41/keys'], ['DELETE', '/conversations/agent-41']]) {
     assert.ok(uiAggDevApiAllowed(method, url), `${ method } ${ url }`);
   }
@@ -296,9 +296,9 @@ test('AC-1 to AC-5: forced re-authentication bypasses cached health and prompt, 
   const tsSrc = read('agent-signin.ts');
 
   assert.match(tsSrc, /function signedIn\(step: 'done' \| 'already'\): void \{[\s\S]*?if \(step !== 'done'\) \{\s*return;\s*\}\s*const mine = run;\s*setTimeout\(/);
-  assert.match(tsSrc, /const started = await signinStart\(io, \{ force \}\);/);
+  assert.match(tsSrc, /const started = await signinStart\(io, \{ force, again \}\);/);
   assert.match(tsSrc, /export async function restartAgentSignin\(\{ force = false \}: \{ force\?: boolean \} = \{\}\)/);
-  assert.match(tsSrc, /export function askAgentSignin\(attach: SigninAttach \| null = null, \{ force = false \}: \{ force\?: boolean \} = \{\}\)/);
+  assert.match(tsSrc, /export function askAgentSignin\(attach: SigninAttach \| null = null, \{ force = false, cli = 'claude' \}: \{ force\?: boolean; cli\?: string \} = \{\}\)/);
 
   // AC-3: AgentSignin.vue renders enabled "Sign in again" on step === 'already' and calls restartAgentSignin({ force: true }).
   const restarts = [];
@@ -306,7 +306,7 @@ test('AC-1 to AC-5: forced re-authentication bypasses cached health and prompt, 
   const Sheet = compile('components/AgentSignin.vue', {
     ...Object.fromEntries(names.map((name) => [name, {}])),
     NarrowMixin:        {},
-    SIGNIN_COPY,
+    signinCopy,
     agentStartView:     () => null,
     restartAgentSignin: (opts) => restarts.push(opts),
   });
@@ -344,7 +344,7 @@ test('chat-conversation.ts forces login on click and auto-opens forced sign-in o
   const Vue = await import('vue');
   const src = read('chat-conversation.ts');
 
-  assert.match(src, /async function login\(\): Promise<void> \{\n\s+error\.value = '';\n\s+await askAgentSignin\(null, \{ force: true \}\)\.catch\(\(\) => false\);/);
+  assert.match(src, /async function login\(\): Promise<void> \{\n\s+error\.value = '';\n\s+await askAgentSignin\(null, \{ force: true, cli: cli\.value \}\)\.catch\(\(\) => false\);/);
 
   // Extract the real watch(signedOut, ...) statement from chat-conversation.ts and drive it with Vue reactivity.
   const watchMatch = /watch\(signedOut,\s*\(nowOut,\s*wasOut\)\s*=>\s*\{[\s\S]*?\n  \}\);/.exec(src);
@@ -369,8 +369,8 @@ test('chat-conversation.ts forces login on click and auto-opens forced sign-in o
     const pageVisit = () => ({ visited: () => visited });
 
     // eslint-disable-next-line no-new-func
-    new Function('watch', 'signedOut', 'SIGNIN_PREVIEW', 'typedBy', 'signinAsk', 'pageVisit', 'askAgentSignin', watchMatch[0])(
-      Vue.watch, signedOut, preview, typedBy, signinAsk, pageVisit, askAgentSignin,
+    new Function('watch', 'signedOut', 'SIGNIN_PREVIEW', 'typedBy', 'signinAsk', 'pageVisit', 'askAgentSignin', 'cli', watchMatch[0])(
+      Vue.watch, signedOut, preview, typedBy, signinAsk, pageVisit, askAgentSignin, cli,
     );
 
     return { messages, calls, signinAsk };
@@ -391,7 +391,7 @@ test('chat-conversation.ts forces login on click and auto-opens forced sign-in o
   assert.deepEqual(live.calls, []);
   live.messages.value = [...live.messages.value, expiredMsg];
   await Vue.nextTick();
-  assert.deepEqual(live.calls, [[null, { force: true }]], 'triggers forced sign-in once on false -> true');
+  assert.deepEqual(live.calls, [[null, { force: true, cli: 'claude' }]], 'triggers forced sign-in once on false -> true');
   // Staying signedOut on another update does not re-trigger.
   live.messages.value = [...live.messages.value, { role: 'assistant', text: 'OAuth access token has expired' }];
   await Vue.nextTick();
@@ -430,16 +430,16 @@ test('signing in immediately clears both signedOut and stale 401 error line, whi
   // agent-signin.ts exposes reactive signedInAtRef through agentSignedInAt().
   const tsSrc = read('agent-signin.ts');
 
-  assert.match(tsSrc, /const signedInAtRef = ref<number>/);
-  assert.match(tsSrc, /signedInAtRef\.value = at;/);
-  assert.match(tsSrc, /Math\.max\(signedInAtRef\.value, kept\)/);
+  assert.match(tsSrc, /const signedInAtRef = ref<Record<SigninCli, number>>/);
+  assert.match(tsSrc, /signedInAtRef\.value = \{ \.\.\.signedInAtRef\.value, \[cli\]: at \};/);
+  assert.match(tsSrc, /Math\.max\(signedInAtRef\.value\[of\], kept\)/);
 
   // Drive the real clear-on-signin watcher from chat-conversation.ts with Vue reactivity.
   const convSrc = read('chat-conversation.ts');
-  const clearWatch = /watch\(\(\) => agentSignedInAt\(\), \(at\) => \{[\s\S]*?\n  \}\);/.exec(convSrc);
+  const clearWatch = /watch\(\(\) => agentSignedInAt\(cli\.value\), \(at\) => \{[\s\S]*?\n  \}\);/.exec(convSrc);
 
   assert.ok(clearWatch, 'chat-conversation.ts watches agentSignedInAt() to clear stale auth error');
-  assert.match(convSrc, /signedInAt: agentSignedInAt\(\)/, 'signedOut passes reactive agentSignedInAt()');
+  assert.match(convSrc, /signedInAt: agentSignedInAt\(cli\.value\)/, 'signedOut passes reactive agentSignedInAt()');
 
   const signedInAtRef = Vue.ref(0);
   const agentSignedInAt = () => signedInAtRef.value;
@@ -448,8 +448,8 @@ test('signing in immediately clears both signedOut and stale 401 error line, whi
   const signedOut = Vue.computed(() => chatSignedOut({ cli: 'claude', screen: '', messages: messages.value, signedInAt: agentSignedInAt() }));
 
   // eslint-disable-next-line no-new-func
-  new Function('watch', 'agentSignedInAt', 'isAuthExpiredText', 'error', clearWatch[0])(
-    Vue.watch, agentSignedInAt, isAuthExpiredText, error,
+  new Function('watch', 'agentSignedInAt', 'isAuthExpiredText', 'error', 'cli', clearWatch[0])(
+    Vue.watch, agentSignedInAt, isAuthExpiredText, error, { value: 'claude' },
   );
 
   assert.equal(signedOut.value, true);

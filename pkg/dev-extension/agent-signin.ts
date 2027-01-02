@@ -1,9 +1,9 @@
-// The "Sign in to Claude Code" sheet's state and its flow, for the page (agent-signin.mjs has the rules and the
+// The "Sign in to Claude Code" sheet's state, which is Antigravity's too (`cli`: 'claude' unless a caller says 'agy') and its flow, for the page (agent-signin.mjs has the rules and the
 // flow itself). DevShell draws the sheet (components/AgentSignin.vue) while `signinAsk.open`.
 //
 //   askAgentSignin(attach?)    open the sheet; true once Claude Code is signed in (or already was), false for Not now
 //   requireAgentSignin(...)    the gate in front of every action that starts an agent (setup-status.ts)
-//   agentSignedInAt()          when this tab last signed it in, which outranks an older health read for a while
+//   agentSignedInAt(cli?)      when this tab last signed it in, which outranks an older health read for a while
 //
 // The sheet starts the CLI's own sign-in in a conversation of its own, or, from a chat whose pane is already at
 // Claude's sign-in prompt, takes that pane's page and hands the code back to it (`attach`). Nothing here starts
@@ -14,8 +14,8 @@
 // works, and its menu's Get a new link starts over. While it is open the sheet looks that the sign-in is still waiting.
 import { reactive, ref } from 'vue';
 import {
-  SIGNIN_TITLE, SIGNIN_STEPS, SIGNIN_PREVIEW_URL, SIGNIN_PREVIEW_TOOLS, SIGNIN_COPY, SIGNIN_ALIVE_MS, SIGNIN_OLD_MS,
-  signinNeeded, signinStart, signinSubmit, signinResume, signinAlive, signinKeptOf, signinKeepable,
+  SIGNIN_TITLE, SIGNIN_TITLE_AGY, SIGNIN_STEPS, SIGNIN_PREVIEW_URL, SIGNIN_PREVIEW_URL_AGY, SIGNIN_PREVIEW_TOOLS, SIGNIN_COPY, SIGNIN_ALIVE_MS, SIGNIN_OLD_MS,
+  signinCli, signinNeeded, signinStart, signinSubmit, signinResume, signinAlive, signinKeptOf, signinKeepable,
 } from './agent-signin.mjs';
 import { agentNow } from './agent-now';
 import { devFetch, DEV_API } from './api';
@@ -26,27 +26,36 @@ import { readKept, writeKept } from './page-memory.mjs';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
 
-/** A chat's own pane at Claude's sign-in prompt: its page, and how its code is handed back (ChatQuestion.vue). */
+/** The CLIs the sheet signs in. */
+export type SigninCli = 'claude' | 'agy';
+
+/** A chat's own pane at its CLI's sign-in prompt: its page, and how its code is handed back (ChatQuestion.vue). */
 export interface SigninAttach {
   url?: string;
   submit?: (code: string) => Promise<{ state: string; identity?: string }>;
 }
 
 /**
- * What the sheet draws. `step` is one of SIGNIN_STEPS; `at` is when its page was made (0 for a chat's own); `note` is a
+ * What the sheet draws. `cli` is whose sign-in it is. `step` is one of SIGNIN_STEPS; `at` is when its page was made (0 for a chat's own); `note` is a
  * sentence about the page (a new one replacing a kept one); `tools` is the agent pod's install while the sheet waits for
  * it (`installing`: dev-api's /system/agent-tools, null until read); `preview` is set only by `?signin-preview=`.
  */
-export const signinAsk = reactive<{ open: boolean; seq: number; step: string; url: string; at: number; note: string; error: string; preview: string; busy: boolean; tools: Json }>({
-  open: false, seq: 0, step: '', url: '', at: 0, note: '', error: '', preview: '', busy: false, tools: null,
+export const signinAsk = reactive<{ open: boolean; seq: number; cli: SigninCli; step: string; url: string; at: number; note: string; error: string; preview: string; busy: boolean; tools: Json }>({
+  open: false, seq: 0, cli: 'claude', step: '', url: '', at: 0, note: '', error: '', preview: '', busy: false, tools: null,
 });
 
-/** The conversation a sign-in started by this tab runs in, kept so one a reload interrupted is ended next time. */
-const LEFT_KEY = 'agent-signin.conversation';
-/** When this tab (or this browser, within the trust window) last signed Claude Code in. */
-const SIGNED_KEY = 'agent-signin.at';
-/** The sign-in the sheet was closed on, `{ id, url, at }`, kept waiting to be shown again. */
-const KEPT_KEY = 'agent-signin.link';
+/** What this browser keeps of Claude Code's sign-in, and of Antigravity's beside it: two sign-ins may wait at once. */
+const KEYS: Record<SigninCli, { left: string; signed: string; kept: string }> = {
+  claude: {
+    // The conversation a sign-in started by this tab runs in, kept so one a reload interrupted is ended next time.
+    left:   'agent-signin.conversation',
+    // When this tab (or this browser, within the trust window) last signed it in.
+    signed: 'agent-signin.at',
+    // The sign-in the sheet was closed on, `{ id, url, at }`, kept waiting to be shown again.
+    kept:   'agent-signin.link',
+  },
+  agy: { left: 'agent-signin.agy.conversation', signed: 'agent-signin.agy.at', kept: 'agent-signin.agy.link' },
+};
 
 let resolveAsk: ((ok: boolean) => void) | null = null;
 let attached: SigninAttach | null = null;
@@ -55,12 +64,16 @@ let conversation = '';
 let run = 0;
 let alive: ReturnType<typeof setInterval> | null = null;
 
-const signedInAtRef = ref<number>(Number(readKept(SIGNED_KEY)) || 0);
+const signedInAtRef = ref<Record<SigninCli, number>>({
+  claude: Number(readKept(KEYS.claude.signed)) || 0,
+  agy:    Number(readKept(KEYS.agy.signed)) || 0,
+});
 
-export function agentSignedInAt(): number {
-  const kept = Number(readKept(SIGNED_KEY)) || 0;
+export function agentSignedInAt(cli: string = 'claude'): number {
+  const of = signinCli(cli) as SigninCli;
+  const kept = Number(readKept(KEYS[of].signed)) || 0;
 
-  return Math.max(signedInAtRef.value, kept);
+  return Math.max(signedInAtRef.value[of], kept);
 }
 
 /**
@@ -77,11 +90,12 @@ async function signinHealthRead(timeoutMs: number): Promise<Json> {
   return usage?.cli && typeof usage.cli === 'object' ? { cli: usage.cli } : null;
 }
 
-/** The flow's reads and writes, through dev-api (conversations.ts), loaded when a sign-in starts. */
-async function pageIo(): Promise<Json> {
+/** The flow's reads and writes for `cli`'s sign-in, through dev-api (conversations.ts), loaded when a sign-in starts. */
+async function pageIo(cli: SigninCli = signinAsk.cli): Promise<Json> {
   const c = await import('./conversations');
 
   return {
+    cli,
     agent:  () => c.agentReady(),
     health: () => signinHealthRead(15_000),
     // Made, then started on its own: a start the agent pod refuses while it installs Claude Code is tried again once the
@@ -90,14 +104,14 @@ async function pageIo(): Promise<Json> {
     create: async() => {
       // A terminal whatever the person's Settings say: the sign-in is the CLI's own screen, typed into (P-20).
       const made = await c.createConversation({
-        title: SIGNIN_TITLE, cli: 'claude', by: 'panel', start: false, adapter: 'tmux',
+        title: cli === 'agy' ? SIGNIN_TITLE_AGY : SIGNIN_TITLE, cli, by: 'panel', start: false, adapter: 'tmux',
       });
 
-      writeKept(LEFT_KEY, made.id);
+      writeKept(KEYS[cli].left, made.id);
 
       return made;
     },
-    start:  (id: string) => c.startConversationPane(id, { cli: 'claude' }),
+    start:  (id: string) => c.startConversationPane(id, { cli }),
     tools:  () => devFetch(`${ DEV_API }/system/agent-tools`, { timeoutMs: 15_000 }),
     ready:  (id: string) => c.conversationReady(id),
     screen: async(id: string) => (await c.readConversationPlace(id, 'screen')).text,
@@ -105,8 +119,8 @@ async function pageIo(): Promise<Json> {
     keys:   (id: string, keys: string[], literal = false) => c.pressConversationKeys(id, keys, literal ? { literal: true } : {}),
     end:    async(id: string) => {
       await c.endConversation('', id);
-      if (readKept(LEFT_KEY) === id) {
-        writeKept(LEFT_KEY, '');
+      if (readKept(KEYS[cli].left) === id) {
+        writeKept(KEYS[cli].left, '');
       }
     },
   };
@@ -133,7 +147,9 @@ function showLink(id: string, url: string, at: number): void {
   signinAsk.at = at;
   signinAsk.step = 'url';
   signinAsk.busy = false;
-  writeKept(KEPT_KEY, JSON.stringify({ id, url, at }));
+  const { cli } = signinAsk;
+
+  writeKept(KEYS[cli].kept, JSON.stringify({ id, url, at }));
   stopAlive();
   const mine = run;
 
@@ -141,13 +157,13 @@ function showLink(id: string, url: string, at: number): void {
     if (mine !== run || !signinAsk.open || signinAsk.step !== 'url' || conversation !== id) {
       return;
     }
-    pageIo().then((io) => signinAlive(io, id)).then((ok) => {
+    pageIo(cli).then((io) => signinAlive(io, id)).then((ok) => {
       if (!ok && mine === run && signinAsk.step === 'url' && conversation === id) {
         // Its claude no longer waits for a code: nothing typed now could sign in, so the sheet says so.
         stopAlive();
         conversation = '';
-        writeKept(KEPT_KEY, '');
-        pageIo().then((io) => io.end(id)).catch(() => undefined);
+        writeKept(KEYS[cli].kept, '');
+        pageIo(cli).then((io) => io.end(id)).catch(() => undefined);
         signinAsk.step = 'expired';
       }
     }).catch(() => undefined);
@@ -156,15 +172,17 @@ function showLink(id: string, url: string, at: number): void {
 
 /** Signed in: `done` closes after a moment so the action that asked carries on; `already` stays open so "Sign in again" is reachable. */
 function signedIn(step: 'done' | 'already'): void {
+  const { cli } = signinAsk;
+
   stopAlive();
-  writeKept(KEPT_KEY, '');
+  writeKept(KEYS[cli].kept, '');
   signinAsk.step = step;
   signinAsk.busy = false;
   if (step === 'done') {
     const at = Date.now();
 
-    writeKept(SIGNED_KEY, String(at));
-    signedInAtRef.value = at;
+    writeKept(KEYS[cli].signed, String(at));
+    signedInAtRef.value = { ...signedInAtRef.value, [cli]: at };
   }
   conversation = '';
   // The setup step, the inbox's item and Settings' row read the sign-in again at once.
@@ -211,10 +229,11 @@ async function agentThere(io: Json, mine: number): Promise<boolean> {
 
 /**
  * Bring a sign-in page to the sheet: the kept one when it still waits (unless `fresh`, Get a new link), else the CLI's
- * sign-in started in a conversation of its own.
+ * sign-in started in a conversation of its own. `again`: the person's Sign in again, on a CLI said to be signed in.
  */
-async function begin(fresh = false, force = false): Promise<void> {
+async function begin(fresh = false, force = false, again = false): Promise<void> {
   const mine = ++run;
+  const keys = KEYS[signinAsk.cli];
 
   attached = null;
   stopAlive();
@@ -246,10 +265,10 @@ async function begin(fresh = false, force = false): Promise<void> {
     if (!await agentThere(io, mine)) {
       return;
     }
-    const kept = signinKeptOf(readKept(KEPT_KEY));
+    const kept = signinKeptOf(readKept(keys.kept));
     let replaced = false;
 
-    writeKept(KEPT_KEY, '');
+    writeKept(keys.kept, '');
     if (kept && !fresh && !force && signinKeepable(kept)) {
       const resumed = await signinResume(io, kept);
 
@@ -272,14 +291,14 @@ async function begin(fresh = false, force = false): Promise<void> {
       replaced = !fresh && !force;
       await io.end(kept.id).catch(() => undefined);
     }
-    const left = readKept(LEFT_KEY);
+    const left = readKept(keys.left);
 
     // One an earlier sign-in in this browser started and never finished (the tab was reloaded): this feature's own.
     if (left) {
       await io.end(left).catch(() => undefined);
-      writeKept(LEFT_KEY, '');
+      writeKept(keys.left, '');
     }
-    const started = await signinStart(io, { force });
+    const started = await signinStart(io, { force, again });
 
     if (mine !== run) {
       if (started.id) {
@@ -306,21 +325,26 @@ async function begin(fresh = false, force = false): Promise<void> {
 
 /**
  * Open the sheet. With `attach` (a chat's pane already at Claude's sign-in prompt) it signs that pane in; without,
- * it starts a sign-in of its own. Resolves true once signed in, false for Not now; false at once when no page that
- * draws the sheet is mounted (the drawer over a Rancher page), since nobody could answer it.
+ * it starts a sign-in of its own, `cli`'s. Resolves true once signed in, false for Not now; false at once when no page
+ * that draws the sheet is mounted (the drawer over a Rancher page), since nobody could answer it.
  */
-export function askAgentSignin(attach: SigninAttach | null = null, { force = false }: { force?: boolean } = {}): Promise<boolean> {
+export function askAgentSignin(attach: SigninAttach | null = null, { force = false, cli = 'claude' }: { force?: boolean; cli?: string } = {}): Promise<boolean> {
+  const of = signinCli(cli) as SigninCli;
+
   if (!askHosted()) {
     return Promise.resolve(false);
   }
   if (signinAsk.open) {
-    // One sheet: a second ask waits on the one that is up rather than starting another sign-in.
+    const same = signinAsk.cli === of;
+
+    // One sheet: a second ask waits on the one that is up rather than starting another sign-in. The other CLI's is not
+    // its answer, so that one opens once this is closed.
     return new Promise((resolve) => {
       const before = resolveAsk;
 
       resolveAsk = (ok: boolean) => {
         before?.(ok);
-        resolve(ok);
+        resolve(same ? ok : askAgentSignin(attach, { force, cli: of }));
       };
     });
   }
@@ -328,6 +352,7 @@ export function askAgentSignin(attach: SigninAttach | null = null, { force = fal
   return new Promise((resolve) => {
     resolveAsk = resolve;
     signinAsk.seq++;
+    signinAsk.cli = of;
     signinAsk.open = true;
     signinAsk.preview = '';
     if (attach?.submit && attach.url) {
@@ -382,6 +407,12 @@ export async function sendAgentSigninCode(code: string): Promise<void> {
       signinAsk.step = answer.step === 'failed' ? 'failed' : 'refused';
       signinAsk.error = answer.error || '';
       signinAsk.busy = false;
+      if (answer.more) {
+        // Antigravity asks something the sheet does not know: the conversation stays, for the person to answer it there.
+        conversation = '';
+        writeKept(KEYS[signinAsk.cli].left, '');
+        writeKept(KEYS[signinAsk.cli].kept, '');
+      }
     }
   } catch (e: Json) {
     if (mine === run) {
@@ -392,7 +423,7 @@ export async function sendAgentSigninCode(code: string): Promise<void> {
   }
 }
 
-/** Start over (Get a new link, or Sign in again with `force`): the sign-in so far is given up and a new one started. */
+/** Start over (Get a new link, or Sign in again, which is `force`): the sign-in so far is given up and a new one started. */
 export async function restartAgentSignin({ force = false }: { force?: boolean } = {}): Promise<void> {
   if (signinAsk.preview) {
     return;
@@ -401,11 +432,11 @@ export async function restartAgentSignin({ force = false }: { force?: boolean } 
 
   conversation = '';
   stopAlive();
-  writeKept(KEPT_KEY, '');
+  writeKept(KEYS[signinAsk.cli].kept, '');
   if (left) {
     await (await pageIo()).end(left).catch(() => undefined);
   }
-  await begin(true, force);
+  await begin(true, force, force);
 }
 
 /**
@@ -422,50 +453,53 @@ export function closeAgentSignin(closed = false): void {
   run++;
   stopAlive();
   const left = ok || keep ? '' : conversation;
+  const { cli } = signinAsk;
 
   if (!keep && !signinAsk.preview) {
-    writeKept(KEPT_KEY, '');
+    writeKept(KEYS[cli].kept, '');
   }
   conversation = '';
   attached = null;
   signinAsk.open = false;
   signinAsk.busy = false;
   if (left && !signinAsk.preview) {
-    pageIo().then((io) => io.end(left)).catch(() => undefined);
+    pageIo(cli).then((io) => io.end(left)).catch(() => undefined);
   }
   signinAsk.preview = '';
   settle(ok);
 }
 
 /**
- * The gate (setup-status.ts's requireSetup, for 'agent'): true when the action may start its agent - Claude Code is
- * not read signed out, or it was signed in just now - and otherwise the sheet's answer.
+ * The gate (setup-status.ts's requireSetup, for 'agent'): true when the action may start its agent - its CLI is not
+ * read signed out, or it was signed in just now - and otherwise the sheet's answer.
  */
 export async function requireAgentSignin(health: Json, cli = 'claude'): Promise<boolean> {
   // A page that has not heard the health yet (pressed straight after it loaded) reads it once rather than guess.
-  const read = health || (cli === 'claude' ? await signinHealthRead(10_000).catch(() => null) : null);
+  const read = health || await signinHealthRead(10_000).catch(() => null);
 
-  if (!signinNeeded(read, { cli, signedInAt: agentSignedInAt() })) {
+  if (!signinNeeded(read, { cli, signedInAt: agentSignedInAt(cli) })) {
     return true;
   }
 
-  return askAgentSignin();
+  return askAgentSignin(null, { cli });
 }
 
 /*
  * `?signin-preview=<step>` draws the sheet in that step for a capture: nothing is read, started or sent, and its
- * buttons only close it. `?signin-preview=chat` instead draws a Claude chat's signed-out line (ChatPane.vue).
+ * buttons only close it. `?signin-preview=chat` instead draws a chat's signed-out line (ChatPane.vue). `&signin-cli=agy`
+ * draws Antigravity's.
  */
 export const SIGNIN_PREVIEW = typeof window === 'undefined' ? '' : (new URLSearchParams(window.location.search).get('signin-preview') || '');
 
 if (SIGNIN_STEPS.includes(SIGNIN_PREVIEW)) {
+  signinAsk.cli = signinCli(new URLSearchParams(window.location.search).get('signin-cli')) as SigninCli;
   signinAsk.open = true;
   signinAsk.seq++;
   signinAsk.preview = SIGNIN_PREVIEW;
   signinAsk.step = SIGNIN_PREVIEW;
-  signinAsk.url = ['url', 'checking', 'refused'].includes(SIGNIN_PREVIEW) ? SIGNIN_PREVIEW_URL : '';
+  signinAsk.url = ['url', 'checking', 'refused'].includes(SIGNIN_PREVIEW) ? (signinAsk.cli === 'agy' ? SIGNIN_PREVIEW_URL_AGY : SIGNIN_PREVIEW_URL) : '';
   // `?signin-preview=url&signin-age=old` draws a page made long enough ago for the sheet to say it may have stopped working.
   signinAsk.at = signinAsk.url ? Date.now() - (new URLSearchParams(window.location.search).get('signin-age') === 'old' ? SIGNIN_OLD_MS + 60_000 : 2 * 60_000) : 0;
-  signinAsk.error = SIGNIN_PREVIEW === 'failed' ? 'Claude Code did not show its sign-in page.' : '';
-  signinAsk.tools = SIGNIN_PREVIEW === 'installing' ? { ...SIGNIN_PREVIEW_TOOLS } : null;
+  signinAsk.error = SIGNIN_PREVIEW === 'failed' ? `${ signinAsk.cli === 'agy' ? 'Antigravity' : 'Claude Code' } did not show its sign-in page.` : '';
+  signinAsk.tools = SIGNIN_PREVIEW === 'installing' && signinAsk.cli !== 'agy' ? { ...SIGNIN_PREVIEW_TOOLS } : null;
 }

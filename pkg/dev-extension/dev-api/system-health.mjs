@@ -55,7 +55,8 @@ function systemHealthCliOf(read, name) {
   }
   const error = String(read.error || '');
 
-  if (/not signed in|has expired|login has expired/i.test(error)) {
+  // `authentication required`: agy's, from an agent pod whose plan-usage.mjs is older than this dev-api.
+  if (/not signed in|has expired|authentication required/i.test(error)) {
     return { state: 'signed-out', detail: /expired/i.test(error) ? `${ name }'s login has expired.` : `${ name } is signed out.` };
   }
   if (/not installed/i.test(error)) {

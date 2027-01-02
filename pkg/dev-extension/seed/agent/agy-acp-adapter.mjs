@@ -50,6 +50,21 @@ function takeContext(dir, id) {
 export const RESUME_FAILED = 'resume-failed';
 /** A start agy did not answer (it exited, or an RPC of the start failed): agents-api acks a warm with it (ST-9). */
 export const START_FAILED = 'start-failed';
+/** An agy that is not signed in, as claude's turns say it: the failure's `code` and the state's `errorCode`. */
+export const SIGNED_OUT = 'signed-out';
+
+/** Whether agy refused an RPC because nobody is signed in: ACP's `auth_required`, -32000, whose words are agy's own. */
+export function agySignedOut(err) {
+  return /authentication required|not (?:signed|logged) in|invalid_grant/i.test(String(err?.message || ''));
+}
+
+/**
+ * Whether a turn is agy's own warning that its sign-in stopped working while it ran, and nothing else: it ends such a
+ * turn as any other, with "⚠ …" for its answer. Never an answer that talks about one.
+ */
+export function agyTurnSignedOut(text) {
+  return /^\s*⚠/.test(String(text || '')) && String(text).length < 1000 && agySignedOut({ message: text });
+}
 const DEFAULT_RPC_TIMEOUT_MS = 30_000;
 /**
  * How long opening a session (resume, load or new, however many it takes) may take in all. agy answers it once its
@@ -486,6 +501,10 @@ export class AgyAcpAdapter extends CliAdapter {
           refused = null;
           break;
         } catch (err) {
+          // Signed out, its session is still there: not a reopen that failed, and not a reason for a new one.
+          if (agySignedOut(err)) {
+            throw err;
+          }
           refused = err;
         }
       }
@@ -552,11 +571,13 @@ export class AgyAcpAdapter extends CliAdapter {
       this._starting = false;
       // agy's last words, if it said any; a session it cannot reopen says why in its answer (CC-2).
       const words = err?.code === RESUME_FAILED ? '' : this._lastWords();
-      const failed = err?.code === RESUME_FAILED ? err : Object.assign(new Error(words || err?.message || String(err)), { code: START_FAILED, cause: err });
+      const signedOut = agySignedOut(err);
+      const failed = err?.code === RESUME_FAILED ? err : Object.assign(new Error((!signedOut && words) || err?.message || String(err)), { code: signedOut ? SIGNED_OUT : START_FAILED, cause: err });
 
       this.updateState({
         error: failed.message,
         phase: 'gone',
+        ...(signedOut ? { errorCode: SIGNED_OUT } : {}),
         ...(err?.code === RESUME_FAILED ? { closedReason: RESUME_FAILED } : {}),
       });
       // The exit that follows is this one's doing, not news: the reason the start failed stays the state's error.
@@ -863,6 +884,9 @@ export class AgyAcpAdapter extends CliAdapter {
     const { turnId, assistantTurn: turn } = active;
     const stopReason = result?.stopReason || 'end_turn';
 
+    if (stopReason !== 'cancelled' && agyTurnSignedOut(turn.text)) {
+      return this._promptFailed(active, new Error(turn.text.trim()));
+    }
     // `cancelled` when Stop asked for it, else `interrupted`: a turn agy ended by itself, which the page says
     // (chat-adapter.ts normalizeAdapterTurn) rather than going quietly idle.
     endTurn(turn, stopReason !== 'cancelled' ? 'completed' : (active.stop ? 'cancelled' : 'interrupted'));
@@ -897,8 +921,19 @@ export class AgyAcpAdapter extends CliAdapter {
       active.context?.back?.();
       err.unsent = true;
     }
-    this.updateState({ phase: this._exited ? 'gone' : 'idle', turnId: null, error });
-    this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { turnId: active.turnId, error });
+    const signedOut = !this._exited && agySignedOut(err);
+
+    this.updateState({
+      phase: this._exited || signedOut ? 'gone' : 'idle', turnId: null, error, ...(signedOut ? { errorCode: SIGNED_OUT } : {}),
+    });
+    this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { turnId: active.turnId, error, ...(signedOut ? { code: SIGNED_OUT } : {}) });
+    if (signedOut) {
+      // agy reads its sign-in when it starts: this one ends, so the next message starts one that has the new sign-in.
+      err.code = SIGNED_OUT;
+      this._shuttingDown = true;
+      await this._terminateProcess();
+      throw err;
+    }
     // An agy that cannot be written to takes no other message either: they wait for the next one.
     active.handed && this._scheduleQueueFlush();
     throw err;

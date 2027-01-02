@@ -2310,8 +2310,8 @@ const ADAPTER_MODE = /^(tmux|acp|stream-json)$/;
 /** Failures answered by name (`code`), for the page to word: agy-acp-adapter.mjs's RESUME_FAILED. */
 // `not-sent`: claude exited before taking the message, on its start and on one more (the stream-json adapter's).
 // `in-terminal`: the chat's terminal runs, and its agent there (wake). `terminal-not-stopped`: it was to stop for the
-// chat, and it is not sure that it did (stopTerminal).
-const FAILURE_CODES = new Set(['resume-failed', 'not-sent', 'start-failed', 'in-terminal', 'terminal-not-stopped']);
+// chat, and it is not sure that it did (stopTerminal). `signed-out`: agy is not signed in (agy-acp-adapter.mjs).
+const FAILURE_CODES = new Set(['resume-failed', 'not-sent', 'start-failed', 'in-terminal', 'terminal-not-stopped', 'signed-out']);
 
 function failureCode(e) {
   return FAILURE_CODES.has(e?.code) ? { code: e.code } : {};

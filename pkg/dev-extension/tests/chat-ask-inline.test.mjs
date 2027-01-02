@@ -8,6 +8,7 @@
 // chat-p1-pinned.test.mjs runs them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { signinCli, signinCopy } from '../agent-signin.mjs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { JSDOM } from 'jsdom';
@@ -663,6 +664,9 @@ const ChatQuestion = setupComponent('components/chat/ChatQuestion.vue', (from) =
   }
   if (from === '../../connect') {
     return { askState: { open: false }, askedByItself: new Set() };
+  }
+  if (from === '../../agent-signin.mjs') {
+    return { signinCli, signinCopy };
   }
   if (from === '../../agent-signin') {
     return { askAgentSignin: async() => {}, signinAsk: { open: false } };

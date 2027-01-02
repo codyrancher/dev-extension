@@ -178,12 +178,12 @@ test('agy chats and unknown/unpolled CLIs never trigger Claude signed-out or not
 
   assert.match(conv, /const heardList = ref<any>\(conversationsHeard\.answer \|\| null\);/, 'heardList seeded synchronously');
   assert.match(conv, /const cliKnown = computed<boolean>\(/, 'cliKnown tracks whether CLI is settled');
-  assert.match(conv, /chatSignedOut\(\{ cli: cliKnown\.value \? cli\.value : '',/, 'unpolled/unknown CLI not treated as Claude signedOut');
+  assert.match(conv, /chatSignedOut\(\{\n\s+cli: cliKnown\.value \? cli\.value : '',/, 'unpolled/unknown CLI not treated as Claude signedOut');
 
   const pane = read('components/ChatPane.vue');
 
   assert.match(pane, /mode:\s*\{\s*type:\s*String,\s*default:\s*''\s*\}/, 'ChatPane mode defaults to empty');
-  assert.match(pane, /v-if="signedOut && isClaude"\n\s+size="sm"\n\s+tone="error"\n\s+data-testid="chat-signed-out"/, 'signed-out text gated by isClaude');
+  assert.match(pane, /v-if="signedOut"\n\s+size="sm"\n\s+tone="error"\n\s+data-testid="chat-signed-out"/, 'signed-out text, by the chat\'s own CLI');
   assert.match(pane, /goneShown\(\)\s*\{\n\s+return !!\(this\.polledAt && this\.cliKnown && this\.pane\.gone\)/, 'goneShown waits for polledAt and cliKnown');
 
   const term = read('components/PodTerminal.vue');

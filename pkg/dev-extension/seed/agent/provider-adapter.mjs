@@ -587,8 +587,11 @@ export class ProviderAdapter extends EventEmitter {
     if (patch.error !== undefined) {
       if (patch.errorCode) {
         this.state.errorCode = String(patch.errorCode);
+        // When: a page that signed the CLI in since knows the failure for an old one.
+        this.state.erroredAt = Date.now();
       } else {
         delete this.state.errorCode;
+        delete this.state.erroredAt;
       }
     }
     // Why a session that is gone went, by name (`resume-failed`): kept until a start opens it again, which takes it

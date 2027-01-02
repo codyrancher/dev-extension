@@ -8,6 +8,7 @@
 import { test } from 'node:test';
 import * as chatDialog from '../chat-dialog.mjs';
 import assert from 'node:assert/strict';
+import { signinCli, signinCopy } from '../agent-signin.mjs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { JSDOM } from 'jsdom';
@@ -82,6 +83,7 @@ const ChatQuestion = (() => {
     '../../ui':           new Proxy({}, { get: (_, name) => primitive(String(name)) }),
     '../../now':          { useNow: () => Vue.ref(0) },
     '../../connect':      { askState: { open: false }, askedByItself: new Set() },
+    '../../agent-signin.mjs': { signinCli, signinCopy },
     '../../agent-signin': { askAgentSignin: async() => {}, signinAsk: { open: false } },
     '../../chat':         { renderMarkdown: (t) => `<p>${ t }</p>` },
     '../../chat-dialog.mjs': chatDialog,

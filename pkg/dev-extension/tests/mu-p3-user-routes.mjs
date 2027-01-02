@@ -671,6 +671,12 @@ export const MU_P3_USER_ROUTES = [
     from: ['agent-signin.ts:health'],
   },
   {
+    call: 'GET /system/fs/file', now: 'a', where: 'drawer and conversations', decision: 'admin',
+    // A chat's thumbnail (thumbFor, which the scan names by the line above it): refused quietly for anyone else, whose
+    // thumbnail is read through its own pod then.
+    from: ['chat-conversation.ts:queued'],
+  },
+  {
     call: 'GET /system/health', now: 'a', where: 'drawer and conversations; every page: load; Settings and setup', decision: 'admin',
     from: [
       'agent-signin.ts:signinHealthRead', 'api-bootstrap.ts:probeDevApiHealth', 'setup-status.ts:watchHealth (hub)',

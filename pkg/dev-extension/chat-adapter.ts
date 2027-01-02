@@ -265,6 +265,8 @@ export function projectAdapterState(
 
     // Why it is gone, when agents-api says: agy's `resume-failed` (CC-2) is said as such, not as "not running".
     closedReason: src.closedReason ? String(src.closedReason) : '',
+    // When its CLI was refused for not being signed in (ms), 0 for never.
+    signedOutAt:  src.errorCode === 'signed-out' ? Number(src.erroredAt) || 0 : 0,
     // What agents-api holds for a machine that has not taken it (C8): a pod chat has none.
     machineHeld:  Array.isArray(src.machineHeld) ? src.machineHeld.filter((t: any) => typeof t === 'string' && t) : [],
     resting:      !!src.resting && !src.terminal,

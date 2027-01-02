@@ -243,7 +243,7 @@ test('N4: the button\'s menu always has Get a new link; Not now keeps the page; 
   assert.match(flow, /const keep = !ok && !attached && signinAsk\.step === 'url' && !!conversation;/);
   assert.match(flow, /const left = ok \|\| keep \? '' : conversation;/);
   assert.match(flow, /if \(kept && !fresh && !force && signinKeepable\(kept\)\) \{\n\s+const resumed = await signinResume\(io, kept\);/);
-  assert.match(flow, /await begin\(true, force\);\n\}/, 'Get a new link never reuses');
+  assert.match(flow, /await begin\(true, force, force\);\n\}/, 'Get a new link never reuses');
   assert.match(flow, /signinAsk\.note = replaced \? SIGNIN_COPY\.replaced : '';/, 'a page that replaced a kept one says so');
   assert.match(flow, /if \(!ok && mine === run && signinAsk\.step === 'url' && conversation === id\) \{[\s\S]{0,400}signinAsk\.step = 'expired';/);
 });
@@ -255,10 +255,10 @@ test('N5: the empty drawer asks for the sign-in while Claude Code is signed out,
 
   assert.doesNotMatch(panel, /Pick a prompt to put it in the box/);
   assert.match(panel, /Pick a prompt to start a conversation with it, then change it or send it\./);
-  assert.match(panel, /return signinNeeded\(this\.cliHealth, \{ cli: this\.defaultCli \|\| 'claude', signedInAt: agentSignedInAt\(\) \}\);/);
+  assert.match(panel, /return signinNeeded\(this\.cliHealth, \{ cli: this\.defaultCli \|\| 'claude', signedInAt: agentSignedInAt\(this\.defaultCli\) \}\);/);
   assert.match(panel, /this\.cliHealth = setupHealth\(\);/);
   assert.match(panel, /<Box\n\s+v-if="signedOut && !refused"\n\s+pad="4"\n\s+>\n\s+<Stack\n[\s\S]{0,200}data-testid="agent-panel-signin"/);
-  assert.match(panel, /if \(askHosted\(\)\) \{\n\s+await askAgentSignin\(\);/);
+  assert.match(panel, /if \(askHosted\(\)\) \{\n\s+await askAgentSignin\(null, \{ cli: this\.defaultCli \}\);/);
   assert.match(panel, /hash: '#connections\/agent'/, 'over a Rancher page, Settings\' row for it');
   assert.equal(SIGNIN_DRAWER.line, 'Sign in to Claude Code to talk to your agent.');
 });
@@ -314,8 +314,8 @@ test('N8: the Agent CLI card says whether Claude Code is signed in, with Sign in
   assert.equal(agentSigninRow(null).statusText, 'Not checked yet');
   const settings = read('pages/Settings.vue');
 
-  assert.match(settings, /<UiList label="Claude Code sign-in">\n\s+<ConnectionRow\n\s+:row="agentRow"\n\s+@pick="pickAgent"/);
-  assert.match(settings, /return \(this\.cli \|\| 'claude'\) === 'claude' \? `\$\{ label \} · Not signed in` : `\$\{ label \} · Claude Code is not signed in`;/, 'said on the shut card too');
+  assert.match(settings, /<UiList label="Agent sign-ins">\n\s+<ConnectionRow\n\s+:row="agentRow"\n\s+@pick="pickAgent"\n\s+\/>\n\s+<ConnectionRow\n\s+:row="agyRow"\n\s+@pick="\(id\) => pickAgent\(id, 'agy'\)"/);
+  assert.match(settings, /return agy && this\.agentRow\.state === 'signed-out' \? `\$\{ label \} · Claude Code is not signed in` : label;/, 'said on the shut card too');
   const fresh = connectionGroups({});
 
   assert.deepEqual(fresh.yours.map((r) => r.id), ['github', 'agent'], 'a fresh install: GitHub and Claude Code, nothing folded over them');

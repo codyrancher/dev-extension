@@ -94,7 +94,7 @@ function setupAgentStep(prefs, health) {
   const cli = prefs?.cli || 'claude';
   const name = SETUP_CLI_NAMES[cli] || 'your coding agent';
   const step = {
-    id: 'agent', label: `Coding agent: ${ name }`, why: 'Your agents run on your Claude account. It asks you to sign in when it first starts.', required: false,
+    id: 'agent', label: `Coding agent: ${ name }`, why: `Your agents run on your ${ cli === 'agy' ? 'Google' : 'Claude' } account. It asks you to sign in when it first starts.`, required: false,
   };
   const signin = health?.cli?.[cli];
 

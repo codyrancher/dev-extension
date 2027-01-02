@@ -71,7 +71,7 @@ import {
   Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, UiWorking,
 } from '../ui';
 import { CONNECTION_CHAT_WARNING } from '../connections.mjs';
-import { SIGNIN_CHAT } from '../agent-signin.mjs';
+import { signinChat } from '../agent-signin.mjs';
 import { restartQuestion } from '../chat-restart.mjs';
 import { continueAfterInterrupted, interruptedLine } from '../chat-interrupted.mjs';
 import { pressHold } from '../chat-press-hold.mjs';
@@ -220,7 +220,6 @@ export default {
       waitsRead: new WeakMap(),
       agyModes:        AGY_MODES,
       secretWarningText: CONNECTION_CHAT_WARNING,
-      signinChat:      SIGNIN_CHAT,
       // `rendered` is what this template has always called the turns.
       rendered:        conversation.turns,
       pickCommandText: conversation.pickCommand,
@@ -398,6 +397,11 @@ export default {
       return this.cli !== 'agy';
     },
 
+    /** The words for this chat's CLI not being signed in, and its button. */
+    signinChat() {
+      return signinChat(this.cli);
+    },
+
     /** What each message was refused for want of, by its key: what the agent said and what its tools answered. */
     credentialWaitsByKey(_, before) {
       const out = {};
@@ -469,7 +473,7 @@ export default {
 
     /** Whether the status row's left has anything to say; without, the cost and the controls hold the row alone. */
     statusLeft() {
-      return !!((this.view === 'main' && (this.anyWorking || this.asksYou || this.machineWaiting)) || (this.signedOut && this.isClaude) || this.pasting || this.reconnecting || this.connecting || this.restingShown || this.goneShown || this.lineWords || this.wakeWords);
+      return !!((this.view === 'main' && (this.anyWorking || this.asksYou || this.machineWaiting)) || this.signedOut || this.pasting || this.reconnecting || this.connecting || this.restingShown || this.goneShown || this.lineWords || this.wakeWords);
     },
     /** The socket's one word (ST-1 to ST-3): connecting at first, reconnecting after a drop, and still connecting past 10 s. */
     connectionWords() {
@@ -546,7 +550,7 @@ export default {
     },
     /** "Stop it and go on here", beside the line that says the terminal has it. */
     bringBackShown() {
-      return this.canBringBack && this.restingShown && !this.pasting && !this.connecting && !this.reconnecting && !(this.signedOut && this.isClaude);
+      return this.canBringBack && this.restingShown && !this.pasting && !this.connecting && !this.reconnecting && !this.signedOut;
     },
     /** "Not running", but not before a poll and CLI have settled or between a restart's stop and its start. */
     goneShown() {
@@ -2738,7 +2742,7 @@ export default {
             </Row>
             <!-- What is left of the line: its words truncate here, with the whole of them in their title. -->
             <Box
-              v-if="(signedOut && isClaude) || pasting || reconnecting || connecting || restingShown || goneShown || lineWords || wakeWords"
+              v-if="signedOut || pasting || reconnecting || connecting || restingShown || goneShown || lineWords || wakeWords"
               fill
             >
               <Row
@@ -2751,9 +2755,9 @@ export default {
                   role="status"
                   data-testid="chat-status-state"
                 >
-                  <!-- Claude Code signed out says so first: whatever a send failed with after it is that (C8). -->
+                  <!-- Its CLI signed out says so first: whatever a send failed with after it is that (C8). -->
                   <UiText
-                    v-if="signedOut && isClaude"
+                    v-if="signedOut"
                     size="sm"
                     tone="error"
                     data-testid="chat-signed-out"
@@ -2880,7 +2884,7 @@ export default {
                   </UiText>
                 </Row>
                 <UiButton
-                  v-if="lineAction && !pasting && !(signedOut && isClaude)"
+                  v-if="lineAction && !pasting && !signedOut"
                   variant="link"
                   size="xs"
                   :busy="lineBusy"
@@ -2899,9 +2903,9 @@ export default {
                 >
                   Stop it and go on here
                 </UiButton>
-                <!-- The sign-in sheet (agent-signin.ts), for a Claude Code that says it is not signed in. -->
+                <!-- The sign-in sheet (agent-signin.ts), for a Claude Code or an Antigravity that says it is not signed in. -->
                 <UiButton
-                  v-if="signedOut && isClaude && !typedBy"
+                  v-if="signedOut && !typedBy"
                   variant="link"
                   size="xs"
                   data-testid="chat-signin"

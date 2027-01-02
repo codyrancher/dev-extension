@@ -774,15 +774,8 @@ export async function runInboxAction(item: Json): Promise<boolean> {
   }
   case 'signin': {
     await closeInbox();
-    // Claude Code's sign-in is its own sheet (agent-signin.ts); Antigravity's is still its conversation's, in the drawer.
-    if (!/Antigravity/.test(String(item?.title || ''))) {
-      return (await import('./agent-signin')).askAgentSignin();
-    }
-    const { openAgentPanel } = await import('./overlay');
 
-    await openAgentPanel();
-
-    return false;
+    return (await import('./agent-signin')).askAgentSignin(null, { cli: /Antigravity/.test(String(item?.title || '')) ? 'agy' : 'claude' });
   }
   case 'renew':
     await renewAgentCredential();

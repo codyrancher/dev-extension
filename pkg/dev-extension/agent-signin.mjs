@@ -16,20 +16,42 @@
 // caller's CLI is signed out, and it types /login only into a claude whose own screen says "Not logged in"; any
 // other screen ends its conversation and answers "already signed in".
 //
+// Antigravity's is the same sheet and the same flow (2027-01-02), by `cli` ('claude' when left out, `io.cli` in the
+// flow): its conversation shows its login select by itself, so nothing is typed to bring it up, and its page is
+// Google's. Signed in, its prompt has no login to run over it: Sign in again signs it out first (`/logout`), which the
+// sheet says before the press, and only that press does it.
+//
 // Plain JavaScript with the flow's reads and writes handed in (`io`), so tests/agent-signin.test.mjs can drive
 // it through every screen without a pod; agent-signin.ts hands it the real ones.
 import { CONNECTIONS, connectionAccountShown } from './connections.mjs';
 import { loginFrom } from './chat-state.mjs';
+import { agyScreen } from './agy-state.mjs';
 import { claudeConnectionLine, claudeConnectionStateText } from './claude-connection.mjs';
 
 /** The name of the conversation the sign-in runs in. It is never listed in the drawer (`by: 'api'`). */
 export const SIGNIN_TITLE = 'Claude Code sign-in';
+/** Antigravity's. Not SIGNIN_TITLE: seed/claude-platform-env.mjs knows that one as the Claude login's. */
+export const SIGNIN_TITLE_AGY = 'Antigravity sign-in';
+
+/** The CLIs the sheet signs in, by the name a sentence has for each. */
+export const SIGNIN_CLI_NAMES = { claude: 'Claude Code', agy: 'Antigravity' };
+
+/** The CLI a caller means: Claude Code for none, or one the sheet does not know. */
+export function signinCli(cli) {
+  return Object.hasOwn(SIGNIN_CLI_NAMES, String(cli || '')) ? String(cli) : 'claude';
+}
 
 /**
  * How long a claude that has drawn its prompt gets to say "Not logged in" before it is taken to be signed in. It says
  * so in the footer it draws with its prompt; the rest is room for a slow first frame.
  */
 export const SIGNIN_SAY_MS = 12_000;
+/** How long an agy gets to show its login select or its prompt: it asks Google about a saved sign-in first. */
+export const SIGNIN_AGY_SAY_MS = 40_000;
+/** How long an agy installed by its own pane (agy-session.sh) gets for that, before its first screen. */
+export const SIGNIN_AGY_INSTALL_MS = 5 * 60_000;
+/** A pasted code as keys: pieces of at most this many characters (agents-api's KEY_MAX is 256, at most 16 of them). */
+export const SIGNIN_KEYS_PIECE = 250;
 /** How long /login gets to show its sign-in page, from its method select. */
 export const SIGNIN_PAGE_MS = 45_000;
 /** How long a pasted code gets to be taken or refused. */
@@ -78,6 +100,26 @@ export const SIGNIN_COPY = {
   replaced: 'This is a new sign-in page. The one opened before no longer works.',
 };
 
+/** The same words for Antigravity, whose account is Google's. */
+const SIGNIN_COPY_AGY = {
+  ...SIGNIN_COPY,
+  title:    'Sign in to Antigravity',
+  what:     'The Google account Antigravity runs on.',
+  why:      'Your Antigravity conversations run on it.',
+  approve:  'Approve with your Google account, and copy the code it shows.',
+  starting: 'Starting Antigravity\'s sign-in…',
+  installing: 'Getting Antigravity ready for your agent. The sign-in carries on by itself when it is.',
+  installSlow: 'Antigravity is still being made ready for your agent. Try again in a few minutes; it carries on by itself.',
+  checking: 'Checking the code with Google…',
+  done:     'Signed in to Antigravity.',
+  already:  'You\'re already signed in to Antigravity. Signing in again signs it out first.',
+};
+
+/** The sheet's words for `cli`. */
+export function signinCopy(cli) {
+  return signinCli(cli) === 'agy' ? SIGNIN_COPY_AGY : SIGNIN_COPY;
+}
+
 /** The Agent CLI card's line while Claude Code is signed out (2026-12-01b, N8), and the drawer's (N5). */
 export const SIGNIN_AGENT_CLI = {
   signedOut: 'None of your conversations, fixes or reviews can start until you sign in to Claude Code.',
@@ -86,10 +128,23 @@ export const SIGNIN_AGENT_CLI = {
   // Claude Platform on AWS chosen: new conversations start, the ones that started on the login wait for it.
   awsLoginOut:    'The Claude login is signed out: conversations that started on it cannot resume until it is signed in.',
 };
+export const SIGNIN_AGY_OUT = 'Your Antigravity conversations can\'t start until you sign in to it.';
 export const SIGNIN_DRAWER = { line: 'Sign in to Claude Code to talk to your agent.', action: 'Sign in' };
+const SIGNIN_DRAWER_AGY = { ...SIGNIN_DRAWER, line: 'Sign in to Antigravity to talk to your agent.' };
+
+/** The drawer's words for the CLI the person's conversations run. */
+export function signinDrawer(cli) {
+  return signinCli(cli) === 'agy' ? SIGNIN_DRAWER_AGY : SIGNIN_DRAWER;
+}
 
 /** What the chat says when the conversation's Claude Code is signed out (C8), and its button. */
 export const SIGNIN_CHAT = { line: 'You\'re not signed in to Claude Code', action: 'Sign in' };
+const SIGNIN_CHAT_AGY = { ...SIGNIN_CHAT, line: 'You\'re not signed in to Antigravity' };
+
+/** The chat's words for its CLI; the usage bars' too. */
+export function signinChat(cli) {
+  return signinCli(cli) === 'agy' ? SIGNIN_CHAT_AGY : SIGNIN_CHAT;
+}
 
 /** The steps the sheet draws, in the order a sign-in meets them; `?signin-preview=<step>` draws any of them. */
 export const SIGNIN_STEPS = ['starting', 'installing', 'url', 'checking', 'done', 'already', 'refused', 'failed', 'expired'];
@@ -101,21 +156,22 @@ export const SIGNIN_PREVIEW_TOOLS = {
 
 /** A sign-in page for the previews, which open nothing and start nothing. */
 export const SIGNIN_PREVIEW_URL = 'https://claude.ai/oauth/authorize?code=true&client_id=preview&state=preview';
+export const SIGNIN_PREVIEW_URL_AGY = 'https://accounts.google.com/o/oauth2/auth?client_id=preview&state=preview';
 
 /**
- * Whether an action that starts the agent must ask for the sign-in first: Claude Code (the only CLI this sheet signs
- * in), read signed out by dev-api, and not signed in from this tab since that read could have seen it. An unread or
- * unknown health is not a reason to ask: the gate never stops an action on a guess.
+ * Whether an action that starts the agent must ask for the sign-in first: its CLI is read signed out by dev-api, and not
+ * signed in from this tab since that read could have seen it (`signedInAt`, that CLI's). An unread or unknown health is
+ * not a reason to ask: the gate never stops an action on a guess.
  *
  * @param {object|null} health dev-api's GET /system/health
  * @param {{ cli?: string, signedInAt?: number, now?: number }} [o]
  */
 export function signinNeeded(health, { cli = 'claude', signedInAt = 0, now = Date.now() } = {}) {
-  if ((cli || 'claude') !== 'claude') {
+  if (!Object.hasOwn(SIGNIN_CLI_NAMES, cli || 'claude') || (signedInAt && now - signedInAt < SIGNIN_TRUST_MS)) {
     return false;
   }
-  if (signedInAt && now - signedInAt < SIGNIN_TRUST_MS) {
-    return false;
+  if (cli === 'agy') {
+    return health?.cli?.agy?.state === 'signed-out';
   }
   // A new conversation starts on Claude Platform on AWS while it is chosen and Connected, so the login is not asked
   // for. Resuming one that started on the login still needs it, which its own pane asks for.
@@ -131,13 +187,23 @@ export function signinNeeded(health, { cli = 'claude', signedInAt = 0, now = Dat
 /**
  * The health as this tab should read it: signed in, for a while after a sign-in made here, whatever an older read
  * still says (the setup step, the inbox's item and Settings' row clear at once rather than five minutes later).
+ * `signedInAt` is Claude Code's, `agySignedInAt` Antigravity's; dev-api's `attention` counts only Claude Code's.
  */
-export function signinHealth(health, { signedInAt = 0, now = Date.now() } = {}) {
-  if (!health || health?.cli?.claude?.state !== 'signed-out' || !signedInAt || now - signedInAt >= SIGNIN_TRUST_MS) {
+export function signinHealth(health, { signedInAt = 0, agySignedInAt = 0, now = Date.now() } = {}) {
+  const fresh = (id, at) => health?.cli?.[id]?.state === 'signed-out' && !!at && now - at < SIGNIN_TRUST_MS;
+  const claude = fresh('claude', signedInAt);
+  const agy = fresh('agy', agySignedInAt);
+
+  if (!claude && !agy) {
     return health;
   }
+  const signedIn = (id) => ({ [id]: { ...health.cli[id], state: 'signed-in', detail: '' } });
 
-  return { ...health, cli: { ...health.cli, claude: { ...health.cli.claude, state: 'signed-in', detail: '' } }, attention: Math.max(0, (Number(health.attention) || 0) - 1) };
+  return {
+    ...health,
+    cli: { ...health.cli, ...(claude ? signedIn('claude') : {}), ...(agy ? signedIn('agy') : {}) },
+    ...(claude ? { attention: Math.max(0, (Number(health.attention) || 0) - 1) } : {}),
+  };
 }
 
 /**
@@ -226,12 +292,44 @@ export function agentSigninRow(health, { cli = 'claude', signedInAt = 0, now = D
 }
 
 /**
- * `?cli-preview=signed-out` reads Claude Code as signed out, for captures of what a signed-out Rancher shows (Settings'
+ * The same card's Antigravity row: whether it is signed in, and Sign in when not. What a signed-out one stops is said
+ * only once it has been signed in before (`login has expired`) or new conversations start with it: a person who never
+ * used it has nothing stopped.
+ */
+export function agySigninRow(health, { cli = 'claude', agySignedInAt = 0, now = Date.now() } = {}) {
+  const agy = signinHealth(health, { agySignedInAt, now })?.cli?.agy || {};
+  const out = agy.state === 'signed-out';
+  const used = cli === 'agy' || /expired/i.test(String(agy.detail || ''));
+  const base = {
+    id: 'agy-signin', name: 'Antigravity', state: agy.state || 'unknown', line: [], note: out && used ? SIGNIN_AGY_OUT : '', caret: [],
+  };
+
+  if (agy.state === 'signed-in') {
+    return {
+      ...base, statusText: 'Signed in', tone: 'done', face: { id: 'open', label: 'Open the agent' }, caret: [{ id: 'signin', label: SIGNIN_COPY_AGY.again }],
+    };
+  }
+
+  return {
+    ...base,
+    statusText: out ? 'Not signed in' : (agy.state === 'not-installed' ? 'Not installed yet' : 'Not checked yet'),
+    tone:       out && used ? 'attention' : 'secondary',
+    face:       { id: 'signin', label: 'Sign in' },
+  };
+}
+
+/**
+ * `?cli-preview=signed-out` reads Claude Code as signed out, and `?cli-preview=agy-signed-out` Antigravity, for captures of what a signed-out Rancher shows (Settings'
  * Agent CLI card and Connections row, the drawer). A Sign in pressed there still reads dev-api's own health before it
  * starts anything (signinStart), so it starts nothing where Claude Code is signed in.
  */
 export function signinPreviewHealth(health, search = '') {
-  if (new URLSearchParams(String(search || '')).get('cli-preview') !== 'signed-out') {
+  const asked = new URLSearchParams(String(search || '')).get('cli-preview');
+
+  if (asked === 'agy-signed-out') {
+    return { ...(health || {}), cli: { ...(health?.cli || {}), agy: { ...(health?.cli?.agy || {}), state: 'signed-out', detail: 'Antigravity\'s login has expired.' } } };
+  }
+  if (asked !== 'signed-out') {
     return health;
   }
 
@@ -259,7 +357,11 @@ export function signinInstallShare(tools) {
 }
 
 /** What the agent pod's install is doing, in a sentence for the sheet (agents-api's /tools as dev-api's /system/agent-tools). */
-export function signinInstallLine(tools) {
+export function signinInstallLine(tools, cli = 'claude') {
+  // Antigravity is installed after Claude Code there, or by its own pane where there is no read of it (null).
+  if (signinCli(cli) === 'agy' && (!tools || tools.step === 'agy')) {
+    return 'Installing Antigravity. It takes about a minute.';
+  }
   const mb = (n) => Math.round(Number(n) / 1_000_000);
   const share = signinInstallShare(tools);
 
@@ -299,12 +401,38 @@ function bottomOf(screen, lines = 8) {
  *   `prompt`      its prompt, saying nothing about a login: signed in, or not drawn yet
  *   ''            nothing to go on yet
  *
+ * agy's, from agyScreen: `method`, `url`, `refused` and `prompt`, which past a code is signed in; `installing` while its
+ * pane installs it, `failed` when it could not. Its color scheme, terms and trust questions come only once signed in.
+ *
  * @param {string} screen the pane's text
+ * @param {string} [cli]
  * @returns {{ step: string, url?: string }}
  */
-export function signinScreen(screen) {
+export function signinScreen(screen, cli = 'claude') {
   const text = String(screen || '').replace(/\r/g, '');
   const bottom = bottomOf(text, 14);
+
+  if (signinCli(cli) === 'agy') {
+    const seen = agyScreen(text);
+
+    if (seen.idle || ['trust', 'onboarding'].includes(seen.prompt?.kind)) {
+      return { step: 'prompt', ...(seen.idle ? { idle: true } : {}) };
+    }
+    if (seen.login?.refused) {
+      return { step: 'refused' };
+    }
+    if (seen.login?.url) {
+      return { step: 'url', url: seen.login.url };
+    }
+    if (seen.login) {
+      return { step: seen.login.kind === 'login' ? 'method' : '' };
+    }
+    if (/\[agy could not be installed/.test(bottom)) {
+      return { step: 'failed' };
+    }
+
+    return { step: /\binstalling the antigravity cli\b/i.test(bottom) ? 'installing' : '' };
+  }
 
   if (/Login successful/i.test(bottom)) {
     return { step: 'done' };
@@ -341,13 +469,19 @@ export function isAuthExpiredText(text) {
 /**
  * Whether a chat's Claude Code is signed out (C8): its footer says "Not logged in", or the last thing the
  * conversation said is the CLI's own signed-out / expired OAuth error (newer than `signedInAt` when given).
- * Claude's only: agy says its own words.
  *
- * @param {{ cli?: string, screen?: string, messages?: object[], signedInAt?: number }} o
+ * Antigravity's is the chat service's word for it (agy-acp-adapter.mjs's SIGNED_OUT), never words in the conversation:
+ * `failed`, when its chat's state or a message of it was refused by that name (ms, 0 for never), newer than `signedInAt`.
+ * In a terminal its login select is a question of its own, with its own Sign in (ChatQuestion.vue).
+ *
+ * @param {{ cli?: string, screen?: string, messages?: object[], failed?: number, signedInAt?: number }} o
  */
 export function chatSignedOut({
-  cli = 'claude', screen = '', messages = [], signedInAt = 0,
+  cli = 'claude', screen = '', messages = [], failed = 0, signedInAt = 0,
 } = {}) {
+  if (cli === 'agy') {
+    return failed > 0 && failed > signedInAt;
+  }
   if (cli !== 'claude') {
     return false;
   }
@@ -379,7 +513,7 @@ const clock = (io) => (io.now ? io.now() : Date.now());
 async function lookFor(io, id, ms, want) {
   for (const until = clock(io) + ms; clock(io) < until;) {
     const screen = await io.screen(id).catch(() => '');
-    const seen = want(signinScreen(screen), screen);
+    const seen = want(signinScreen(screen, io.cli), screen);
 
     if (seen) {
       return seen;
@@ -410,7 +544,7 @@ async function toolsWait(io, until, { after = false } = {}) {
 
     if (!tools?.installing) {
       if (after && tools && !tools.ready && tools.step === 'failed') {
-        throw new Error(`Claude Code could not be installed in the agent pod${ tools.error ? `: ${ tools.error }` : '.' }`);
+        throw new Error(`${ SIGNIN_CLI_NAMES[signinCli(io.cli)] } could not be installed in the agent pod${ tools.error ? `: ${ tools.error }` : '.' }`);
       }
       if (after && !tools) {
         // Nothing to read progress from: the start's own wait (30 s in shell.sh) paces the next try, with this beside it.
@@ -421,7 +555,7 @@ async function toolsWait(io, until, { after = false } = {}) {
     }
     io.installing?.(tools);
     if (clock(io) >= until) {
-      throw new Error(SIGNIN_COPY.installSlow);
+      throw new Error(signinCopy(io.cli).installSlow);
     }
     await pause(io, SIGNIN_TOOLS_LOOK_MS);
   }
@@ -449,11 +583,68 @@ async function paneStarted(io, id, until) {
       }
       io.installing?.(null);
       if (clock(io) >= until) {
-        throw new Error(SIGNIN_COPY.installSlow);
+        throw new Error(signinCopy(io.cli).installSlow);
       }
       await toolsWait(io, until, { after: true });
     }
   }
+}
+
+/**
+ * agy's way to its sign-in page, in the conversation `id` already started: `{ step: 'url', url }`, or null when it turned
+ * out to be signed in. It shows its login select by itself, whose first row is the Google account. Signed in, it is
+ * asked to sign out only when the person chose Sign in again (`again`).
+ */
+async function agyPage(io, id, again) {
+  const first = await agyFirst(io, id);
+
+  if (first?.step === 'failed') {
+    throw new Error('Antigravity could not be installed in the agent pod.');
+  }
+  if (first?.step === 'prompt') {
+    if (!again) {
+      return null;
+    }
+    if (!first.idle) {
+      throw new Error('Antigravity asks something first. Answer it in its conversation, then sign in again.');
+    }
+    const said = await io.type(id, '/logout');
+
+    if (!['SENT', 'DIALOG', 'STUCK'].includes(said)) {
+      throw new Error(`Antigravity did not take /logout (${ said || 'no answer' }).`);
+    }
+  }
+  let chose = false;
+  const page = first?.step === 'url' ? first : await lookFor(io, id, SIGNIN_PAGE_MS, (s) => {
+    if (s.step === 'method' && !chose) {
+      chose = true;
+      io.keys(id, ['Enter']).catch(() => {});
+    }
+
+    return ['url', 'refused'].includes(s.step) ? s : null;
+  });
+
+  if (page?.step !== 'url') {
+    throw new Error('Antigravity did not show its sign-in page.');
+  }
+
+  return page;
+}
+
+/** agy's first screen that says where it is: after its install, when its own pane runs that, or null. */
+async function agyFirst(io, id) {
+  const look = (ms, also = []) => lookFor(io, id, ms, (s) => (['method', 'url', 'prompt', 'failed', ...also].includes(s.step) ? s : null));
+  const first = await look(SIGNIN_AGY_SAY_MS, ['installing']);
+
+  if (first?.step !== 'installing') {
+    return first;
+  }
+  io.installing?.(null);
+  const then = await look(SIGNIN_AGY_INSTALL_MS);
+
+  io.installed?.();
+
+  return then;
 }
 
 /**
@@ -464,14 +655,19 @@ async function paneStarted(io, id, until) {
  * refuses while the agent pod installs Claude Code; without it, create() started it), `tools()` (GET
  * /system/agent-tools), `installing(tools|null)` and `installed()` (the sheet's progress), `gone()` (the sheet gave up),
  * `ready(id)` (its prompt is drawn), `screen(id)` (its text), `type(id, text)` (typed and entered: the pane-send word),
- * `keys(id, keys)`, `end(id)`, and `sleep`/`now` for tests.
+ * `keys(id, keys)`, `end(id)`, `cli` (Claude Code's when absent), and `sleep`/`now` for tests.
+ *
+ * `force` does not take dev-api's word for it, which is minutes old. `again` is the person's Sign in again: a CLI that
+ * turns out to be signed in is signed in anew, which for agy starts with signing it out.
  */
-export async function signinStart(io, { force = false } = {}) {
+export async function signinStart(io, { force = false, again = false } = {}) {
   // The guard, before anything is made: a CLI dev-api has seen signed in is skipped unless the person asked to sign in again.
+  const cli = signinCli(io.cli);
+
   if (!force) {
     const health = await io.health().catch(() => null);
 
-    if (health?.cli?.claude?.state === 'signed-in') {
+    if (health?.cli?.[cli]?.state === 'signed-in') {
       return { step: 'already' };
     }
   }
@@ -487,6 +683,16 @@ export async function signinStart(io, { force = false } = {}) {
   }
   try {
     await paneStarted(io, id, until);
+    if (cli === 'agy') {
+      // Not `ready`, which waits out its minute for a prompt a signed-out agy does not draw.
+      const page = await agyPage(io, id, again);
+
+      if (!page) {
+        await io.end(id).catch(() => {});
+      }
+
+      return page ? { step: 'url', id, url: page.url } : { step: 'already' };
+    }
     await io.ready(id).catch(() => false);
     // What the CLI itself says. Only a claude that says it is not logged in is told /login, unless the person forced a re-login at a prompt.
     const wanted = force ? ['signed-out', 'prompt', 'method', 'url', 'done'] : ['signed-out', 'method', 'url', 'done'];
@@ -541,12 +747,12 @@ export async function signinStart(io, { force = false } = {}) {
 export async function signinResume(io, kept) {
   const health = await io.health().catch(() => null);
 
-  if (health?.cli?.claude?.state === 'signed-in') {
+  if (health?.cli?.[signinCli(io.cli)]?.state === 'signed-in') {
     await io.end(kept.id).catch(() => {});
 
     return { step: 'already' };
   }
-  const seen = signinScreen(await io.screen(kept.id).catch(() => ''));
+  const seen = signinScreen(await io.screen(kept.id).catch(() => ''), io.cli);
 
   if (seen.step === 'url' && seen.url) {
     return {
@@ -570,7 +776,7 @@ export async function signinAlive(io, id) {
   } catch (e) {
     return Number(e?.status) !== 404;
   }
-  const step = signinScreen(screen).step;
+  const step = signinScreen(screen, io.cli).step;
 
   return step === 'url' || step === '';
 }
@@ -578,12 +784,17 @@ export async function signinAlive(io, id) {
 /**
  * Hand the pasted code to the sign-in's claude and wait for its answer: `{ step: 'done' }` (its conversation ended),
  * or `{ step: 'refused' }`. The code goes into the pane only, never into a message or a log.
+ *
+ * @returns {Promise<{ step: string, error?: string, more?: boolean }>}
  */
 export async function signinSubmit(io, id, code) {
   const text = String(code || '').trim();
 
   if (!text) {
     return { step: 'refused' };
+  }
+  if (signinCli(io.cli) === 'agy') {
+    return agySubmit(io, id, text);
   }
   const said = await io.type(id, text).catch(() => 'NOPANE');
 
@@ -606,4 +817,42 @@ export async function signinSubmit(io, id, code) {
   await io.end(id).catch(() => {});
 
   return { step: 'done' };
+}
+
+/**
+ * agy's: the code as keys in its own field, since a message typed there is refused as its sign-in question's. Google's
+ * code is under a hundred characters, and the whole address of the page it came on, which agy takes too, some more.
+ * `more` is agy past the code and asking something the sheet does not know (a plan, a region, a check of the account):
+ * its conversation is left for the person to answer it in.
+ */
+async function agySubmit(io, id, text) {
+  const pieces = text.match(new RegExp(`.{1,${ SIGNIN_KEYS_PIECE }}`, 'gs')) || [];
+
+  if (pieces.length > 16) {
+    return { step: 'refused' };
+  }
+  try {
+    await io.keys(id, pieces, true);
+    await io.keys(id, ['Enter']);
+  } catch {
+    return { step: 'failed', error: 'The sign-in stopped before the code arrived. Start over.' };
+  }
+  let last = '';
+  const answer = await lookFor(io, id, SIGNIN_CODE_MS, (s) => {
+    last = s.step;
+
+    return ['prompt', 'refused'].includes(s.step) ? s : null;
+  });
+
+  if (answer?.step === 'prompt') {
+    await pause(io, 1500);
+    await io.end(id).catch(() => {});
+
+    return { step: 'done' };
+  }
+  if (!answer && last === '') {
+    return { step: 'failed', more: true, error: 'Antigravity took the code and asks for something more. Answer it in the “Antigravity sign-in” conversation in the drawer.' };
+  }
+
+  return { step: 'refused' };
 }

@@ -87,7 +87,7 @@ import { endedConversations } from '../conversation-ended.mjs';
 import { ensureAgentCredential } from '../credential';
 import { requireSetup, watchSetupStatus, setupHealth } from '../setup-status';
 import { askAgentSignin, agentSignedInAt } from '../agent-signin';
-import { signinNeeded, SIGNIN_DRAWER } from '../agent-signin.mjs';
+import { signinNeeded, signinDrawer } from '../agent-signin.mjs';
 import {
   agentNow, readAgent, agentPress, agentWake, whenAgentUp,
 } from '../agent-now';
@@ -212,7 +212,6 @@ export default {
       agentStarted: false,
       /** Whether the next start mints again: the panel opened by hand rather than coming back with the page. */
       remintOnStart: false,
-      signinCopy: SIGNIN_DRAWER,
       active:   '',
       /** The header the tab strip's conversation claims for its Terminal/Chat switch (conversation-head.ts). */
       tabHead:  createConversationHead(),
@@ -410,13 +409,18 @@ export default {
       return this.noAccess ? 'Workbench' : 'Assistant';
     },
 
-    /** Claude Code is read signed out, and it is what this person's conversations run: the empty panel asks for the sign-in first. */
+    /** The words for it, in the name of the CLI this person's conversations run. */
+    signinCopy() {
+      return signinDrawer(this.defaultCli);
+    },
+
+    /** The CLI this person's conversations run is read signed out: the empty panel asks for the sign-in first. */
     signedOut() {
       if (!this.prefsLoaded && DRAWER_PREVIEW !== 'empty') {
         return false;
       }
 
-      return signinNeeded(this.cliHealth, { cli: this.defaultCli || 'claude', signedInAt: agentSignedInAt() });
+      return signinNeeded(this.cliHealth, { cli: this.defaultCli || 'claude', signedInAt: agentSignedInAt(this.defaultCli) });
     },
 
     /** The Assistant's feed as drawn (assistant.ts, assistant-feed.mjs): its sections and the messages shown. */
@@ -1106,7 +1110,7 @@ export default {
     /** The empty panel's Sign in: the sheet, on a Workbench page; anywhere else, Settings' row for it, which opens it. */
     async signIn() {
       if (askHosted()) {
-        await askAgentSignin();
+        await askAgentSignin(null, { cli: this.defaultCli });
 
         return;
       }

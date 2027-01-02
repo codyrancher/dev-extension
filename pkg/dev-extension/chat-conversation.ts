@@ -273,7 +273,7 @@ export interface DialogOption {
   input?: boolean;
   /** A preview the question offers beside this answer (AskUserQuestion's `preview`). */
   preview?: string;
-  action?: 'other' | 'deny' | 'dismiss' | 'escape' | 'next' | 'back';
+  action?: 'other' | 'deny' | 'dismiss' | 'escape' | 'next' | 'back' | 'signin';
   /** The words an `input` row was given, when it is chosen; drawn, what it was answered with on a question gone back to. */
   text?: string;
 }
@@ -1225,19 +1225,34 @@ export function useConversation(source: () => ConversationSource) {
 
   /**
    * Claude Code says it is not signed in, in its footer or as the last thing the conversation said (C8): the chat
-   * says so in those words, with Sign in, rather than whatever a send then failed with. `?signin-preview=chat` draws it.
+   * says so in those words, with Sign in, rather than whatever a send then failed with. Antigravity's is the chat
+   * service's word for it (`signinFailed`). `?signin-preview=chat` draws it.
    */
-  const signedOut = computed(() => (SIGNIN_PREVIEW === 'chat' && cli.value !== 'agy') || chatSignedOut({ cli: cliKnown.value ? cli.value : '', screen: paneText.value, messages: messages.value, signedInAt: agentSignedInAt() }));
+  const signedOut = computed(() => SIGNIN_PREVIEW === 'chat' || chatSignedOut({
+    cli: cliKnown.value ? cli.value : '', screen: paneText.value, messages: messages.value, failed: signinFailed(), signedInAt: agentSignedInAt(cli.value),
+  }));
+
+  /**
+   * When this chat was last refused for a CLI that is not signed in: its state, or a message's ack. 0 for never, and for
+   * one on a machine, whose sign-in is there and said above the chat (MACHINE_SAID_CODES).
+   */
+  function signinFailed(): number {
+    if (onMachine.value) {
+      return 0;
+    }
+
+    return Math.max(Number(state.value?.signedOutAt) || 0, ...pending.value.filter((p: any) => p?.failed && p.code === 'signed-out').map((p: any) => Number(p.refusedAt) || 0));
+  }
 
   /** Clear any stale auth/401 error line above the composer as soon as the person finishes signing in. */
-  watch(() => agentSignedInAt(), (at) => {
+  watch(() => agentSignedInAt(cli.value), (at) => {
     if (at > 0 && isAuthExpiredText(error.value)) {
       error.value = '';
     }
   });
 
   /**
-   * When a live Claude chat transitions into `signedOut` (such as a 401 OAuth token expired error arriving),
+   * When a live chat transitions into `signedOut` (such as a 401 OAuth token expired error arriving),
    * open the forced sign-in sheet once so the person can re-authenticate without hunting for the button.
    * Non-immediate: skipped when already signed out on mount, in previews, on other people's chats, on
    * hidden/unvisited tabs, or when the sign-in sheet is already open.
@@ -1252,7 +1267,7 @@ export function useConversation(source: () => ConversationSource) {
     if (!pageVisit().visited()) {
       return;
     }
-    void askAgentSignin(null, { force: true }).catch(() => false);
+    void askAgentSignin(null, { force: true, cli: cli.value }).catch(() => false);
   });
 
   /**
@@ -2871,6 +2886,12 @@ export function useConversation(source: () => ConversationSource) {
 
         return;
       }
+      if (chosen.action === 'signin') {
+        // agy's login select, whose first row is the Google account: its page comes up for the sheet.
+        await keys('Enter');
+
+        return;
+      }
       if (!dialog) {
         return;
       }
@@ -3293,7 +3314,13 @@ export function useConversation(source: () => ConversationSource) {
       return;
     }
     try {
-      await say(text);
+      if (cli.value === 'agy') {
+        // Into its sign-in's own field: as a message it would be refused, since that field is a question of agy's.
+        await typeText(text);
+        await keys('Enter');
+      } else {
+        await say(text);
+      }
       code.value = '';
     } catch (e: any) {
       error.value = e.message || String(e);
@@ -3341,12 +3368,12 @@ export function useConversation(source: () => ConversationSource) {
   }
 
   /**
-   * Sign Claude Code in: the sign-in sheet (agent-signin.ts), which runs the CLI's own sign-in and takes the code,
+   * Sign the chat's CLI in: the sign-in sheet (agent-signin.ts), which runs the CLI's own sign-in and takes the code,
    * rather than /login typed here, which met a conversation that was not ready for it and said so in its own words.
    */
   async function login(): Promise<void> {
     error.value = '';
-    await askAgentSignin(null, { force: true }).catch(() => false);
+    await askAgentSignin(null, { force: true, cli: cli.value }).catch(() => false);
   }
 
   /**
@@ -5163,9 +5190,10 @@ export function useConversation(source: () => ConversationSource) {
             // why under it when agents-api said why in words a person reads (a picture too large, one no longer there),
             // by the rule the red line has, so a code a machine's line says is not said twice.
             devNote('chat', `${ paneId.value }: a message was refused`, e);
-            const refused = adapterErrorOf({ error: e.ack?.error, errorCode: e.code }, agentWord(), onMachine.value);
+            // Not signed in is the status line's to say, with its Sign in: not again under the message.
+            const refused = e.code === 'signed-out' ? '' : adapterErrorOf({ error: e.ack?.error, errorCode: e.code }, agentWord(), onMachine.value);
 
-            heldAs(next.key, { code: String(e.code || ''), refused });
+            heldAs(next.key, { code: String(e.code || ''), refused, refusedAt: Date.now() });
             settleCopy(next.key, 'unrecorded');
             wakeAwaitsAck = false;
             if (wakeSince && !state.value?.waking) {
@@ -5554,7 +5582,7 @@ export function useConversation(source: () => ConversationSource) {
       clearReconnecting();
     }
     noteAdapterWords(said.error);
-    const staleAuthErr = typeof isAuthExpiredText === 'function' && typeof agentSignedInAt === 'function' && isAuthExpiredText(state.value.error) && agentSignedInAt() > 0 && !(typeof signedOut !== 'undefined' && signedOut.value);
+    const staleAuthErr = typeof isAuthExpiredText === 'function' && typeof agentSignedInAt === 'function' && isAuthExpiredText(state.value.error) && agentSignedInAt(cli.value) > 0 && !(typeof signedOut !== 'undefined' && signedOut.value);
 
     if ((state.value.error && !staleAuthErr) || (!canForceSend.value && !forcing.value)) {
       error.value = staleAuthErr ? '' : state.value.error;

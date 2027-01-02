@@ -532,7 +532,8 @@ export function agyScreen(paneText) {
    * link it printed) is not a sign-in, and reading it as one put an idle chat behind "needs you to
    * sign in" and refused every message (the PM's finding, 2026-11-26).
    */
-  const signIn = /^\s*Select login method:|Paste the authorization code below:|Enter the authorization code:|Authentication failed:/m.test(near);
+  const askedCode = /paste the authorization code below:|Enter the authorization code:/i.test(near);
+  const signIn = askedCode || /^\s*(?:Select login method:|Authentication failed:|Got an error: token exchange failed)/m.test(near);
 
   if (signIn && !out.idle && !out.busy) {
     const tail = shown.slice(-18);
@@ -543,7 +544,7 @@ export function agyScreen(paneText) {
     for (let i = at + 1; at >= 0 && i < tail.length && /^[A-Za-z0-9%._~:/?#[\]@!$&'()*+,;=-]+$/.test(tail[i].trim()); i++) {
       url += tail[i].trim();
     }
-    out.login = { kind: /Paste the authorization code below:|Enter the authorization code:/.test(near) ? 'code' : 'login', url };
+    out.login = { kind: askedCode ? 'code' : 'login', url, ...(/Authentication failed:|Got an error: token exchange failed/.test(near) ? { refused: true } : {}) };
   }
 
   // A dialog takes the composer's place: with agy's prompt footer drawn, none is up - except the plan

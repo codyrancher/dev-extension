@@ -153,6 +153,11 @@ async function agy(home) {
     if (e?.code === 'ENOENT') {
       return { error: 'not installed' };
     }
+    // agy's own words for it, cut off below before the part that says so, in the ones /system/health and the bars read.
+    if (/authentication required|not (?:signed|logged) in/i.test(`${ e?.message || '' }\n${ e?.stderr || '' }`)) {
+      // A sign-in Google took back leaves its file, and that person has used it: not one who never did.
+      return { error: fs.existsSync(`${ home }/.gemini/antigravity-cli/antigravity-oauth-token`) ? 'login has expired' : 'not signed in' };
+    }
 
     return { error: `agy usage failed: ${ String(e?.message || e).slice(0, 120) }` };
   }

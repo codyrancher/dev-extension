@@ -21,7 +21,7 @@ import {
 } from '../ui';
 import { cliMark } from '../agent-clis.mjs';
 import { claudeConnectionMeterName, claudeConnectionMeterTitle, claudeConnectionMeterLabel } from '../claude-connection.mjs';
-import { SIGNIN_CHAT } from '../agent-signin.mjs';
+import { signinChat } from '../agent-signin.mjs';
 import { askAgentSignin } from '../agent-signin';
 import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../config/constants';
 
@@ -39,7 +39,7 @@ function kept(key) {
  * them (dev-api/system-health.mjs).
  */
 function usageSignedOut(block) {
-  return /not signed in|has expired|login has expired/i.test(String(block?.error || ''));
+  return /not signed in|has expired|authentication required/i.test(String(block?.error || ''));
 }
 
 /** Kept for the next load; a full or disabled storage only means the bars start empty next time. */
@@ -79,11 +79,6 @@ export default {
        * the plan's limit is not shown at all) or `login`.
        */
       via:   kept('dev.claudeVia') === 'aws' ? 'aws' : 'login',
-      /**
-       * The chat's words for a Claude Code that is not signed in, and its button (agent-signin.mjs); the button's
-       * accessible name starts with what it shows: "Sign in: you're not signed in to Claude Code".
-       */
-      signin: { ...SIGNIN_CHAT, label: `${ SIGNIN_CHAT.action }: ${ SIGNIN_CHAT.line.charAt(0).toLowerCase() }${ SIGNIN_CHAT.line.slice(1) }` },
     };
   },
 
@@ -228,11 +223,11 @@ export default {
       const tone = (p) => (p > 80 ? 'error' : 'accent');
       const plan = (id, name, u, weekTitle) => {
         // Signed out, or never signed in to Claude: Claude's Sign in in the bars' place, with the chat's words as its
-        // tooltip (2026-12-20). Antigravity never signed in is absent; one whose login expired says "Signed out"
-        // (design review of phase 3, 6.3).
+        // tooltip (2026-12-20). Antigravity never signed in is absent; one whose login expired has the same Sign in
+        // (2027-01-02).
         if (usageSignedOut(u) && (id === 'claude' || /expired/i.test(u.error))) {
           return {
-            id, name, mark: cliMark(id), signedOut: true, title: id === 'claude' ? SIGNIN_CHAT.line : `${ name }: you're not signed in`, rows: [],
+            id, name, mark: cliMark(id), signedOut: true, title: signinChat(id).line, rows: [],
           };
         }
         if (!u?.week || usageSignedOut(u)) {
@@ -341,9 +336,16 @@ export default {
   },
 
   methods: {
-    /** Claude Code's sign-in sheet, the one the chat's Sign in opens (agent-signin.ts). */
-    signIn() {
-      askAgentSignin().catch(() => undefined);
+    /** The plan's sign-in sheet, the one the chat's Sign in opens (agent-signin.ts). */
+    signIn(id) {
+      askAgentSignin(null, { cli: id }).catch(() => undefined);
+    },
+
+    /** Its button's name for a screen reader: "Sign in: you're not signed in to Claude Code". */
+    signinLabel(id) {
+      const { action, line } = signinChat(id);
+
+      return `${ action }: ${ line.charAt(0).toLowerCase() }${ line.slice(1) }`;
     },
 
     /** Bytes the way the harness wrote them, so the numbers read the same. */
@@ -447,26 +449,16 @@ export default {
         :shrink="false"
       >
         <UiButton
-          v-if="group.signedOut && group.id === 'claude'"
+          v-if="group.signedOut"
           variant="link"
           size="small"
           :title="group.title"
-          :aria-label="signin.label"
+          :aria-label="signinLabel(group.id)"
           data-testid="dev-usage-signin"
-          @click="signIn"
+          @click="signIn(group.id)"
         >
-          {{ signin.action }}
+          Sign in
         </UiButton>
-        <UiText
-          v-else-if="group.signedOut"
-          v-clean-tooltip="{ content: group.title, placement: 'top' }"
-          size="sm"
-          tone="muted"
-          :aria-label="group.title"
-          data-testid="dev-usage-signed-out"
-        >
-          Signed out
-        </UiText>
         <Stack
           v-else
           gap="1"
@@ -568,25 +560,16 @@ export default {
       </Box>
       <Box fill>
         <UiButton
-          v-if="group.signedOut && group.id === 'claude'"
+          v-if="group.signedOut"
           variant="link"
           size="small"
           :title="group.title"
-          :aria-label="signin.label"
+          :aria-label="signinLabel(group.id)"
           data-testid="dev-usage-signin"
-          @click="signIn"
+          @click="signIn(group.id)"
         >
-          {{ signin.action }}
+          Sign in
         </UiButton>
-        <UiText
-          v-else-if="group.signedOut"
-          size="sm"
-          tone="muted"
-          :title="group.title"
-          data-testid="dev-usage-signed-out"
-        >
-          Signed out
-        </UiText>
         <Stack
           v-else
           gap="1"

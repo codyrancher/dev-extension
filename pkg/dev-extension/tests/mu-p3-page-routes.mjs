@@ -115,6 +115,17 @@ export function pageRoutesLiterals(text) {
             k = e + 1;
             continue;
           }
+          if (c === '/' && /(?:^|[(,=:[!&|?{};+])\s*$/.test(expr)) {
+            // A regex in the hole: a quote or a backtick in it opens nothing.
+            let e = k + 1;
+
+            for (let inClass = false; e < text.length && text[e] !== '\n' && (inClass || text[e] !== '/'); e += text[e] === '\\' ? 2 : 1) {
+              inClass = text[e] === '[' || (inClass && text[e] !== ']');
+            }
+            expr += text.slice(k, e + 1);
+            k = e + 1;
+            continue;
+          }
           if (c === '{') {
             depth++;
           } else if (c === '}') {

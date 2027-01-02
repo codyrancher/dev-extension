@@ -16,7 +16,7 @@ import ConnectionRow from '../components/connect/ConnectionRow.vue';
 import ClaudeConnection from '../components/connect/ClaudeConnection.vue';
 import { watchSetupStatus, setupHealth } from '../setup-status';
 import { askAgentSignin, agentSignedInAt } from '../agent-signin';
-import { agentSigninRow } from '../agent-signin.mjs';
+import { agentSigninRow, agySigninRow } from '../agent-signin.mjs';
 import { openAgentPanel } from '../overlay';
 import SkillsRow from '../components/connect/SkillsRow.vue';
 import RemoveDevSection from '../components/setup/RemoveDevSection.vue';
@@ -153,16 +153,23 @@ export default {
     cliLabel() {
       const label = CLI_CHOICES.find((c) => c.id === (this.cli || 'claude'))?.label || this.cli;
 
-      if (this.agentRow.state !== 'signed-out') {
-        return label;
+      const agy = this.cli === 'agy';
+
+      if ((agy ? this.agyRow : this.agentRow).state === 'signed-out') {
+        return `${ label } · Not signed in`;
       }
 
-      return (this.cli || 'claude') === 'claude' ? `${ label } · Not signed in` : `${ label } · Claude Code is not signed in`;
+      return agy && this.agentRow.state === 'signed-out' ? `${ label } · Claude Code is not signed in` : label;
     },
 
     /** Claude Code's sign-in, as the Agent CLI card's first row (ConnectionRow's shape). */
     agentRow() {
       return agentSigninRow(this.agentHealth, { cli: this.cli || 'claude', signedInAt: agentSignedInAt() });
+    },
+
+    /** Antigravity's, the row under it. */
+    agyRow() {
+      return agySigninRow(this.agentHealth, { cli: this.cli || 'claude', agySignedInAt: agentSignedInAt('agy') });
     },
 
     /** The Rancher card's line. */
@@ -193,10 +200,10 @@ export default {
   },
 
   methods: {
-    /** The Agent CLI card's Claude Code row: Sign in opens the sheet, Open the agent the drawer. */
-    async pickAgent(id) {
+    /** The Agent CLI card's rows: Sign in opens `cli`'s sheet, Open the agent the drawer. */
+    async pickAgent(id, cli = 'claude') {
       if (id === 'signin') {
-        await askAgentSignin();
+        await askAgentSignin(null, { cli });
       } else if (id === 'open') {
         openAgentPanel();
       }
@@ -636,11 +643,15 @@ export default {
         :meta="cliLabel"
         head-testid="settings-cli-toggle"
       >
-        <!-- Whether Claude Code is signed in, where a person looks for it (2026-12-01b, N8): every agent needs it. -->
-        <UiList label="Claude Code sign-in">
+        <!-- Whether each CLI is signed in, where a person looks for it (2026-12-01b, N8): every agent needs its own. -->
+        <UiList label="Agent sign-ins">
           <ConnectionRow
             :row="agentRow"
             @pick="pickAgent"
+          />
+          <ConnectionRow
+            :row="agyRow"
+            @pick="(id) => pickAgent(id, 'agy')"
           />
         </UiList>
         <!--

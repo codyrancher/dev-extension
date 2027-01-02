@@ -15,7 +15,7 @@ import * as shared from '../claude-connection.mjs';
 import * as server from '../dev-api/claude-connection.mjs';
 import { devSettingsFrom } from '../dev-settings.mjs';
 import { systemHealthOf } from '../dev-api/system-health.mjs';
-import { signinNeeded, agentSigninRow, SIGNIN_CHAT } from '../agent-signin.mjs';
+import { signinNeeded, agentSigninRow, signinChat } from '../agent-signin.mjs';
 import { setupStatusOf } from '../setup-status.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -457,9 +457,9 @@ function meters(watched, signins = []) {
     claudeConnectionMeterName:  shared.claudeConnectionMeterName,
     claudeConnectionMeterTitle: shared.claudeConnectionMeterTitle,
     claudeConnectionMeterLabel: shared.claudeConnectionMeterLabel,
-    SIGNIN_CHAT,
-    askAgentSignin:             async(attach) => {
-      signins.push(attach ?? null);
+    signinChat,
+    askAgentSignin:             async(attach, how) => {
+      signins.push([attach ?? null, how]);
 
       return true;
     },
@@ -546,7 +546,7 @@ for (const layout of ['footer', 'stack']) {
     login.unmount();
   });
 
-  test(`the sidebar's bottom (${ layout }): Claude signed out has Sign in in its bars' place, the chat's sheet; Antigravity's expired login says Signed out`, async() => {
+  test(`the sidebar's bottom (${ layout }): Claude signed out has Sign in in its bars' place, the chat's sheet, and so has Antigravity whose login expired`, async() => {
     const signins = [];
     const out = await mountMeters(layout, 'login', {
       signins,
@@ -564,12 +564,20 @@ for (const layout of ['footer', 'stack']) {
     assert.ok(out.host.querySelector('[data-testid="dev-usage-claude-connection"]').getAttribute('aria-label').startsWith('Claude: '));
     signin.click();
     await Vue.nextTick();
-    assert.deepEqual(signins, [null], 'the sign-in sheet of its own, as the chat\'s Sign in without a pane opens it');
-    const agy = out.host.querySelector('[data-meter-group="agy"] [data-testid="dev-usage-signed-out"]');
+    const agy = out.host.querySelector('[data-meter-group="agy"] [data-testid="dev-usage-signin"]');
 
-    assert.equal(agy?.textContent.trim(), 'Signed out', 'Antigravity keeps its words');
-    assert.equal(out.host.querySelectorAll('[data-testid="dev-usage-signin"]').length, 1, 'only Claude is offered the sign-in');
+    assert.equal(agy?.textContent.trim(), 'Sign in');
+    assert.equal(agy.getAttribute('title'), 'You\'re not signed in to Antigravity');
+    assert.equal(agy.getAttribute('aria-label'), 'Sign in: you\'re not signed in to Antigravity');
+    agy.click();
+    await Vue.nextTick();
+    assert.deepEqual(signins, [[null, { cli: 'claude' }], [null, { cli: 'agy' }]], 'each its own sheet, as the chat\'s Sign in without a pane opens it');
     out.unmount();
+
+    const never = await mountMeters(layout, 'login', { usage: { claude: { error: 'Claude Code is not signed in' }, agy: { error: 'not signed in' } } });
+
+    assert.ok(!never.host.querySelector('[data-meter-group="agy"]'), 'never signed in to Antigravity: nothing of it here');
+    never.unmount();
   });
 }
 

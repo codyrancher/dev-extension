@@ -485,7 +485,7 @@ test('whenAgentUp: every New conversation and ask in the drawer and the phone\'s
 // ── 4. The sign-in sheet's own pane has its tab ───────────────────────────────────────────────────
 
 test('the sign-in sheet\'s conversation is the drawer\'s, so a pane it starts, and keeps waiting (N4), is listed while it lives', { timeout: 20_000 }, () => {
-  assert.match(fnOf(read('agent-signin.ts'), 'async function pageIo('), /title: SIGNIN_TITLE, cli: 'claude', by: 'panel', start: false,/);
+  assert.match(fnOf(read('agent-signin.ts'), 'async function pageIo('), /title: cli === 'agy' \? SIGNIN_TITLE_AGY : SIGNIN_TITLE, cli, by: 'panel', start: false,/);
   assert.match(fnOf(read('agent.ts'), 'export async function panelSessions('), /\(origins\.get\(session\.id\) \|\| 'panel'\) === 'panel'/, 'the drawer lists what was marked panel');
   // Ending one ends its directory, which is what `list` walks: an ended conversation does not come back.
   assert.match(read('seed/agent/sessions.sh'), /  end\)\n[\s\S]*?rm -rf "\$SESSIONS\/\$ID"/);

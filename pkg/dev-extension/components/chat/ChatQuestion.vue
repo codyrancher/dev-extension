@@ -29,6 +29,7 @@ import { removalExtract, removalNotice } from '../../chat-dialog.mjs';
 import type { ConversationDialog, DialogOption } from '../../chat-conversation';
 import { askState, askedByItself } from '../../connect';
 import { askAgentSignin, signinAsk } from '../../agent-signin';
+import { signinCli, signinCopy } from '../../agent-signin.mjs';
 
 const props = withDefaults(defineProps<{
   dialog: ConversationDialog;
@@ -262,21 +263,32 @@ watch(() => props.dialog.kind, (kind) => {
   }
 });
 
-/** Whether this login/code prompt belongs to Claude Code (the only CLI handled by AgentSignin). */
-const isClaudeLogin = computed(() => !props.waitsOn && (props.dialog.kind === 'login' || props.dialog.kind === 'code') && (props.dialog.cli || 'claude') === 'claude');
+/** Antigravity was asked for its sign-in page, which is not up yet. */
+const bringing = ref(false);
+/** The CLI this login or code prompt belongs to ('claude' or 'agy'), or '' for any other dialog. */
+const loginCli = computed(() => (!props.waitsOn && (props.dialog.kind === 'login' || props.dialog.kind === 'code') ? signinCli(props.dialog.cli) : ''));
+const loginTitle = computed(() => signinCopy(loginCli.value).title);
 
 /*
  * The first agent start that meets Claude Code's sign-in opens the sheet by itself (onboarding P3, 3.2), for whoever is
  * looking at the conversation, administrator or not: the sign-in is the CLI's own exchange in this pane. Once per
- * prompt, and never over another ask or for another CLI (e.g. Antigravity's transient `authenticating` state on wake);
- * the card's button stays for a second try.
+ * prompt, and never over another ask, nor for Antigravity before its page is up (its `authenticating` state passes by
+ * itself on a wake); the card's button stays for a second try.
  */
-onMounted(() => {
+function signInByItself(): void {
   const key = props.dialog.url || `${ props.dialog.id || '' }:${ props.dialog.kind }`;
 
-  if (isClaudeLogin.value && !askedByItself.has(key) && !askState.open && !signinAsk.open) {
+  if (loginCli.value && (loginCli.value === 'claude' || props.dialog.url) && !askedByItself.has(key) && !askState.open && !signinAsk.open) {
     askedByItself.add(key);
     signIn();
+  }
+}
+onMounted(signInByItself);
+/** Antigravity's page comes up on a press of its select, in the card that is already drawn. */
+watch(() => props.dialog.url, (url) => {
+  if (url && loginCli.value === 'agy') {
+    bringing.value = false;
+    signInByItself();
   }
 });
 onBeforeUnmount(() => {
@@ -290,6 +302,16 @@ onBeforeUnmount(() => {
  * page could not be read gets a sign-in of the sheet's own.
  */
 async function signIn(): Promise<void> {
+  if (loginCli.value === 'agy' && !props.dialog.url) {
+    // At its login select: its page first, which opens the sheet on this pane (the watch above).
+    bringing.value = true;
+    setTimeout(() => {
+      bringing.value = false;
+    }, SIGNIN_WAIT_MS);
+    emit('choose', { key: 'signin', action: 'signin' });
+
+    return;
+  }
   await askAgentSignin({
     url:    props.dialog.url || '',
     submit: (text: string) => new Promise((resolve) => {
@@ -305,7 +327,7 @@ async function signIn(): Promise<void> {
       };
       emit('code', text);
     }),
-  });
+  }, { cli: loginCli.value });
 }
 </script>
 
@@ -863,7 +885,7 @@ async function signIn(): Promise<void> {
     </UiText>
 
     <Row
-      v-if="isClaudeLogin"
+      v-if="loginCli"
       gap="2"
       align="center"
       wrap
@@ -871,13 +893,14 @@ async function signIn(): Promise<void> {
       <!-- The code is pasted into the sign-in sheet's masked field, never typed here as text (P3, S-3). -->
       <UiSplitButton
         variant="primary"
-        :options="[{ id: 'signin', label: 'Sign in to Claude Code' }]"
+        :options="[{ id: 'signin', label: loginTitle }]"
         value="signin"
-        label="Sign in to Claude Code"
+        :label="loginTitle"
+        :busy="bringing"
         testid="chat-signin"
         @pick="signIn"
       >
-        Sign in to Claude Code
+        {{ loginTitle }}
       </UiSplitButton>
     </Row>
   </Card>

@@ -81,7 +81,7 @@ test('conversationLaunch has dev-api\'s adapter before the listing has the row, 
 test('the sign-in conversation asks for a terminal, whatever Settings say (P-20)', () => {
   const signin = read('agent-signin.ts');
 
-  assert.match(signin, /createConversation\(\{\n\s+title: SIGNIN_TITLE, cli: 'claude', by: 'panel', start: false, adapter: 'tmux',\n/);
+  assert.match(signin, /createConversation\(\{\n\s+title: cli === 'agy' \? SIGNIN_TITLE_AGY : SIGNIN_TITLE, cli, by: 'panel', start: false, adapter: 'tmux',\n/);
   assert.match(read('conversations.ts'), /adapter\?: 'tmux';\n\}/, 'and that is all the page may ask for');
 });
 

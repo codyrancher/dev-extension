@@ -36,7 +36,7 @@ const OUTSIDE_TABLES = ['GET /my-work/gh-asset', 'GET /my-work/pr/{x}/artifact',
 const ADMIN_CLASSES = new Set(['a', 'a:defaults']);
 
 /** Decided `admin`, and the page still calls them for anyone: each must still be ungated, so its line goes with B's gate. */
-const AWAITING_GATE = new Set([]);
+const AWAITING_GATE = new Set(['GET /system/fs/file']);
 
 const routeOf = (call) => pageRoutesFind(tables, ...call.split(' '));
 const classOf = (call) => routeOf(call)?.cls || 'p';

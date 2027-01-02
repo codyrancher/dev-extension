@@ -4,7 +4,7 @@
  *
  * Opened by every "Sign in" for Claude Code (the bell's item, Settings → Connections, the chat's own sign-in line)
  * and by every action that starts an agent while Claude Code is signed out, which carries on once this says it
- * is signed in. What it is and what it is for, then the CLI's own sign-in: its page to open, a masked box for the
+ * is signed in. Antigravity's is the same sheet in its own words (2027-01-02), by `signinAsk.cli`. What it is and what it is for, then the CLI's own sign-in: its page to open, a masked box for the
  * code that page shows, and one button. The flow and its guard are agent-signin.ts's and agent-signin.mjs's;
  * this only draws `signinAsk`. The header's × is Not now.
  *
@@ -25,7 +25,7 @@ import { agentStartView } from '../agent-start.mjs';
 import { subscribeNow } from '../now';
 import { NarrowMixin } from '../design/narrow';
 import {
-  SIGNIN_COPY, signinLinkAge, signinInstallLine, signinInstallShare,
+  signinCopy, signinLinkAge, signinInstallLine, signinInstallShare,
 } from '../agent-signin.mjs';
 import {
   signinAsk, sendAgentSigninCode, restartAgentSignin, closeAgentSignin,
@@ -44,7 +44,7 @@ export default {
     return {
       agentNow,
       ask:  signinAsk,
-      copy: SIGNIN_COPY,
+      copy: signinCopy(signinAsk.cli),
       code: '',
       ids:  { result: `agent-signin-result-${ signinAsk.seq }` },
       /** The clock the link's age is said by, moved every half minute while the sheet is open. */
@@ -79,7 +79,7 @@ export default {
       }
       const share = signinInstallShare(this.ask.tools);
 
-      return { line: signinInstallLine(this.ask.tools), percent: share === null ? null : Math.round(share * 100) };
+      return { line: signinInstallLine(this.ask.tools, this.ask.cli), percent: share === null ? null : Math.round(share * 100) };
     },
 
     host() {

@@ -45,12 +45,12 @@ const OUT = { cli: { claude: { state: 'signed-out' }, agy: { state: 'signed-in' 
 
 /**
  * The real gate, for somebody who has an agent. `defaults` is dev-api's answer for a new conversation (null: not read),
- * `prefs` the person's preferences, and `asked` counts how often Claude Code's sheet opened, which `answer` closes.
+ * `prefs` the person's preferences, and `asked` says whose sheet opened, in order, which `answer` closes.
  */
 function gate({ health = OUT, defaults = { cli: '' }, prefs = {}, answer = false } = {}) {
   const asked = [];
   const requireAgentSignin = functions('agent-signin.ts', ['export async function requireAgentSignin('], {
-    signinNeeded, agentSignedInAt: () => 0, signinHealthRead: async() => health, askAgentSignin: async() => (asked.push('claude'), answer),
+    signinNeeded, agentSignedInAt: () => 0, signinHealthRead: async() => health, askAgentSignin: async(attach, { cli }) => (asked.push(cli), answer),
   });
   const requireSetup = functions('setup-status.ts', ['export async function requireSetup(', 'async function newCliNow('], {
     start: () => {}, agentOwnNow: async() => true, setupPromptHosted: () => true, current: { checked: true, steps: [] }, sources: { keys: [], health, prefs }, refreshSetupStatus: async() => {},
@@ -75,11 +75,13 @@ test('Antigravity picked: Claude Code\'s sign-in is never asked for, whatever th
     assert.equal(await g.requireSetup({ cli: 'agy' }), true, JSON.stringify(defaults));
     assert.deepEqual(g.asked, []);
   }
-  // Signed out itself, its own conversation asks for it: that is not Claude Code's sheet either.
-  const neither = gate({ health: { cli: { claude: { state: 'signed-out' }, agy: { state: 'signed-out' } } } });
+  // Signed out itself, it is its own sign-in that is asked for (2027-01-02).
+  const health = { cli: { claude: { state: 'signed-out' }, agy: { state: 'signed-out' } } };
+  const neither = gate({ health });
 
-  assert.equal(await neither.requireSetup({ cli: 'agy' }), true);
-  assert.deepEqual(neither.asked, []);
+  assert.equal(await neither.requireSetup({ cli: 'agy' }), false, 'Not now starts nothing');
+  assert.deepEqual(neither.asked, ['agy']);
+  assert.equal(await gate({ health, answer: true }).requireSetup({ cli: 'agy' }), true, 'signed in, the press goes on');
 });
 
 test('Claude Code picked while it is signed out: asked for, though the default is Antigravity', async() => {

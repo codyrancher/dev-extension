@@ -127,7 +127,7 @@ function withStarts(status: Json): SetupStatus {
   const starts: Record<string, () => Promise<boolean>> = {
     cluster:    () => goToSetup(),
     github:     () => openSetupPrompt('github'),
-    agent:      () => askAgentSignin(),
+    agent:      () => askAgentSignin(null, { cli: sources.prefs?.cli || 'claude' }),
     jira:       () => promptForSecret('jira'),
     figma:      () => promptForSecret('figma'),
     confluence: () => promptForSecret('confluence'),
@@ -146,7 +146,7 @@ function recompute(): void {
     keys:    sources.keys,
     github:  sources.github,
     // A sign-in made in this browser stands over a health read older than it (the CLI is read every five minutes).
-    health:  signinHealth(sources.health, { signedInAt: agentSignedInAt() }),
+    health:  signinHealth(sources.health, { signedInAt: agentSignedInAt(), agySignedInAt: agentSignedInAt('agy') }),
     prefs:   sources.prefs,
     laterHere:  laterHere(),
     workspaces: sources.workspaces,
@@ -307,7 +307,7 @@ export async function refreshSetupStatus(fresh = false): Promise<SetupStatus> {
 export function setupHealth(): Json {
   start();
 
-  return signinPreviewHealth(signinHealth(sources.health, { signedInAt: agentSignedInAt() }), typeof window === 'undefined' ? '' : window.location.search);
+  return signinPreviewHealth(signinHealth(sources.health, { signedInAt: agentSignedInAt(), agySignedInAt: agentSignedInAt('agy') }), typeof window === 'undefined' ? '' : window.location.search);
 }
 
 /** The integrations put off in this browser (answered.ts): `later:<id>`. */

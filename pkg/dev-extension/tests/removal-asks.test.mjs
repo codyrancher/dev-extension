@@ -5,6 +5,7 @@
 // model and a shell that ran nothing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { signinCli, signinCopy } from '../agent-signin.mjs';
 import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -424,6 +425,7 @@ test('Q91: mounted ChatQuestion omits terminal prompt ("Do you want to proceed?"
       '../../ui':              new Proxy({}, { get: (_, name) => primitive(String(name)) }),
       '../../now':             { useNow: () => Vue.ref(0) },
       '../../connect':         { askState: { open: false }, askedByItself: new Set() },
+      '../../agent-signin.mjs': { signinCli, signinCopy },
       '../../agent-signin':    { askAgentSignin: async() => {}, signinAsk: { open: false } },
       '../../chat':            { renderMarkdown: (t) => `<p>${ t }</p>` },
       '../../chat-dialog.mjs': { removalExtract, removalNotice },

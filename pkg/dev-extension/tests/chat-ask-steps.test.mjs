@@ -5,6 +5,7 @@
 // what the page sends goes back through the adapter to the control_response claude reads.
 import { test } from 'node:test';
 import * as chatDialog from '../chat-dialog.mjs';
+import { signinCli, signinCopy } from '../agent-signin.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { JSDOM } from 'jsdom';
@@ -362,6 +363,7 @@ const ChatQuestion = (() => {
     '../../chat':       { renderMarkdown: (t) => `<md>${ t }</md>` },
     '../../now':        { useNow: () => Vue.ref(0) },
     '../../connect':    { askState: { open: false }, askedByItself: new Set() },
+    '../../agent-signin.mjs': { signinCli, signinCopy },
     '../../agent-signin': { askAgentSignin: async() => {}, signinAsk: { open: false } },
     '../../chat-dialog.mjs': chatDialog,
   };
