@@ -1,3 +1,4 @@
+0.3.1080 2027-01-02 Antigravity signs in from Workbench like Claude Code does: one sheet with Google's page and a box for the code, opened from its chats, Settings or the bell whenever it is signed out.
 0.3.1079 2027-01-02 Keep favorite workspaces at the top of Workspaces and My Work across devices. The file explorer fits mobile screens cleanly, and nested agent runs no longer overwrite a chat's saved session.
 0.3.1078 2026-12-31 File viewer adds folder browsing, Back/Forward, and cleaner breadcrumbs. Conversation tabs show Claude and Antigravity logos, workspaces restore your last tab, and Next Up menus are simpler.
 0.3.1077 2026-12-30 Expired Claude sign-ins open a working Sign in again prompt and clear once signed in. Shared workspaces keep your home folder private, and failing personal tools explain why they stopped.

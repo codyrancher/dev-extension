@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1080",
+    "date": "2027-01-02",
+    "summary": "Antigravity signs in from Workbench like Claude Code does: one sheet with Google's page and a box for the code, opened from its chats, Settings or the bell whenever it is signed out."
+  },
+  {
     "version": "0.3.1079",
     "date": "2027-01-02",
     "summary": "Keep favorite workspaces at the top of Workspaces and My Work across devices. The file explorer fits mobile screens cleanly, and nested agent runs no longer overwrite a chat's saved session."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1051",
     "date": "2026-12-23",
     "summary": "After an update installs, chats can be started and listed at once: Workbench no longer refuses them for up to ten minutes when its parts start in an unlucky order."
-  },
-  {
-    "version": "0.3.1050",
-    "date": "2026-12-23",
-    "summary": "Next up lists your own work, including Code-stage workspaces and draft pull requests, before Dependabot bumps and advisories. Reviews for others stay first."
   }
 ];
 

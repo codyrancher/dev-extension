@@ -1,1 +1,1 @@
-0.3.1079	19c4e946b44b0aed	Keep favorite workspaces at the top of Workspaces and My Work across devices. The file explorer fits mobile screens cleanly, and nested agent runs no longer overwrite a chat's saved session.
+0.3.1080	19c4e946b44b0aed	Antigravity signs in from Workbench like Claude Code does: one sheet with Google's page and a box for the code, opened from its chats, Settings or the bell whenever it is signed out.
