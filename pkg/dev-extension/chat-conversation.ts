@@ -1232,16 +1232,19 @@ export function useConversation(source: () => ConversationSource) {
     cli: cliKnown.value ? cli.value : '', screen: paneText.value, messages: messages.value, failed: signinFailed(), signedInAt: agentSignedInAt(cli.value),
   }));
 
+  /** When its agent was last refused a start for that, by the page opening it or the first keystroke; 0 once it runs. */
+  const startSignedOutAt = ref(0);
+
   /**
-   * When this chat was last refused for a CLI that is not signed in: its state, or a message's ack. 0 for never, and for
-   * one on a machine, whose sign-in is there and said above the chat (MACHINE_SAID_CODES).
+   * When this chat was last refused for a CLI that is not signed in: its state, its start, or a message's ack. 0 for
+   * never, and for one on a machine, whose sign-in is there and said above the chat (MACHINE_SAID_CODES).
    */
   function signinFailed(): number {
     if (onMachine.value) {
       return 0;
     }
 
-    return Math.max(Number(state.value?.signedOutAt) || 0, ...pending.value.filter((p: any) => p?.failed && p.code === 'signed-out').map((p: any) => Number(p.refusedAt) || 0));
+    return Math.max(Number(state.value?.signedOutAt) || 0, startSignedOutAt.value, ...pending.value.filter((p: any) => p?.failed && p.code === 'signed-out').map((p: any) => Number(p.refusedAt) || 0));
   }
 
   /** Clear any stale auth/401 error line above the composer as soon as the person finishes signing in. */
@@ -4478,6 +4481,7 @@ export function useConversation(source: () => ConversationSource) {
     warmWanted = false;
     liveSinceRest = false;
     warmFailed.value = null;
+    startSignedOutAt.value = 0;
     wakeSince = 0;
     wokeWithMessage = false;
     wakeAwaitsAck = false;
@@ -4938,6 +4942,12 @@ export function useConversation(source: () => ConversationSource) {
 
       return;
     }
+    if (frame?.code === 'signed-out' && !onMachine.value) {
+      closedFor('');
+      startSignedOutAt.value = Date.now();
+
+      return;
+    }
     error.value = adapterTrouble(new Error(String(frame?.error || 'agents-api could not open the conversation')));
   }
 
@@ -5190,8 +5200,7 @@ export function useConversation(source: () => ConversationSource) {
             // why under it when agents-api said why in words a person reads (a picture too large, one no longer there),
             // by the rule the red line has, so a code a machine's line says is not said twice.
             devNote('chat', `${ paneId.value }: a message was refused`, e);
-            // Not signed in is the status line's to say, with its Sign in: not again under the message.
-            const refused = e.code === 'signed-out' ? '' : adapterErrorOf({ error: e.ack?.error, errorCode: e.code }, agentWord(), onMachine.value);
+            const refused = adapterErrorOf({ error: e.ack?.error, errorCode: e.code }, agentWord(), onMachine.value);
 
             heldAs(next.key, { code: String(e.code || ''), refused, refusedAt: Date.now() });
             settleCopy(next.key, 'unrecorded');
@@ -5319,6 +5328,9 @@ export function useConversation(source: () => ConversationSource) {
       if (e?.ack) {
         // Said in the status row, muted (ST-9, ST-7): the next send tries again.
         warmFailed.value = { code: String(e.code || '') };
+        if (e.code === 'signed-out') {
+          startSignedOutAt.value = Date.now();
+        }
       } else if (e?.notConnected) {
         warmedThisRest = false;
         warmWanted = true;
@@ -5353,6 +5365,7 @@ export function useConversation(source: () => ConversationSource) {
     if (!now.resting && !now.waking && now.phase !== 'gone' && now.phase !== 'absent') {
       liveSinceRest = true;
       warmFailed.value = null;
+      startSignedOutAt.value = 0;
     } else if (now.resting && liveSinceRest) {
       liveSinceRest = false;
       warmedThisRest = false;

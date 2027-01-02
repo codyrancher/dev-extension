@@ -117,6 +117,7 @@ export async function makeRig({
     'const inAgentPod = ref(true); const endedWhy = ref("");',
     `const paneId = ref(${ JSON.stringify(session) });`,
     lineOf(chatSource, '  const onMachine = computed('),
+    lineOf(chatSource, '  const startSignedOutAt = ref('),
     `const cli = ref<any>(${ JSON.stringify(cliName) });`,
     `const from = ref<any>({ session: ${ JSON.stringify(session) }, mode: ${ JSON.stringify(cliName) }${ adapter ? `, adapter: ${ JSON.stringify(adapter) }` : '' } });`,
     `const heardList = ref<any>(${ JSON.stringify(listing) });`,

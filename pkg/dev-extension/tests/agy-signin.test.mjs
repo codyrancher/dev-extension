@@ -504,6 +504,7 @@ async function agyChat({ signedInAt = () => 0, command }) {
 
   open = await openChat({
     source: { mode: 'agy', adapter: 'acp' },
+    list:   { conversations: [{ id: 'conv-fake-1', owner: 'fake-owner', adapter: 'acp' }] },
     on:     {
       command, agentSignedInAt: signedInAt, pageVisit: () => ({ visited: () => true }), askAgentSignin: async(...args) => {
         asked.push(args);
@@ -565,4 +566,29 @@ test('the same from the chat\'s state, with no message refused: shown, asked for
   await settle();
   assert.equal(chat.signedOut.value, false, 'a failure from before the sign-in');
   assert.equal(chatSignedOut({ cli: 'agy', messages: [{ role: 'assistant', text: 'Not logged in · Please run /login' }] }), false, 'never by words in the conversation');
+});
+
+test('a chat whose agy is refused as it opens, or at the first keystroke, asks for the sign-in, with no general error beside it', async() => {
+  const opened = await agyChat({ command: () => ({ ok: true }) });
+  const live = (state) => ({ kind: 'adapter_state', id: 'conv-fake-1', state: { adapter: 'acp', phase: 'idle', turns: [], ...state } });
+
+  opened.socket.say({ kind: 'error', error: 'Authentication required', code: 'signed-out', asked: 0 });
+  await settle();
+  assert.deepEqual([opened.chat.signedOut.value, opened.chat.error.value, opened.asked.length], [true, '', 1]);
+  opened.socket.say(live());
+  await settle();
+  assert.equal(opened.chat.signedOut.value, false, 'it runs: signed in, here or anywhere');
+  opened.socket.say({ kind: 'adapter_event', id: 'conv-fake-1', event: { type: 'error', error: 'Authentication required', code: 'signed-out' } });
+  await settle();
+  assert.equal(opened.chat.error.value, '', 'an event\'s words, before the state that says it');
+  await open.done();
+
+  const resting = await agyChat({ command: (msg) => (msg.cmd === 'warm' ? { ok: false, code: 'signed-out', error: 'Authentication required' } : { ok: true }) });
+
+  resting.socket.say({ ...live({ phase: 'gone', resting: true, closedReason: 'rest' }), features: ['warm'] });
+  await settle();
+  resting.chat.composerPress();
+  await settle();
+  assert.ok(resting.socket.sent.some((m) => m.cmd === 'warm'), 'a press in the box starts it');
+  assert.deepEqual([resting.chat.signedOut.value, resting.chat.error.value, resting.asked.length], [true, '', 1]);
 });

@@ -377,7 +377,7 @@ export const ADAPTER_CODE_WORDS: Readonly<Record<string, (agent: string) => stri
 /**
  * Codes a machine chat's page says above the chat instead (C3): `signed-out` is the CLI not signed in on the machine,
  * which the machine's line says with a way to a terminal there (machineChatNotice), so the red line would say it twice.
- * A pod chat's is said by its words, as any code's.
+ * Claude Code's in the pod is said by its words, as any code's; Antigravity's by the chat's own signed-out line.
  */
 export const MACHINE_SAID_CODES: ReadonlySet<string> = new Set(['signed-out']);
 
@@ -413,7 +413,7 @@ export function saidByStatusRow(src: any): boolean {
  * `machine`: the conversation runs on one of the person's machines (conversationMachine).
  */
 export function adapterErrorOf(src: any, agent: string, machine = false): string {
-  if (saidByStatusRow(src) || (machine && MACHINE_SAID_CODES.has(String(src?.errorCode || '')))) {
+  if (saidByStatusRow(src) || ((machine || agent === 'Antigravity') && MACHINE_SAID_CODES.has(String(src?.errorCode || '')))) {
     return '';
   }
 

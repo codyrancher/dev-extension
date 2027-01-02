@@ -59,7 +59,7 @@ test('ST-1 to ST-3: Connecting, Reconnecting, then Still connecting with Retry n
   assert.match(row, /<UiDot\n\s+tone="waiting"\n\s+size="sm"\n\s+\/>/, 'a still disc: nothing here is unseen');
   assert.match(row, /tone="waiting"\n\s+truncate\n\s+:title="connectionWords"/);
   assert.match(pane, /v-if="\(reconnecting \|\| connecting\) && reconnectFailed"\n\s+variant="link"\n\s+size="xs"\n\s+@click="retryReconnect"/);
-  assert.match(pane, /v-if="\(signedOut && isClaude\) \|\| pasting \|\| reconnecting \|\| connecting \|\| restingShown \|\| goneShown \|\| lineWords \|\| wakeWords"/);
+  assert.match(pane, /v-if="signedOut \|\| pasting \|\| reconnecting \|\| connecting \|\| restingShown \|\| goneShown \|\| lineWords \|\| wakeWords"/);
   assert.match(cut(pane, '    statusLeft() {', '\n    },\n'), /this\.reconnecting \|\| this\.connecting \|\| this\.restingShown/);
 });
 
