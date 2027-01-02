@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   SIGNIN_TITLE, SIGNIN_TITLE_AGY, SIGNIN_TRUST_MS, SIGNIN_COPY,
-  agySigninRow, chatSignedOut, signinAlive, signinChat, signinCopy, signinDrawer, signinHealth, signinInstallLine, signinNeeded, signinPreviewHealth, signinResume, signinScreen, signinStart, signinSubmit,
+  agyConnectionRow, agySigninRow, chatSignedOut, signinAlive, signinChat, signinCopy, signinDrawer, signinHealth, signinInstallLine, signinNeeded, signinPreviewHealth, signinResume, signinScreen, signinStart, signinSubmit,
 } from '../agent-signin.mjs';
 import { agyDialog, agyScreen, agyState } from '../agy-state.mjs';
 import { systemHealthCli } from '../dev-api/system-health.mjs';
@@ -368,6 +368,17 @@ test('Settings\' row: a sign-in that ended says what it stops; one never made on
   assert.deepEqual(row({ state: 'signed-in' }).caret, [{ id: 'signin', label: 'Sign in again' }]);
   assert.equal(row({ state: 'not-installed' }).statusText, 'Not installed yet');
   assert.equal(row(undefined).statusText, 'Not checked yet');
+
+  // Settings → Connections draws it under Claude Code, in that list's words, with a button whatever its state.
+  const listed = (agy) => agyConnectionRow({ cli: { agy } });
+
+  assert.deepEqual([listed({ state: 'signed-in' }).statusText, listed({ state: 'signed-in' }).face, listed({ state: 'signed-in' }).caret], ['Connected', { id: 'signin', label: 'Sign in again' }, []]);
+  assert.deepEqual([listed({ state: 'signed-out', detail: 'Antigravity\'s login has expired.' }).note, listed({ state: 'signed-out', detail: 'Antigravity\'s login has expired.' }).use], [ended.note, '']);
+  assert.deepEqual([listed(undefined).id, listed(undefined).face.label, listed(undefined).use], ['agy', 'Sign in', 'Your Antigravity conversations run on it.']);
+  const section = read('components/connect/ConnectionsSection.vue');
+
+  assert.match(section, /group\.id === 'agent' \? \{ \.\.\.group, rows: \[\.\.\.group\.rows, this\.agyRow\] \} : group/);
+  assert.match(section, /if \(id === 'agy'\) \{\n\s*await askAgentSignin\(null, \{ cli: 'agy' \}\);/);
   const step = setupStatusOf({ install: {}, keys: [], prefs: { cli: 'agy' }, health: { cli: { agy: { state: 'signed-out', detail: 'Antigravity is signed out.' } } } }).steps.find((s) => s.id === 'agent');
 
   assert.match(step.why, /^Your agents run on your Google account\./);

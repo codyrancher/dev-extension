@@ -318,9 +318,22 @@ export function agySigninRow(health, { cli = 'claude', agySignedInAt = 0, now = 
   };
 }
 
+/** Antigravity in Settings → Connections, under Claude Code in Coding agent: the same sign-in in that list's words. */
+export function agyConnectionRow(health, how) {
+  const row = agySigninRow(health, how);
+
+  return {
+    ...row,
+    id:     'agy',
+    use:    row.note ? '' : SIGNIN_COPY_AGY.why,
+    fields: [],
+    ...(row.state === 'signed-in' ? { statusText: 'Connected', face: row.caret[0], caret: [] } : {}),
+  };
+}
+
 /**
- * `?cli-preview=signed-out` reads Claude Code as signed out, and `?cli-preview=agy-signed-out` Antigravity, for captures of what a signed-out Rancher shows (Settings'
- * Agent CLI card and Connections row, the drawer). A Sign in pressed there still reads dev-api's own health before it
+ * `?cli-preview=signed-out` reads Claude Code as signed out, and `?cli-preview=agy-signed-out` Antigravity, for captures
+ * of what a signed-out Rancher shows (Settings' Agent CLI card and Connections rows, the drawer). A Sign in pressed there still reads dev-api's own health before it
  * starts anything (signinStart), so it starts nothing where Claude Code is signed in.
  */
 export function signinPreviewHealth(health, search = '') {

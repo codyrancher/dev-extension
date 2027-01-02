@@ -31,7 +31,8 @@ import { previewBrowserRow } from '../../install-previews.mjs';
 import { vpnLogout, vpnPhaseWord } from '../../vpn';
 import { homeRepo } from '../../home/home-data';
 import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../../config/constants';
-import { askAgentSignin } from '../../agent-signin';
+import { askAgentSignin, agentSignedInAt } from '../../agent-signin';
+import { agyConnectionRow } from '../../agent-signin.mjs';
 
 /** The one muted line under the heading (the design's 3.1). */
 const INTRO = 'The accounts your pages and agents use. Each is asked for when you first need it.';
@@ -56,6 +57,8 @@ export default {
       states:   null,
       problem:  '',
       status:   null,
+      /** Health as last read, for Antigravity's sign-in. */
+      health:   null,
       ctx:      connectContext(),
       foldOpen: false,
       busy:     '',
@@ -144,10 +147,15 @@ export default {
       });
     },
 
+    /** Antigravity's sign-in, under Claude Code's (the person, 2027-01-02: "model it after claude"). */
+    agyRow() {
+      return agyConnectionRow(this.health, { agySignedInAt: agentSignedInAt('agy') });
+    },
+
     /** The headed lists drawn above the fold: one per service, or the setup page's one. */
     sections() {
       if (!this.bare) {
-        return this.groups.services;
+        return this.groups.services.map((group) => (group.id === 'agent' ? { ...group, rows: [...group.rows, this.agyRow] } : group));
       }
 
       return this.groups.yours.length ? [{ id: 'yours', label: 'Yours', rows: this.groups.yours }] : [];
@@ -204,7 +212,8 @@ export default {
 
     this.stops.push(watchSetupStatus((s) => {
       this.status = s;
-      const claude = setupHealth()?.cli?.claude;
+      this.health = setupHealth();
+      const claude = this.health?.cli?.claude;
       const now = [s?.viewerLogin, (s?.steps || []).find((st) => st.id === 'github')?.state, claude?.state, connectionAgentKey(claude)].join('|');
 
       if (s?.checked && now !== facts) {
@@ -364,6 +373,11 @@ export default {
     },
 
     async pick(id, action) {
+      if (id === 'agy') {
+        await askAgentSignin(null, { cli: 'agy' });
+
+        return;
+      }
       const def = connectionOf(id, this.ctx);
       const state = this.states?.[id] || {};
 
